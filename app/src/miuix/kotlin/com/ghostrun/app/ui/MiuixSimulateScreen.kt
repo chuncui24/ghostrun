@@ -1,0 +1,681 @@
+package com.ghostrun.app.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.ghostrun.core.geo.GeoPoint
+import com.ghostrun.core.route.Track
+import com.ghostrun.core.sim.PacingMode
+import com.ghostrun.core.sim.PrecheckSeverity
+import com.ghostrun.core.sim.SimulationConfig
+import com.ghostrun.core.sim.SimulationPrecheck
+import com.ghostrun.core.sim.SimulationPrecheckReport
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Slider
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.util.Locale
+
+/**
+ * Miuix 版模拟页：全屏高德地图 + 悬浮控件。
+ *
+ * - 顶部悬浮：返回 + 路径名 + 状态（运行中/已暂停/未启动） + 卫星底图切换
+ * - 底部悬浮：5 项实时状态 + 实时速度变化曲线 + 干净透明 Tab + 滑条 + 暂停/继续/启动按钮
+ * - 退出模拟界面即自动停止模拟；启动前执行 [SimulationPrecheck] 联合检查。
+ */
+@Composable
+internal fun MiuixSimulateScreen(
+    track: Track,
+    config: SimulationConfig,
+    running: Boolean,
+    paused: Boolean,
+    distanceMeters: Double,
+    stepCount: Long,
+    cadenceSpm: Double,
+    loopIndex: Int,
+    heartRateBpm: Int,
+    speedHistory: List<Double>,
+    satelliteMap: Boolean,
+    mockPermission: Boolean,
+    currentLocation: GeoPoint? = null,
+    onBack: () -> Unit,
+    onToggleSatelliteMap: () -> Unit,
+    onConfigChange: (SimulationConfig) -> Unit,
+    onStart: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRequestMockPermission: () -> Unit,
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    val tabs = listOf("速度", "步频", "步幅", "联动")
+    var precheckReport by remember { mutableStateOf<SimulationPrecheckReport?>(null) }
+
+    fun handleStartClick() {
+        val report = SimulationPrecheck.inspect(track, config)
+        if (report.isClean) {
+            onStart()
+        } else {
+            precheckReport = report
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AMapTrackView(
+            track = track,
+            currentLocation = currentLocation,
+            satelliteMap = satelliteMap,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MiuixCircularBackButton(onClick = onBack)
+                Card {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(
+                            text = track.name.ifBlank { "未命名路线" },
+                            color = MiuixTheme.colorScheme.onBackground,
+                        )
+                        val (statusText, statusColor) = when {
+                            running -> "运行中" to MiuixTheme.colorScheme.primary
+                            paused -> "已暂停" to Color(0xFFFFB020)
+                            else -> "未启动" to MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f)
+                        }
+                        Text(
+                            text = statusText,
+                            color = statusColor,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+
+            MapLayerTogglePill(
+                satelliteMap = satelliteMap,
+                onToggle = onToggleSatelliteMap,
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val distText = if (distanceMeters >= 1000.0) {
+                            String.format(Locale.US, "%.2f km", distanceMeters / 1000.0)
+                        } else {
+                            String.format(Locale.US, "%.0f m", distanceMeters)
+                        }
+                        val cadenceText = if ((running || paused) && cadenceSpm > 0.0) {
+                            String.format(Locale.US, "%.0f", cadenceSpm)
+                        } else {
+                            "--"
+                        }
+                        val hrText = if (running && heartRateBpm > 0) {
+                            heartRateBpm.toString()
+                        } else {
+                            "--"
+                        }
+                        val loopText = if (config.loopCount >= Int.MAX_VALUE / 2) {
+                            "${loopIndex}/∞"
+                        } else {
+                            "${loopIndex}/${config.loopCount}"
+                        }
+                        FloatingStat("里程", distText, Modifier.weight(1f))
+                        FloatingStat("步数", stepCount.toString(), Modifier.weight(1f))
+                        FloatingStat("步频", cadenceText, Modifier.weight(1f))
+                        FloatingStat("心率", hrText, Modifier.weight(1f))
+                        FloatingStat("圈数", loopText, Modifier.weight(1f))
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(0.6.dp)
+                            .background(MiuixTheme.colorScheme.onBackground.copy(alpha = 0.08f)),
+                    )
+
+                    SpeedCurveStrip(
+                        speedHistory = speedHistory,
+                        targetSpeedMps = config.targetSpeedMps,
+                        sliderMaxSpeedMps = if (config.hasMaxSpeed()) {
+                            config.maxSpeedMps
+                        } else {
+                            SimulationConfig.DEFAULT_UNCAPPED_SPEED_MPS
+                        },
+                        running = running,
+                        paused = paused,
+                    )
+                }
+            }
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CleanMiuixTabRow(
+                        tabs = tabs,
+                        selectedTabIndex = selectedTab,
+                        onTabSelected = { selectedTab = it },
+                    )
+
+                    when (selectedTab) {
+                        0 -> FloatingParam(
+                            title = "速度",
+                            valueText = String.format(Locale.US, "%.2f m/s", config.targetSpeedMps),
+                            fraction = config.sliderFromSpeed(config.targetSpeedMps),
+                        ) { fraction ->
+                            val newSpeed = config.speedFromSlider(fraction)
+                            val newCadence = config.cadenceForSpeed(newSpeed)
+                            onConfigChange(
+                                config.copy(
+                                    pacingMode = PacingMode.SPEED,
+                                    targetSpeedMps = newSpeed,
+                                    baseCadenceSpm = newCadence,
+                                ),
+                            )
+                        }
+                        1 -> FloatingParam(
+                            title = "步频",
+                            valueText = String.format(Locale.US, "%.0f 步/分", config.baseCadenceSpm),
+                            fraction = ((config.baseCadenceSpm - 120.0) / 80.0).coerceIn(0.0, 1.0),
+                        ) { fraction ->
+                            val newCadence = 120.0 + 80.0 * fraction
+                            val newSpeed = config.speedForCadence(newCadence)
+                            onConfigChange(
+                                config.copy(
+                                    pacingMode = PacingMode.CADENCE,
+                                    baseCadenceSpm = newCadence,
+                                    targetSpeedMps = newSpeed,
+                                ),
+                            )
+                        }
+                        2 -> FloatingParam(
+                            title = "步幅",
+                            valueText = String.format(Locale.US, "%.2f m", config.strideMeters),
+                            fraction = ((config.strideMeters - 0.5) / 1.0).coerceIn(0.0, 1.0),
+                        ) { fraction ->
+                            val newStride = 0.5 + 1.0 * fraction
+                            val newSpeed = config.baseCadenceSpm / 60.0 * newStride
+                            onConfigChange(
+                                config.copy(
+                                    strideMeters = newStride,
+                                    targetSpeedMps = newSpeed,
+                                ),
+                            )
+                        }
+                        else -> Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "真实跑步联动",
+                                    color = MiuixTheme.colorScheme.onBackground,
+                                )
+                                Switch(
+                                    checked = config.pacingMode == PacingMode.LINKED,
+                                    onCheckedChange = { on ->
+                                        onConfigChange(
+                                            config.copy(
+                                                pacingMode = if (on) PacingMode.LINKED else PacingMode.CADENCE,
+                                            ),
+                                        )
+                                    },
+                                )
+                            }
+
+                            if (config.pacingMode == PacingMode.LINKED) {
+                                FloatingParam(
+                                    title = "联动比例",
+                                    valueText = String.format(Locale.US, "%.2fx", config.linkRatio),
+                                    fraction = ((config.linkRatio - 0.5) / 2.5).coerceIn(0.0, 1.0),
+                                ) { f ->
+                                    val r = 0.5 + 2.5 * f
+                                    val stepped = (Math.round(r * 10.0) / 10.0).coerceIn(0.5, 3.0)
+                                    onConfigChange(config.copy(linkRatio = stepped))
+                                }
+                                FloatingParam(
+                                    title = "空闲停跑阈值",
+                                    valueText = String.format(Locale.US, "%.0f s", config.linkIdleTimeoutSec),
+                                    fraction = ((config.linkIdleTimeoutSec - 1.0) / 9.0).coerceIn(0.0, 1.0),
+                                ) { f ->
+                                    val s = 1.0 + 9.0 * f
+                                    val stepped = Math.round(s).toDouble().coerceIn(1.0, 10.0)
+                                    onConfigChange(config.copy(linkIdleTimeoutSec = stepped))
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "传感器不可用时回退固定配速",
+                                        color = MiuixTheme.colorScheme.onBackground,
+                                    )
+                                    Switch(
+                                        checked = config.linkFallbackToConfig,
+                                        onCheckedChange = { on ->
+                                            onConfigChange(config.copy(linkFallbackToConfig = on))
+                                        },
+                                    )
+                                }
+
+                                Text(
+                                    text = String.format(Locale.US, "真实步频 %.0f 步/分", cadenceSpm),
+                                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                                    fontSize = 12.sp,
+                                )
+                                if (running && cadenceSpm <= 0.0) {
+                                    Text(
+                                        text = "未检测到步频：请授予‘身体活动’权限并确认设备有计步传感器",
+                                        color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "开启后按手机真实步频驱动虚拟跑步；需授予‘身体活动’权限。",
+                                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!mockPermission) {
+                Button(
+                    onClick = onRequestMockPermission,
+                    colors = ButtonDefaults.buttonColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(text = "模拟位置未授权 · 去授权")
+                }
+            }
+
+            when {
+                running -> {
+                    Button(
+                        onClick = onPause,
+                        colors = ButtonDefaults.buttonColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(text = "暂停模拟")
+                    }
+                }
+                paused -> {
+                    Button(
+                        onClick = onResume,
+                        enabled = mockPermission,
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(text = "继续模拟")
+                    }
+                }
+                else -> {
+                    Button(
+                        onClick = ::handleStartClick,
+                        enabled = mockPermission,
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(text = "开始模拟")
+                    }
+                }
+            }
+        }
+    }
+
+    precheckReport?.let { report ->
+        PrecheckDialog(
+            report = report,
+            onDismiss = { precheckReport = null },
+            onConfirmLaunch = {
+                precheckReport = null
+                onStart()
+            },
+        )
+    }
+}
+
+@Composable
+private fun SpeedCurveStrip(
+    speedHistory: List<Double>,
+    targetSpeedMps: Double,
+    sliderMaxSpeedMps: Double,
+    running: Boolean,
+    paused: Boolean,
+) {
+    val primaryColor = MiuixTheme.colorScheme.primary
+    val guideColor = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.22f)
+    val latestSpeed = speedHistory.lastOrNull()
+    val rightSummary = when {
+        running && latestSpeed != null ->
+            String.format(Locale.US, "%.2f m/s · %.1f km/h", latestSpeed, latestSpeed * 3.6)
+        paused && latestSpeed != null ->
+            String.format(Locale.US, "已暂停 (%.2f m/s)", latestSpeed)
+        else ->
+            String.format(Locale.US, "目标 %.2f m/s", targetSpeedMps)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "速度变化曲线",
+                color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+                fontSize = 11.sp,
+            )
+            Text(
+                text = rightSummary,
+                color = if (running) primaryColor else MiuixTheme.colorScheme.onBackground.copy(alpha = 0.75f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val topPad = 4.dp.toPx()
+                val bottomPad = 4.dp.toPx()
+                val plotH = (h - topPad - bottomPad).coerceAtLeast(1f)
+
+                val histMin = speedHistory.minOrNull() ?: targetSpeedMps
+                val histMax = speedHistory.maxOrNull() ?: targetSpeedMps
+                val minY = minOf(0.0, histMin * 0.8)
+                val maxY = maxOf(
+                    sliderMaxSpeedMps.coerceAtMost(targetSpeedMps * 1.5 + 0.8),
+                    histMax * 1.15,
+                    targetSpeedMps * 1.25,
+                    1.0,
+                )
+                val rangeY = (maxY - minY).coerceAtLeast(0.5)
+
+                fun yFor(v: Double): Float {
+                    val norm = ((v - minY) / rangeY).toFloat().coerceIn(0f, 1f)
+                    return topPad + plotH * (1f - norm)
+                }
+
+                // 目标速度虚线基线
+                val targetY = yFor(targetSpeedMps)
+                drawLine(
+                    color = guideColor,
+                    start = Offset(0f, targetY),
+                    end = Offset(w, targetY),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
+                )
+
+                if (speedHistory.isNotEmpty()) {
+                    val points = if (speedHistory.size == 1) {
+                        val y = yFor(speedHistory.first())
+                        listOf(Offset(0f, y), Offset(w, y))
+                    } else {
+                        val stepX = w / (speedHistory.size - 1).toFloat()
+                        speedHistory.mapIndexed { idx, v ->
+                            Offset(idx * stepX, yFor(v))
+                        }
+                    }
+
+                    val linePath = Path().apply {
+                        moveTo(points.first().x, points.first().y)
+                        for (i in 1 until points.size) {
+                            val prev = points[i - 1]
+                            val cur = points[i]
+                            val midX = (prev.x + cur.x) / 2f
+                            cubicTo(midX, prev.y, midX, cur.y, cur.x, cur.y)
+                        }
+                    }
+
+                    val fillPath = Path().apply {
+                        addPath(linePath)
+                        lineTo(points.last().x, h)
+                        lineTo(points.first().x, h)
+                        close()
+                    }
+
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                primaryColor.copy(alpha = 0.28f),
+                                Color.Transparent,
+                            ),
+                            startY = topPad,
+                            endY = h,
+                        ),
+                    )
+                    drawPath(
+                        path = linePath,
+                        color = primaryColor,
+                        style = Stroke(
+                            width = 2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+                    val endPt = points.last()
+                    drawCircle(
+                        color = primaryColor,
+                        radius = 3.5.dp.toPx(),
+                        center = endPt,
+                    )
+                }
+            }
+
+            if (speedHistory.isEmpty()) {
+                Text(
+                    text = "开始模拟后实时绘制速度曲线",
+                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.42f),
+                    fontSize = 11.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrecheckDialog(
+    report: SimulationPrecheckReport,
+    onDismiss: () -> Unit,
+    onConfirmLaunch: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = if (report.hasBlockingErrors) "无法启动模拟" else "模拟前检查提醒",
+                    color = MiuixTheme.colorScheme.onBackground,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "路线点数 ${report.trackReport.pointCount} · 总长 ${String.format(Locale.US, "%.1f", report.trackReport.lengthMeters)} m",
+                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                    fontSize = 12.sp,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    report.issues.forEach { issue ->
+                        val dotColor = if (issue.severity == PrecheckSeverity.ERROR) {
+                            Color(0xFFFF453A)
+                        } else {
+                            Color(0xFFFFB020)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 6.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor),
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = issue.title,
+                                    color = MiuixTheme.colorScheme.onBackground,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = issue.detail,
+                                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = onDismiss,
+                        colors = if (report.hasBlockingErrors) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors(),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(text = "返回调整")
+                    }
+                    if (!report.hasBlockingErrors) {
+                        Button(
+                            onClick = onConfirmLaunch,
+                            colors = ButtonDefaults.buttonColorsPrimary(),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(text = "仍要启动")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingStat(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            color = MiuixTheme.colorScheme.onBackground,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            text = label,
+            color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+            fontSize = 11.sp,
+        )
+    }
+}
+
+@Composable
+private fun FloatingParam(
+    title: String,
+    valueText: String,
+    fraction: Double,
+    onFractionChange: (Double) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(text = title, color = MiuixTheme.colorScheme.onBackground)
+            Text(text = valueText, color = MiuixTheme.colorScheme.primary)
+        }
+        Slider(
+            value = fraction.toFloat().coerceIn(0f, 1f),
+            onValueChange = { onFractionChange(it.toDouble()) },
+        )
+    }
+}

@@ -1,0 +1,14 @@
+{
+  "createdAt": 1795234970896,
+  "pointCount": 1,
+  "loop": true,
+  "name": "????",
+  "id": "mwpwjswe-1",
+  "formatVersion": 1,
+  "lengthMeters": 0,
+  "points": [{
+    "wgsLng": 117.02177185445971,
+    "alt": 0,
+    "wgsLat": 36.667334728340656
+  }]
+}

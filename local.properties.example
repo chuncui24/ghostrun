@@ -1,0 +1,30 @@
+## ============================================================
+## local.properties 模板
+## ------------------------------------------------------------
+## 用法：复制为 local.properties，填上自己的值。
+## local.properties 已写进 .gitignore，永远不会进版本库。
+##   Windows: copy local.properties.example local.properties
+##   Git Bash: cp local.properties.example local.properties
+## ============================================================
+
+## Android SDK 路径（改成你自己机器上的）
+sdk.dir=D\:\\AndroidToolchain\\sdk
+
+## ---------------- 高德地图 ----------------
+## 1. 去 https://lbs.amap.com 控制台创建应用
+## 2. 「Android 平台」Key：包名填 com.ghostrun.app，
+##    SHA1 填你自己的 keystore 的指纹（默认 keystore 是
+##    keystore/ghostrun.jks，指纹见 CREDENTIALS.md）
+## 3. 「Web端(JS API)」Key：拿 Key + 安全密钥 securityJsCode
+##
+## 三个值留空也能编译；只是手机端地图/编辑器底图不可用。
+AMAP_KEY=
+AMAP_WEB_KEY=
+AMAP_WEB_SECURITY_CODE=
+
+## ---------------- 签名 ----------------
+## 签名口令默认走 keystore/ghostrun.jks（debug/release 共用），
+## 想换成自己的 keystore 时，除了替换文件还要改 app/build.gradle.kts 里的路径，
+## 然后在这里填对应口令；不填则回退到默认值 ghostrun。
+KEYSTORE_PASSWORD=
+KEY_ALIAS=

@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GhostRun 路线编辑器</title>
+<style>
+  :root {
+    --bg: #12141a;
+    --panel: #1b1e26;
+    --panel-2: #232733;
+    --border: #2e3342;
+    --text: #e6e9f0;
+    --muted: #8b93a7;
+    --accent: #4f8cff;
+    --accent-2: #3888ff;
+    --good: #2ecc71;
+    --bad: #e74c3c;
+    --warn: #f1c40f;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font: 13px/1.55 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    background: var(--bg); color: var(--text);
+    display: flex; flex-direction: column; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+  }
+
+  /* ---------- 顶栏 ---------- */
+  header {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 12px; background: var(--panel);
+    border-bottom: 1px solid var(--border); flex: 0 0 auto;
+  }
+  header .brand { font-weight: 600; letter-spacing: .3px; margin-right: 4px; }
+  header .brand span { color: var(--accent); }
+  .sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
+
+  button {
+    background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 5px 11px; cursor: pointer; font: inherit; font-size: 12.5px;
+    transition: background .12s, border-color .12s;
+  }
+  button:hover { background: #2b3140; border-color: #3d445a; }
+  button:active { transform: translateY(1px); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: #3f7cf0; }
+  button.on { background: rgba(79,140,255,.18); border-color: var(--accent); color: #cfe0ff; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+
+  input[type=text], input[type=number], select {
+    background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 5px 8px; font: inherit; font-size: 12.5px;
+  }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  input[type=range] { accent-color: var(--accent); }
+
+  /* ---------- 主体 ---------- */
+  main { display: flex; flex: 1 1 auto; min-height: 0; }
+
+  /* 左侧：路线列表 */
+  #sidebar {
+    width: 240px; flex: 0 0 auto; background: var(--panel);
+    border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  #sidebar h3 {
+    margin: 0; padding: 10px 12px 6px; font-size: 11px;
+    text-transform: uppercase; letter-spacing: .8px; color: var(--muted);
+  }
+  #trackList { flex: 1 1 auto; overflow-y: auto; padding: 0 6px 8px; }
+  .track-item {
+    padding: 8px 10px; border-radius: 6px; cursor: pointer;
+    border: 1px solid transparent; margin-bottom: 3px;
+  }
+  .track-item:hover { background: var(--panel-2); }
+  .track-item.active { background: rgba(79,140,255,.14); border-color: var(--accent); }
+  .track-item .t-name { font-weight: 500; }
+  .track-item .t-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .empty { color: var(--muted); padding: 12px; font-size: 12px; text-align: center; }
+
+  /* 中间：地图 */
+  /* 搜索框 */
+  #searchBox {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+    z-index: 6; width: min(440px, 52%);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  #searchBar {
+    display: flex; gap: 6px; align-items: center;
+    background: rgba(18,20,26,.9); backdrop-filter: blur(8px);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 5px 6px 5px 10px;
+    box-shadow: 0 4px 16px rgba(0,0,0,.35);
+  }
+  #searchBar:focus-within { border-color: var(--accent); }
+  #searchInput {
+    flex: 1 1 auto; background: transparent; border: none;
+    color: var(--text); font: inherit; font-size: 13px; padding: 3px 0;
+    min-width: 0;
+  }
+  #searchInput:focus { outline: none; }
+  #searchInput::placeholder { color: var(--muted); }
+  #searchBtn {
+    flex: 0 0 auto; padding: 5px 13px; font-size: 12.5px;
+    background: var(--accent); border-color: var(--accent); color: #fff;
+  }
+  #searchBtn:hover { background: #3f7cf0; }
+  #searchBtn:disabled { opacity: .5; }
+
+  #searchResults {
+    background: rgba(18,20,26,.95); backdrop-filter: blur(8px);
+    border: 1px solid var(--border); border-radius: 8px;
+    max-height: 300px; overflow-y: auto; display: none;
+    box-shadow: 0 8px 24px rgba(0,0,0,.4);
+  }
+  #searchResults.show { display: block; }
+  #searchResults .sr-head {
+    padding: 7px 11px; font-size: 11.5px; color: var(--muted);
+    border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  #searchResults .sr-head button {
+    padding: 2px 8px; font-size: 11px; background: transparent;
+    border-color: transparent; color: var(--muted);
+  }
+  #searchResults .sr-head button:hover { color: var(--text); background: var(--panel-2); }
+  .sr-item {
+    padding: 8px 11px; cursor: pointer; border-bottom: 1px solid rgba(46,51,66,.5);
+    display: flex; gap: 9px; align-items: flex-start;
+  }
+  .sr-item:last-child { border-bottom: none; }
+  .sr-item:hover { background: rgba(79,140,255,.14); }
+  .sr-item .sr-idx {
+    flex: 0 0 auto; width: 19px; height: 19px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-size: 11px;
+    display: flex; align-items: center; justify-content: center;
+    margin-top: 1px; font-weight: 600;
+  }
+  .sr-item .sr-body { flex: 1 1 auto; min-width: 0; }
+  .sr-item .sr-name { font-size: 13px; font-weight: 500; }
+  .sr-item .sr-name mark { background: rgba(241,196,15,.3); color: #ffd966; padding: 0 1px; border-radius: 2px; }
+  .sr-item .sr-addr {
+    font-size: 11.5px; color: var(--muted); margin-top: 2px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .sr-item .sr-act {
+    flex: 0 0 auto; font-size: 11px; color: var(--accent);
+    border: 1px solid var(--border); border-radius: 5px;
+    padding: 3px 8px; background: transparent; cursor: pointer;
+  }
+  .sr-item .sr-act:hover { background: rgba(79,140,255,.18); border-color: var(--accent); }
+  .sr-empty { padding: 14px; text-align: center; color: var(--muted); font-size: 12.5px; }
+
+  #mapWrap { flex: 1 1 auto; position: relative; min-width: 0; background: #0d0f14; }
+  #map { position: absolute; inset: 0; }
+  #overlay { position: absolute; inset: 0; pointer-events: none; }
+  #overlay canvas { position: absolute; inset: 0; }
+
+  #hud {
+    position: absolute; top: 10px; left: 10px; z-index: 5;
+    background: rgba(18,20,26,.82); backdrop-filter: blur(6px);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 7px 11px; font-size: 12px; color: var(--muted);
+    pointer-events: none; max-width: 60%;
+  }
+  #hud b { color: var(--accent); font-weight: 600; }
+  #hud.ok b { color: var(--good); }
+  #hud.err b { color: var(--bad); }
+
+  #coords {
+    position: absolute; bottom: 10px; left: 10px; z-index: 5;
+    background: rgba(18,20,26,.82); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font: 11.5px/1.5 Consolas, monospace;
+    color: var(--muted); pointer-events: none;
+  }
+
+  /* 右侧：属性面板 */
+  #panel {
+    width: 300px; flex: 0 0 auto; background: var(--panel);
+    border-left: 1px solid var(--border);
+    overflow-y: auto; padding: 12px;
+  }
+  #panel h3 {
+    margin: 14px 0 8px; font-size: 11px; text-transform: uppercase;
+    letter-spacing: .8px; color: var(--muted);
+    border-bottom: 1px solid var(--border); padding-bottom: 5px;
+  }
+  #panel h3:first-child { margin-top: 0; }
+  .row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .row label { flex: 0 0 76px; color: var(--muted); font-size: 12px; }
+  .row .val { flex: 1 1 auto; text-align: right; font-variant-numeric: tabular-nums; }
+  .row input[type=range] { flex: 1 1 auto; }
+  .row input[type=number] { width: 84px; text-align: right; }
+  .row input[type=text] { flex: 1 1 auto; }
+
+  .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 4px; }
+  .stat {
+    background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 7px 9px;
+  }
+  .stat .k { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+  .stat .v { font-size: 15px; font-weight: 600; margin-top: 1px; font-variant-numeric: tabular-nums; }
+  .stat .v small { font-size: 11px; font-weight: 400; color: var(--muted); margin-left: 2px; }
+
+  .hint { font-size: 11.5px; color: var(--muted); line-height: 1.6; margin-top: 6px; }
+  .hint code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; font-size: 11px; }
+
+  /* ---------- 底栏 ---------- */
+  footer {
+    flex: 0 0 auto; padding: 6px 12px; background: var(--panel);
+    border-top: 1px solid var(--border); font-size: 12px; color: var(--muted);
+    display: flex; gap: 16px; align-items: center;
+  }
+  footer .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); display: inline-block; margin-right: 5px; }
+  footer .dot.ok { background: var(--good); }
+  footer .dot.err { background: var(--bad); }
+
+  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar-thumb { background: #333a4d; border-radius: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">Ghost<span>Run</span> 路线编辑器</div>
+  <div class="sep"></div>
+  <button id="btnNew" title="新建空白路线">新建</button>
+  <button id="btnOpen" title="从文件导入">导入</button>
+  <button id="btnSave" class="primary" title="保存当前路线">保存</button>
+  <button id="btnSaveAs" title="另存为">另存为</button>
+  <div class="sep"></div>
+  <button id="btnFit" title="把轨迹装进视野">适应窗口</button>
+  <button id="btnLoop" class="on" title="闭合/开放路线">闭环</button>
+  <div class="sep"></div>
+  <button id="btnSmooth" title="圆角化 + 插值加密一步到位">平滑轨迹</button>
+  <button id="btnRound" title="只把尖角改成圆角">圆角</button>
+  <button id="btnDensify" title="按固定间隔插值加密">加密</button>
+  <div class="sep"></div>
+  <span style="color:var(--muted);font-size:12px">模式</span>
+  <button data-mode="draw" class="on">绘制</button>
+  <button data-mode="move">移动</button>
+  <button data-mode="erase">删除</button>
+</header>
+
+<main>
+  <!-- 左侧路线列表 -->
+  <aside id="sidebar">
+    <h3>路线</h3>
+    <div id="trackList"><div class="empty">加载中…</div></div>
+  </aside>
+
+  <!-- 中间地图 -->
+  <div id="mapWrap">
+    <div id="map"></div>
+    <div id="overlay"><canvas id="cv"></canvas></div>
+
+    <!-- 地址搜索 -->
+    <div id="searchBox">
+      <div id="searchBar">
+        <input type="text" id="searchInput"
+               placeholder="搜索地址，如：北京大学 / 济南市历下区 / 天安门"
+               autocomplete="off">
+        <button id="searchBtn">搜索</button>
+      </div>
+      <div id="searchResults"></div>
+    </div>
+
+    <div id="hud">连接后端中…</div>
+    <div id="coords">—</div>
+  </div>
+
+  <!-- 右侧属性 -->
+  <aside id="panel">
+    <h3>路线</h3>
+    <div class="row"><label>名称</label><input type="text" id="fName" value=""></div>
+    <div class="row"><label>闭环</label><input type="checkbox" id="fLoop" checked></div>
+
+    <h3>统计</h3>
+    <div class="stat-grid">
+      <div class="stat"><div class="k">点数</div><div class="v" id="sPoints">0</div></div>
+      <div class="stat"><div class="k">长度</div><div class="v" id="sLen">0<small>m</small></div></div>
+      <div class="stat"><div class="k">选中点</div><div class="v" id="sSel">—</div></div>
+      <div class="stat"><div class="k">缩放</div><div class="v" id="sZoom">—</div></div>
+    </div>
+
+    <h3>模拟参数</h3>
+    <div class="row">
+      <label>速度</label>
+      <input type="range" id="fSpeed" min="0.5" max="6" step="0.1" value="2.8">
+      <span class="val" id="vSpeed">2.8 m/s</span>
+    </div>
+    <div class="row">
+      <label>速度上限</label>
+      <input type="range" id="fMaxSpeed" min="0" max="8" step="0.1" value="0">
+      <span class="val" id="vMaxSpeed">不限</span>
+    </div>
+    <div class="row">
+      <label>步频</label>
+      <input type="range" id="fCadence" min="120" max="220" step="1" value="172">
+      <span class="val" id="vCadence">172 spm</span>
+    </div>
+    <div class="row">
+      <label>步幅</label>
+      <input type="range" id="fStride" min="0.5" max="1.3" step="0.01" value="0.85">
+      <span class="val" id="vStride">0.85 m</span>
+    </div>
+    <div class="row">
+      <label>圈数</label>
+      <input type="number" id="fLoops" min="1" max="1000" step="1" value="1">
+      <span class="val">圈</span>
+    </div>
+    <div class="hint">
+      速度 = 步频 / 60 × 步幅。改一个，另一个会跟着变，
+      保证注入的速度和步数自洽——这是原工具做不到的。
+    </div>
+
+    <h3>轨迹处理</h3>
+    <div class="row">
+      <label>圆角半径</label>
+      <input type="range" id="fRadius" min="1" max="20" step="0.5" value="6">
+      <span class="val" id="vRadius">6.0 m</span>
+    </div>
+    <div class="row">
+      <label>加密间距</label>
+      <input type="range" id="fStep" min="1" max="30" step="1" value="5">
+      <span class="val" id="vStep">5 m</span>
+    </div>
+    <div class="hint">
+      <b>平滑轨迹</b> = 圆角 + 加密，一步把直角拐弯变成贴地的弧线。<br>
+      只想改拐角用<b>圆角</b>，只想加密用<b>加密</b>。
+    </div>
+
+    <h3>选中点</h3>
+    <div class="row"><label>纬度</label><input type="text" id="pLat" readonly></div>
+    <div class="row"><label>经度</label><input type="text" id="pLng" readonly></div>
+    <div class="row">
+      <button id="btnDelPoint" style="flex:1">删除此点</button>
+      <button id="btnClear" style="flex:1">清空路线</button>
+    </div>
+  </aside>
+</main>
+
+<footer>
+  <span><span class="dot" id="dotApi"></span>后端 <span id="stApi">—</span></span>
+  <span><span class="dot" id="dotMap"></span>地图 <span id="stMap">—</span></span>
+  <span id="stMsg">就绪</span>
+</footer>
+
+<!-- 高德 JS API：安全密钥必须在加载 loader.js 之前设置 -->
+<script>
+  window.__amapKey = "__AMAP_KEY__";
+  window.__amapSec  = "__AMAP_SEC__";
+  window._AMapSecurityConfig = { securityJsCode: window.__amapSec };
+</script>
+<script src="https://webapi.amap.com/loader.js"></script>
+
+<script src="./config.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

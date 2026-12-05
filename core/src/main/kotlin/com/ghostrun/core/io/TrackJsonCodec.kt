@@ -1,0 +1,175 @@
+package com.ghostrun.core.io
+
+import com.ghostrun.core.route.Track
+import com.ghostrun.core.route.TrackLibrary
+import com.ghostrun.core.route.TrackPoint
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * 路线 JSON 编解码。
+ *
+ * 兼容 fuckschoolrun / GoGoGo 的共享路线格式，这样编辑器导出的路线
+ * 可以直接被手机端导入，反之亦然。
+ *
+ * 坐标字段刻意写成双份（bd09 + wgs84）：手机端注入必须用 WGS-84，
+ * 地图展示用 BD-09。只存一份会在转换时引入误差。
+ */
+object TrackJsonCodec {
+
+    const val FORMAT_VERSION = 1
+
+    fun encode(track: Track): String = encodeObject(track).toString(2)
+
+    /** 把单条路线编码成 JSONObject（供单条 encode 与库 encode 复用）。 */
+    fun encodeObject(track: Track): JSONObject {
+        val root = JSONObject()
+        root.put("formatVersion", FORMAT_VERSION)
+        root.put("id", track.id)
+        root.put("name", track.name)
+        root.put("loop", track.loop)
+        root.put("createdAt", track.createdAt)
+        root.put("pointCount", track.points.size)
+        root.put("lengthMeters", track.lengthMeters())
+
+        val arr = JSONArray()
+        for (p in track.points) {
+            arr.put(
+                JSONObject()
+                    .put("wgsLat", p.lat)
+                    .put("wgsLng", p.lng)
+                    .put("alt", p.alt)
+            )
+        }
+        root.put("points", arr)
+        return root
+    }
+
+    /**
+     * 解析路线。
+     *
+     * 字段名做了大量别名兼容，因为上游工具的导出格式并不统一：
+     * 点坐标可能是 bdLat/bdLng、lat/lng、latitude/longitude、gpsLat/gpsLng。
+     */
+    fun decode(json: String): Track = decodeObject(JSONObject(json))
+
+    /** 从 JSONObject 解析单条路线。 */
+    fun decodeObject(root: JSONObject): Track {
+        val points = when (val raw = root.opt("points")) {
+            is JSONArray -> decodePoints(raw)
+            else -> throw IllegalArgumentException("missing or invalid 'points' array")
+        }
+
+        return Track(
+            id = root.optString("id").ifBlank { Track.defaultId() },
+            name = root.optString("name").ifBlank { "未命名路线" },
+            points = points,
+            loop = root.optBoolean("loop", true),
+            createdAt = root.optLong("createdAt", 0L),
+        )
+    }
+
+    fun decodeFile(file: File): Track = decode(file.readText(Charsets.UTF_8))
+
+    fun encodeToFile(track: Track, file: File) {
+        file.parentFile?.mkdirs()
+        file.writeText(encode(track), Charsets.UTF_8)
+    }
+
+    /**
+     * 编码多路线库。
+     *
+     * 结构：`{"version":1,"activeTrackId": <id|null>, "tracks":[<单条 track 对象>...]}`。
+     * 每条 track 复用 [encodeObject] 的同构字段，单条与库共用一套点位格式。
+     */
+    fun encodeLibrary(library: TrackLibrary): String {
+        val root = JSONObject()
+        root.put("version", FORMAT_VERSION)
+        if (library.activeTrackId != null) {
+            root.put("activeTrackId", library.activeTrackId)
+        } else {
+            root.put("activeTrackId", JSONObject.NULL)
+        }
+        val arr = JSONArray()
+        for (t in library.tracks) {
+            arr.put(encodeObject(t))
+        }
+        root.put("tracks", arr)
+        return root.toString(2)
+    }
+
+    /**
+     * 解码多路线库。
+     *
+     * - 根含 `tracks` 数组：逐条解析，非法条目跳过；
+     * - 否则若像单条路线（含 `points`）：包成只含一条的库（兼容旧版 `track_json` 迁移）；
+     * - 空白输入返回空库。
+     */
+    fun decodeLibrary(json: String): TrackLibrary {
+        if (json.isBlank()) return TrackLibrary()
+        val root = JSONObject(json)
+
+        val tracksArr = root.optJSONArray("tracks")
+        if (tracksArr != null) {
+            val tracks = ArrayList<Track>(tracksArr.length())
+            for (i in 0 until tracksArr.length()) {
+                val o = tracksArr.optJSONObject(i) ?: continue
+                try {
+                    tracks.add(decodeObject(o))
+                } catch (_: Throwable) {
+                    // 跳过损坏条目，保留其余路线
+                }
+            }
+            val activeRaw = if (root.has("activeTrackId") && !root.isNull("activeTrackId")) {
+                root.optString("activeTrackId")
+            } else {
+                null
+            }
+            val active = activeRaw?.takeIf { it.isNotBlank() }
+            return TrackLibrary(tracks, active).normalized()
+        }
+
+        // 兼容：整体就是一个单条路线对象
+        val single = decodeObject(root)
+        return TrackLibrary(listOf(single), single.id)
+    }
+
+    private fun decodePoints(arr: JSONArray): List<TrackPoint> {
+        val out = ArrayList<TrackPoint>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val lat = firstDouble(o, "wgsLat", "gpsLat", "latitude", "lat", "bdLat")
+            val lng = firstDouble(o, "wgsLng", "gpsLng", "longitude", "lng", "bdLng")
+            if (lat == null || lng == null) continue
+            if (!isValidCoordinate(lat, lng)) continue
+            out.add(TrackPoint(lat, lng, o.optDouble("alt", 0.0)))
+        }
+        return out
+    }
+
+    private fun firstDouble(o: JSONObject, vararg keys: String): Double? {
+        for (k in keys) {
+            if (o.has(k) && !o.isNull(k)) {
+                val v = o.optDouble(k, Double.NaN)
+                if (!v.isNaN()) return v
+            }
+        }
+        return null
+    }
+
+    /**
+     * 坐标合法性检查。
+     *
+     * 这是需求 1「路线录制点偏移到 (0,0)」的防线：录制逻辑一旦出错，
+     * 会写出 (0,0) 这种点，导入时必须挡住，否则模拟会从大西洋开始跑。
+     */
+    fun isValidCoordinate(lat: Double, lng: Double): Boolean {
+        if (lat.isNaN() || lng.isNaN()) return false
+        if (lat < -90.0 || lat > 90.0) return false
+        if (lng < -180.0 || lng > 180.0) return false
+        // (0,0) 是几内亚湾，真实路线不可能落在这里
+        if (Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6) return false
+        return true
+    }
+}

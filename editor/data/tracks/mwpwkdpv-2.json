@@ -1,0 +1,26 @@
+{
+  "createdAt": 1795234997875,
+  "pointCount": 3,
+  "loop": true,
+  "name": "????",
+  "id": "mwpwkdpv-2",
+  "formatVersion": 1,
+  "lengthMeters": 1935829.2988836644,
+  "points": [
+    {
+      "wgsLng": 116.39125786334095,
+      "alt": 0,
+      "wgsLat": 39.90732075185822
+    },
+    {
+      "wgsLng": 112.06606303659584,
+      "alt": 0,
+      "wgsLat": 22.9375762605941
+    },
+    {
+      "wgsLng": 112.01915991525443,
+      "alt": 0,
+      "wgsLat": 22.960669432074152
+    }
+  ]
+}

@@ -1,0 +1,417 @@
+package com.ghostrun.app.service
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.Process
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.ghostrun.app.MainActivity
+import com.ghostrun.app.data.SettingsStore
+import com.ghostrun.app.location.TestProviderManager
+import com.ghostrun.core.route.RecordedLocationSample
+import com.ghostrun.core.route.RecordingPhase
+import com.ghostrun.core.route.TrackRecorder
+import com.ghostrun.core.route.TrackRecorderState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.util.Locale
+
+/**
+ * 真实路径录制前台服务。
+ *
+ * 关键约束：
+ * 1. **禁止位置注入**：启动/准备录制前立即停止 [MockLocationService] 并注销 TestProvider，
+ *    同时通过 [isServiceActive] 阻止模拟服务在录制期间启动或注入任何测试坐标；
+ * 2. **只采集真实 WGS-84 GPS**：仅订阅 [LocationManager.GPS_PROVIDER]，并过滤 isMock 坐标；
+ * 3. **息屏保活**：独立前台服务 + PARTIAL_WAKE_LOCK，手机息屏放兜里也能稳定记录轨迹。
+ */
+class RouteRecordingService : Service() {
+
+    private lateinit var locationManager: LocationManager
+    private lateinit var handlerThread: HandlerThread
+    private lateinit var handler: Handler
+    private var wakeLock: PowerManager.WakeLock? = null
+    private val recorder = TrackRecorder()
+    private var listeningGps = false
+    private var lastNotificationAt = 0L
+
+    private val locationListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            handleLocation(location)
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+
+        override fun onProviderEnabled(provider: String) {
+            _gpsProviderEnabled.value = isGpsEnabled()
+            if (provider == LocationManager.GPS_PROVIDER) {
+                startGpsUpdates()
+            }
+        }
+
+        override fun onProviderDisabled(provider: String) {
+            _gpsProviderEnabled.value = isGpsEnabled()
+        }
+    }
+
+    private val elapsedTicker = object : Runnable {
+        override fun run() {
+            if (!isServiceActive.value) return
+            publishState()
+            if (recorder.snapshot().phase == RecordingPhase.RECORDING) {
+                handler.postDelayed(this, 1000L)
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        handlerThread = HandlerThread("GhostRunRouteRecord", Process.THREAD_PRIORITY_FOREGROUND)
+        handlerThread.start()
+        handler = Handler(handlerThread.looper)
+
+        createNotificationChannel()
+        startForeground(NOTIFICATION_ID, buildNotification("准备录制（已关闭位置注入）"))
+        acquireWakeLock()
+
+        _isServiceActive.value = true
+        ensureNoMockInjection()
+        _gpsProviderEnabled.value = isGpsEnabled()
+        startGpsUpdates()
+        publishState()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        when (intent.action) {
+            ACTION_PREPARE -> {
+                _isServiceActive.value = true
+                ensureNoMockInjection()
+                _gpsProviderEnabled.value = isGpsEnabled()
+                startGpsUpdates()
+                publishState()
+                updateNotification("等待开始录制 · 仅真实定位")
+            }
+
+            ACTION_START -> {
+                _isServiceActive.value = true
+                ensureNoMockInjection()
+                _gpsProviderEnabled.value = isGpsEnabled()
+                startGpsUpdates()
+                recorder.start()
+                publishState()
+                handler.removeCallbacks(elapsedTicker)
+                handler.postDelayed(elapsedTicker, 1000L)
+                updateNotification("正在录制真实路径 · 0 m")
+            }
+
+            ACTION_PAUSE -> {
+                recorder.pause()
+                handler.removeCallbacks(elapsedTicker)
+                publishState()
+                updateNotification("录制已暂停")
+            }
+
+            ACTION_RESUME -> {
+                ensureNoMockInjection()
+                _gpsProviderEnabled.value = isGpsEnabled()
+                startGpsUpdates()
+                recorder.resume()
+                publishState()
+                handler.removeCallbacks(elapsedTicker)
+                handler.postDelayed(elapsedTicker, 1000L)
+                updateNotification("继续录制真实路径")
+            }
+
+            ACTION_RESET -> {
+                recorder.stop()
+                handler.removeCallbacks(elapsedTicker)
+                val currentLoc = recorder.snapshot().currentLocation
+                val currentAcc = recorder.snapshot().lastAccuracyMeters
+                recorder.reset()
+                if (currentLoc != null) {
+                    recorder.onSample(
+                        RecordedLocationSample(
+                            lat = currentLoc.lat,
+                            lng = currentLoc.lng,
+                            alt = currentLoc.alt,
+                            accuracyMeters = currentAcc,
+                            isMock = false,
+                        ),
+                    )
+                }
+                publishState()
+                updateNotification("准备录制（已关闭位置注入）")
+            }
+
+            ACTION_STOP -> {
+                shutdownRecording()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        shutdownRecording()
+        releaseWakeLock()
+        handlerThread.quitSafely()
+        super.onDestroy()
+    }
+
+    private fun shutdownRecording() {
+        handler.removeCallbacks(elapsedTicker)
+        stopGpsUpdates()
+        recorder.reset()
+        _isServiceActive.value = false
+        publishState()
+        // 收尾：确保模拟服务停止、TestProvider 注销，并把 running/paused 落盘复位
+        ensureNoMockInjection()
+        resetSimPersistedFlags()
+    }
+
+    /**
+     * 录制结束后复位模拟状态落盘，避免 UI / 系统里残留 running=true、旧里程等模拟数据。
+     */
+    private fun resetSimPersistedFlags() {
+        try {
+            getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(SettingsStore.KEY_RUNNING, false)
+                .putBoolean(SettingsStore.KEY_PAUSED, false)
+                .putFloat(SettingsStore.KEY_DISTANCE, 0f)
+                .putLong(SettingsStore.KEY_STEPS, 0L)
+                .apply()
+        } catch (_: Throwable) {
+        }
+        try {
+            android.provider.Settings.Global.putString(
+                contentResolver,
+                "ghostrun_sim_state",
+                "0,0,0,0,0,SMART_PROTECT,STANDARD",
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * 强制停止任何模拟定位并移除 TestProvider，确保录制期间不会注入任何模拟坐标。
+     */
+    private fun ensureNoMockInjection() {
+        try {
+            stopService(Intent(this, MockLocationService::class.java))
+        } catch (t: Throwable) {
+            Log.w(TAG, "stop MockLocationService failed", t)
+        }
+        try {
+            TestProviderManager(locationManager).unregister()
+        } catch (t: Throwable) {
+            Log.w(TAG, "unregister TestProvider failed", t)
+        }
+    }
+
+    private fun isGpsEnabled(): Boolean {
+        return try {
+            locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun hasLocationPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun startGpsUpdates() {
+        if (listeningGps) return
+        if (!hasLocationPermission()) {
+            Log.w(TAG, "missing ACCESS_FINE_LOCATION, cannot listen GPS")
+            return
+        }
+        try {
+            if (!isGpsEnabled()) {
+                Log.w(TAG, "GPS_PROVIDER disabled")
+                return
+            }
+            locationManager.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER,
+                1000L,
+                0f,
+                locationListener,
+                handlerThread.looper,
+            )
+            listeningGps = true
+
+            // 若已有较新的真实历史 GPS 点，先刷新地图蓝点预览（不会计入未开始的轨迹）
+            locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { last ->
+                if (System.currentTimeMillis() - last.time <= 5 * 60 * 1000L) {
+                    handleLocation(last)
+                }
+            }
+        } catch (se: SecurityException) {
+            Log.e(TAG, "GPS requestLocationUpdates denied", se)
+        } catch (t: Throwable) {
+            Log.e(TAG, "GPS requestLocationUpdates failed", t)
+        }
+    }
+
+    private fun stopGpsUpdates() {
+        if (!listeningGps) return
+        try {
+            locationManager.removeUpdates(locationListener)
+        } catch (_: Throwable) {
+        }
+        listeningGps = false
+    }
+
+    private fun handleLocation(location: Location) {
+        val isMock = isLocationMock(location)
+        val sample = RecordedLocationSample(
+            lat = location.latitude,
+            lng = location.longitude,
+            alt = if (location.hasAltitude()) location.altitude else 0.0,
+            accuracyMeters = if (location.hasAccuracy()) location.accuracy.toDouble() else null,
+            speedMps = if (location.hasSpeed()) location.speed.toDouble() else null,
+            timestampMs = if (location.time > 0L) location.time else System.currentTimeMillis(),
+            isMock = isMock,
+        )
+        recorder.onSample(sample)
+        val snap = publishState()
+        if (snap.phase == RecordingPhase.RECORDING) {
+            val now = System.currentTimeMillis()
+            if (now - lastNotificationAt >= 2000L) {
+                lastNotificationAt = now
+                updateNotification(
+                    String.format(
+                        Locale.US,
+                        "正在录制 · %.0f m · %d 点",
+                        snap.totalDistanceMeters,
+                        snap.points.size,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun isLocationMock(location: Location): Boolean {
+        val systemMock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            location.isMock
+        } else {
+            @Suppress("DEPRECATION")
+            location.isFromMockProvider
+        }
+        val extraMock = location.extras?.getBoolean("mock", false) == true
+        return systemMock || extraMock
+    }
+
+    private fun publishState(): TrackRecorderState {
+        val snap = recorder.snapshot()
+        _state.value = snap
+        return snap
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "路径录制",
+                NotificationManager.IMPORTANCE_LOW,
+            )
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val intent = Intent(this, MainActivity::class.java)
+        val pending = PendingIntent.getActivity(
+            this,
+            1,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("GhostRun 路径录制")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setContentIntent(pending)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun updateNotification(text: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.notify(NOTIFICATION_ID, buildNotification(text))
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GhostRun:Record").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "wake lock failed", t)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Throwable) {
+        }
+        wakeLock = null
+    }
+
+    companion object {
+        private val _state = MutableStateFlow(TrackRecorderState())
+        val state: StateFlow<TrackRecorderState> = _state
+
+        private val _isServiceActive = MutableStateFlow(false)
+        val isServiceActive: StateFlow<Boolean> = _isServiceActive
+
+        private val _gpsProviderEnabled = MutableStateFlow(true)
+        val gpsProviderEnabled: StateFlow<Boolean> = _gpsProviderEnabled
+
+        private const val TAG = "GhostRunRecord"
+        private const val CHANNEL_ID = "ghostrun_record"
+        private const val NOTIFICATION_ID = 2
+
+        const val ACTION_PREPARE = "com.ghostrun.app.RECORD_PREPARE"
+        const val ACTION_START = "com.ghostrun.app.RECORD_START"
+        const val ACTION_PAUSE = "com.ghostrun.app.RECORD_PAUSE"
+        const val ACTION_RESUME = "com.ghostrun.app.RECORD_RESUME"
+        const val ACTION_RESET = "com.ghostrun.app.RECORD_RESET"
+        const val ACTION_STOP = "com.ghostrun.app.RECORD_STOP"
+    }
+}

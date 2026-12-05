@@ -1,0 +1,393 @@
+package com.ghostrun.editor.server
+
+import com.ghostrun.core.geo.CoordTransform
+import com.ghostrun.core.geo.GeoPoint
+import com.ghostrun.core.io.TrackJsonCodec
+import com.ghostrun.core.route.Track
+import com.ghostrun.core.route.TrackPoint
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * 编辑器业务 API。
+ *
+ * 坐标系约定（和桌面版一致）：
+ * - **API 层一律用 GCJ-02**（高德坐标，前端地图直接显示）
+ * - **存盘时转 WGS-84**（注入系统定位必须用）
+ * - **读盘时转回 GCJ-02**
+ *
+ * 端点一览：
+ *   GET    /api/health              健康检查
+ *   GET    /api/config              前端需要的配置（key 是否就绪等）
+ *   GET    /api/tracks              路线列表
+ *   POST   /api/tracks              新建路线
+ *   GET    /api/tracks/{id}         取一条路线
+ *   PUT    /api/tracks/{id}         更新路线
+ *   DELETE /api/tracks/{id}         删除路线
+ *   POST   /api/tracks/{id}/points  追加点
+ *   DELETE /api/tracks/{id}/points/{index}  删点
+ *   PUT    /api/tracks/{id}/points/{index}  移点
+ *   GET    /api/demo               示例路线
+ */
+class EditorApiHandler(private val dataDir: File) : ApiHandler {
+
+    private val tracksDir = File(dataDir, "tracks").apply { mkdirs() }
+
+    override fun handle(method: String, path: String, body: String): ApiResponse {
+        val segs = path.split('/').filter { it.isNotEmpty() }
+        return try {
+            when {
+                method == "GET" && path == "health" ->
+                    ApiResponse.ok("""{"ok":true,"service":"ghostrun-editor"}""")
+
+                method == "GET" && path == "config" ->
+                    handleConfig()
+
+                method == "GET" && path == "tracks" ->
+                    handleListTracks()
+
+                method == "POST" && path == "tracks" ->
+                    handleCreateTrack(body)
+
+                segs.size >= 2 && segs[0] == "tracks" && segs[1] == "demo" && method == "GET" ->
+                    handleDemo()
+
+                // POST /api/tracks/{id}/densify   插值加密
+                segs.size >= 3 && segs[0] == "tracks" && segs[2] == "densify" && method == "POST" ->
+                    handleDensify(segs[1], body)
+
+                // POST /api/tracks/{id}/round     圆角化
+                segs.size >= 3 && segs[0] == "tracks" && segs[2] == "round" && method == "POST" ->
+                    handleRound(segs[1], body)
+
+                // POST /api/tracks/{id}/smooth    圆角 + 加密一步到位
+                segs.size >= 3 && segs[0] == "tracks" && segs[2] == "smooth" && method == "POST" ->
+                    handleSmooth(segs[1], body)
+
+                segs.size >= 2 && segs[0] == "tracks" -> handleTrackById(method, segs, body)
+
+                else -> ApiResponse.notFound("no route for $method /$path")
+            }
+        } catch (e: IllegalArgumentException) {
+            ApiResponse.badRequest(e.message ?: "bad request")
+        } catch (e: Exception) {
+            ApiResponse.error(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    // ---------- config ----------
+
+    private fun handleConfig(): ApiResponse {
+        // local.properties 在项目根目录，不在 dataDir 的父目录
+        val rootDir = findProjectRoot()
+        val webCfg = com.ghostrun.editor.map.AmapWebConfig.fromLocalProperties(rootDir)
+        val o = JSONObject()
+        o.put("ok", true)
+        o.put("mapReady", webCfg.isComplete())
+        o.put("dataDir", dataDir.absolutePath)
+        // 不把 key 本身发给前端，只告诉它地图是否可用
+        o.put("mapProvider", if (webCfg.isComplete()) "amap" else "none")
+        return ApiResponse.ok(o.toString())
+    }
+
+    /** 从 dataDir 向上找包含 local.properties 的目录。 */
+    private fun findProjectRoot(): java.io.File {
+        var dir: java.io.File? = dataDir
+        repeat(6) {
+            if (dir == null) return@repeat
+            if (java.io.File(dir, "local.properties").exists()) return dir
+            dir = dir.parentFile
+        }
+        return dataDir
+    }
+
+    // ---------- 路线列表 ----------
+
+    private fun handleListTracks(): ApiResponse {
+        val arr = JSONArray()
+        tracksDir.listFiles { f -> f.isFile && f.extension == "json" }
+            ?.sortedBy { it.name }
+            ?.forEach { f ->
+                try {
+                    // 读盘是 WGS-84，转成 GCJ-02 给前端
+                    val t = TrackJsonCodec.decodeFile(f)
+                    arr.put(trackSummary(t, f.nameWithoutExtension))
+                } catch (_: Exception) {
+                    // 坏文件跳过，不让整个列表挂掉
+                }
+            }
+        return ApiResponse.ok(JSONObject().put("tracks", arr).toString())
+    }
+
+    private fun trackSummary(t: Track, fileName: String): JSONObject {
+        val o = JSONObject()
+        o.put("id", t.id)
+        o.put("name", t.name)
+        o.put("fileName", fileName)
+        o.put("pointCount", t.points.size)
+        o.put("lengthMeters", t.lengthMeters())
+        o.put("loop", t.loop)
+        o.put("createdAt", t.createdAt)
+        return o
+    }
+
+    // ---------- 单条路线 ----------
+
+    private fun handleTrackById(method: String, segs: List<String>, body: String): ApiResponse {
+        val id = segs[1]
+
+        // points 子资源
+        if (segs.size >= 3 && segs[2] == "points") {
+            return handlePoints(method, id, segs, body)
+        }
+
+        return when (method) {
+            "GET" -> {
+                val t = loadTrack(id) ?: return ApiResponse.notFound("track $id not found")
+                ApiResponse.ok(trackJson(toDisplay(t)))
+            }
+            "PUT" -> {
+                // 前端发来的是 GCJ-02，存盘必须转成 WGS-84
+                val incoming = TrackJsonCodec.decode(body)
+                val merged = fromDisplay(incoming.copy(id = id))
+                saveTrack(id, merged)
+                ApiResponse.ok(trackJson(toDisplay(merged)))
+            }
+            "DELETE" -> {
+                val f = trackFile(id)
+                if (!f.exists()) return ApiResponse.notFound("track $id not found")
+                f.delete()
+                ApiResponse.ok("""{"deleted":true}""")
+            }
+            else -> ApiResponse.badRequest("unsupported method $method")
+        }
+    }
+
+    // ---------- 点操作 ----------
+
+    private fun handlePoints(method: String, id: String, segs: List<String>, body: String): ApiResponse {
+        val track = loadTrack(id) ?: return ApiResponse.notFound("track $id not found")
+        val display = toDisplay(track)
+        val pts = display.points.toMutableList()
+
+        // POST /api/tracks/{id}/points  追加一个或多个点
+        if (method == "POST" && segs.size == 3) {
+            val arr = when (val raw = org.json.JSONTokener(body).nextValue()) {
+                is JSONArray -> raw
+                is JSONObject -> JSONArray().put(raw)
+                else -> return ApiResponse.badRequest("body must be a point or array of points")
+            }
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val lat = o.optDouble("lat", Double.NaN)
+                val lng = o.optDouble("lng", Double.NaN)
+                if (lat.isNaN() || lng.isNaN()) continue
+                if (!TrackJsonCodec.isValidCoordinate(lat, lng)) continue
+                pts.add(TrackPoint(lat, lng, o.optDouble("alt", 0.0)))
+            }
+            saveTrack(id, fromDisplay(display.copy(points = pts)))
+            return ApiResponse.ok(trackJson(display.copy(points = pts)))
+        }
+
+        // /api/tracks/{id}/points/{index}
+        if (segs.size >= 4) {
+            val idx = segs[3].toIntOrNull()
+                ?: return ApiResponse.badRequest("index must be an integer")
+            if (idx !in pts.indices) return ApiResponse.notFound("point index $idx out of range")
+
+            when (method) {
+                "PUT" -> {
+                    val o = org.json.JSONTokener(body).nextValue() as? JSONObject
+                        ?: return ApiResponse.badRequest("body must be a point object")
+                    val lat = o.optDouble("lat", Double.NaN)
+                    val lng = o.optDouble("lng", Double.NaN)
+                    if (lat.isNaN() || lng.isNaN() || !TrackJsonCodec.isValidCoordinate(lat, lng)) {
+                        return ApiResponse.badRequest("invalid coordinates")
+                    }
+                    pts[idx] = TrackPoint(lat, lng, o.optDouble("alt", 0.0))
+                    saveTrack(id, fromDisplay(display.copy(points = pts)))
+                    return ApiResponse.ok(trackJson(display.copy(points = pts)))
+                }
+                "DELETE" -> {
+                    pts.removeAt(idx)
+                    saveTrack(id, fromDisplay(display.copy(points = pts)))
+                    return ApiResponse.ok(trackJson(display.copy(points = pts)))
+                }
+                else -> return ApiResponse.badRequest("unsupported method $method")
+            }
+        }
+
+        return ApiResponse.badRequest("bad points path")
+    }
+
+    // ---------- 几何处理 ----------
+
+    /**
+     * 插值加密。
+     * body: {"stepMeters":5, "keepOriginal":true}
+     */
+    private fun handleDensify(id: String, body: String): ApiResponse {
+        val track = loadTrack(id) ?: return ApiResponse.notFound("track $id not found")
+        val o = parseBody(body)
+        val step = o.optDouble("stepMeters", 5.0)
+        val keep = o.optBoolean("keepOriginal", true)
+
+        val display = toDisplay(track)
+        val result = com.ghostrun.core.route.TrackGeometry.densify(display, step, keep)
+        saveTrack(id, fromDisplay(result))
+
+        val meta = JSONObject()
+            .put("op", "densify")
+            .put("stepMeters", step)
+            .put("before", display.points.size)
+            .put("after", result.points.size)
+        return ApiResponse.ok(trackJson(result, meta))
+    }
+
+    /**
+     * 圆角化。
+     * body: {"radiusMeters":6, "minAngleDeg":45}
+     */
+    private fun handleRound(id: String, body: String): ApiResponse {
+        val track = loadTrack(id) ?: return ApiResponse.notFound("track $id not found")
+        val o = parseBody(body)
+        val radius = o.optDouble("radiusMeters", 6.0)
+        val minAngle = o.optDouble("minAngleDeg", 45.0)
+
+        val display = toDisplay(track)
+        val result = com.ghostrun.core.route.TrackGeometry.roundCorners(display, radius, minAngle)
+        saveTrack(id, fromDisplay(result))
+
+        val meta = JSONObject()
+            .put("op", "round")
+            .put("radiusMeters", radius)
+            .put("before", display.points.size)
+            .put("after", result.points.size)
+            .put("lenBefore", display.lengthMeters())
+            .put("lenAfter", result.lengthMeters())
+        return ApiResponse.ok(trackJson(result, meta))
+    }
+
+    /**
+     * 圆角 + 加密一步到位。
+     * body: {"radiusMeters":6, "stepMeters":3}
+     */
+    private fun handleSmooth(id: String, body: String): ApiResponse {
+        val track = loadTrack(id) ?: return ApiResponse.notFound("track $id not found")
+        val o = parseBody(body)
+        val radius = o.optDouble("radiusMeters", 6.0)
+        val step = o.optDouble("stepMeters", 3.0)
+
+        val display = toDisplay(track)
+        val result = com.ghostrun.core.route.TrackGeometry.smooth(display, radius, step)
+        saveTrack(id, fromDisplay(result))
+
+        val meta = JSONObject()
+            .put("op", "smooth")
+            .put("radiusMeters", radius)
+            .put("stepMeters", step)
+            .put("before", display.points.size)
+            .put("after", result.points.size)
+        return ApiResponse.ok(trackJson(result, meta))
+    }
+
+    /** body 为空或非法时返回空对象，避免整个请求挂掉。 */
+    private fun parseBody(body: String): JSONObject = try {
+        if (body.isBlank()) JSONObject()
+        else org.json.JSONTokener(body).nextValue() as? JSONObject ?: JSONObject()
+    } catch (_: Exception) {
+        JSONObject()
+    }
+
+    // ---------- 新建 / 示例 ----------
+
+    private fun handleCreateTrack(body: String): ApiResponse {
+        val src = if (body.isBlank()) {
+            JSONObject().put("name", "未命名路线").put("points", JSONArray())
+        } else {
+            org.json.JSONTokener(body).nextValue() as? JSONObject
+                ?: return ApiResponse.badRequest("body must be an object")
+        }
+        val name = src.optString("name").ifBlank { "未命名路线" }
+        val loop = src.optBoolean("loop", true)
+
+        val track = Track(
+            id = Track.defaultId(),
+            name = name,
+            points = emptyList(),
+            loop = loop,
+            createdAt = System.currentTimeMillis(),
+        )
+        val fileName = sanitizeFileName(track.id)
+        saveTrackFile(fileName, track)
+        return ApiResponse.created(
+            JSONObject().put("id", track.id).put("fileName", fileName).toString(),
+        )
+    }
+
+    private fun handleDemo(): ApiResponse {
+        // 示例：济南某处 200m 半径闭环，WGS-84 生成，转 GCJ-02 给前端
+        val centerWgs = GeoPoint(36.667662, 117.027707, 55.0)
+        val centerGcj = CoordTransform.wgs84ToGcj02(centerWgs)
+        val demo = Track.loopAround("示例跑道", centerGcj, radiusMeters = 200.0, id = "demo")
+        return ApiResponse.ok(trackJson(demo))
+    }
+
+    // ---------- 存取与坐标转换 ----------
+
+    private fun loadTrack(id: String): Track? {
+        val f = trackFile(id)
+        if (!f.exists()) return null
+        return try {
+            TrackJsonCodec.decodeFile(f)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun trackFile(id: String): File = File(tracksDir, sanitizeFileName(id) + ".json")
+
+    private fun saveTrack(id: String, track: Track) = saveTrackFile(sanitizeFileName(id), track)
+
+    private fun saveTrackFile(fileName: String, track: Track) {
+        TrackJsonCodec.encodeToFile(track, File(tracksDir, "$fileName.json"))
+    }
+
+    /** 文件名安全化：只留字母数字横线下划线。 */
+    private fun sanitizeFileName(s: String): String =
+        s.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64).ifBlank { "track" }
+
+    /** 存盘用：GCJ-02 → WGS-84。 */
+    private fun fromDisplay(t: Track): Track = t.copy(
+        points = t.points.map { p ->
+            val wgs = CoordTransform.gcj02ToWgs84(GeoPoint(p.lat, p.lng, p.alt))
+            TrackPoint(wgs.lat, wgs.lng, wgs.alt)
+        },
+    )
+
+    /** 显示用：WGS-84 → GCJ-02。 */
+    private fun toDisplay(t: Track): Track = t.copy(
+        points = t.points.map { p ->
+            val gcj = CoordTransform.wgs84ToGcj02(GeoPoint(p.lat, p.lng, p.alt))
+            TrackPoint(gcj.lat, gcj.lng, gcj.alt)
+        },
+    )
+
+    /** 转成给前端的 JSON（点已是 GCJ-02）。 */
+    private fun trackJson(t: Track, meta: JSONObject? = null): String {
+        val root = JSONObject()
+        root.put("id", t.id)
+        root.put("name", t.name)
+        root.put("loop", t.loop)
+        root.put("createdAt", t.createdAt)
+        root.put("lengthMeters", t.lengthMeters())
+        val arr = JSONArray()
+        for (p in t.points) {
+            arr.put(JSONObject().put("lat", p.lat).put("lng", p.lng).put("alt", p.alt))
+        }
+        root.put("points", arr)
+        if (meta != null) root.put("_meta", meta)
+        return root.toString()
+    }
+}

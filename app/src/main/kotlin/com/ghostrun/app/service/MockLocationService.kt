@@ -1,0 +1,752 @@
+package com.ghostrun.app.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.Process
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
+import com.ghostrun.app.MainActivity
+import com.ghostrun.app.data.WifiBlockMode
+import com.ghostrun.app.util.WifiRootController
+import com.ghostrun.core.geo.GeoPoint
+import com.ghostrun.core.route.Track
+import androidx.core.content.ContextCompat
+import com.ghostrun.core.sim.PathJitterSide
+import com.ghostrun.core.sim.SimulationConfig
+import java.util.Locale
+import com.ghostrun.core.sim.SimFrame
+import com.ghostrun.core.sim.TrackSimulator
+
+/**
+ * 模拟定位前台服务。
+ *
+ * 设计要点（对应原工具的三个痛点）：
+ *
+ * 1. **状态落盘**：进程被回收后 `START_STICKY` 会重启服务，
+ *    如果 intent 为 null 就注入默认坐标，轨迹会瞬间跳到济南。
+ *    这里把进度写进 SharedPreferences，重启后从上次位置继续；
+ *    没有有效路线时**拒绝注入**，而不是注入默认点。
+ *
+ * 2. **独立 HandlerThread**：引擎跑在自己的线程上，
+ *    界面销毁不影响模拟继续跑（原工具跑在 Activity 的主线程 Handler 上）。
+ *
+ * 3. **GNSS 噪声**：卫星数/HDOP/精度按 `GnssNoise` 模型抖动，
+ *    不是写死的常量。
+ */
+class MockLocationService : Service() {
+
+    private lateinit var locationManager: LocationManager
+    private lateinit var prefs: android.content.SharedPreferences
+    private lateinit var settingsStore: com.ghostrun.app.data.SettingsStore
+    private lateinit var handlerThread: HandlerThread
+    private lateinit var handler: Handler
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    /** Test Provider 注册管理（必须先 register 才能 inject）。 */
+    private var providerManager: com.ghostrun.app.location.TestProviderManager? = null
+
+    /** 真实跑步步频追踪（LINKED 模式，ACTIVITY_RECOGNITION + 步数传感器）。 */
+    private var cadenceTracker: com.ghostrun.app.location.SensorCadenceTracker? = null
+
+    private var simulator: TrackSimulator? = null
+    private var config: SimulationConfig = SimulationConfig()
+    private var latestHeartRateBpm: Int = 0
+    private var running = false
+    private var paused = false
+    private var startedByUser = false
+    /** WiFi 反检测策略：SYSTEM_OFF 时由 WifiRootController 关闭/恢复整机 WiFi。 */
+    private var wifiBlockMode = WifiBlockMode.OFF
+    /** 仅在缺 WRITE_SECURE_SETTINGS 时警告一次，避免每秒刷日志。 */
+    private var warnedNoSecureSettings = false
+    /** 最近一次已应用的 WiFi 策略，避免每次 UPDATE_CONFIG 重复 su。 */
+    private var appliedWifiMode: WifiBlockMode? = null
+    /** 联动遥测日志节流。 */
+    private var lastLinkTelemetryAt = 0L
+
+    override fun onCreate() {
+        super.onCreate()
+        // 上次若异常退出没来得及恢复 WiFi，这里先自愈，再谈后续策略
+        WifiRootController.restoreIfLeftover(this)
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        settingsStore = com.ghostrun.app.data.SettingsStore(this)
+
+        handlerThread = HandlerThread("GhostRunMockLocation", Process.THREAD_PRIORITY_FOREGROUND)
+        handlerThread.start()
+        handler = Handler(handlerThread.looper)
+
+        // 注册模拟 Provider（仅在非路径录制状态下注册，录制期间严禁注入）
+        val pm = com.ghostrun.app.location.TestProviderManager(locationManager)
+        providerManager = pm
+        if (!RouteRecordingService.isServiceActive.value) {
+            val registered = pm.register()
+            if (!registered) {
+                android.util.Log.e(TAG, "failed to register test provider — mock location permission not granted?")
+            }
+        }
+
+        createNotificationChannel()
+        startForeground(NOTIFICATION_ID, buildNotification("准备中"))
+
+        acquireWakeLock()
+        restoreOrLoadConfig()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // intent 为 null 说明是系统重启的，不要用默认坐标，从 prefs 恢复
+        if (intent == null) {
+            restoreOrLoadConfig()
+            return START_STICKY
+        }
+
+        when (intent.action) {
+            ACTION_UPDATE_CONFIG -> {
+                config = readConfigFromIntent(intent, config)
+                readWifiBlockMode(intent)
+                applyWifiPolicy()
+                simulator?.updateConfig(config)
+                saveProgress()
+                broadcastState()
+            }
+
+            ACTION_START -> {
+                if (RouteRecordingService.isServiceActive.value) {
+                    android.util.Log.w(TAG, "refuse ACTION_START: route recording is active")
+                    stopLoop(resetProgress = false)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                if (providerManager?.isGpsReady != true) {
+                    providerManager?.register()
+                }
+                val trackJson = intent.getStringExtra(EXTRA_TRACK_JSON)
+                if (trackJson.isNullOrBlank()) {
+                    // 没有路线就拒绝启动，绝不能注入默认坐标
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+
+                try {
+                    val track = com.ghostrun.core.io.TrackJsonCodec.decode(trackJson)
+                    if (!track.isUsable()) {
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                    config = readConfigFromIntent(intent, settingsStore.toSimulationConfig())
+                    readWifiBlockMode(intent)
+                    applyWifiPolicy()
+                    paused = false
+                    _speedHistory.value = emptyList()
+                    simulator = TrackSimulator(track, config)
+                    // LINKED：把真实步频传感器接到模拟器上（startLoop 之前）
+                    if (config.pacingMode == com.ghostrun.core.sim.PacingMode.LINKED) {
+                        try {
+                            cadenceTracker?.stop()
+                        } catch (_: Throwable) {
+                        }
+                        cadenceTracker = null
+                        val hasPermission = ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.ACTIVITY_RECOGNITION,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!hasPermission) {
+                            settingsStore.linkStatus = "NO_PERMISSION"
+                            android.util.Log.w(TAG, "linked: ACTIVITY_RECOGNITION not granted")
+                            if (!config.linkFallbackToConfig) {
+                                stopLoop(resetProgress = false)
+                                stopSelf()
+                                return START_NOT_STICKY
+                            }
+                            android.util.Log.w(TAG, "linked: fallback to config cadence (no permission)")
+                        } else {
+                            val tr = com.ghostrun.app.location.SensorCadenceTracker(
+                                this,
+                                handlerThread.looper,
+                                config.linkIdleTimeoutSec,
+                            )
+                            if (tr.start()) {
+                                cadenceTracker = tr
+                                simulator?.setCadenceProvider { cadenceTracker?.currentCadenceSpm() }
+                                settingsStore.linkStatus = "ACTIVE"
+                                android.util.Log.i(TAG, "linked: sensor active")
+                            } else if (!config.linkFallbackToConfig) {
+                                settingsStore.linkStatus = "NO_SENSOR"
+                                android.util.Log.w(TAG, "linked: no sensor & fallback off")
+                                stopLoop(resetProgress = false)
+                                stopSelf()
+                                return START_NOT_STICKY
+                            } else {
+                                settingsStore.linkStatus = "NO_SENSOR"
+                                android.util.Log.w(TAG, "linked: sensor unavailable, fallback to config cadence")
+                            }
+                        }
+                    }
+                    latestHeartRateBpm = simulator?.currentHeartRateBpm ?: 0
+                    startedByUser = true
+                    prefs.edit()
+                        .putString(KEY_TRACK_JSON, trackJson)
+                        .putBoolean(KEY_RUNNING, true)
+                        .putBoolean(KEY_PAUSED, false)
+                        .apply()
+                    saveProgress()
+                    startLoop()
+                    broadcastState()
+                } catch (t: Throwable) {
+                    android.util.Log.e(TAG, "failed to start simulation", t)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+            }
+
+            ACTION_PAUSE -> {
+                pauseLoop()
+            }
+
+            ACTION_RESUME -> {
+                if (RouteRecordingService.isServiceActive.value) {
+                    android.util.Log.w(TAG, "refuse ACTION_RESUME: route recording is active")
+                    stopLoop(resetProgress = false)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                if (providerManager?.isGpsReady != true) {
+                    providerManager?.register()
+                }
+                resumeLoop()
+            }
+
+            ACTION_STOP -> {
+                stopLoop(resetProgress = true)
+                try {
+                    cadenceTracker?.stop()
+                } catch (_: Throwable) {
+                }
+                cadenceTracker = null
+                WifiRootController.restore(this)
+                appliedWifiMode = null
+                settingsStore.linkStatus = "OFF"
+                stopSelf()
+            }
+        }
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        stopLoop()
+        // 注销模拟 Provider，否则下次启动 addTestProvider 会因已存在而失败
+        try {
+            providerManager?.unregister()
+        } catch (_: Throwable) {
+        }
+        providerManager = null
+        // 服务销毁必须把 WiFi 还原，否则用户会被留在断网状态
+        try {
+            WifiRootController.restore(this)
+        } catch (_: Throwable) {
+        }
+        appliedWifiMode = null
+        settingsStore.linkStatus = "OFF"
+        try {
+            cadenceTracker?.stop()
+        } catch (_: Throwable) {
+        }
+        cadenceTracker = null
+        releaseWakeLock()
+        handlerThread.quitSafely()
+        super.onDestroy()
+    }
+
+    // ---------- 模拟循环 ----------
+
+    private fun readConfigFromIntent(intent: Intent, base: SimulationConfig): SimulationConfig {
+        val speed = intent.getDoubleExtra(EXTRA_SPEED, base.targetSpeedMps).coerceAtLeast(0.1)
+        val cadence = intent.getDoubleExtra(EXTRA_CADENCE, base.baseCadenceSpm).coerceAtLeast(1.0)
+        val stride = intent.getDoubleExtra(EXTRA_STRIDE, base.strideMeters).coerceAtLeast(0.1)
+        val modeName = intent.getStringExtra(EXTRA_PACING_MODE)
+        val pacingMode = if (modeName != null) {
+            runCatching { com.ghostrun.core.sim.PacingMode.valueOf(modeName) }.getOrDefault(base.pacingMode)
+        } else {
+            base.pacingMode
+        }
+        val maxSpeed = intent.getDoubleExtra(EXTRA_MAX_SPEED, base.maxSpeedMps)
+        val loops = intent.getIntExtra(EXTRA_LOOPS, base.loopCount).coerceAtLeast(1)
+        val gnssJitter = intent.getDoubleExtra(EXTRA_GNSS_JITTER, base.gnssSatelliteJitterRatio).coerceIn(0.0, 1.0)
+        val pathJitter = intent.getDoubleExtra(EXTRA_PATH_JITTER, base.pathJitterMeters).coerceAtLeast(0.0)
+        val altJitter = intent.getDoubleExtra(EXTRA_ALT_JITTER, base.altitudeJitterMeters).coerceAtLeast(0.0)
+        val pathJitterSideName = intent.getStringExtra(EXTRA_PATH_JITTER_SIDE)
+        val pathJitterSide = if (pathJitterSideName != null) {
+            runCatching { PathJitterSide.valueOf(pathJitterSideName) }.getOrDefault(base.pathJitterSide)
+        } else {
+            base.pathJitterSide
+        }
+        val hrProfileName = intent.getStringExtra(EXTRA_HR_PROFILE)
+        val hrProfile = if (hrProfileName != null) {
+            runCatching { com.ghostrun.core.sim.HeartRateProfile.valueOf(hrProfileName) }.getOrDefault(base.heartRateProfile)
+        } else {
+            settingsStore.heartRateProfile
+        }
+        val hrJitterScale = intent.getDoubleExtra(EXTRA_HR_JITTER_SCALE, base.heartRateJitterScale).coerceIn(0.0, 2.0)
+
+        return base.copy(
+            pacingMode = pacingMode,
+            targetSpeedMps = speed,
+            baseCadenceSpm = cadence,
+            strideMeters = stride,
+            maxSpeedMps = maxSpeed,
+            loopCount = loops,
+            gnssSatelliteJitterRatio = gnssJitter,
+            pathJitterMeters = pathJitter,
+            pathJitterSide = pathJitterSide,
+            altitudeJitterMeters = altJitter,
+            heartRateProfile = hrProfile,
+            heartRateJitterScale = hrJitterScale,
+            linkRatio = intent.getDoubleExtra(EXTRA_LINK_RATIO, base.linkRatio),
+            linkIdleTimeoutSec = intent.getDoubleExtra(EXTRA_LINK_IDLE_TIMEOUT_SEC, base.linkIdleTimeoutSec),
+            linkFallbackToConfig = intent.getBooleanExtra(EXTRA_LINK_FALLBACK, base.linkFallbackToConfig),
+        )
+    }
+
+    /**
+     * 解析 ACTION_START / ACTION_UPDATE_CONFIG 携带的 WiFi 反检测策略。
+     *
+     * 缺省或非法值保持当前字段不变；本任务只存字段，不执行任何 WiFi 动作。
+     */
+    private fun readWifiBlockMode(intent: Intent) {
+        val raw = intent.getStringExtra(EXTRA_WIFI_BLOCK_MODE) ?: return
+        wifiBlockMode = runCatching { WifiBlockMode.valueOf(raw) }.getOrDefault(wifiBlockMode)
+    }
+
+    /**
+     * 按当前策略执行 WiFi 动作：SYSTEM_OFF 关整机 WiFi，其余恢复原状。
+     * 全部 try/catch，失败只记日志，不影响模拟主流程。
+     */
+    private fun applyWifiPolicy() {
+        // 仅当策略变化时才执行，避免 UPDATE_CONFIG 连发导致反复 su。
+        if (appliedWifiMode == wifiBlockMode) return
+        appliedWifiMode = wifiBlockMode
+        try {
+            if (wifiBlockMode == WifiBlockMode.SYSTEM_OFF) {
+                val ok = WifiRootController.disable(this)
+                android.util.Log.i(TAG, "applyWifiPolicy SYSTEM_OFF disable=" + ok)
+            } else {
+                WifiRootController.restore(this)
+                android.util.Log.i(TAG, "applyWifiPolicy " + wifiBlockMode + " -> restore")
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "applyWifiPolicy failed", t)
+        }
+    }
+
+    private fun startLoop() {
+        if (running) return
+        running = true
+        paused = false
+        updateNotification("模拟中")
+        handler.post(tickRunnable)
+    }
+
+    private fun pauseLoop() {
+        if (!running) return
+        running = false
+        paused = true
+        handler.removeCallbacks(tickRunnable)
+        saveProgress()
+        prefs.edit()
+            .putBoolean(KEY_RUNNING, false)
+            .putBoolean(KEY_PAUSED, true)
+            .apply()
+        updateNotification("已暂停")
+        broadcastState()
+    }
+
+    private fun resumeLoop() {
+        if (running) return
+        if (simulator == null) {
+            restoreOrLoadConfig()
+        }
+        if (simulator == null) return
+        paused = false
+        prefs.edit()
+            .putBoolean(KEY_RUNNING, true)
+            .putBoolean(KEY_PAUSED, false)
+            .apply()
+        startLoop()
+        broadcastState()
+    }
+
+    private fun stopLoop(resetProgress: Boolean = false) {
+        val wasActive = running || paused
+        running = false
+        paused = false
+        startedByUser = false
+        latestHeartRateBpm = 0
+        _currentLocation.value = null
+        handler.removeCallbacks(tickRunnable)
+        if (resetProgress) {
+            simulator = null
+            _speedHistory.value = emptyList()
+            prefs.edit()
+                .putFloat(KEY_DISTANCE, 0f)
+                .putLong(KEY_STEPS, 0L)
+                .putFloat(KEY_CADENCE, 0f)
+                .putLong(KEY_ELAPSED_MS, 0L)
+                .putInt(KEY_HEART_RATE, 0)
+                .putFloat(KEY_HR_CORE, 0f)
+                .putFloat(KEY_HR_DRIFT, 0f)
+                .putFloat(KEY_HR_ACTIVE_SEC, 0f)
+                .putBoolean(KEY_RUNNING, false)
+                .putBoolean(KEY_PAUSED, false)
+                .apply()
+            try {
+                android.provider.Settings.Global.putString(
+                    contentResolver,
+                    "ghostrun_sim_state",
+                    "0,0,${config.targetSpeedMps},0,0,${settingsStore.heartRateStrategy.name},${config.heartRateProfile.name}",
+                )
+            } catch (_: Throwable) {
+            }
+        } else {
+            saveProgress()
+            prefs.edit()
+                .putBoolean(KEY_RUNNING, false)
+                .putBoolean(KEY_PAUSED, false)
+                .apply()
+        }
+        updateNotification("已停止")
+        if (wasActive || resetProgress) broadcastState()
+    }
+
+    /**
+     * 把当前状态广播给 UI。
+     *
+     * 只在启动/停止/完成时调用，不每帧发——
+     * 每帧发广播会把主线程打满。实时刷新等 Binder 接上再说。
+     */
+    private fun broadcastState() {
+        val sim = simulator
+        val intent = Intent(ACTION_SIM_STATE).apply {
+            setPackage(packageName)
+            putExtra(EXTRA_RUNNING, running)
+            putExtra(EXTRA_PAUSED, paused)
+            putExtra(EXTRA_DISTANCE, sim?.currentTotalDistance ?: 0.0)
+            putExtra(EXTRA_STEPS, sim?.currentStepCount ?: 0L)
+            putExtra(EXTRA_CADENCE, sim?.currentCadence ?: 0.0)
+            putExtra(EXTRA_LOOP_INDEX, sim?.currentLoopIndex ?: 0)
+            putExtra(EXTRA_HEART_RATE, latestHeartRateBpm)
+        }
+        sendBroadcast(intent)
+    }
+
+    private val tickRunnable = object : Runnable {
+        override fun run() {
+            if (!running) return
+            if (RouteRecordingService.isServiceActive.value) {
+                android.util.Log.w(TAG, "route recording active, stopping mock tick loop")
+                stopLoop(resetProgress = false)
+                return
+            }
+            val sim = simulator ?: return
+
+            val frame = sim.advance(config.tickMillis)
+            latestHeartRateBpm = frame.heartRateBpm
+            _speedHistory.value = (_speedHistory.value + frame.speedMps).takeLast(MAX_SPEED_HISTORY_POINTS)
+            injectLocation(frame)
+            _currentLocation.value = frame.point
+
+            // 联动/速度遥测：每 ~2s 一条，便于 logfox 验证速度步频是否随强度变化
+            val telemetryNow = SystemClock.elapsedRealtime()
+            if (telemetryNow - lastLinkTelemetryAt >= 2000L) {
+                lastLinkTelemetryAt = telemetryNow
+                android.util.Log.i(
+                    TAG,
+                    String.format(
+                        Locale.US,
+                        "tick speed=%.2f cadence=%.1f steps=%d finished=%b linked=%b",
+                        frame.speedMps,
+                        frame.cadenceSpm,
+                        frame.stepCount,
+                        frame.finished,
+                        config.pacingMode == com.ghostrun.core.sim.PacingMode.LINKED,
+                    ),
+                )
+            }
+
+            if (frame.finished) {
+                running = false
+                paused = false
+                _currentLocation.value = null
+                updateNotification("已完成")
+                saveProgress()
+                broadcastState()
+                return
+            }
+
+            saveProgressThrottled()
+            handler.postDelayed(this, config.tickMillis)
+        }
+    }
+
+    /**
+     * 把一帧坐标注入系统。
+     *
+     * 坐标必须是 WGS-84（GPS 原始坐标系），
+     * 因为 `LocationManager` 的 TestProvider 接收的就是 WGS-84。
+     * 高德地图显示的是 GCJ-02，展示时才转换。
+     */
+    private fun injectLocation(frame: SimFrame) {
+        if (RouteRecordingService.isServiceActive.value) {
+            android.util.Log.w(TAG, "route recording active, skip injectLocation")
+            return
+        }
+        val pm = providerManager ?: return
+        if (!pm.isGpsReady) {
+            android.util.Log.w(TAG, "test provider not registered, skip injection")
+            return
+        }
+
+        val loc = pm.buildLocation(
+            provider = LocationManager.GPS_PROVIDER,
+            lat = frame.point.lat,
+            lng = frame.point.lng,
+            alt = frame.point.alt,
+            bearing = frame.bearingDeg.toFloat(),
+            speed = frame.speedMps.toFloat(),
+            accuracy = frame.gnss.accuracyMeters.toFloat(),
+            satellites = frame.gnss.satellites,
+            hdop = frame.gnss.hdop.toFloat(),
+            signalQuality = frame.gnss.signalQuality,
+        )
+
+        val ok = pm.inject(LocationManager.GPS_PROVIDER, loc)
+        if (!ok) {
+            // 注入失败通常是权限被撤销（开发者选项里改了模拟位置应用）
+            android.util.Log.e(TAG, "injection failed, stopping simulation")
+            running = false
+        }
+    }
+
+    // ---------- 配置与进度持久化 ----------
+
+    private fun restoreOrLoadConfig() {
+        config = settingsStore.toSimulationConfig()
+
+        // 进度恢复：如果上次有未完成的模拟，恢复它
+        val trackJson = prefs.getString(KEY_TRACK_JSON, null)
+        val distance = prefs.getFloat(KEY_DISTANCE, 0f).toDouble()
+        val steps = prefs.getLong(KEY_STEPS, 0L)
+        if (!trackJson.isNullOrBlank() && distance > 0) {
+            try {
+                val track = com.ghostrun.core.io.TrackJsonCodec.decode(trackJson)
+                if (track.isUsable()) {
+                    simulator = TrackSimulator(track, config)
+                    // 恢复进度（含心率惯性状态）
+                    simulator?.restore(
+                        com.ghostrun.core.sim.SimSnapshot(
+                            totalDistanceMeters = distance,
+                            stepCount = steps,
+                            elapsedMillis = prefs.getLong(KEY_ELAPSED_MS, 0L),
+                            cadenceSpm = prefs.getFloat(KEY_CADENCE, 0f).toDouble(),
+                            heartRateCoreBpm = prefs.getFloat(KEY_HR_CORE, 0f).toDouble(),
+                            heartRateDriftBpm = prefs.getFloat(KEY_HR_DRIFT, 0f).toDouble(),
+                            heartRateActiveSeconds = prefs.getFloat(KEY_HR_ACTIVE_SEC, 0f).toDouble(),
+                        ),
+                    )
+                    latestHeartRateBpm = simulator?.currentHeartRateBpm ?: 0
+                }
+            } catch (t: Throwable) {
+                android.util.Log.w(TAG, "restore failed", t)
+            }
+        }
+    }
+
+    private var lastSaveAt = 0L
+
+    private fun saveProgressThrottled() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSaveAt < 1000) return
+        lastSaveAt = now
+        saveProgress()
+    }
+
+    private fun saveProgress() {
+        val sim = simulator
+        val snap = sim?.snapshot()
+        val steps = snap?.stepCount ?: prefs.getLong(KEY_STEPS, 0L)
+        val cadence = snap?.cadenceSpm ?: config.resolvedBaseCadence()
+        if (snap != null) {
+            prefs.edit()
+                .putFloat(KEY_DISTANCE, snap.totalDistanceMeters.toFloat())
+                .putLong(KEY_STEPS, snap.stepCount)
+                .putFloat(KEY_CADENCE, snap.cadenceSpm.toFloat())
+                .putLong(KEY_ELAPSED_MS, snap.elapsedMillis)
+                .putInt(KEY_HEART_RATE, latestHeartRateBpm)
+                .putFloat(KEY_HR_CORE, snap.heartRateCoreBpm.toFloat())
+                .putFloat(KEY_HR_DRIFT, snap.heartRateDriftBpm.toFloat())
+                .putFloat(KEY_HR_ACTIVE_SEC, snap.heartRateActiveSeconds.toFloat())
+                .putFloat(KEY_SPEED, config.targetSpeedMps.toFloat())
+                .putFloat(KEY_MAX_SPEED, config.maxSpeedMps.toFloat())
+                .putInt(KEY_LOOPS, config.loopCount)
+                .putBoolean(KEY_RUNNING, running)
+                .putBoolean(KEY_PAUSED, paused)
+                .apply()
+        }
+
+        // 发布跨进程状态串供 LSPosed 模块读取。需要 WRITE_SECURE_SETTINGS；
+        // 无权限时跳过并只警告一次（模块另有 StepProvider 通道兜底，不会因此失效）。
+        if (checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            try {
+                android.provider.Settings.Global.putString(
+                    contentResolver,
+                    "ghostrun_sim_state",
+                    "$steps,$cadence,${config.targetSpeedMps},${if (running) 1 else 0},$latestHeartRateBpm,${settingsStore.heartRateStrategy.name},${config.heartRateProfile.name}",
+                )
+            } catch (t: Throwable) {
+                android.util.Log.w(TAG, "write ghostrun_sim_state failed", t)
+            }
+        } else if (!warnedNoSecureSettings) {
+            warnedNoSecureSettings = true
+            android.util.Log.w(TAG, "skip ghostrun_sim_state: WRITE_SECURE_SETTINGS not granted")
+        }
+    }
+
+    // ---------- 通知 ----------
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "模拟定位",
+                NotificationManager.IMPORTANCE_LOW,
+            )
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val intent = Intent(this, MainActivity::class.java)
+        val pending = PendingIntent.getActivity(
+            this, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("GhostRun 模拟定位")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentIntent(pending)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun updateNotification(text: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.notify(NOTIFICATION_ID, buildNotification(text))
+    }
+
+    // ---------- 电源 ----------
+
+    private fun acquireWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GhostRun:Mock").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "wake lock failed", t)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Throwable) {
+        }
+        wakeLock = null
+    }
+
+    companion object {
+        private val _currentLocation = kotlinx.coroutines.flow.MutableStateFlow<GeoPoint?>(null)
+        val currentLocation: kotlinx.coroutines.flow.StateFlow<GeoPoint?> = _currentLocation
+
+        private val _speedHistory = kotlinx.coroutines.flow.MutableStateFlow<List<Double>>(emptyList())
+        val speedHistory: kotlinx.coroutines.flow.StateFlow<List<Double>> = _speedHistory
+
+        private const val MAX_SPEED_HISTORY_POINTS = 60
+        private const val TAG = "GhostRunMock"
+        private const val CHANNEL_ID = "ghostrun_mock"
+        private const val NOTIFICATION_ID = 1
+        private const val PREFS_NAME = "ghostrun_mock"
+
+        const val ACTION_START = "com.ghostrun.app.START"
+        const val ACTION_PAUSE = "com.ghostrun.app.PAUSE"
+        const val ACTION_RESUME = "com.ghostrun.app.RESUME"
+        const val ACTION_STOP = "com.ghostrun.app.STOP"
+        const val ACTION_UPDATE_CONFIG = "com.ghostrun.app.UPDATE_CONFIG"
+
+        const val EXTRA_TRACK_JSON = "track_json"
+        const val EXTRA_SPEED = "speed"
+        const val EXTRA_STRIDE = "stride"
+        const val EXTRA_PACING_MODE = "pacing_mode"
+        const val EXTRA_MAX_SPEED = "max_speed"
+        const val EXTRA_LOOPS = "loops"
+        const val EXTRA_GNSS_JITTER = "gnss_jitter"
+        const val EXTRA_PATH_JITTER = "path_jitter"
+        const val EXTRA_ALT_JITTER = "alt_jitter"
+        const val EXTRA_HR_PROFILE = "hr_profile"
+        const val EXTRA_HR_JITTER_SCALE = "hr_jitter_scale"
+        const val EXTRA_WIFI_BLOCK_MODE = "wifi_block_mode"
+        const val EXTRA_PATH_JITTER_SIDE = "path_jitter_side"
+        const val EXTRA_LINK_RATIO = "link_ratio"
+        const val EXTRA_LINK_IDLE_TIMEOUT_SEC = "link_idle_timeout_sec"
+        const val EXTRA_LINK_FALLBACK = "link_fallback"
+
+        private const val KEY_SPEED = "speed"
+        private const val KEY_MAX_SPEED = "max_speed"
+        private const val KEY_LOOPS = "loops"
+        private const val KEY_TRACK_JSON = "track_json"
+        private const val KEY_DISTANCE = "distance"
+        private const val KEY_STEPS = "steps"
+        private const val KEY_CADENCE = "cadence"
+        private const val KEY_RUNNING = "running"
+        const val KEY_PAUSED = "paused"
+        private const val KEY_HEART_RATE = "heart_rate"
+        private const val KEY_ELAPSED_MS = "elapsed_ms"
+        private const val KEY_HR_CORE = "hr_core"
+        private const val KEY_HR_DRIFT = "hr_drift"
+        private const val KEY_HR_ACTIVE_SEC = "hr_active_sec"
+
+        /**
+         * Service → UI 的状态广播 action。
+         *
+         * 和 MainActivity.ACTION_SIM_STATE 必须同值，改一处同步改另一处。
+         */
+        const val ACTION_SIM_STATE = "com.ghostrun.app.SIM_STATE"
+        const val EXTRA_RUNNING = "running"
+        const val EXTRA_PAUSED = "paused"
+        const val EXTRA_DISTANCE = "distance"
+        const val EXTRA_STEPS = "steps"
+        const val EXTRA_CADENCE = "cadence"
+        const val EXTRA_LOOP_INDEX = "loop_index"
+        const val EXTRA_HEART_RATE = "heart_rate"
+    }
+}

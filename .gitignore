@@ -1,0 +1,46 @@
+# ============================================================
+# GhostRun —— 仓库只放源码、文档、资源。
+# 构建产物、本机工具链、上游参考克隆、签名与凭证一律不进库。
+# ============================================================
+
+# ---- IDE / Gradle / 构建产物 ----
+.idea/
+.gradle/
+.kotlin/
+local.properties
+local.properties.bak
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.iml
+
+# ---- 本机工具链与临时目录 ----
+.toolchain/
+.plan-mode/
+
+# ---- 上游参考克隆（LSPosed / libxposed / fuckschoolrun，按各自仓库另行 clone）----
+_upstream/
+
+# ---- 与本项目无关的残留文件 / 编辑器备份 ----
+local - 副本.properties
+_asar-header.json
+_mcp-readme.md
+*.log
+*.err
+
+# ---- 签名与凭证（绝不入库）----
+keystore/
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pepk
+*.aab
+*.apk
+*.bundle
+
+# ---- 操作系统 ----
+Thumbs.db
+desktop.ini
+.DS_Store

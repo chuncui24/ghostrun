@@ -1,0 +1,69 @@
+[versions]
+# AGP 9.1.1 要求 Gradle 9.3.1+、JDK 17+、compileSdk 37。
+# Compose BOM 2026.11.01（material3 1.5.0）也要求 AGP 9.1.0+ 和 compileSdk 37。
+agp = "9.1.1"
+kotlin = "2.4.21"
+
+compileSdk = "37"
+# minSdk 31（Android 12）：TestProvider 的 Criteria 重载在 API 31 废弃，
+# Lint 会用 ProviderProperties 常量集检查，旧写法报 WrongConstant。
+# 自用工具，Android 12 以下市场份额可忽略。
+minSdk = "31"
+targetSdk = "37"
+
+composeBom = "2026.11.01"
+material3 = "1.5.0"
+
+androidxCore = "1.19.1"
+androidxActivity = "1.13.0"
+androidxLifecycle = "2.11.1"
+androidxDatastore = "1.3.0"
+
+junit = "4.13.2"
+
+# JavaFX 桌面编辑器：OpenJFX 不再随 JDK 附带，必须显式引入。
+# 版本 21.0.x 与 JDK 21 LTS 对齐；POM 用 ${javafx.platform} 自动选平台产物。
+openjfx = "21.0.11"
+libxposedApi = "102.0.0"
+libxposedService = "102.0.0"
+
+[libraries]
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "androidxCore" }
+androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "androidxActivity" }
+androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "androidxLifecycle" }
+androidx-lifecycle-viewmodel-compose = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-compose", version.ref = "androidxLifecycle" }
+androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "androidxLifecycle" }
+androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "androidxDatastore" }
+
+compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+compose-ui = { group = "androidx.compose.ui", name = "ui" }
+compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
+compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
+compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
+compose-material3 = { group = "androidx.compose.material3", name = "material3", version.ref = "material3" }
+compose-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
+
+junit = { group = "junit", name = "junit", version.ref = "junit" }
+kotlin-test-junit = { group = "org.jetbrains.kotlin", name = "kotlin-test-junit", version.ref = "kotlin" }
+
+# org.json：Android 端自带，JVM 桌面端要显式引入
+org-json = { group = "org.json", name = "json", version = "20240303" }
+
+# 高德地图官方合包：3D 地图 + 定位 + 搜索，一条依赖全有。
+# 版本号是三个子 SDK 的拼接（3dmap_loc_search），Maven Central 上 2026-10 还在更新。
+# 坐标系：高德全线 GCJ-02，和 core 的 CoordTransform 对得上。
+amap = { group = "com.amap.api", name = "3dmap-location-search", version = "11.3.100_loc11.3.101_sea9.8.1" }
+
+# OpenJFX：不带 classifier 的 jar 是空壳，真正的类在带平台 classifier 的 jar 里。
+# Gradle 的 version catalog 不支持 classifier，所以坐标写在 editor/build.gradle.kts 里。
+javafx = { group = "org.openjfx", name = "javafx-web", version.ref = "openjfx" }
+
+# libxposed: modern Xposed API 102
+libxposed-api = { group = "io.github.libxposed", name = "api", version.ref = "libxposedApi" }
+libxposed-service = { group = "io.github.libxposed", name = "service", version.ref = "libxposedService" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

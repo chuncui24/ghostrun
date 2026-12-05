@@ -1,0 +1,125 @@
+package com.ghostrun.editor.server
+
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import java.io.Closeable
+import java.net.InetSocketAddress
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.Executors
+
+/**
+ * 本地 HTTP 服务，给 Tauri 前端提供数据。
+ *
+ * 为什么用 HTTP 而不是 stdio 管道：
+ * - 前端代码用标准 fetch，换壳（Tauri/Electron/浏览器）都不用改
+ * - 调试方便，curl 就能测
+ * - 以后想换 stdio，只改前端一个 base URL
+ *
+ * 只监听 127.0.0.1，不暴露到局域网。
+ */
+class EditorApiServer(
+    private val host: String = "127.0.0.1",
+    private val port: Int = 8787,
+    private val handler: ApiHandler,
+) : Closeable {
+
+    private var server: HttpServer? = null
+
+    /** 启动，返回实际监听的 URL。 */
+    fun start(): String {
+        val s = HttpServer.create(InetSocketAddress(host, port), 0)
+        // 用固定线程池，避免每次请求新建线程
+        s.executor = Executors.newFixedThreadPool(4)
+
+        s.createContext("/api/") { exchange -> dispatch(exchange) }
+        s.createContext("/") { exchange ->
+            // 未匹配的路径返回 404，但带上 CORS 头方便前端调试
+            respond(exchange, 404, """{"error":"not found","path":"${exchange.requestURI.path}"}""")
+        }
+
+        s.start()
+        server = s
+        val actual = s.address.port
+        return "http://$host:$actual/"
+    }
+
+    private fun dispatch(exchange: HttpExchange) {
+        try {
+            // CORS：允许 Tauri 的 http://tauri.localhost 和本地开发服务器
+            exchange.responseHeaders.add("Access-Control-Allow-Origin", "*")
+            exchange.responseHeaders.add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+            exchange.responseHeaders.add("Access-Control-Allow-Headers", "Content-Type")
+
+            if (exchange.requestMethod.equals("OPTIONS", ignoreCase = true)) {
+                exchange.sendResponseHeaders(204, -1)
+                exchange.close()
+                return
+            }
+
+            val path = exchange.requestURI.path.removePrefix("/api/")
+            val method = exchange.requestMethod.uppercase()
+            val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+
+            val result = handler.handle(method, path, body)
+            respond(exchange, result.status, result.body)
+        } catch (t: Throwable) {
+            val msg = t.message ?: t.javaClass.simpleName
+            respond(exchange, 500, """{"error":${jsonEscape(msg)}}""")
+        } finally {
+            exchange.close()
+        }
+    }
+
+    private fun respond(exchange: HttpExchange, status: Int, body: String) {
+        val bytes = body.toByteArray(StandardCharsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+        exchange.sendResponseHeaders(status, bytes.size.toLong())
+        exchange.responseBody.use { it.write(bytes) }
+    }
+
+    override fun close() {
+        try {
+            server?.stop(0)
+        } catch (_: Throwable) {
+        }
+        server = null
+    }
+
+    companion object {
+        fun jsonEscape(s: String): String {
+            val sb = StringBuilder(s.length + 8)
+            sb.append('"')
+            for (c in s) {
+                when (c) {
+                    '\\' -> sb.append("\\\\")
+                    '"' -> sb.append("\\\"")
+                    '\n' -> sb.append("\\n")
+                    '\r' -> sb.append("\\r")
+                    '\t' -> sb.append("\\t")
+                    '<' -> sb.append("\\u003c")
+                    '>' -> sb.append("\\u003e")
+                    '&' -> sb.append("\\u0026")
+                    else -> if (c.code < 0x20) sb.append("\\u%04x".format(c.code)) else sb.append(c)
+                }
+            }
+            sb.append('"')
+            return sb.toString()
+        }
+    }
+}
+
+/** 一次请求的处理结果。 */
+data class ApiResponse(val status: Int, val body: String) {
+    companion object {
+        fun ok(body: String) = ApiResponse(200, body)
+        fun created(body: String) = ApiResponse(201, body)
+        fun badRequest(msg: String) = ApiResponse(400, """{"error":${EditorApiServer.jsonEscape(msg)}}""")
+        fun notFound(msg: String) = ApiResponse(404, """{"error":${EditorApiServer.jsonEscape(msg)}}""")
+        fun error(msg: String) = ApiResponse(500, """{"error":${EditorApiServer.jsonEscape(msg)}}""")
+    }
+}
+
+/** 业务处理器接口，方便测试时替换。 */
+fun interface ApiHandler {
+    fun handle(method: String, path: String, body: String): ApiResponse
+}

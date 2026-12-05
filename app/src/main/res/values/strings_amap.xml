@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 高德地图隐私合规声明，必须在首次启动时展示 -->
+    <string name="amap_privacy_title">隐私政策</string>
+    <string name="amap_privacy_message">本应用使用高德地图 SDK 提供地图展示与定位功能。高德地图会收集您的设备信息用于地图服务，详见高德地图隐私政策。</string>
+    <string name="amap_privacy_agree">同意</string>
+    <string name="amap_privacy_disagree">不同意</string>
+</resources>

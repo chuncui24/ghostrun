@@ -1,0 +1,379 @@
+package com.ghostrun.core.sim
+
+import com.ghostrun.core.geo.Geo
+import com.ghostrun.core.geo.GeoPoint
+import com.ghostrun.core.route.Track
+import kotlin.math.floor
+import kotlin.math.roundToLong
+import kotlin.random.Random
+
+/**
+ * 轨迹模拟器：给定一条路线和一份配置，每调用一次 [advance] 前进一个 tick。
+ *
+ * 设计上刻意把「步频」当第一性变量：先定步频，速度由 `v = cadence/60 × stride`
+ * 推导。这样注入出去的位置速度和注入给计步器的步数天然自洽，
+ * 不会出现旧工具那种「速度 15m/s、步频 0」的硬伤。
+ *
+ * 纯 Kotlin/JVM，不依赖 Android，可以直接跑单测。
+ */
+class TrackSimulator(
+    track: Track,
+    config: SimulationConfig,
+    seed: Long = config.seed,
+) {
+    private val random = Random(seed)
+
+    var track: Track = track
+        private set
+
+    var config: SimulationConfig = config
+        private set
+
+    private var cumulative: DoubleArray = DoubleArray(0)
+    private var totalLength: Double = 0.0
+
+    private var distanceInLoop: Double = 0.0
+    private var loopIndex: Int = 0
+    private var totalDistance: Double = 0.0
+    private var elapsedMillis: Long = 0L
+    private var stepAccumulator: Double = 0.0
+    private var stepCount: Long = 0L
+    private var finished: Boolean = false
+
+    /** [PacingMode.LINKED] 下的外部实时步频源；null 表示没有联动数据。 */
+    private var cadenceProvider: (() -> Double?)? = null
+
+    private var cadence: Double = 0.0
+    private var cadenceTarget: Double = 0.0
+    private var altitude: Double = 0.0
+    private var altitudeTarget: Double = 0.0
+    private var pathOffset: Double = 0.0
+    private var pathOffsetTarget: Double = 0.0
+
+    /** GNSS 噪声源，与模拟器同生命周期。 */
+    private val gnssNoise = GnssNoise(
+        seed = seed,
+        satelliteJitterRatio = config.gnssSatelliteJitterRatio,
+    )
+    private var lastGnss: GnssState = GnssState.DEFAULT
+
+    /** 生理心率模型，与模拟器同生命周期。 */
+    private val heartRateModel = HeartRateModel(
+        seed = seed xor 0x4852_4D4FL,
+        params = config.heartRateProfile.toParams(jitterScale = config.heartRateJitterScale),
+    )
+    private var lastHeartRateBpm: Int = heartRateModel.currentBpm
+
+    init {
+        require(track.isUsable()) { "track must have at least two distinct points" }
+        rebuildGeometry()
+        cadence = config.resolvedBaseCadence()
+        cadenceTarget = cadence
+        altitude = config.baseAltitudeMeters
+        altitudeTarget = altitude
+    }
+
+    val isFinished: Boolean get() = finished
+
+    val trackLengthMeters: Double get() = totalLength
+
+    val progressInLoop: Double
+        get() = if (totalLength <= 0.0) 0.0 else (distanceInLoop / totalLength).coerceIn(0.0, 1.0)
+
+    val currentLoopIndex: Int get() = loopIndex
+
+    val currentTotalDistance: Double get() = totalDistance
+
+    val currentStepCount: Long get() = stepCount
+
+    val currentCadence: Double get() = cadence
+
+    /** 最近一帧的 GNSS 观测状态。 */
+    val lastGnssState: GnssState get() = lastGnss
+
+    /** 最近一帧的拟合心率（bpm）。 */
+    val currentHeartRateBpm: Int get() = lastHeartRateBpm
+
+    /** 设置/清除外部步频源（[PacingMode.LINKED] 联动），传 null 解除联动。 */
+    fun setCadenceProvider(provider: (() -> Double?)?) {
+        cadenceProvider = provider
+    }
+
+    fun updateConfig(newConfig: SimulationConfig) {
+        if (newConfig.pathJitterSide != config.pathJitterSide) {
+            // 抖动方向变了，旧的横向偏移不再有意义，归零重新起步
+            pathOffset = 0.0
+            pathOffsetTarget = 0.0
+        }
+        config = newConfig
+        gnssNoise.retargetJitter(newConfig.gnssSatelliteJitterRatio)
+        heartRateModel.updateParams(
+            newConfig.heartRateProfile.toParams(jitterScale = newConfig.heartRateJitterScale),
+        )
+        val base = newConfig.resolvedBaseCadence()
+        cadence = base
+        cadenceTarget = base
+    }
+
+    /** 换路线：按已跑总里程重新定位，不打断计时。 */
+    fun updateTrack(newTrack: Track) {
+        require(newTrack.isUsable()) { "track must have at least two distinct points" }
+        track = newTrack
+        rebuildGeometry()
+        distanceInLoop = if (totalLength <= 0.0) 0.0 else totalDistance % totalLength
+    }
+
+    /**
+     * 推进一步。
+     *
+     * @param dtMillis 距上一次推进的真实时间差；传真实值可以抵抗 Handler 抖动。
+     */
+    fun advance(dtMillis: Long = config.tickMillis): SimFrame {
+        val dtMs = dtMillis.coerceAtLeast(0L)
+        val dt = dtMs / 1000.0
+        elapsedMillis += dtMs
+
+        if (finished || totalLength <= 0.0) {
+            val end = track.points.last().toGeo()
+            lastGnss = GnssState.STATIONARY
+            val hr = heartRateModel.advance(
+                dtSeconds = dt,
+                speedMps = 0.0,
+                cadenceSpm = 0.0,
+                running = false,
+            )
+            lastHeartRateBpm = hr.bpm
+            return SimFrame(
+                point = end,
+                bearingDeg = 0.0,
+                speedMps = 0.0,
+                cadenceSpm = 0.0,
+                totalDistanceMeters = totalDistance,
+                stepCount = stepCount,
+                stepsThisTick = 0,
+                loopIndex = loopIndex,
+                elapsedMillis = elapsedMillis,
+                finished = true,
+                gnss = lastGnss,
+                heartRateBpm = hr.bpm,
+            )
+        }
+
+        lastGnss = gnssNoise.advance(dt)
+
+        val linked = config.pacingMode == PacingMode.LINKED && cadenceProvider != null
+        if (linked) {
+            cadence = (cadenceProvider!!.invoke() ?: 0.0).coerceIn(0.0, 260.0)
+        } else {
+            updateCadence(dt)
+        }
+        val active = if (linked) cadence >= 20.0 else true
+
+        val rawSpeed = if (active) {
+            config.speedForCadence(cadence) * (if (linked) config.linkRatio else 1.0)
+        } else {
+            0.0
+        }
+        val speed = config.clampSpeed(rawSpeed)
+
+        val stepsF = if (active) cadence / 60.0 * dt else 0.0
+        stepAccumulator += stepsF
+        val wholeSteps = floor(stepAccumulator)
+        stepAccumulator -= wholeSteps
+        stepCount += wholeSteps.toLong()
+
+        val wanted = speed * dt
+        var remaining = wanted
+        while (remaining > 0.0 && !finished) {
+            val toLoopEnd = totalLength - distanceInLoop
+            if (remaining < toLoopEnd) {
+                distanceInLoop += remaining
+                remaining = 0.0
+            } else {
+                remaining -= toLoopEnd
+                distanceInLoop = 0.0
+                loopIndex += 1
+                if (loopIndex >= config.loopCount) {
+                    finished = true
+                    distanceInLoop = totalLength
+                }
+            }
+        }
+        totalDistance += (wanted - remaining)
+
+        val at = locate(if (finished) totalLength else distanceInLoop)
+        val point = applyNaturalVariation(at.point, at.bearing)
+        val hr = heartRateModel.advance(
+            dtSeconds = dt,
+            speedMps = speed,
+            cadenceSpm = cadence,
+            running = active && !finished,
+        )
+        lastHeartRateBpm = hr.bpm
+
+        return SimFrame(
+            point = point,
+            bearingDeg = at.bearing,
+            speedMps = if (finished || !active) 0.0 else speed,
+            cadenceSpm = if (finished || !active) 0.0 else cadence,
+            totalDistanceMeters = totalDistance,
+            stepCount = stepCount,
+            stepsThisTick = wholeSteps.toInt(),
+            loopIndex = loopIndex,
+            elapsedMillis = elapsedMillis,
+            finished = finished,
+            gnss = lastGnss,
+            heartRateBpm = hr.bpm,
+        )
+    }
+
+    fun snapshot(): SimSnapshot {
+        val hrSnap = heartRateModel.snapshot()
+        return SimSnapshot(
+            distanceInLoop = distanceInLoop,
+            loopIndex = loopIndex,
+            totalDistanceMeters = totalDistance,
+            elapsedMillis = elapsedMillis,
+            stepCount = stepCount,
+            cadenceSpm = cadence,
+            finished = finished,
+            heartRateCoreBpm = hrSnap.coreHrBpm,
+            heartRateDriftBpm = hrSnap.driftBpm,
+            heartRateActiveSeconds = hrSnap.activeSeconds,
+        )
+    }
+
+    fun restore(snapshot: SimSnapshot) {
+        distanceInLoop = snapshot.distanceInLoop.coerceIn(0.0, totalLength)
+        loopIndex = snapshot.loopIndex.coerceAtLeast(0)
+        totalDistance = snapshot.totalDistanceMeters.coerceAtLeast(0.0)
+        elapsedMillis = snapshot.elapsedMillis.coerceAtLeast(0L)
+        stepCount = snapshot.stepCount.coerceAtLeast(0L)
+        finished = snapshot.finished
+        if (snapshot.cadenceSpm > 0.0) {
+            cadence = snapshot.cadenceSpm.coerceIn(config.minCadence(), config.maxCadence())
+            cadenceTarget = cadence
+        }
+        if (snapshot.heartRateCoreBpm > 0.0) {
+            heartRateModel.restore(
+                HeartRateSnapshot(
+                    coreHrBpm = snapshot.heartRateCoreBpm,
+                    driftBpm = snapshot.heartRateDriftBpm,
+                    activeSeconds = snapshot.heartRateActiveSeconds,
+                ),
+            )
+            lastHeartRateBpm = heartRateModel.currentBpm
+        }
+    }
+
+    private fun rebuildGeometry() {
+        // 用 simulationPoints()：闭环轨迹会把首点追加到末尾，
+        // 这样走完最后一段是回到起点，而不是瞬移
+        val pts = track.simulationPoints()
+        cumulative = DoubleArray(pts.size)
+        cumulative[0] = 0.0
+        for (i in 1 until pts.size) {
+            cumulative[i] = cumulative[i - 1] + Geo.distanceMeters(pts[i - 1].toGeo(), pts[i].toGeo())
+        }
+        totalLength = cumulative.lastOrNull() ?: 0.0
+    }
+
+    private fun updateCadence(dt: Double) {
+        val base = config.resolvedBaseCadence()
+        val jitter = config.cadenceJitterRatio
+        if (jitter <= 0.0) {
+            cadence = base
+            cadenceTarget = base
+            return
+        }
+        if (config.cadenceRetargetSeconds > 0.0) {
+            val p = (dt / config.cadenceRetargetSeconds).coerceIn(0.0, 1.0)
+            if (random.nextDouble() < p) {
+                cadenceTarget = base * (1.0 + (random.nextDouble() * 2.0 - 1.0) * jitter)
+            }
+        }
+        cadence += (cadenceTarget - cadence) * config.cadenceSmoothing
+        cadence = cadence.coerceIn(config.minCadence(), config.maxCadence())
+    }
+
+    private fun applyNaturalVariation(p: GeoPoint, bearing: Double): GeoPoint {
+        var out = p
+        if (config.pathJitterMeters > 0.0) {
+            if (random.nextDouble() < 0.3) {
+                pathOffsetTarget = samplePathOffsetTarget(config.pathJitterSide, random.nextDouble()) * config.pathJitterMeters
+            }
+            pathOffset += (pathOffsetTarget - pathOffset) * 0.2
+            if (pathOffset != 0.0) {
+                out = Geo.offset(out, pathOffset, bearing + 90.0)
+            }
+        }
+        if (config.altitudeJitterMeters > 0.0) {
+            if (random.nextDouble() < 0.3) {
+                altitudeTarget = config.baseAltitudeMeters +
+                    (random.nextDouble() * 2.0 - 1.0) * config.altitudeJitterMeters
+            }
+            altitude += (altitudeTarget - altitude) * 0.2
+            out = out.copy(alt = altitude)
+        } else {
+            out = out.copy(alt = config.baseAltitudeMeters)
+        }
+        return out
+    }
+
+    private class Located(val point: GeoPoint, val bearing: Double)
+
+    private fun locate(distance: Double): Located {
+        // 必须和 rebuildGeometry() 用同一份点序列，否则索引对不上
+        val pts = track.simulationPoints()
+        if (pts.size < 2) {
+            return Located(pts.firstOrNull()?.toGeo() ?: GeoPoint(0.0, 0.0), 0.0)
+        }
+        val d = distance.coerceIn(0.0, totalLength)
+        var lo = 0
+        var hi = cumulative.size - 1
+        while (lo + 1 < hi) {
+            val mid = (lo + hi) ushr 1
+            if (cumulative[mid] <= d) lo = mid else hi = mid
+        }
+        if (lo >= pts.size - 1) lo = pts.size - 2
+        val segStart = cumulative[lo]
+        val segLen = cumulative[lo + 1] - segStart
+        val ratio = if (segLen <= 0.0) 1.0 else ((d - segStart) / segLen).coerceIn(0.0, 1.0)
+        val a = pts[lo].toGeo()
+        val b = pts[lo + 1].toGeo()
+        return Located(Geo.interpolate(a, b, ratio), Geo.bearingDegrees(a, b))
+    }
+
+    companion object {
+        /** 跑完整条路线（含圈数）的预计耗时，秒。 */
+        fun estimateDurationSeconds(track: Track, config: SimulationConfig): Double {
+            val base = config.resolvedBaseCadence()
+            val speed = config.speedForCadence(base)
+            if (speed <= 0.0) return 0.0
+            return track.lengthMeters() * config.loopCount / speed
+        }
+
+        /** 跑完整条路线的预计步数。 */
+        fun estimateSteps(track: Track, config: SimulationConfig): Long {
+            val base = config.resolvedBaseCadence()
+            val stepsPerSecond = base / 60.0
+            return (estimateDurationSeconds(track, config) * stepsPerSecond).roundToLong()
+        }
+    }
+}
+
+/**
+ * 把 0..1 的均匀随机数 [r] 按抖动方向 [side] 映射为归一化横向偏移目标：
+ *
+ * - [PathJitterSide.SYMMETRIC]：-1..1，左右对称；
+ * - [PathJitterSide.RIGHT]：0..1，只向右；
+ * - [PathJitterSide.LEFT]：-1..0，只向左。
+ */
+internal fun samplePathOffsetTarget(side: PathJitterSide, r: Double): Double {
+    val x = r.coerceIn(0.0, 1.0)
+    return when (side) {
+        PathJitterSide.SYMMETRIC -> x * 2.0 - 1.0
+        PathJitterSide.RIGHT -> x
+        PathJitterSide.LEFT -> -x
+    }
+}
