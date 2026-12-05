@@ -12,13 +12,13 @@ Android 虚拟定位 / 路线模拟工具，Kotlin 重写版。目标：**可用
 
 版本 `0.6.0`（APK versionCode 6）。三个模块：
 
-| 模块 | 类型 | 职责 |
-|---|---|---|
-| `core` | 纯 JVM Kotlin | 几何、WGS-84/GCJ-02 坐标转换、路线、GNSS 模拟引擎、心率模型、JSON 编解码（单测 112 个） |
-| `editor` | JVM + JavaFX | Windows 路线编辑器：Canvas 绘图 + 高德 WebView 底图，也能以 HTTP 模式在浏览器里跑 |
-| `app` | Android | Miuix/Compose UI + 高德 Android SDK + 前台模拟定位服务 + LSPosed 模块（Health Connect 心率拦截、StepProvider 步频） |
+| 模块 | 类型 | 职责 | 测试 |
+|---|---|---|---|
+| `core` | 纯 JVM Kotlin | 几何、WGS-84/GCJ-02 坐标转换、路线（含 `TrackLibrary` 多路线）、GNSS 模拟引擎、心率模型、JSON 编解码 | JUnit 191（13 个测试类） |
+| `editor` | JVM + JavaFX | Windows 路线编辑器：Canvas 绘图 + 高德 WebView 底图，也能以 HTTP 模式在浏览器里跑 | JUnit 9 |
+| `app` | Android | Miuix/Compose UI + 高德 Android SDK + 前台模拟定位服务 + LSPosed 模块（Health Connect 心率拦截、StepProvider 步频） | 0（依赖真机/Robolectric） |
 
-UI 规格以 [docs/layout/UX-FINAL.md](./docs/layout/UX-FINAL.md) 为唯一真源；构建与踩坑记录见 [docs/build-and-config.md](./docs/build-and-config.md)。
+UI 规格以 [docs/layout/UX-FINAL.md](./docs/layout/UX-FINAL.md) 为唯一真源；构建与踩坑记录见 [docs/build-and-config.md](./docs/build-and-config.md)；**协作者与 agent 开工前先读 [AGENTS.md](./AGENTS.md)**。
 
 ## 环境要求
 

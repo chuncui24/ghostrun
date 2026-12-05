@@ -1,0 +1,192 @@
+# AGENTS.md — GhostRun 协作约束
+
+> 这个仓库由**一个人类（chuncui24）+ 多个 agent**共同维护。本文档是所有 agent 和人类协作者开工前必须读完的硬约束。
+> 出处：项目早期交接文档（`docs/HANDOFF-prompt-round3.md` 的「必读硬约束」「sub-agent 策略」「已知坑」）、`docs/HANDOFF-notes.md` §10 已知坑、2026-11-27 起的多轮实测记录（见 `docs/` 与 Obsidian vault `00-Inbox/`）。
+> 改本文档的要求：只把**被真实踩过**的坑写进来，附上证据（文件:行 / 命令输出），不要写成愿望清单。
+
+---
+
+## 0. 先做这三件事（30 秒）
+
+```bash
+cd <仓库目录>
+build.cmd                     # = gradlew check：编译 + core/editor 全部单测
+git pull --rebase             # 开工前同步，减少冲突
+```
+
+**构建永远是 `build.cmd`，不要直接调 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9 启动器会报 `25.0.4.1` 这类版本号错误。`build.cmd` 把 `JAVA_HOME` 钉在 `D:\AndroidToolchain\jdk21`。
+
+---
+
+## 1. 红线：凭证与本地文件
+
+| 规则 | 说明 |
+|---|---|
+| **`local.properties` 绝不提交** | 里面有 `sdk.dir` 和高德三个 Key（`AMAP_KEY` / `AMAP_WEB_KEY` / `AMAP_WEB_SECURITY_CODE`）。已在 `.gitignore` 里，**不要**用 `git add -f` 加回来 |
+| **`keystore/`、`*.jks` 绝不提交** | 签名私钥 + 口令。口令从 `local.properties` 的 `KEYSTORE_PASSWORD` / `KEY_ALIAS` 读，**不要**把口令写回 `app/build.gradle.kts` |
+| **不要把 Key 写进代码/资源/文档** | 正确做法是运行时从 `local.properties` 读（`AmapWebConfig`、`app/build.gradle.kts` 的 `localProperty()` 是现成例子）。`local.properties.example` 只能有**空值**和申请步骤 |
+| **新协作人用自己的 Key** | 高德 Key 绑包名 `com.ghostrun.app` + SHA1，别人的 Key 在你机器上不生效。申请步骤见 `CREDENTIALS.md` |
+| **`_upstream/`、`build/`、`_asar-header.json`、`_mcp-readme.md` 不入库** | 上游参考克隆（45MB）和构建产物。需要上游源码时按 `README.md` 致谢里的地址自行 clone |
+| **不要用 GitHub API 手工推文件** | 那样会绕过 `.gitignore`。只允许 `git push`（详见 §4） |
+
+**agent 特别注意**：如果你被要求"把 Key 填进配置让它能跑"，一律拒绝并告诉人类去改 `local.properties`；如果你发现仓库里出现过真 Key，立刻停下报告，不要自行删除历史。
+
+---
+
+## 2. Git 工作流（所有改动走这个）
+
+```bash
+git pull --rebase                 # 1. 开工前同步
+git checkout -b feat/xxx          # 2. 单独开分支，别直接改 main
+# ...改代码...
+build.cmd                         # 3. 必须绿
+git add <只加你改的文件>            # 不要 git add -A 盲加
+git commit -m "feat(xxx): ..."
+git push -u origin feat/xxx       # 4. 推分支
+```
+
+然后在 GitHub 开 **Pull Request**，人类 review 后合并。**agent 不要直接 push `main`，不要 `--force`**（除非人类明确要求且你确认没有别人基于旧提交工作；优先 `--force-with-lease`）。
+
+冲突处理见 §4。
+
+---
+
+## 3. 代码硬约束（违反会白干，来自早期交接文档）
+
+### 3.1 坐标系三层，绝不混用
+
+| 场景 | 坐标系 |
+|---|---|
+| 地图展示 / 高德 SDK / 编辑器 API | **GCJ-02** |
+| 磁盘存储 / `TrackJsonCodec` / 注入 `LocationManager` | **WGS-84** |
+| 百度地图（如引入） | BD-09 |
+
+转换只用 `core.geo.CoordTransform`（`wgs84ToGcj02` / `gcj02ToWgs84`，境外自动跳过）。**不要自己写转换公式**。
+
+### 3.2 步频是第一性变量
+
+`v = cadence/60 × stride`。**禁止"先定速度再编步频"**，用 `SimulationConfig.speedForCadence()` / `cadenceForSpeed()`。真实跑步联动（`PacingMode.LINKED`）的语义是"按真实步频推进虚拟路线、ratio 只缩放虚拟速度"。
+
+### 3.3 绝不注入默认坐标
+
+没有有效路线时必须停掉注入。原项目之所以会"跳到济南"，就是在进程重启、`intent == null` 时用了默认坐标 `36.667662, 117.027707`。**任何兜底坐标都是 bug**。
+
+### 3.4 闭环轨迹只认一个真源
+
+`Track.simulationPoints()` 负责把首点接到末尾；`lengthMeters()` 和 `TrackSimulator` 内部都基于它。**不要另算一套点序列**，否则索引错位。画闭环时首尾补的那条虚线只是视觉，不影响数据。
+
+### 3.5 TestProvider 必须成套：先 remove 再 add，`onDestroy` 注销
+
+`TestProviderManager` 已封装。上次崩溃残留的注册会让 `addTestProvider` 抛异常，所以注册前先 `removeTestProvider`。**拒绝无路线注入**、权限被撤销时优雅停止（不崩）。
+
+### 3.6 录制结束要收尾
+
+录制结束 / 退出录制时必须确保 `MockLocationService` 停止 + `TestProviderManager.unregister()` + `running/paused` 落盘复位 `false`。否则 `dumpsys location` 里会残留 mock provider。
+
+---
+
+## 4. 构建、测试与排查
+
+### 4.1 命令
+
+```bat
+build.cmd              :: 编译 + 全部测试（唯一入口）
+build.cmd check        :: 同上
+build.cmd :core:manualTest    :: 只跑 core 测试
+build.cmd :editor:manualTest  :: 只跑 editor 测试
+build.cmd assembleMiuixDebug  :: 主构建变体（Miuix UI）APK
+build.cmd apk          :: 两个 ABI 的 APK
+build.cmd runEditor    :: 启动桌面路线编辑器
+```
+
+### 4.2 构建失败排查顺序（别乱试）
+
+1. **报 `25.0.4.1` 之类版本号错误** → JDK 不对，你是不是绕过了 `build.cmd`。
+2. **报 Gradle `.lck` 拒绝访问** → **不是锁文件问题**，是僵尸 Gradle daemon 占着句柄。`Get-Process java | Stop-Process -Force`（或 `gradlew.bat --stop`）后重跑。**不要删 `.lck` 文件**。
+3. **Lint 报 `WrongConstant`** → 常量必须写字面量，不能用 Kotlin 条件表达式包（Lint 追不到）。参考 `TestProviderManager` 里按 GPS/Network 拆成两个方法的写法。
+4. **路径含中文「折腾」报错** → `gradle.properties` 里的 `android.overridePathCheck=true` 不能删。
+
+### 4.3 新增测试类必须手动登记
+
+`core` 和 `editor` 用的是自定义 `manualTest` JavaExec 任务（Gradle 内置 `:test` 在 Kotlin 2.4.x 下有 classpath bug）。**新测试类要手动追加到 `core/build.gradle.kts` / `editor/build.gradle.kts` 的 `args(...)` 清单里**，否则不跑也不报错。
+
+### 4.4 上下文卫生（重要）
+
+历史上有一个 app 侧会话因为自己 dump 大文件、全仓 grep、把几百行构建日志塞进上下文而失败。规则：
+
+- 读**不认识的大文件**（>300 行）：只读需要的行段，或用 grep 抓声明行，禁止 dump 全文。
+- **跑构建 / 跑测试**：只保留 `BUILD SUCCESSFUL/FAILED` + 失败的前 30 行。
+- **全仓搜索**：先收窄到单文件；要跨文件就用 `files_with_matches` 而不是 `content`。
+- 结论要标注来源（文件:行）。
+
+---
+
+## 5. 已知坑清单（按模块，全部来自真实踩坑）
+
+### 构建 / Gradle / 工具链
+
+- JDK 必须是 21；`build.cmd` 是唯一入口（JDK 25 会让 Gradle 启动失败）。
+- 工作区路径含中文，`android.overridePathCheck=true` 必须保留。
+- `gradle.properties` 里路径要转义：`D\:/AndroidToolchain/jdk21`，否则 Lint 报 `PropertyEscape`。
+- `signingConfigs` 必须写在 `buildTypes` **之前**；AGP 9 已自动创建 `debug` 签名配置，重新创建会冲突（项目里叫 `ghost`）。
+- 新增 `manualTest` 测试类要手动登记（见 §4.3）。
+- 构建前如果开着 `runEditor` / `runHttp`，先停掉它们（否则 Gradle 可能报锁/占用）。
+
+### JavaFX（`editor` 模块）
+
+- OpenJFX 不带 classifier 的 jar 是**空壳**，实际类在 `javafx-graphics:21.0.11:win` 这类带平台 classifier 的 jar 里，必须显式写坐标。
+- `build/classes/kotlin/main` 不在默认 classpath，`JavaExec` 要手动补。
+- `GraphicsContext` 用 `gc.setFill(...)` 这类显式调用更稳（属性访问 `gc.fill = ...` 在部分场景解析失败）；辅助函数接收 `Canvas` 而不是 `GraphicsContext`。
+- `files()` 引用不存在的目录会报错（resources 目录可能不存在）。
+- Kotlin 函数名决定 main 类名：`EditorApp.kt` 的 `fun main` → `EditorAppKt`。
+
+### 高德 / 地图
+
+- **JS API v2.0 强制要求 `securityJsCode`**，且必须在加载 `loader.js` 之前设置 `window._AMapSecurityConfig`，否则白屏。
+- **JS API 必须联网**，没有官方离线方案。
+- **`AMap.Polyline` 不自动闭合**：闭环要另画 `[last, first]` 一段。
+- **`AMapLocationClient.onDestroy()` 是实例方法**，不能当静态方法调；不要在 `onTerminate` 里销毁 SDK。
+- **`Location.bearing/speed/accuracy` 是 `Float`**，赋值要 `.toFloat()`。
+- **JavaFX WebView 的 `loadContent()` 内存页面禁止加载外部 `<script src>`**，必须起本地 HTTP 服务用真实 URL。
+- **地图相机跟随不要每帧 `animateCamera(newLatLngZoom(..., 16f))`**：会反复打断动画并强制拉回缩放，表现为"录制时缩放一直抖"。跟随用 `changeLatLng`（只平移不改缩放）+ 节流；用户手势后暂停跟随；`renderTrack` 复用 Polyline/Marker，别每次 `aMap.clear()`。
+
+### Android
+
+- `minSdk = 31`：`Criteria` 重载在 API 31 废弃，Lint 用 `ProviderProperties` 检查，所以只保留常量字面量写法。
+- 重装模块 APK 后 **LSPosed 运行期模块表可能陈旧**，日志出现 `LSPosedService: Failed to find package info of com.ghostrun.app` 且无 `GhostRunModule loaded`；重启手机或在 LSPosed 里关→开模块即可恢复。
+- 步频需要 `WRITE_SECURE_SETTINGS`（`adb shell pm grant com.ghostrun.app android.permission.WRITE_SECURE_SETTINGS`）。`SensorHub` 现在以实时 `StepProvider` 优先、`Settings.Global` 仅作回退。
+- 真实跑步联动需要 `ACTIVITY_RECOGNITION` 权限，未授予会回退固定配速（日志 `start refused: ACTIVITY_RECOGNITION not granted`）。
+- `Service` 里 `stopSelf()` 之后要 `return START_NOT_STICKY`。
+- M3E flavor 已废弃：只保证 `compileM3eDebugKotlin` 通过，实际 UI 全在 `app/src/miuix/...`。
+
+### 本机环境（DSH / 网络）
+
+- 本机 Windows **schannel TLS 栈可能故障**：`curl`/`git`/`.NET` 报 `schannel: AcquireCredentialsHandle failed (SEC_E_NO_CREDENTIALS)`，而 `gh`（自带 HTTP 栈）和 Python（OpenSSL）正常。此时 `git push` 会失败——**不要改用 GitHub API 手工推送绕过 `.gitignore`**，先去修系统 TLS（重启 / `Restart-Service CryptSvc` / 检查透明代理）或换一台机器推。
+
+---
+
+## 6. 改动的验收标准（提交前自查）
+
+- [ ] `build.cmd` 绿（core + editor 单测全过）
+- [ ] 没碰 §1 红线里的文件；`git status` 里没有 `local.properties`、`keystore/`、`build/`
+- [ ] 新增测试类已登记到 `manualTest` 的 `args(...)`
+- [ ] 坐标没混用（存储/注入 WGS-84，展示 GCJ-02）
+- [ ] 没有引入默认坐标兜底
+- [ ] 改了 UI 的话，先看 `docs/layout/UX-FINAL.md`（它是 UI 唯一真源，先改文档再改代码）
+- [ ] 提交信息用 `feat/fix/docs/chore(范围): 说明`
+
+---
+
+## 7. 文档地图
+
+| 文件 | 内容 |
+|---|---|
+| `README.md` | 项目定位、环境要求、快速开始、致谢与 GPL 来源 |
+| `CREDENTIALS.md` | 高德 Key / 签名 / 本地配置怎么准备（不含任何真实值） |
+| `docs/build-and-config.md` | 工具链、签名、模块结构、坐标系约定、坑记录（比本文更细） |
+| `docs/layout/UX-FINAL.md` | UI/交互唯一真源 |
+| `docs/layout/ready-vs-todo.md` | 已完成 vs 待办 |
+| `docs/HANDOFF-*.md` | 历轮交接记录（历史快照，**以本文为准**） |
+| `study/apk-size/` | APK 体积拆解 |
+
+Obsidian vault（`D:\Agent_All\ObsidianVault`，不随仓库分发）里 `00-Inbox/` 有更完整的历史交接：`HANDOFF-notes.md`、`HANDOFF-prompt-round3.md`、`HANDOFF-录制与多路线-2026-11-27.md`。

@@ -70,11 +70,14 @@ cd D:\Agent_All\DSH_Tinker_折腾
 
 | 模块 | 类型 | 职责 | 测试 |
 |---|---|---|---|
-| `core` | 纯 JVM Kotlin | 几何、坐标转换、路线、模拟引擎、JSON 编解码 | 112 |
+| `core` | 纯 JVM Kotlin | 几何、坐标转换、路线（`Track` / `TrackLibrary` / 录制 / 校验）、模拟引擎（含 LINKED 真实步频联动）、心率模型、JSON 编解码 | **191**（13 个测试类） |
 | `editor` | JVM + JavaFX | Windows 路线编辑器（Canvas + 高德 WebView 底图） | 9 |
-| `app` | Android | Compose UI + 高德 SDK + 模拟定位前台服务 | 0（待写） |
+| `app` | Android | Miuix UI（`app/src/miuix`，主变体）+ Compose + 高德 SDK + 模拟定位 / 录制前台服务 + LSPosed 模块 | 0（依赖真机/Robolectric） |
 
 `core` 是两端共享的：Android 和桌面用同一套轨迹/坐标/模拟逻辑，避免格式漂移。
+
+> 测试数量以源码为准：`grep -c "@Test"` 统计 `core/src/test` 为 191、`editor/src/test` 为 9；
+> 历史交接文档里出现过的 112 / 121 / 143 / 170 / 186 都是各轮次当时的数字，已过时。
 
 ## 坐标系约定（重要）
 
