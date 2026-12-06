@@ -100,6 +100,10 @@ build.cmd runEditor    # 启动 Windows 路线编辑器
 - [docs/research-health-connect-heart-rate.md](./docs/research-health-connect-heart-rate.md) — 心率拦截方案调研
 - [study/apk-size/](./study/apk-size) — APK 体积拆解
 
+## 贡献者
+
+本项目由「一个人类 + 多个 agent」共同维护，主要贡献者见 [CONTRIBUTORS.md](./CONTRIBUTORS.md)。
+
 ## 致谢
 
 - [Acooldog/fuckschoolrun](https://github.com/Acooldog/fuckschoolrun)（`f0d82ef`）— 原项目与 GPL-3.0 授权
