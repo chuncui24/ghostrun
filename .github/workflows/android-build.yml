@@ -13,8 +13,18 @@ name: Android Build
 
 on:
   pull_request:
+    # 纯文档改动不跑编译（改几个字不用等几分钟 CI）。
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "study/**"
+      - ".github/ISSUE_TEMPLATE/**"
   push:
     branches: [ main ]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "study/**"
   workflow_dispatch:
 
 permissions:
