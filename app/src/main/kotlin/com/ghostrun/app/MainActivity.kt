@@ -135,6 +135,11 @@ class MainActivity : ComponentActivity() {
         permissionState = hasAllPermissions()
         mockPermissionState = checkMockPermission()
 
+        // #26：清理上次被划卡/强杀后残留的 TestProvider。
+        // 判定在后台线程里做：只有 MockLocationService 确实不在运行时才清，
+        // 墓碑重建 / 模拟运行中切回都不会误伤（见 LocationLeakGuard 的说明）。
+        com.ghostrun.app.location.LocationLeakGuard.clearStaleIfServiceDead(this)
+
         setContent {
             // 进度只有一条通道：Service 每次 tick / 状态变化推一个 SimProgress 快照。
             // 之前是「SharedPreferences 每秒轮询 + currentLocation + speedHistory」三条，
