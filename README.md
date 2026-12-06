@@ -102,7 +102,7 @@ build.cmd runEditor    # 启动 Windows 路线编辑器
 
 ## 贡献者
 
-本项目由「一个人类 + 多个 agent」共同维护，主要贡献者见 [CONTRIBUTORS.md](./CONTRIBUTORS.md)。
+本项目由「两个人类 + agents」共同维护，主要贡献者见 [CONTRIBUTORS.md](./CONTRIBUTORS.md)。
 
 ## 致谢
 
