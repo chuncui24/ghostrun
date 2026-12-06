@@ -3,8 +3,6 @@ package com.ghostrun.app.ui.m3e
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -221,13 +219,15 @@ fun MainScreen(
                     if (forward) {
                         ContentTransform(
                             targetContentEnter = slideInHorizontally(spec) { it },
-                            initialContentExit = ExitTransition.None,
+                            // 1px 而非 0：0px 退出会被 Compose 当成已完成，旧页提前移除。
+                            initialContentExit = slideOutHorizontally(spec) { 1 },
                             targetContentZIndex = 1f,
                             sizeTransform = null,
                         )
                     } else {
                         ContentTransform(
-                            targetContentEnter = EnterTransition.None,
+                            // 返回目标页保留 1px 入场位移，确保第一帧就参与合成。
+                            targetContentEnter = slideInHorizontally(spec) { 1 },
                             initialContentExit = slideOutHorizontally(spec) { it },
                             targetContentZIndex = -1f,
                             sizeTransform = null,

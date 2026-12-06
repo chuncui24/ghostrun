@@ -1102,3 +1102,26 @@ MD3E 的 `RouteEditorScreen` 不再把两排操作按钮当作 `Column` 的独�
 - **MD3E 停止模拟**：模拟页停止动作改为同时复位 `running` / `paused`，不再残留「已停止但仍显示运行中」的状态。
 - **实机验收**：Xiaomi 15 Pro（Android 17）上确认 MD3E 首页、编辑页地图 / 单顶栏 / 单底栏、模拟页地图 / 当前位置蓝点 / 里程步数心率更新 / 停止后进程存活；Miuix rc05 首页右上刷新与精简自检正常。
 - **待办**：设置页「诊断开关位于首页」的文案修改晚于当前安装包，最终 release 需在文案修改后重建；Miuix 路由编辑 / 模拟在 rc05 下尚未重新实机验收。
+
+### 37.9 页面转场空白修复（2026-12-06 第十轮）
+
+用户实机录像里，从设置主页进入子页 / 从子页退回首页时，会闪过一帧只剩底栏的纯黑页面。根因是 `AnimatedContent` 的 `ExitTransition.None` / `EnterTransition.None` 在部分情况下会让旧页或目标页在转场开始瞬间就退出组合，而另一页仍在滑动，于是露出外层纯黑背景。
+
+- **Miuix**：前进/切 Tab 时，旧页改为 `slideOutHorizontally(spec) { 1 }`，只做 1px 位移，既让退出动画真正运行到目标页盖满，又在视觉上保持原地；返回时目标页改为 `slideInHorizontally(spec) { 1 }`，保证起始帧就绘制在旧页下方。这样三处转场都始终至少有一张不透明页面在屏幕上。
+- **关键坑**：把退出偏移写成 `0` 时，Compose 会把这个 `slideOut` 当成“已经完成”，旧页在目标页滑入前就被移除，转场开头会露出一帧黑底；必须留 1px 的非零位移。
+- **预测返回手势**：跟手位移只能作用于 `backSourceRoute`（发起手势的旧页），不能再用 `route == currentRoute`。`performBack()` 后目标页会成为 current，如果继承 `p≈1` 的 `translationX`，第一帧会被推出屏幕；提交时也不能先 `snapTo(0)` 再切路由，否则旧页会先闪回全屏。正确顺序是 `performBack()` → `backProgress.snapTo(0f)` → 清空 `backSourceRoute`；取消手势则弹性回位。
+- **手势返回的底栏**：`visible` 在跟手期间按 `backTarget.isDetail` 判断，从二级页回一级页时底栏随目标页一起出现，不等到松手后突然弹一下。
+- **MD3E**：同一套几何同步修改。
+- **验收**：`build.cmd check` 通过；重点回归 Miuix 设置主页 ↔ 外观、设置 ↔ 首页，以及 MD3E 路径编辑 ↔ 模拟。
+
+### 37.10 手势返回松手闪屏修复（2026-12-06 第十一轮）
+
+只有**手势（预测性）返回**会闪，按钮返回和普通点击转场正常。实机 121fps 录屏逐帧看：手势提交那一帧，旧页（外观）被画回原位整屏铺满 1 帧，随后才切到目标页 —— 不是黑帧，是「旧页弹回」。
+
+- **根因**：旧页在提交瞬间还有两层绘制来源 —— `AnimatedContent` 的退出内容，以及 `graphicsLayer` 里由 `backProgress` 决定的位移。只要在换页完成前把进度归零（或清掉 `backSourceRoute`），旧页那一帧就会回到 `translationX = 0` 并盖住目标页。
+- **修复**：
+  1. 提交时先 `backProgress.animateTo(1f)`，把当前页滑到完全出屏，再切路由；这样换页那一帧旧页已经在屏幕外。
+  2. 新增 `hiddenRoute`：提交前记下旧页，命中它的内容整层 `alpha = 0f`，直到 `delay(320)` 后才放开。即使 `AnimatedContent` 还把旧内容留在合成里一帧、或者进度被复位，也不会盖住目标页。
+  3. 预览铺底页（`RouteHost(backTarget)`）与底栏 `visible` 都加上 `backSourceRoute == currentRoute` 条件：提交后源页已不是 current，预览页直接交给 `AnimatedContent` 的新内容，不再多画一份。
+- **关键坑**：不能只靠「先 `performBack()` 再 `snapTo(0f)`」—— 同一协程里没有挂起，但 `AnimatedContent` 换页那一帧仍会画出旧内容；必须让旧页在换页前就已经不可见。
+- **验收**：`build.cmd check` 通过；release `0.6.0-build.20261206-2036` 实机手势返回（外观 → 设置、设置 → 首页）无闪帧，用户确认已修复。
