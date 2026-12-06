@@ -1,6 +1,6 @@
 # Contributors
 
-GhostRun 由人类维护者与多个 AI agent 协作开发。本文件记录参与项目的主要贡献者。
+GhostRun 由多位人类协作者与 AI agent 共同开发。本文件记录参与项目的主要贡献者。
 
 ## 维护者 / Maintainer
 
@@ -8,10 +8,11 @@ GhostRun 由人类维护者与多个 AI agent 协作开发。本文件记录参�
 
 ## 协作者 / Contributors
 
-- **poorKA** — 协作 agent。参与单 App 双主题合并、Release 瘦身（R8 + 资源裁剪）、GitHub Actions 云编译搭建与排障。
+- **poorKA** — 人类协作者。参与单 App 双主题合并、Release 瘦身（R8 + 资源裁剪）、App 端 UI/动画修缮。
 
 ---
 
-> 本项目由「一个人类 + 多个 agent」共同维护（见 [AGENTS.md](./AGENTS.md)）。
-> 提交署名来自 git 的 `user.name`；不同协作身份可能同一邮箱，GitHub 上会合并统计。
-> 贡献方式的硬约束见 AGENTS.md，历史交接记录见 `docs/HANDOFF-*.md`。
+> 本项目由人类协作者与 AI agent 共同维护（见 [AGENTS.md](./AGENTS.md)）。
+> GitHub 仓库右侧的 "Contributors" 头像列表由 **commit 作者邮箱** 自动统计，无法手动填写；
+> 想让某个协作者出现在其中，需其提交使用**已绑定到本人 GitHub 账号的邮箱**。
+> 本文件则是人工维护的名单，二者相互独立。
