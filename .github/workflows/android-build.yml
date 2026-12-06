@@ -142,3 +142,52 @@ jobs:
           name: ghostrun-debug-arm64
           path: app/build/outputs/apk/debug/*arm64-v8a*.apk
           if-no-files-found: error
+
+  desktop-editor:
+    name: Package desktop editor (Windows app-image)
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache Gradle
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Prepare local.properties (sdk.dir + empty AMAP key)
+        shell: pwsh
+        run: |
+          "sdk.dir=$env:ANDROID_SDK_ROOT" | Out-File -Encoding ascii local.properties
+          "AMAP_KEY=" | Out-File -Encoding ascii -Append local.properties
+
+      - name: Build desktop editor app-image (jpackage)
+        # packageEditor 是 Exec 任务，捕获了 script 对象，无法写入配置缓存；关掉配置缓存避免其序列化报错
+        run: ./gradlew :editor:packageEditor --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+
+      - name: Zip app-image
+        shell: pwsh
+        run: |
+          $src = "editor/build/jpackage/GhostRunEditor"
+          if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
+          Compress-Archive -Path "$src/*" -DestinationPath "editor/build/jpackage/GhostRunEditor-windows.zip" -Force
+          Get-Item "editor/build/jpackage/GhostRunEditor-windows.zip" | Format-List Name,Length
+
+      - name: Upload desktop editor artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: ghostrun-editor-windows
+          path: editor/build/jpackage/GhostRunEditor-windows.zip
+          if-no-files-found: error

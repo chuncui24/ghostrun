@@ -176,6 +176,15 @@ build.cmd :editor:packageEditor -Dghostrun.jpackage.dest=D:\build\ghostrun-edito
 > 打包时会把 `editor/frontend`、`editor/data`、`local.properties`（若存在）一并打进 app-image 的 `app` 目录，
 > 并通过 `--java-options -Dghostrun.home=$APPDIR` 让启动器在打包后仍能定位资源。
 
+### 编辑器：导出 JSON 与逐点编辑（PR #14）
+
+- **导出 GhostRun JSON**：顶栏「导出全部」（`GET /api/tracks/export`，整个路线库）与「导出当前」（`GET /api/tracks/{id}/export`，单条）。
+  内容为 `TrackJsonCodec` 的原生 WGS-84 格式，可直接被 App 端 `decodeLibrary` / `decode` 读取，或作为备份/分享。
+- **逐点编辑**：图上点击选中点后，右侧「选中点」面板可
+  - 手输「纬度/经度」后按 **Enter** 或点「应用坐标」精确改点（`PUT /api/tracks/{id}/points/{index}`）；
+  - 点「在其后插点」在选中点之后插入新点（初值取相邻两点中点，`POST /api/tracks/{id}/points/{index}`）；
+  - 删除点、绘制追加点、移动模式拖动顶点（均已支持，拖动会保留原点海拔）。
+
 ## Debian 移植
 
 代码本身零平台依赖。到 Debian 上：

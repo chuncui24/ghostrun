@@ -4,6 +4,7 @@ import com.ghostrun.core.geo.CoordTransform
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.io.TrackJsonCodec
 import com.ghostrun.core.route.Track
+import com.ghostrun.core.route.TrackLibrary
 import com.ghostrun.core.route.TrackPoint
 import org.json.JSONArray
 import org.json.JSONObject
@@ -46,6 +47,10 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
 
                 method == "GET" && path == "tracks" ->
                     handleListTracks()
+
+                // GET /api/tracks/export  导出全部路线库（GhostRun JSON，WGS-84）
+                method == "GET" && path == "tracks/export" ->
+                    handleExportLibrary()
 
                 method == "POST" && path == "tracks" ->
                     handleCreateTrack(body)
@@ -120,6 +125,22 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
         return ApiResponse.ok(JSONObject().put("tracks", arr).toString())
     }
 
+    /** 导出全部路线库：读盘（WGS-84）原样 encodeLibrary，下载为 ghostrun-tracks.json。 */
+    private fun handleExportLibrary(): ApiResponse {
+        val tracks = mutableListOf<Track>()
+        tracksDir.listFiles { f -> f.isFile && f.extension == "json" }
+            ?.sortedBy { it.name }
+            ?.forEach { f ->
+                try {
+                    tracks.add(TrackJsonCodec.decodeFile(f))
+                } catch (_: Exception) {
+                    // 坏文件跳过
+                }
+            }
+        val lib = TrackLibrary(tracks).normalized()
+        return ApiResponse.download(TrackJsonCodec.encodeLibrary(lib), "ghostrun-tracks.json")
+    }
+
     private fun trackSummary(t: Track, fileName: String): JSONObject {
         val o = JSONObject()
         o.put("id", t.id)
@@ -136,6 +157,13 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
 
     private fun handleTrackById(method: String, segs: List<String>, body: String): ApiResponse {
         val id = segs[1]
+
+        // GET /api/tracks/{id}/export  导出单条（GhostRun JSON，WGS-84）
+        if (segs.size >= 3 && segs[2] == "export" && method == "GET") {
+            val t = loadTrack(id) ?: return ApiResponse.notFound("track $id not found")
+            val safe = sanitizeFileName(t.name.ifBlank { id })
+            return ApiResponse.download(TrackJsonCodec.encode(t), "ghostrun-$safe.json")
+        }
 
         // points 子资源
         if (segs.size >= 3 && segs[2] == "points") {
@@ -194,6 +222,22 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
         if (segs.size >= 4) {
             val idx = segs[3].toIntOrNull()
                 ?: return ApiResponse.badRequest("index must be an integer")
+
+            // POST = 在 idx 处插入一个点（idx ∈ [0, size]，=size 即追加到末尾）
+            if (method == "POST") {
+                if (idx !in 0..pts.size) return ApiResponse.notFound("insert index $idx out of range (0..${pts.size})")
+                val o = org.json.JSONTokener(body).nextValue() as? JSONObject
+                    ?: return ApiResponse.badRequest("body must be a point object")
+                val lat = o.optDouble("lat", Double.NaN)
+                val lng = o.optDouble("lng", Double.NaN)
+                if (lat.isNaN() || lng.isNaN() || !TrackJsonCodec.isValidCoordinate(lat, lng)) {
+                    return ApiResponse.badRequest("invalid coordinates")
+                }
+                pts.add(idx, TrackPoint(lat, lng, o.optDouble("alt", 0.0)))
+                saveTrack(id, fromDisplay(display.copy(points = pts)))
+                return ApiResponse.ok(trackJson(display.copy(points = pts)))
+            }
+
             if (idx !in pts.indices) return ApiResponse.notFound("point index $idx out of range")
 
             when (method) {

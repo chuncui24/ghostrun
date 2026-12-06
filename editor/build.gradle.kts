@@ -81,6 +81,10 @@ val packageEditor by tasks.registering(Exec::class) {
     group = "distribution"
     description = "Builds a Windows app-image with jpackage (zero third-party deps)."
 
+    // doFirst/doLast 里捕获了 script 对象（destRoot/appName 等），无法序列化进配置缓存。
+    // 显式声明不兼容，Gradle 会在执行该任务时自动跳过配置缓存，而不是报错退出。
+    notCompatibleWithConfigurationCache("jpackage Exec 任务捕获了 script 对象，无法写入配置缓存")
+
     dependsOn(tasks.named("installDist"))
 
     val installDir = layout.buildDirectory.dir("install/editor").get().asFile

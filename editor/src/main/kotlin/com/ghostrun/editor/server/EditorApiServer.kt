@@ -61,7 +61,7 @@ class EditorApiServer(
             val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
 
             val result = handler.handle(method, path, body)
-            respond(exchange, result.status, result.body)
+            respond(exchange, result.status, result.body, result.headers)
         } catch (t: Throwable) {
             val msg = t.message ?: t.javaClass.simpleName
             respond(exchange, 500, """{"error":${jsonEscape(msg)}}""")
@@ -71,8 +71,17 @@ class EditorApiServer(
     }
 
     private fun respond(exchange: HttpExchange, status: Int, body: String) {
+        respond(exchange, status, body, emptyMap())
+    }
+
+    /** 带自定义响应头的版本：下载类接口用它设置 Content-Type / Content-Disposition。 */
+    private fun respond(exchange: HttpExchange, status: Int, body: String, headers: Map<String, String>) {
         val bytes = body.toByteArray(StandardCharsets.UTF_8)
-        exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+        val hasContentType = headers.keys.any { it.equals("Content-Type", ignoreCase = true) }
+        if (!hasContentType) {
+            exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+        }
+        for ((k, v) in headers) exchange.responseHeaders.add(k, v)
         exchange.sendResponseHeaders(status, bytes.size.toLong())
         exchange.responseBody.use { it.write(bytes) }
     }
@@ -108,11 +117,26 @@ class EditorApiServer(
     }
 }
 
-/** 一次请求的处理结果。 */
-data class ApiResponse(val status: Int, val body: String) {
+/** 一次请求的处理结果。headers 用于下载类接口（Content-Type / Content-Disposition）。 */
+data class ApiResponse(
+    val status: Int,
+    val body: String,
+    val headers: Map<String, String> = emptyMap(),
+) {
     companion object {
         fun ok(body: String) = ApiResponse(200, body)
         fun created(body: String) = ApiResponse(201, body)
+
+        /** 作为文件下载返回：设置 Content-Type 与 attachment 文件名。 */
+        fun download(body: String, fileName: String, contentType: String = "application/json; charset=utf-8") =
+            ApiResponse(
+                status = 200,
+                body = body,
+                headers = mapOf(
+                    "Content-Type" to contentType,
+                    "Content-Disposition" to "attachment; filename=\"$fileName\"",
+                ),
+            )
         fun badRequest(msg: String) = ApiResponse(400, """{"error":${EditorApiServer.jsonEscape(msg)}}""")
         fun notFound(msg: String) = ApiResponse(404, """{"error":${EditorApiServer.jsonEscape(msg)}}""")
         fun error(msg: String) = ApiResponse(500, """{"error":${EditorApiServer.jsonEscape(msg)}}""")
