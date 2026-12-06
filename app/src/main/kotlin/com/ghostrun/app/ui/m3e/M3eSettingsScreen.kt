@@ -74,6 +74,7 @@ import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.core.sim.HeartRateProfile
 import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.PathJitterSide
+import com.ghostrun.core.sim.SettingsMath
 import com.ghostrun.core.sim.SimulationConfig
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -273,7 +274,7 @@ private fun M3ePacingSection(
     onConfigChange: (SimulationConfig) -> Unit,
 ) {
     val speedLimitEnabled = config.hasMaxSpeed()
-    val isInfiniteLoop = config.loopCount >= M3E_INFINITE_LOOP_THRESHOLD
+    val isInfiniteLoop = SettingsMath.isInfiniteLoop(config.loopCount)
 
     M3eCard {
         M3eSwitchRow(
@@ -285,12 +286,11 @@ private fun M3ePacingSection(
             },
             checked = speedLimitEnabled,
             onCheckedChange = { enabled ->
-                val nextMax = if (enabled) {
-                    lastEnabledMaxSpeedMps.toDouble().coerceIn(M3E_MIN_MAX_SPEED, M3E_MAX_MAX_SPEED)
-                } else {
-                    0.0
-                }
-                onConfigChange(config.copy(maxSpeedMps = nextMax))
+                onConfigChange(
+                    config.copy(
+                        maxSpeedMps = SettingsMath.maxSpeedForSwitch(enabled, lastEnabledMaxSpeedMps.toDouble()),
+                    ),
+                )
             },
         )
 
@@ -299,12 +299,9 @@ private fun M3ePacingSection(
             M3eSliderRow(
                 title = "速度上限",
                 valueText = "${m3eFmt(config.maxSpeedMps, 1, " m/s")} (${m3eFmt(config.maxSpeedMps * 3.6, 1, " km/h")})",
-                fraction = ((config.maxSpeedMps - M3E_MIN_MAX_SPEED) / (M3E_MAX_MAX_SPEED - M3E_MIN_MAX_SPEED))
-                    .coerceIn(0.0, 1.0),
+                fraction = SettingsMath.maxSpeedFraction(config.maxSpeedMps),
                 onFractionChange = { f ->
-                    val raw = M3E_MIN_MAX_SPEED + (M3E_MAX_MAX_SPEED - M3E_MIN_MAX_SPEED) * f
-                    val stepped = ((raw * 10.0).roundToInt() / 10.0).coerceIn(M3E_MIN_MAX_SPEED, M3E_MAX_MAX_SPEED)
-                    onConfigChange(config.copy(maxSpeedMps = stepped))
+                    onConfigChange(config.copy(maxSpeedMps = SettingsMath.maxSpeedFromFraction(f)))
                 },
             )
         }
@@ -329,11 +326,9 @@ private fun M3ePacingSection(
         M3eSliderRow(
             title = "基准步频",
             valueText = "${config.baseCadenceSpm.roundToInt()} 步/分",
-            fraction = ((config.baseCadenceSpm - M3E_MIN_CADENCE) / (M3E_MAX_CADENCE - M3E_MIN_CADENCE))
-                .coerceIn(0.0, 1.0),
+            fraction = SettingsMath.cadenceFraction(config.baseCadenceSpm),
             onFractionChange = { f ->
-                val cadence = (M3E_MIN_CADENCE + (M3E_MAX_CADENCE - M3E_MIN_CADENCE) * f).roundToInt().toDouble()
-                onConfigChange(config.copy(baseCadenceSpm = cadence))
+                onConfigChange(config.copy(baseCadenceSpm = SettingsMath.cadenceFromFraction(f)))
             },
         )
 
@@ -341,11 +336,9 @@ private fun M3ePacingSection(
         M3eSliderRow(
             title = "默认步幅",
             valueText = m3eFmt(config.strideMeters, 2, " m"),
-            fraction = ((config.strideMeters - M3E_MIN_STRIDE) / (M3E_MAX_STRIDE - M3E_MIN_STRIDE)).coerceIn(0.0, 1.0),
+            fraction = SettingsMath.strideFraction(config.strideMeters),
             onFractionChange = { f ->
-                val raw = M3E_MIN_STRIDE + (M3E_MAX_STRIDE - M3E_MIN_STRIDE) * f
-                val stepped = ((raw * 100.0).roundToInt() / 100.0).coerceIn(M3E_MIN_STRIDE, M3E_MAX_STRIDE)
-                onConfigChange(config.copy(strideMeters = stepped))
+                onConfigChange(config.copy(strideMeters = SettingsMath.strideFromFraction(f)))
             },
         )
 
@@ -355,7 +348,7 @@ private fun M3ePacingSection(
             subtitle = "跑完当前路线后自动从起点继续，直到手动停止",
             checked = isInfiniteLoop,
             onCheckedChange = { infinite ->
-                onConfigChange(config.copy(loopCount = if (infinite) Int.MAX_VALUE else 1))
+                onConfigChange(config.copy(loopCount = SettingsMath.loopCountForSwitch(infinite)))
             },
         )
 
@@ -364,10 +357,9 @@ private fun M3ePacingSection(
             M3eSliderRow(
                 title = "默认圈数",
                 valueText = "${config.loopCount} 圈",
-                fraction = ((config.loopCount - 1).toDouble() / (M3E_MAX_LOOPS - 1)).coerceIn(0.0, 1.0),
+                fraction = SettingsMath.loopFraction(config.loopCount),
                 onFractionChange = { f ->
-                    val loops = (1 + (f * (M3E_MAX_LOOPS - 1)).roundToInt()).coerceIn(1, M3E_MAX_LOOPS)
-                    onConfigChange(config.copy(loopCount = loops))
+                    onConfigChange(config.copy(loopCount = SettingsMath.loopFromFraction(f)))
                 },
             )
         }
@@ -446,10 +438,11 @@ private fun M3eHeartRateSection(
                 m3eFmt(config.heartRateJitterScale, 2, "x")
             },
             hint = "控制 RSA 呼吸窦性波动与高斯微扰幅度（0 = 平滑输出，1.0 = 默认）",
-            fraction = (config.heartRateJitterScale / 2.0).coerceIn(0.0, 1.0),
+            fraction = SettingsMath.heartRateJitterFraction(config.heartRateJitterScale),
             onFractionChange = { f ->
-                val scaled = ((f * 20.0).roundToInt() / 10.0).coerceIn(0.0, 2.0)
-                onConfigChange(config.copy(heartRateJitterScale = scaled))
+                onConfigChange(
+                    config.copy(heartRateJitterScale = SettingsMath.heartRateJitterFromFraction(f)),
+                )
             },
         )
     }
@@ -468,21 +461,20 @@ private fun M3eGnssSection(
         M3eSliderRow(
             title = "卫星数抖动",
             valueText = "${(config.gnssSatelliteJitterRatio * 100).roundToInt()}%",
-            fraction = config.gnssSatelliteJitterRatio.coerceIn(0.0, 1.0),
+            fraction = SettingsMath.satelliteJitterFraction(config.gnssSatelliteJitterRatio),
             onFractionChange = { f ->
-                val stepped = ((f * 100.0).roundToInt() / 100.0).coerceIn(0.0, 1.0)
-                onConfigChange(config.copy(gnssSatelliteJitterRatio = stepped))
+                onConfigChange(
+                    config.copy(gnssSatelliteJitterRatio = SettingsMath.satelliteJitterFromFraction(f)),
+                )
             },
         )
         M3eDivider()
         M3eSliderRow(
             title = "轨迹横向抖动",
             valueText = m3eFmt(config.pathJitterMeters, 1, " m"),
-            fraction = (config.pathJitterMeters / M3E_MAX_PATH_JITTER).coerceIn(0.0, 1.0),
+            fraction = SettingsMath.pathJitterFraction(config.pathJitterMeters),
             onFractionChange = { f ->
-                val stepped = ((f * M3E_MAX_PATH_JITTER * 10.0).roundToInt() / 10.0)
-                    .coerceIn(0.0, M3E_MAX_PATH_JITTER)
-                onConfigChange(config.copy(pathJitterMeters = stepped))
+                onConfigChange(config.copy(pathJitterMeters = SettingsMath.pathJitterFromFraction(f)))
             },
         )
         M3eDivider()
@@ -515,11 +507,11 @@ private fun M3eGnssSection(
         M3eSliderRow(
             title = "海拔抖动",
             valueText = m3eFmt(config.altitudeJitterMeters, 1, " m"),
-            fraction = (config.altitudeJitterMeters / M3E_MAX_ALT_JITTER).coerceIn(0.0, 1.0),
+            fraction = SettingsMath.altitudeJitterFraction(config.altitudeJitterMeters),
             onFractionChange = { f ->
-                val stepped = ((f * M3E_MAX_ALT_JITTER * 10.0).roundToInt() / 10.0)
-                    .coerceIn(0.0, M3E_MAX_ALT_JITTER)
-                onConfigChange(config.copy(altitudeJitterMeters = stepped))
+                onConfigChange(
+                    config.copy(altitudeJitterMeters = SettingsMath.altitudeJitterFromFraction(f)),
+                )
             },
         )
     }
@@ -948,14 +940,3 @@ private fun M3ePickerRow(
 
 private fun m3eFmt(value: Double, decimals: Int, suffix: String): String =
     String.format(Locale.US, "%.${decimals}f%s", value, suffix)
-
-private const val M3E_MIN_MAX_SPEED = 1.0
-private const val M3E_MAX_MAX_SPEED = 12.0
-private const val M3E_MIN_CADENCE = 60.0
-private const val M3E_MAX_CADENCE = 200.0
-private const val M3E_MIN_STRIDE = 0.5
-private const val M3E_MAX_STRIDE = 1.5
-private const val M3E_MAX_LOOPS = 20
-private const val M3E_MAX_PATH_JITTER = 3.0
-private const val M3E_MAX_ALT_JITTER = 2.0
-private const val M3E_INFINITE_LOOP_THRESHOLD = Int.MAX_VALUE / 2
