@@ -1125,3 +1125,102 @@ MD3E 的 `RouteEditorScreen` 不再把两排操作按钮当作 `Column` 的独�
   3. 预览铺底页（`RouteHost(backTarget)`）与底栏 `visible` 都加上 `backSourceRoute == currentRoute` 条件：提交后源页已不是 current，预览页直接交给 `AnimatedContent` 的新内容，不再多画一份。
 - **关键坑**：不能只靠「先 `performBack()` 再 `snapTo(0f)`」—— 同一协程里没有挂起，但 `AnimatedContent` 换页那一帧仍会画出旧内容；必须让旧页在换页前就已经不可见。
 - **验收**：`build.cmd check` 通过；release `0.6.0-build.20261206-2036` 实机手势返回（外观 → 设置、设置 → 首页）无闪帧，用户确认已修复。
+
+## 38. OS4 样式变量与 token 体系（2026-12-07 第十二轮）
+
+此前 MD3E 的状态色、字号、间距、圆角散落在各屏的硬编码里：同一个「警告色」在两个文件里各写一次 `0xFFFFB020`，同一个 14sp SemiBold 出现四次。改一个值要全仓搜，且两套主题之间必然漂移。本轮把它们收敛成 token。
+
+### 38.1 唯一真源
+
+`app/src/main/kotlin/com/ghostrun/app/ui/m3e/M3eTokens.kt` 是 MD3E 样式变量的**唯一真源**，四个 object 各管一类：
+
+| object | 管什么 | 备注 |
+|---|---|---|
+| `M3eStatus` | 状态色 `success` / `warning` / `error` / `neutral` | 明暗双值，`@Composable get()` 按 `M3eTheme` 的 `dark` 取值 |
+| `M3eType` | 字体（字号 + 字重 + 可选行高/字距） | 页面文字一律 `LocalTextStyle.current.merge(token)` |
+| `M3eSpace` | 间距 `dN` = `N.dp` | padding / spacedBy / Spacer |
+| `M3eRadius` | 圆角 `card`=24dp / `hero`=28dp / `chip`=12dp | Material `M3eShapes` 的 8/12/18/24/30dp 保持原样，不重复定义 |
+
+**状态色必须按 `M3eTheme` 的 `dark` 取值，不能用 `isSystemInDarkTheme()`**：用户手动锁定浅色时系统可能正好是深色，跟系统会取错一整套色（`M3eDesign.kt:141-143` 有注释）。
+
+### 38.2 关键坑：`bodyLarge` 不能映射成 token
+
+把字体表传给 `MaterialTheme` 时，**不要映射 `bodyLarge`**。
+
+`MaterialTheme` 会把 `LocalTextStyle` 设成 `typography.bodyLarge`（已反编译 material3 1.5.0 确认：`MaterialThemeKt` 调 `Typography.getBodyLarge`）。而 MD3E 各屏的 `Text` 一律写成 `LocalTextStyle.current.merge(token)` —— 也就是说 **`bodyLarge` 是所有页面文字的「底」**。库默认 `bodyLarge` = 16sp / Normal / **lineHeight 24sp** / **letterSpacing 0.5sp**（`TypographyTokens.getBodyLarge` 字节码：16、24.0、0.5）。
+
+一旦把它换成 token（例如 16sp Medium、无行高、无字距），会连带改掉**每一处**页面文字继承来的行高与字距：36sp 大标题的行高被放开、13sp 列表行变矮 —— 正是「布局跳变」。
+
+正确做法（`M3eTokens.kt` 的 `M3eTypography`）：
+
+1. **不映射 `bodyLarge`**，保持库默认 → 页面文字渲染与改动前逐像素一致；
+2. 其余角色用「库默认 + token 覆盖」`MaterialDefaultTypography.xxx.merge(token)` 合成，token 只覆盖它显式声明的字号 / 字重 / 字距，库默认的行高与字距原样保留 → Material 内置组件（对话框标题/正文、按钮、输入框）跟着走 MD3E 字阶，又不会因为丢掉行高而撑坏排版。
+
+净效果：对话框标题仍是 24sp + 32sp 行高、正文仍是 14sp + 20sp 行高，只有按钮字重按字阶从 Medium 变 SemiBold。
+
+### 38.3 「数值不变」怎么验收
+
+token 化的硬约束是**数值一个不改**，避免布局跳变。验收不靠肉眼，用脚本对比改动前后本文件内 `N.sp` / `N.dp` 字面量的多重集（含 token 定义）：
+
+- 任何数值**不得新增**（新增只允许是 brief 明确要求的大屏限宽 560dp / 840dp）；
+- 任何数值**不得整体消失**（消失说明某处被漏改或改错）；
+- 每个减少量必须与替换处数逐项吻合。
+
+`RouteFlowScreens.kt` 本轮结果：11sp −7、12dp −5、14sp −4、8.dp −3、4.dp −3、12.sp −2、10.dp/16.dp/18.sp/28.dp/6.dp 各 −1，无新增数值。
+
+刻意**保留**为裸数值的三类：elevation（`tonalElevation` / `shadowElevation`）、图标尺寸（`Modifier.size(16.dp)` 等）、Canvas 绘制几何（速度曲线的 `4.dp.toPx()` / `strokeWidth` 等，曲线几何不允许变）。
+
+### 38.4 代码位置
+
+- token 定义：`ui/m3e/M3eTokens.kt`
+- 主题壳（明暗 + Monet + `LocalM3eDark`）：`ui/m3e/M3eDesign.kt:129-151`
+- 已 token 化的页面：`ui/m3e/` 全目录 + `ui/RouteFlowScreens.kt` 的模拟页与共享私有组件
+  （`M3eMapPanel` / `M3eMapLayerChip` / `M3eStat` / `M3eParamSlider` / `M3eSpeedCurve`）
+- 未 token 化（后续项）：`RouteFlowScreens.kt` 的**编辑页** `RouteEditorScreen` + `M3eSearchField`
+
+## 39. Monet 动态取色、miuix-nav 转场与 MD3E 补齐（2026-12-07 第十二轮）
+
+### 39.1 Monet 动态取色
+
+设置 → 外观新增「Monet 动态取色」开关，**默认启用**，两套主题都支持。
+
+- 唯一真源：`SettingsStore.monetEnabled`（`data/SettingsStore.kt:247-250`，默认 `true`）
+- Miuix：`ui/miuix/MainScreen.kt:322-324` 把 `AppThemeMode` × `monetEnabled` 映射成 `ColorSchemeMode.MonetSystem / MonetLight / MonetDark / System / Light / Dark`
+- MD3E：`M3eTheme(dark, monet)` 里 `!monet` 用固定的 `M3eLightColors` / `M3eDarkColors`，否则 `dynamicLightColorScheme(context)` / `dynamicDarkColorScheme(context)`
+- 开关入口：Miuix 设置 → 外观；MD3E 设置页外观分组
+
+### 39.2 miuix-nav 转场
+
+Miuix 主题改用 miuix-nav 的 `NavDisplay` + `NavTransitions` 取代手写 `AnimatedContent` / `PredictiveBackHandler`，含两处 Expansion 无缝过渡与大屏限宽。**转场几何的唯一真源仍是本文档 §28 / §29 / §36.5**，本轮未改写它们。
+
+### 39.3 MD3E 补齐：录制页、对话框套件、模拟页对齐
+
+- **录制页**（新增 `ui/m3e/M3eRouteRecordScreen.kt`）：参数表与 `MiuixRouteRecordScreen` 逐个对齐，页面只画状态 + 转发点击；业务链路（`MainActivity` + `RouteRecordingService`）零改动。MD3E 不再需要「回 Miuix 界面录制」。
+  - 退出路径全覆盖：顶栏返回 / 放弃退出 / 系统返回手势 / 保存都落到 `onStopRecording` 或 `onSaveRecordedTrack`，最终由 `RouteRecordingService.shutdownRecording()` 收尾（停 `MockLocationService` + `TestProviderManager.unregister()` + `resetSimPersistedFlags()`）。
+  - 无兜底坐标：`initialCameraTarget` 初始为 `null`。
+- **对话框套件**（新增 `ui/m3e/M3eDialogs.kt`）：`M3eConfirmDialog` / `M3eInputDialog` / `M3eSingleChoiceDialog`，共用同一套外壳（`M3eRadius.hero` + 标题 SemiBold + token），需要第三个动作时用 `extraActionLabel`。路线删除确认 / 重命名、录制保存 / 放弃退出、设置页选择器全部改用它（净减 276 行）。
+- **模拟页对齐**：`RouteSimulateScreen` 及其共享私有组件的硬编码改走 token；新增 `M3eType.panelTitle`（18sp Bold）/ `captionSmall`（11sp）/ `captionSmallEmphasis`（11sp Medium）/ `M3eRadius.chip`（12dp）。
+- **暗色窗口**：新增 `app/src/main/res/values-night/themes.xml`，parent 换成 `android:Theme.Material.NoActionBar`，避免暗色模式下冷启动闪白。**不加任何颜色覆盖项**，App 配色仍由 Compose 决定。
+
+### 39.4 依赖版本（唯一真源：`app/build.gradle.kts`）
+
+miuix 全家桶统一 `0.9.5-rc05`：`miuix-ui-android`、`miuix-preference-android`、`miuix-glass-android`、`miuix-nav-android`、`miuix-icons-symbol-android`。升级时必须**整套同版本**升级。
+
+### 39.5 待人工实机验收
+
+以下几项本轮只做到编译通过 + 逻辑核对，**需要实机确认**：
+
+1. `values-night` 的暗色闪白是否真的消失；
+2. MD3E 主题下完整录制流程（开始 → 结束 → 轨迹出现在路线列表）；
+3. MD3E 主题下完整模拟流程；
+4. 预测性返回的跟手观感（MD3E 侧 `PredictiveBackHandler`）；
+5. 大屏（平板/折叠屏）下 840dp 内容限宽与 560dp 悬浮底栏限宽的实际留白；
+6. 三个对话框的实际排版，尤其「存并编辑 / 保存 / 取消」三动作的按钮顺序；
+7. Monet 开关在两套主题下的取色效果。
+
+### 39.6 已知遗留
+
+- `MiuixRouteRecordScreen` 的 `exitPromptTick` 处理与 MD3E 改前同款（只看 `tick > 0`），退出录制页后计数不归零，**第二次进入录制页会立刻弹「退出路径录制？」**。MD3E 侧已改为「只对计数变化作出反应」，Miuix 侧未改（不在本轮范围）。
+- `ui/m3e/M3eHomeScreen.m3eStatusColor` 的 OK/ERROR 用 `colorScheme.primary` / `colorScheme.error`，而 `ui/m3e/M3ePermissionGuideScreen` 的同名函数用 `M3eStatus.success` / `M3eStatus.error` —— 同一状态在两页语义色不一致。
+- `M3eSettingsScreen` 的 `Slider` 重载弃用告警（既有，非本轮引入）。
+
