@@ -93,6 +93,39 @@ fun RouteEditorScreen(
         undoStack = (undoStack + track).takeLast(20)
     }
 
+    // 路线处理改成两段式：点标签只算「预览」，点「应用」才真正改路线。
+    // 原来是点选即执行，手滑点到「圆角」就会立刻削掉路线尖角，只能靠撤销找回。
+    val processingModes = listOf("加密", "圆角", "平滑", "简化")
+
+    fun processWith(src: Track, index: Int): Track = when (index) {
+        0 -> TrackGeometry.densify(src, 20.0, keepOriginal = true)
+        1 -> TrackGeometry.roundCorners(src, 10.0, 45.0)
+        2 -> TrackGeometry.smooth(src, 12.0, 6.0)
+        else -> src.simplified(8.0)
+    }
+
+    // 预览按 (track, 选中项) 缓存：只有路线或选择变化才重算几何。
+    val previewTrack = remember(track, selectedProcess) {
+        if (selectedProcess < 0 || track.points.size < 2) {
+            null
+        } else {
+            processWith(track, selectedProcess)
+        }
+    }
+    val previewText = previewTrack?.let { after ->
+        processingModes[selectedProcess] + "：" + track.points.size + " → " + after.points.size + " 点"
+    }
+
+    fun applyPending() {
+        val index = selectedProcess
+        val processed = previewTrack ?: return
+        rememberCurrent()
+        onTrackReplace(processed)
+        processingNote = processingModes[index] + " " + track.points.size + " -> " + processed.points.size + " 点，可撤销"
+        // 应用完回到「未选」，避免选中态继续声称「当前就是简化/圆角」。
+        selectedProcess = -1
+    }
+
     fun doSearch() {
         if (searchQuery.isNotBlank()) {
             LocationSearchHelper.search(context, searchQuery) { point, note ->
@@ -251,25 +284,17 @@ fun RouteEditorScreen(
                 )
             }
 
+            // 路线处理是两段式：点标签只算预览（不动路线），点「应用」才真正执行。
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                val processTabs = listOf("加密", "圆角", "平滑", "简化")
-                processTabs.forEachIndexed { index, label ->
+                processingModes.forEachIndexed { index, label ->
                     FilterChip(
                         selected = selectedProcess == index,
                         onClick = {
-                            selectedProcess = index
-                            rememberCurrent()
-                            val processed = when (index) {
-                                0 -> TrackGeometry.densify(track, 20.0, keepOriginal = true)
-                                1 -> TrackGeometry.roundCorners(track, 10.0, 45.0)
-                                2 -> TrackGeometry.smooth(track, 12.0, 6.0)
-                                else -> track.simplified(8.0)
-                            }
-                            onTrackReplace(processed)
-                            processingNote = label + " " + track.points.size + " -> " + processed.points.size + " 点"
+                            // 再点一次同一个标签 = 取消选择，回到「未选」。
+                            selectedProcess = if (selectedProcess == index) -1 else index
                         },
                         label = {
                             Text(
@@ -286,6 +311,25 @@ fun RouteEditorScreen(
                         ),
                     )
                 }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = previewText ?: "选一种处理方式，点「应用」生效",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                M3ePillButton(
+                    text = "应用",
+                    onClick = { applyPending() },
+                    enabled = previewTrack != null,
+                    primary = true,
+                    horizontalPadding = 16.dp,
+                )
             }
         }
     }
