@@ -119,13 +119,14 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Assemble debug (arm64-v8a only)
+      - name: Assemble debug
         run: |
           ./gradlew :app:assembleDebug --no-daemon --console=plain \
-            -Dorg.gradle.java.home="$JAVA_HOME" \
-            -Pandroid.injected.build.abi=arm64-v8a
+            -Dorg.gradle.java.home="$JAVA_HOME"
+          echo '--- produced APKs ---'
+          find app/build/outputs/apk -name '*.apk' -exec ls -la {} \;
 
-      - name: Upload debug APK
+      - name: Upload debug APK (arm64-v8a)
         uses: actions/upload-artifact@v4
         with:
           name: ghostrun-debug-arm64
