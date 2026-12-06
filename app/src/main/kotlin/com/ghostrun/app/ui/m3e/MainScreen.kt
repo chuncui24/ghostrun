@@ -1,10 +1,20 @@
-package com.ghostrun.app.ui
+package com.ghostrun.app.ui.m3e
 
+import com.ghostrun.app.ui.HomeCheckScreen
+import com.ghostrun.app.ui.RouteEditorScreen
+import com.ghostrun.app.ui.RouteListScreen
+import com.ghostrun.app.ui.RouteSimulateScreen
+
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Map
@@ -14,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +40,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.data.AppThemeMode
+import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.home.EnvCheck
@@ -67,6 +79,7 @@ fun MainScreen(
     heartRateStrategy: HeartRateStrategy = HeartRateStrategy.SMART_PROTECT,
     lastEnabledMaxSpeedMps: Float = SettingsStore.DEFAULT_MAX_SPEED_MPS,
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    uiTheme: AppUiTheme = AppUiTheme.MD3E,
     showHomeDiagnostics: Boolean = true,
     useSatelliteMap: Boolean = false,
     wifiBlockMode: com.ghostrun.app.data.WifiBlockMode = com.ghostrun.app.data.WifiBlockMode.OFF,
@@ -87,6 +100,7 @@ fun MainScreen(
     onConfigChange: (SimulationConfig) -> Unit,
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit = {},
     onThemeModeChange: (AppThemeMode) -> Unit = {},
+    onUiThemeChange: (AppUiTheme) -> Unit = {},
     onShowHomeDiagnosticsChange: (Boolean) -> Unit = {},
     onUseSatelliteMapChange: (Boolean) -> Unit = {},
     onWifiBlockModeChange: (com.ghostrun.app.data.WifiBlockMode) -> Unit = {},
@@ -205,9 +219,9 @@ fun MainScreen(
                         )
                     }
                 }
-                else -> PlaceholderScreen(
-                    title = "设置",
-                    message = "设置页会在下一步按 UX-FINAL 接入全局速度上限、路线检查和 GNSS 参数。",
+                else -> M3eSettingsScreen(
+                    uiTheme = uiTheme,
+                    onUiThemeChange = onUiThemeChange,
                 )
             }
         }
@@ -231,6 +245,50 @@ private fun PermissionGate(onRequestPermission: () -> Unit) {
         Button(onClick = onRequestPermission) {
             Text("申请权限")
         }
+    }
+}
+
+/**
+ * MD3E 主题的设置页。
+ *
+ * 原 m3e flavor 的设置页是占位符，合并后必须提供「界面风格」入口，
+ * 否则用户切到 MD3E 后无法切回 Miuix。其余参数请到 Miuix 的「设置 → 外观」调整。
+ */
+@Composable
+private fun M3eSettingsScreen(
+    uiTheme: AppUiTheme,
+    onUiThemeChange: (AppUiTheme) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(text = "设置", style = MaterialTheme.typography.headlineMedium)
+        Text(text = "界面风格 / 主题", style = MaterialTheme.typography.titleMedium)
+        listOf(
+            AppUiTheme.MIUIX to "Miuix — 完整界面（默认）",
+            AppUiTheme.MD3E to "MD3E — Material 3 简版",
+        ).forEach { (theme, label) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onUiThemeChange(theme) }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = uiTheme == theme,
+                    onClick = { onUiThemeChange(theme) },
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = label, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        Text(
+            text = "其他设置项请在 Miuix 界面的「设置」中调整。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

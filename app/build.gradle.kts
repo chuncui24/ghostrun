@@ -47,16 +47,8 @@ android {
         buildConfigField("String", "VERSION_NAME_BASE", "\"$appVersionName\"")
     }
 
-    // UI flavor：m3e = 当前 Material3 实现；miuix = 试验性 Miuix 首页 PoC。
-    flavorDimensions += "ui"
-    productFlavors {
-        create("m3e") {
-            dimension = "ui"
-        }
-        create("miuix") {
-            dimension = "ui"
-        }
-    }
+    // UI 主题：m3e / miuix 已合并为同一 App 内的两套可切换主题，
+    // 源码分别在 app/src/main/kotlin/com/ghostrun/app/ui/{m3e,miuix}/，不再有 productFlavors。
 
     // signingConfigs 必须在 buildTypes 之前声明，否则 buildTypes 里引用不到。
     // 注意：AGP 9 已自动创建 debug 签名配置，这里用别的名字覆盖它。
@@ -75,7 +67,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = signingConfigs.getByName("ghost")
         }
         debug {
@@ -95,6 +92,10 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // 高德 3D 地图 .so 默认 STORED；开启 legacy packaging 让其在 APK 中走 ZIP 压缩。
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 }
 
@@ -116,8 +117,8 @@ dependencies {
     implementation(libs.compose.material.icons.extended)
     debugImplementation(libs.compose.ui.tooling)
 
-    // Miuix PoC 只进入 miuix flavor，避免污染当前 M3E 构建。
-    "miuixImplementation"("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4")
+    // 两套 UI 同包共存：Miuix 与 Compose Material3 必须同时进入编译/运行 classpath。
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc04")
 
     // AndroidX
     implementation(libs.androidx.core.ktx)

@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.ghostrun.app.data.AppThemeMode
+import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
@@ -27,7 +28,8 @@ import com.ghostrun.app.location.MockLocationPermission
 import com.ghostrun.app.service.MockLocationService
 import com.ghostrun.app.service.RouteRecordingService
 import com.ghostrun.app.ui.theme.GhostRunTheme
-import com.ghostrun.app.ui.MainScreen
+import com.ghostrun.app.ui.m3e.MainScreen as M3eMainScreen
+import com.ghostrun.app.ui.miuix.MainScreen as MiuixMainScreen
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.io.TrackJsonCodec
 import com.ghostrun.core.route.Track
@@ -68,6 +70,7 @@ class MainActivity : ComponentActivity() {
     private var heartRateStrategyState by mutableStateOf(HeartRateStrategy.SMART_PROTECT)
     private var lastEnabledMaxSpeedState by mutableStateOf(SettingsStore.DEFAULT_MAX_SPEED_MPS)
     private var themeModeState by mutableStateOf(AppThemeMode.SYSTEM)
+    private var uiThemeState by mutableStateOf(AppUiTheme.MIUIX)
     private var showHomeDiagnosticsState by mutableStateOf(true)
     private var useSatelliteMapState by mutableStateOf(false)
     private var wifiBlockModeState by mutableStateOf(WifiBlockMode.OFF)
@@ -119,6 +122,7 @@ class MainActivity : ComponentActivity() {
         heartRateStrategyState = settings.heartRateStrategy
         lastEnabledMaxSpeedState = settings.lastEnabledMaxSpeedMps
         themeModeState = settings.themeMode
+        uiThemeState = settings.uiTheme
         showHomeDiagnosticsState = settings.showHomeDiagnostics
         useSatelliteMapState = settings.useSatelliteMap
         wifiBlockModeState = settings.wifiBlockMode
@@ -151,60 +155,123 @@ class MainActivity : ComponentActivity() {
             }
 
             GhostRunTheme {
-                MainScreen(
-                    permissionGranted = permissionState,
-                    onRequestPermission = { requestPermissions() },
-                    track = activeTrack,
-                    tracks = tracksState,
-                    activeTrackId = activeTrackIdState,
-                    config = configState,
-                    running = runningState,
-                    paused = pausedState,
-                    distanceMeters = distanceState,
-                    stepCount = stepsState,
-                    cadenceSpm = cadenceState,
-                    loopIndex = loopIndexState,
-                    heartRateBpm = heartRateState,
-                    speedHistory = speedHistory,
-                    heartRateStrategy = heartRateStrategyState,
-                    lastEnabledMaxSpeedMps = lastEnabledMaxSpeedState,
-                    themeMode = themeModeState,
-                    showHomeDiagnostics = showHomeDiagnosticsState,
-                    useSatelliteMap = useSatelliteMapState,
-                    wifiBlockMode = wifiBlockModeState,
-                    recordingState = recordingState,
-                    gpsProviderEnabled = gpsProviderEnabled,
-                    mockPermission = mockPermissionState,
-                    currentLocation = effectiveLocation,
-                    onTrackPointAdd = ::addTrackPoint,
-                    onTrackClear = ::clearTrack,
-                    onTrackToggleLoop = ::toggleLoop,
-                    onTrackLoadSample = ::loadSampleTrack,
-                    onTrackReplace = ::replaceTrack,
-                    onSelectTrack = ::selectTrack,
-                    onRenameTrack = ::renameTrack,
-                    onDeleteTrack = ::deleteTrack,
-                    onCreateTrack = ::createTrack,
-                    onTrackPointDelete = ::deleteTrackPoint,
-                    onConfigChange = ::updateConfig,
-                    onHeartRateStrategyChange = ::updateHeartRateStrategy,
-                    onThemeModeChange = ::updateThemeMode,
-                    onShowHomeDiagnosticsChange = ::updateShowHomeDiagnostics,
-                    onUseSatelliteMapChange = ::updateUseSatelliteMap,
-                    onWifiBlockModeChange = ::updateWifiBlockMode,
-                    onStart = ::startSimulation,
-                    onPause = ::pauseSimulation,
-                    onResume = ::resumeSimulation,
-                    onStop = ::stopSimulation,
-                    onPrepareRecording = ::prepareRouteRecording,
-                    onStartRecording = ::startRouteRecording,
-                    onPauseRecording = ::pauseRouteRecording,
-                    onResumeRecording = ::resumeRouteRecording,
-                    onResetRecording = ::resetRouteRecording,
-                    onStopRecording = ::stopRouteRecording,
-                    onSaveRecordedTrack = ::saveRecordedTrack,
-                    onRequestMockPermission = ::openMockSettings,
-                )
+                // 单 App 双主题：偏好落在 SettingsStore，切换后立即按当前分支渲染整套 UI。
+                // 两套 MainScreen 参数保持一致，新增的主题参数只在设置页使用。
+                when (uiThemeState) {
+                    AppUiTheme.MIUIX -> MiuixMainScreen(
+                        permissionGranted = permissionState,
+                        onRequestPermission = { requestPermissions() },
+                        track = activeTrack,
+                        tracks = tracksState,
+                        activeTrackId = activeTrackIdState,
+                        config = configState,
+                        running = runningState,
+                        paused = pausedState,
+                        distanceMeters = distanceState,
+                        stepCount = stepsState,
+                        cadenceSpm = cadenceState,
+                        loopIndex = loopIndexState,
+                        heartRateBpm = heartRateState,
+                        speedHistory = speedHistory,
+                        heartRateStrategy = heartRateStrategyState,
+                        lastEnabledMaxSpeedMps = lastEnabledMaxSpeedState,
+                        themeMode = themeModeState,
+                        uiTheme = uiThemeState,
+                        showHomeDiagnostics = showHomeDiagnosticsState,
+                        useSatelliteMap = useSatelliteMapState,
+                        wifiBlockMode = wifiBlockModeState,
+                        recordingState = recordingState,
+                        gpsProviderEnabled = gpsProviderEnabled,
+                        mockPermission = mockPermissionState,
+                        currentLocation = effectiveLocation,
+                        onTrackPointAdd = ::addTrackPoint,
+                        onTrackClear = ::clearTrack,
+                        onTrackToggleLoop = ::toggleLoop,
+                        onTrackLoadSample = ::loadSampleTrack,
+                        onTrackReplace = ::replaceTrack,
+                        onSelectTrack = ::selectTrack,
+                        onRenameTrack = ::renameTrack,
+                        onDeleteTrack = ::deleteTrack,
+                        onCreateTrack = ::createTrack,
+                        onTrackPointDelete = ::deleteTrackPoint,
+                        onConfigChange = ::updateConfig,
+                        onHeartRateStrategyChange = ::updateHeartRateStrategy,
+                        onThemeModeChange = ::updateThemeMode,
+                        onUiThemeChange = ::updateUiTheme,
+                        onShowHomeDiagnosticsChange = ::updateShowHomeDiagnostics,
+                        onUseSatelliteMapChange = ::updateUseSatelliteMap,
+                        onWifiBlockModeChange = ::updateWifiBlockMode,
+                        onStart = ::startSimulation,
+                        onPause = ::pauseSimulation,
+                        onResume = ::resumeSimulation,
+                        onStop = ::stopSimulation,
+                        onPrepareRecording = ::prepareRouteRecording,
+                        onStartRecording = ::startRouteRecording,
+                        onPauseRecording = ::pauseRouteRecording,
+                        onResumeRecording = ::resumeRouteRecording,
+                        onResetRecording = ::resetRouteRecording,
+                        onStopRecording = ::stopRouteRecording,
+                        onSaveRecordedTrack = ::saveRecordedTrack,
+                        onRequestMockPermission = ::openMockSettings,
+                    )
+
+                    AppUiTheme.MD3E -> M3eMainScreen(
+                        permissionGranted = permissionState,
+                        onRequestPermission = { requestPermissions() },
+                        track = activeTrack,
+                        tracks = tracksState,
+                        activeTrackId = activeTrackIdState,
+                        config = configState,
+                        running = runningState,
+                        paused = pausedState,
+                        distanceMeters = distanceState,
+                        stepCount = stepsState,
+                        cadenceSpm = cadenceState,
+                        loopIndex = loopIndexState,
+                        heartRateBpm = heartRateState,
+                        speedHistory = speedHistory,
+                        heartRateStrategy = heartRateStrategyState,
+                        lastEnabledMaxSpeedMps = lastEnabledMaxSpeedState,
+                        themeMode = themeModeState,
+                        uiTheme = uiThemeState,
+                        showHomeDiagnostics = showHomeDiagnosticsState,
+                        useSatelliteMap = useSatelliteMapState,
+                        wifiBlockMode = wifiBlockModeState,
+                        recordingState = recordingState,
+                        gpsProviderEnabled = gpsProviderEnabled,
+                        mockPermission = mockPermissionState,
+                        currentLocation = effectiveLocation,
+                        onTrackPointAdd = ::addTrackPoint,
+                        onTrackClear = ::clearTrack,
+                        onTrackToggleLoop = ::toggleLoop,
+                        onTrackLoadSample = ::loadSampleTrack,
+                        onTrackReplace = ::replaceTrack,
+                        onSelectTrack = ::selectTrack,
+                        onRenameTrack = ::renameTrack,
+                        onDeleteTrack = ::deleteTrack,
+                        onCreateTrack = ::createTrack,
+                        onTrackPointDelete = ::deleteTrackPoint,
+                        onConfigChange = ::updateConfig,
+                        onHeartRateStrategyChange = ::updateHeartRateStrategy,
+                        onThemeModeChange = ::updateThemeMode,
+                        onUiThemeChange = ::updateUiTheme,
+                        onShowHomeDiagnosticsChange = ::updateShowHomeDiagnostics,
+                        onUseSatelliteMapChange = ::updateUseSatelliteMap,
+                        onWifiBlockModeChange = ::updateWifiBlockMode,
+                        onStart = ::startSimulation,
+                        onPause = ::pauseSimulation,
+                        onResume = ::resumeSimulation,
+                        onStop = ::stopSimulation,
+                        onPrepareRecording = ::prepareRouteRecording,
+                        onStartRecording = ::startRouteRecording,
+                        onPauseRecording = ::pauseRouteRecording,
+                        onResumeRecording = ::resumeRouteRecording,
+                        onResetRecording = ::resetRouteRecording,
+                        onStopRecording = ::stopRouteRecording,
+                        onSaveRecordedTrack = ::saveRecordedTrack,
+                        onRequestMockPermission = ::openMockSettings,
+                    )
+                }
             }
         }
     }
@@ -590,6 +657,11 @@ class MainActivity : ComponentActivity() {
     private fun updateThemeMode(mode: AppThemeMode) {
         themeModeState = mode
         settings.themeMode = mode
+    }
+
+    private fun updateUiTheme(theme: AppUiTheme) {
+        uiThemeState = theme
+        settings.uiTheme = theme
     }
 
     private fun updateShowHomeDiagnostics(show: Boolean) {
