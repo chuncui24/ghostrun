@@ -23,7 +23,8 @@ git pull --rebase             # 开工前同步，减少冲突
 | 规则 | 说明 |
 |---|---|
 | **`local.properties` 绝不提交** | 里面有 `sdk.dir` 和高德三个 Key（`AMAP_KEY` / `AMAP_WEB_KEY` / `AMAP_WEB_SECURITY_CODE`）。已在 `.gitignore` 里，**不要**用 `git add -f` 加回来 |
-| **`keystore/`、`*.jks` 绝不提交** | 签名私钥 + 口令。口令从 `local.properties` 的 `KEYSTORE_PASSWORD` / `KEY_ALIAS` 读，**不要**把口令写回 `app/build.gradle.kts` |
+| **`keystore/`、`*.jks` 原则上绝不提交** | 签名私钥 + 口令。口令从 `local.properties` 的 `KEYSTORE_PASSWORD` / `KEY_ALIAS` 读，**不要**把口令写回 `app/build.gradle.kts`。**例外**见下一条。 |
+| **【私有阶段临时例外】`keystore/ghostrun.jks` + `keystore/ghostrun.properties` 目前入库** | 仅为本机/CI/协作方零配置构建。**开源发布前必须删除并重写 git 历史 + 换签名 key**，逐条见 [docs/OPEN-SOURCE-CHECKLIST.md](./docs/OPEN-SOURCE-CHECKLIST.md)。这是唯一被允许的例外，别把别的 `.jks`/`*.keystore` 也放进来。 |
 | **不要把 Key 写进代码/资源/文档** | 正确做法是运行时从 `local.properties` 读（`AmapWebConfig`、`app/build.gradle.kts` 的 `localProperty()` 是现成例子）。`local.properties.example` 只能有**空值**和申请步骤 |
 | **新协作人用自己的 Key** | 高德 Key 绑包名 `com.ghostrun.app` + SHA1，别人的 Key 在你机器上不生效。申请步骤见 `CREDENTIALS.md` |
 | **`_upstream/`、`build/`、`_asar-header.json`、`_mcp-readme.md` 不入库** | 上游参考克隆（45MB）和构建产物。需要上游源码时按 `README.md` 致谢里的地址自行 clone |
@@ -99,6 +100,12 @@ build.cmd release-v8a   :: 构建并显示 arm64-v8a Release APK（R8 + 资源�
 build.cmd apk           :: 两个 ABI 的 Debug APK
 build.cmd runEditor     :: 启动桌面路线编辑器
 ```
+
+> **云编译（GitHub Actions）**：`.github/workflows/android-build.yml` 在 Ubuntu runner 上跑
+> 等价于 `build.cmd check` 的单测（`:core:manualTest :editor:manualTest`）+ `:app:assembleDebug`。
+> CI **不经过 `build.cmd`**，直接用 `./gradlew`，且必须用 `-Dorg.gradle.java.home="$JAVA_HOME"`
+> 覆盖 `gradle.properties` 里钉死的 Windows JDK 路径。CI 出的是 Debug APK 且 `AMAP_KEY` 为空，
+> 地图不可用（只为验证编译/签名/可安装）。
 
 ### 4.2 构建失败排查顺序（别乱试）
 

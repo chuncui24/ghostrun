@@ -1,0 +1,93 @@
+# GhostRun —— GitHub Actions 云编译（编译 + core/editor 单测 + Debug APK）
+#
+# 设计要点：
+#   - 不走 build.cmd（它钉死 Windows 的 D:/AndroidToolchain/jdk21 / sdk）；
+#     直接用 ./gradlew，并用 -Dorg.gradle.java.home 覆盖 gradle.properties 里钉死的 Windows JDK。
+#   - 单测用自定义 manualTest 任务（Gradle 内置 :test 在 Kotlin 2.4.x 有 classpath bug，
+#     与本地 build.cmd check 等价）。
+#   - 签名 keystore 在私有阶段随仓库带（keystore/ghostrun.jks + ghostrun.properties），
+#     所以 CI 不需要任何 secret。AMAP_KEY 留空 → 产物可编译/可安装，但地图不可用（有意为之）。
+#   - 开源前请删除 keystore 并关闭 Actions（见 docs/OPEN-SOURCE-CHECKLIST.md）。
+name: Android Build
+
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Compile + unit tests (core + editor)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install required SDK platforms
+        run: sdkmanager "platforms;android-37" "build-tools;37.0.0" || true
+
+      - name: Prepare local.properties (placeholder; AMAP_KEY empty on purpose)
+        run: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          echo "AMAP_KEY=" >> local.properties
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Run core + editor unit tests
+        run: |
+          ./gradlew :core:manualTest :editor:manualTest --no-daemon --console=plain \
+            -Dorg.gradle.java.home="$JAVA_HOME"
+
+  assemble-debug:
+    name: Assemble debug APK (both ABIs)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install required SDK platforms
+        run: sdkmanager "platforms;android-37" "build-tools;37.0.0" || true
+
+      - name: Prepare local.properties
+        run: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          echo "AMAP_KEY=" >> local.properties
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Assemble debug
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon --console=plain \
+            -Dorg.gradle.java.home="$JAVA_HOME"
+
+      - name: Upload debug APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostrun-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

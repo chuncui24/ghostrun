@@ -58,8 +58,26 @@ build.cmd runEditor    # 启动 Windows 路线编辑器
 > MD3E 主题的「设置」页顶部也有同一开关，切过去后仍能切回。
 > 源码分别位于 `app/src/main/kotlin/com/ghostrun/app/ui/miuix/` 与 `ui/m3e/`。
 
-签名：默认使用 `keystore/ghostrun.jks`（debug/release 共用），口令从 `local.properties` 的 `KEYSTORE_PASSWORD` / `KEY_ALIAS` 读。
-**keystore 不进版本库**，clone 下来要自己生成一个放回 `keystore/ghostrun.jks`，或者改 `app/build.gradle.kts` 里的路径；换签名后高德 Key 绑定的 SHA1 也要跟着换。
+签名：默认使用 `keystore/ghostrun.jks`（debug/release 共用），口令从 `local.properties` 的 `KEYSTORE_PASSWORD` / `KEY_ALIAS` 读；读不到时回退到 `keystore/ghostrun.properties`。
+
+> ⚠️ **私有阶段临时约定（开源前必改）**：本仓库目前是**私有库**，为方便本机 / CI / 协作方零配置构建，
+> 临时把 `keystore/ghostrun.jks` 与口令文件 `keystore/ghostrun.properties` 一起**纳入了版本库**。
+> 这样 clone 下来直接 `build.cmd` / `./gradlew` 就能出包，CI 也不需要任何 secret。
+> **但这等于把签名私钥放进了 git 历史。** 一旦要开源（仓库转 public / 分发源码），**必须**按
+> [`docs/OPEN-SOURCE-CHECKLIST.md`](./docs/OPEN-SOURCE-CHECKLIST.md) 执行：删除 keystore、
+> **重写 git 历史**、**更换签名 key**、让 GitHub 清理旧对象缓存、改造/关闭 Actions。
+> 直接 fork 本仓库用于二次分发者，请自备 `keystore/ghostrun.jks` 与自己的高德 Key。
+
+## 云编译（GitHub Actions）
+
+仓库自带 `.github/workflows/android-build.yml`，在 GitHub 的 Ubuntu runner 上：
+
+- 跑等价于 `build.cmd check` 的单测（`:core:manualTest` + `:editor:manualTest`，共 200 个 @Test）；
+- 编译 `:app:assembleDebug` 并上传两个 ABI 的 Debug APK 作为 artifact。
+
+> CI 出的是 **Debug APK 且 `AMAP_KEY` 为空**，产物可安装但**地图不可用**（只为验证编译/签名/可安装）。
+> 原因：高德 Android Key 绑包名+SHA1，CI 不接真 Key。keystore 在私有阶段随仓库带，故无需 secret；
+> 开源后按 [`docs/OPEN-SOURCE-CHECKLIST.md`](./docs/OPEN-SOURCE-CHECKLIST.md) 删除 keystore 并改造 workflow。
 
 ## 高德 Key
 

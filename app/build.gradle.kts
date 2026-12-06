@@ -56,12 +56,16 @@ android {
         create("ghost") {
             // 统一签名：debug 和 release 用同一个 keystore，
             // 这样高德 Key 绑定的 SHA1 在两个构建类型下一致。
-            // 口令不写死在版本库里：从 local.properties 读 KEYSTORE_PASSWORD / KEY_ALIAS，
-            // 没配就回退到默认自用值，保证本机现有配置照常构建。
+            //
+            // 凭证来源优先级（前者覆盖后者）：
+            //   1. local.properties（本机开发，永不入库）
+            //   2. keystore/ghostrun.properties（私有阶段随仓库一起，方便 CI/他人零配置；
+            //      开源前删除，见 docs/OPEN-SOURCE-CHECKLIST.md）
+            //   3. 默认自用值（仅本机历史遗留，最后兜底）
             storeFile = rootProject.file("keystore/ghostrun.jks")
-            storePassword = localProperty("KEYSTORE_PASSWORD").ifEmpty { "ghostrun" }
-            keyAlias = localProperty("KEY_ALIAS").ifEmpty { "ghostrun" }
-            keyPassword = localProperty("KEYSTORE_PASSWORD").ifEmpty { "ghostrun" }
+            storePassword = propOr("KEYSTORE_PASSWORD", "ghostrun")
+            keyAlias = propOr("KEY_ALIAS", "ghostrun")
+            keyPassword = propOr("KEYSTORE_PASSWORD", "ghostrun")
         }
     }
 
@@ -137,6 +141,30 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test.junit)
     testRuntimeOnly(libs.junit)
+}
+
+/**
+ * 按优先级读一个构建属性：
+ *   1. local.properties
+ *   2. keystore/ghostrun.properties（私有阶段随仓库放的临时凭证文件）
+ *   3. fallback
+ * 用于签名口令/别名，保证「本机零改、CI 零 secret」都能构建。
+ */
+fun propOr(key: String, fallback: String): String =
+    localProperty(key).ifEmpty { keystoreProperty(key) }.ifEmpty { fallback }
+
+/** 从 keystore/ghostrun.properties 读一个键，读不到返回空串。 */
+fun keystoreProperty(key: String): String {
+    val f = rootProject.file("keystore/ghostrun.properties")
+    if (!f.exists()) return ""
+    val prefix = "$key="
+    f.readLines(Charsets.ISO_8859_1).forEach { line ->
+        val trimmed = line.trim()
+        if (trimmed.startsWith(prefix)) {
+            return trimmed.removePrefix(prefix).trim()
+        }
+    }
+    return ""
 }
 
 /** 从 local.properties 读一个键，读不到返回空串。 */

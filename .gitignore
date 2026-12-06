@@ -18,6 +18,8 @@ captures/
 # ---- 本机工具链与临时目录 ----
 .toolchain/
 .plan-mode/
+.gradle-home/
+.ssh443-kit/
 
 # ---- 上游参考克隆（LSPosed / libxposed / fuckschoolrun，按各自仓库另行 clone）----
 _upstream/
@@ -29,10 +31,17 @@ _mcp-readme.md
 *.log
 *.err
 
-# ---- 签名与凭证（绝不入库）----
-keystore/
+# ---- 签名与凭证 ----
+# 【私有阶段例外 · 开源前必须回退】
+# 目前私有库为方便 CI/他人零配置构建，临时纳入 keystore/ghostrun.jks 与其口令文件
+# keystore/ghostrun.properties。开源发布前必须删除这两者并恢复本节原始忽略规则
+# （详见 docs/OPEN-SOURCE-CHECKLIST.md，且必须重写 git 历史 + 更换签名 key）。
+# 下面先整体忽略，再用白名单放行这两个文件。
+# 注意 gitignore 的语义：负向规则必须放在所有匹配该路径的规则之后，且要先放行目录本身。
+keystore/*
+!keystore/ghostrun.jks
+!keystore/ghostrun.properties
 keystore.properties
-*.jks
 *.keystore
 *.p12
 *.pepk
