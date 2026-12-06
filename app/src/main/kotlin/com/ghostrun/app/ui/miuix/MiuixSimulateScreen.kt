@@ -1,4 +1,4 @@
-package com.ghostrun.app.ui
+package com.ghostrun.app.ui.miuix
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background

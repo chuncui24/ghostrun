@@ -1,4 +1,4 @@
-package com.ghostrun.app.ui
+package com.ghostrun.app.ui.miuix
 
 import android.content.Context
 import android.graphics.Bitmap

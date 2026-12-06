@@ -43,6 +43,17 @@ enum class AppThemeMode {
 }
 
 /**
+ * App 界面风格（同一应用内共存的两套 UI）。
+ *
+ * 默认 Miuix：原 miuix flavor 是完整实现；MD3E 为原 m3e flavor 的 Material3 简版。
+ * 偏好落在与模拟配置相同的 SharedPreferences 里，切换后冷启动仍然保留。
+ */
+enum class AppUiTheme {
+    MIUIX,
+    MD3E,
+}
+
+/**
  * 设置持久化。
  *
  * 关键约束（HANDOFF round3 §3.5）：
@@ -217,6 +228,15 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_THEME_MODE, value.name).apply()
         }
 
+    /** 界面风格（Miuix / MD3E），默认 Miuix。 */
+    var uiTheme: AppUiTheme
+        get() = runCatching {
+            AppUiTheme.valueOf(prefs.getString(KEY_UI_THEME, AppUiTheme.MIUIX.name)!!)
+        }.getOrDefault(AppUiTheme.MIUIX)
+        set(value) {
+            prefs.edit().putString(KEY_UI_THEME, value.name).apply()
+        }
+
     /** 首页环境诊断详情开关（仅控制首页展示）。 */
     var showHomeDiagnostics: Boolean
         get() = prefs.getBoolean(KEY_SHOW_HOME_DIAGNOSTICS, true)
@@ -299,6 +319,7 @@ class SettingsStore(context: Context) {
         const val KEY_HR_JITTER_SCALE = "hr_jitter_scale"
         const val KEY_LAST_MAX_SPEED = "last_max_speed"
         const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_UI_THEME = "ui_theme"
         const val KEY_SHOW_HOME_DIAGNOSTICS = "show_home_diagnostics"
         const val KEY_SATELLITE_MAP = "use_satellite_map"
         const val KEY_PATH_JITTER_SIDE = "path_jitter_side"

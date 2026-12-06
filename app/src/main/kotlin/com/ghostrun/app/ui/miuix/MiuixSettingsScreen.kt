@@ -1,5 +1,8 @@
-package com.ghostrun.app.ui
+package com.ghostrun.app.ui.miuix
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings as AndroidSettings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,29 +17,35 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.data.AppThemeMode
+import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.core.sim.HeartRateProfile
@@ -44,6 +53,7 @@ import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.PathJitterSide
 import com.ghostrun.core.sim.SimulationConfig
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Switch
@@ -57,9 +67,11 @@ import kotlin.math.roundToInt
  *
  * - stage 0 = 设置主页（标题 + 分类卡片列表）
  * - stage 1..5 = 分类子页（返回箭头 + 分类标题 + 该分类原分组内容）
- * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观
+ * - stage 6 = 关于（应用名称、版本、说明与相关入口）
+ * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观、6 关于
  *
- * 公开签名保持不变，MainScreen 调用点无需改动。
+ * stage 由 MainScreen 持有：系统手势返回与子页左上角按钮都通过
+ * onStageChange(0) 退回设置主页，避免手势返回绕过子页层级直接跳首页。
  */
 @Composable
 internal fun MiuixSettingsScreen(
@@ -67,16 +79,19 @@ internal fun MiuixSettingsScreen(
     heartRateStrategy: HeartRateStrategy,
     lastEnabledMaxSpeedMps: Float,
     themeMode: AppThemeMode,
+    uiTheme: AppUiTheme,
     wifiBlockMode: WifiBlockMode,
+    stage: Int,
+    onStageChange: (Int) -> Unit,
+    onOpenPermissionGuide: () -> Unit,
     onConfigChange: (SimulationConfig) -> Unit,
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
+    onUiThemeChange: (AppUiTheme) -> Unit,
     onWifiBlockModeChange: (WifiBlockMode) -> Unit,
 ) {
-    var stage by remember { mutableIntStateOf(0) }
-
     when (stage) {
-        1 -> SettingsSubPage(title = "配速", onBack = { stage = 0 }) {
+        1 -> SettingsSubPage(title = "配速", onBack = { onStageChange(0) }) {
             PacingSection(
                 config = config,
                 lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
@@ -84,7 +99,7 @@ internal fun MiuixSettingsScreen(
             )
         }
 
-        2 -> SettingsSubPage(title = "心率", onBack = { stage = 0 }) {
+        2 -> SettingsSubPage(title = "心率", onBack = { onStageChange(0) }) {
             HeartRateSection(
                 config = config,
                 heartRateStrategy = heartRateStrategy,
@@ -93,22 +108,31 @@ internal fun MiuixSettingsScreen(
             )
         }
 
-        3 -> SettingsSubPage(title = "GNSS 仿真噪声", onBack = { stage = 0 }) {
+        3 -> SettingsSubPage(title = "GNSS 仿真噪声", onBack = { onStageChange(0) }) {
             GnssSection(config = config, onConfigChange = onConfigChange)
         }
 
-        4 -> SettingsSubPage(title = "反检测（WiFi）", onBack = { stage = 0 }) {
+        4 -> SettingsSubPage(title = "反检测（WiFi）", onBack = { onStageChange(0) }) {
             WifiSection(
                 wifiBlockMode = wifiBlockMode,
                 onWifiBlockModeChange = onWifiBlockModeChange,
             )
         }
 
-        5 -> SettingsSubPage(title = "外观", onBack = { stage = 0 }) {
-            AppearanceSection(themeMode = themeMode, onThemeModeChange = onThemeModeChange)
+        5 -> SettingsSubPage(title = "外观", onBack = { onStageChange(0) }) {
+            AppearanceSection(
+                themeMode = themeMode,
+                uiTheme = uiTheme,
+                onThemeModeChange = onThemeModeChange,
+                onUiThemeChange = onUiThemeChange,
+            )
         }
 
-        else -> SettingsHome(onOpenCategory = { stage = it })
+        6 -> SettingsSubPage(title = "关于", onBack = { onStageChange(0) }) {
+            AboutScreen(onOpenPermissionGuide = onOpenPermissionGuide)
+        }
+
+        else -> SettingsHome(onOpenCategory = onStageChange)
     }
 }
 
@@ -163,8 +187,92 @@ private fun SettingsHome(onOpenCategory: (Int) -> Unit) {
                 SettingsCategoryRow(
                     icon = Icons.Filled.Palette,
                     title = "外观",
-                    subtitle = "主题明暗配色与后续规划",
+                    subtitle = "界面风格、主题明暗配色",
                     onClick = { onOpenCategory(5) },
+                )
+                SettingsDivider()
+                SettingsCategoryRow(
+                    icon = Icons.Filled.Info,
+                    title = "关于",
+                    subtitle = "应用名称、版本信息与相关入口",
+                    onClick = { onOpenCategory(6) },
+                )
+            }
+        }
+    }
+}
+
+/** 关于页：应用名称、版本、简要说明与相关入口。沿用设置主页的 Card / 列表行，风格一致。 */
+@Composable
+private fun AboutScreen(onOpenPermissionGuide: () -> Unit) {
+    val context = LocalContext.current
+
+    fun openAppInfo() {
+        context.startActivity(
+            Intent(
+                AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + context.packageName),
+            )
+        )
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Info,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                Text(
+                    text = "GhostRun",
+                    color = MiuixTheme.colorScheme.onBackground,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "版本 ${BuildConfig.VERSION_NAME}",
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontSize = 13.sp,
+                )
+                HorizontalDivider(color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.08f))
+                Text(
+                    text = "GhostRun 是基于 LSPosed 注入与高德地图能力的运行环境辅助工具，提供路径编辑、轨迹模拟、设备自检与权限引导。",
+                    color = MiuixTheme.colorScheme.onBackground,
+                    fontSize = 13.sp,
+                )
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsCategoryRow(
+                    icon = Icons.Filled.Info,
+                    title = "权限引导",
+                    subtitle = "查看并申请运行所需的系统权限",
+                    onClick = onOpenPermissionGuide,
+                )
+                SettingsDivider()
+                SettingsCategoryRow(
+                    icon = Icons.Filled.Settings,
+                    title = "应用信息",
+                    subtitle = "在系统设置中查看权限与存储占用",
+                    onClick = { openAppInfo() },
                 )
             }
         }
@@ -553,13 +661,33 @@ private fun WifiSection(
 @Composable
 private fun AppearanceSection(
     themeMode: AppThemeMode,
+    uiTheme: AppUiTheme,
     onThemeModeChange: (AppThemeMode) -> Unit,
+    onUiThemeChange: (AppUiTheme) -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            SettingsPickerRow(
+                title = "界面风格",
+                selectedLabel = when (uiTheme) {
+                    AppUiTheme.MIUIX -> "Miuix"
+                    AppUiTheme.MD3E -> "MD3E"
+                },
+                subtitle = "切换后立即生效，偏好会保留到下次启动",
+                options = listOf(
+                    "Miuix" to "完整 Miuix 界面（默认）",
+                    "MD3E" to "Material 3 简版界面",
+                ),
+                onSelect = { idx ->
+                    onUiThemeChange(if (idx == 0) AppUiTheme.MIUIX else AppUiTheme.MD3E)
+                },
+            )
+
+            SettingsDivider()
+
             SettingsPickerRow(
                 title = "主题外观",
                 selectedLabel = when (themeMode) {

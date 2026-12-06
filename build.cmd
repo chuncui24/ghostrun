@@ -2,12 +2,17 @@
 REM GhostRun build launcher
 REM
 REM Usage:
-REM   build.cmd                -> gradle check (compile + tests)
-REM   build.cmd apk            -> build both ABI APKs (armeabi-v7a + arm64-v8a)
-REM   build.cmd apk-v7a        -> build and show armeabi-v7a APK
-REM   build.cmd apk-v8a        -> build and show arm64-v8a APK
+REM   build.cmd                -> gradle check (compile + core/editor tests)
+REM   build.cmd apk            -> Debug APKs, both ABIs (armeabi-v7a + arm64-v8a)
+REM   build.cmd apk-v7a        -> Debug APK, armeabi-v7a
+REM   build.cmd apk-v8a        -> Debug APK, arm64-v8a
+REM   build.cmd release        -> Release APKs (R8 + resource shrink), both ABIs
+REM   build.cmd release-v8a    -> Release APK, arm64-v8a
 REM   build.cmd runEditor      -> launch the Windows route editor
 REM   build.cmd <any gradle>   -> pass-through to gradlew
+REM
+REM UI flavors (m3e / miuix) are gone: both themes live in one app and the
+REM output APKs no longer carry a flavor segment in name or path.
 
 setlocal
 
@@ -34,33 +39,55 @@ if "%ARG%"=="" (
 if /I "%ARG%"=="apk" goto APK
 if /I "%ARG%"=="apk-v7a" goto APK_V7A
 if /I "%ARG%"=="apk-v8a" goto APK_V8A
+if /I "%ARG%"=="release" goto RELEASE
+if /I "%ARG%"=="release-v8a" goto RELEASE_V8A
 
 echo Task = %*
 call gradlew.bat %* --console=plain
 exit /b %ERRORLEVEL%
 
 :APK
-echo Task = assembleMiuixDebug (ABI splits: armeabi-v7a + arm64-v8a)
-call gradlew.bat :app:assembleMiuixDebug --console=plain
-call :SHOW app-miuix-armeabi-v7a-debug.apk
-call :SHOW app-miuix-arm64-v8a-debug.apk
-exit /b %ERRORLEVEL%
+echo Task = assembleDebug (DEBUG APKs, ABI splits: armeabi-v7a + arm64-v8a)
+call gradlew.bat :app:assembleDebug --console=plain
+set "BUILD_RC=%ERRORLEVEL%"
+call :SHOW debug app-armeabi-v7a-debug.apk
+call :SHOW debug app-arm64-v8a-debug.apk
+exit /b %BUILD_RC%
 
 :APK_V7A
-call gradlew.bat :app:assembleMiuixDebug --console=plain
-call :SHOW app-miuix-armeabi-v7a-debug.apk
-exit /b %ERRORLEVEL%
+echo Task = assembleDebug (DEBUG APK, armeabi-v7a)
+call gradlew.bat :app:assembleDebug --console=plain
+set "BUILD_RC=%ERRORLEVEL%"
+call :SHOW debug app-armeabi-v7a-debug.apk
+exit /b %BUILD_RC%
 
 :APK_V8A
-call gradlew.bat :app:assembleMiuixDebug --console=plain
-call :SHOW app-miuix-arm64-v8a-debug.apk
-exit /b %ERRORLEVEL%
+echo Task = assembleDebug (DEBUG APK, arm64-v8a)
+call gradlew.bat :app:assembleDebug --console=plain
+set "BUILD_RC=%ERRORLEVEL%"
+call :SHOW debug app-arm64-v8a-debug.apk
+exit /b %BUILD_RC%
+
+:RELEASE
+echo Task = assembleRelease (RELEASE APKs, R8 + shrinkResources, both ABIs)
+call gradlew.bat :app:assembleRelease --console=plain
+set "BUILD_RC=%ERRORLEVEL%"
+call :SHOW release app-armeabi-v7a-release.apk
+call :SHOW release app-arm64-v8a-release.apk
+exit /b %BUILD_RC%
+
+:RELEASE_V8A
+echo Task = assembleRelease (RELEASE APK, arm64-v8a)
+call gradlew.bat :app:assembleRelease --console=plain
+set "BUILD_RC=%ERRORLEVEL%"
+call :SHOW release app-arm64-v8a-release.apk
+exit /b %BUILD_RC%
 
 :SHOW
-set "P=app\build\outputs\apk\miuix\debug\%~1"
+set "P=app\build\outputs\apk\%~1\%~2"
 if exist "%P%" (
     echo APK: %P%
-    for %%A in ("%P%") do echo   size=%%~zA bytes
+    powershell -NoProfile -Command "$b=(Get-Item -LiteralPath '%P%').Length; '  size={0} bytes ({1:N2} MB)' -f $b, ($b/1MB)"
 ) else (
     echo MISSING: %P%
 )
