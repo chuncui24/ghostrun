@@ -219,13 +219,15 @@ fun MainScreen(
                     if (forward) {
                         ContentTransform(
                             targetContentEnter = slideInHorizontally(spec) { it },
-                            initialContentExit = slideOutHorizontally(spec) { 0 },
+                            // 1px 而非 0：0px 退出会被 Compose 当成已完成，旧页提前移除。
+                            initialContentExit = slideOutHorizontally(spec) { 1 },
                             targetContentZIndex = 1f,
                             sizeTransform = null,
                         )
                     } else {
                         ContentTransform(
-                            targetContentEnter = slideInHorizontally(spec) { 0 },
+                            // 返回目标页保留 1px 入场位移，确保第一帧就参与合成。
+                            targetContentEnter = slideInHorizontally(spec) { 1 },
                             initialContentExit = slideOutHorizontally(spec) { it },
                             targetContentZIndex = -1f,
                             sizeTransform = null,

@@ -1107,6 +1107,7 @@ MD3E 的 `RouteEditorScreen` 不再把两排操作按钮当作 `Column` 的独�
 
 用户实机录像里，从设置主页进入子页 / 从子页退回首页时，会闪过一帧只剩底栏的纯黑页面。根因是 `AnimatedContent` 的 `ExitTransition.None` / `EnterTransition.None` 在部分情况下会让旧页或目标页在转场开始瞬间就退出组合，而另一页仍在滑动，于是露出外层纯黑背景。
 
-- **Miuix**：前进/切 Tab 时，旧页改为 `slideOutHorizontally(spec) { 0 }`，在整个转场期间保持原位、不参与位移，等目标页盖满后再退场；返回时目标页改为 `slideInHorizontally(spec) { 0 }`，保证起始帧就绘制在旧页下方。这样三处转场都始终至少有一张不透明页面在屏幕上。
+- **Miuix**：前进/切 Tab 时，旧页改为 `slideOutHorizontally(spec) { 1 }`，只做 1px 位移，既让退出动画真正运行到目标页盖满，又在视觉上保持原地；返回时目标页改为 `slideInHorizontally(spec) { 1 }`，保证起始帧就绘制在旧页下方。这样三处转场都始终至少有一张不透明页面在屏幕上。
+- **关键坑**：把退出偏移写成 `0` 时，Compose 会把这个 `slideOut` 当成“已经完成”，旧页在目标页滑入前就被移除，转场开头会露出一帧黑底；必须留 1px 的非零位移。
 - **MD3E**：同一套几何同步修改。
 - **验收**：`build.cmd check` 通过；重点回归 Miuix 设置主页 ↔ 外观、设置 ↔ 首页，以及 MD3E 路径编辑 ↔ 模拟。

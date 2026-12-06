@@ -730,20 +730,23 @@ private fun routeTransition(initial: MiuixRoute, target: MiuixRoute): ContentTra
             targetContentEnter = slideInHorizontally(
                 animationSpec = tween(220, easing = SinOutEasing),
             ) { fullWidth -> if (forward) fullWidth / 8 else -fullWidth / 8 },
-            initialContentExit = slideOutHorizontally(spec) { 0 },
+            // 退出必须有一个极小但非零的位移：0px 的 slideOut 会被 Compose 视为
+            // 已完成，旧页在目标页滑入前就被移除，转场开头会露出一帧黑底。
+            initialContentExit = slideOutHorizontally(spec) { 1 },
             targetContentZIndex = 1f,
             sizeTransform = null,
         )
 
         forward -> ContentTransform(
             targetContentEnter = slideInHorizontally(spec) { it },
-            initialContentExit = slideOutHorizontally(spec) { 0 },
+            initialContentExit = slideOutHorizontally(spec) { 1 },
             targetContentZIndex = 1f,
             sizeTransform = null,
         )
 
         else -> ContentTransform(
-            targetContentEnter = slideInHorizontally(spec) { 0 },
+            // 返回时目标页也留 1px 位移，避免 0px 进入被当成已完成而少画一帧。
+            targetContentEnter = slideInHorizontally(spec) { 1 },
             initialContentExit = slideOutHorizontally(spec) { it },
             targetContentZIndex = -1f,
             sizeTransform = null,
