@@ -51,6 +51,8 @@ class RouteRecordingService : Service() {
     private val recorder = TrackRecorder()
     private var listeningGps = false
     private var lastNotificationAt = 0L
+    /** 上次发快照时的点数，用来避免每个 GPS 点都拷一遍整份列表。 */
+    private var lastPublishedPointCount = -1
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -122,6 +124,7 @@ class RouteRecordingService : Service() {
                 _gpsProviderEnabled.value = isGpsEnabled()
                 startGpsUpdates()
                 recorder.start()
+                lastPublishedPointCount = -1
                 publishState()
                 handler.removeCallbacks(elapsedTicker)
                 handler.postDelayed(elapsedTicker, 1000L)
@@ -152,6 +155,7 @@ class RouteRecordingService : Service() {
                 val currentLoc = recorder.snapshot().currentLocation
                 val currentAcc = recorder.snapshot().lastAccuracyMeters
                 recorder.reset()
+                lastPublishedPointCount = -1
                 if (currentLoc != null) {
                     recorder.onSample(
                         RecordedLocationSample(
@@ -189,6 +193,7 @@ class RouteRecordingService : Service() {
         handler.removeCallbacks(elapsedTicker)
         stopGpsUpdates()
         recorder.reset()
+        lastPublishedPointCount = -1
         _isServiceActive.value = false
         publishState()
         // 收尾：确保模拟服务停止、TestProvider 注销，并把 running/paused 落盘复位
@@ -305,19 +310,25 @@ class RouteRecordingService : Service() {
             isMock = isMock,
         )
         recorder.onSample(sample)
-        val snap = publishState()
-        if (snap.phase == RecordingPhase.RECORDING) {
-            val now = System.currentTimeMillis()
-            if (now - lastNotificationAt >= 2000L) {
-                lastNotificationAt = now
-                updateNotification(
-                    String.format(
-                        Locale.US,
-                        "正在录制 · %.0f m · %d 点",
-                        snap.totalDistanceMeters,
-                        snap.points.size,
-                    ),
-                )
+        // snapshot() 会把整份点列表拷出来（长距离录制时是几千个对象）。
+        // 只有点数真的变了才重发快照；其余情况交给 1Hz 的 elapsedTicker。
+        val count = recorder.pointCount()
+        if (count != lastPublishedPointCount) {
+            lastPublishedPointCount = count
+            val snap = publishState()
+            if (snap.phase == RecordingPhase.RECORDING) {
+                val now = System.currentTimeMillis()
+                if (now - lastNotificationAt >= 2000L) {
+                    lastNotificationAt = now
+                    updateNotification(
+                        String.format(
+                            Locale.US,
+                            "正在录制 · %.0f m · %d 点",
+                            snap.totalDistanceMeters,
+                            snap.points.size,
+                        ),
+                    )
+                }
             }
         }
     }

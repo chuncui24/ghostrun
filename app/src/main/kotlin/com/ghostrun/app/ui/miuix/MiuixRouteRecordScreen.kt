@@ -393,7 +393,7 @@ internal fun MiuixRouteRecordScreen(
 }
 
 @Composable
-private fun FollowLocationPill(
+internal fun FollowLocationPill(
     following: Boolean,
     onToggle: () -> Unit,
 ) {

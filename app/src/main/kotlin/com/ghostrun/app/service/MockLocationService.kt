@@ -76,6 +76,10 @@ class MockLocationService : Service() {
     private var appliedWifiMode: WifiBlockMode? = null
     /** 联动遥测日志节流。 */
     private var lastLinkTelemetryAt = 0L
+    /** 上一帧的真实时间戳（elapsedRealtime），用于算真实 dt；0 表示还没跑过。 */
+    private var lastTickAt = 0L
+    /** Settings.Global 跨进程串的写入节流。 */
+    private var lastGlobalWriteAt = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -109,8 +113,7 @@ class MockLocationService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // intent 为 null 说明是系统重启的，不要用默认坐标，从 prefs 恢复
         if (intent == null) {
-            restoreOrLoadConfig()
-            return START_STICKY
+            return resumeAfterSystemRestart()
         }
 
         when (intent.action) {
@@ -119,7 +122,9 @@ class MockLocationService : Service() {
                 readWifiBlockMode(intent)
                 applyWifiPolicy()
                 simulator?.updateConfig(config)
+                lastGlobalWriteAt = 0L
                 saveProgress()
+                publishProgress()
                 broadcastState()
             }
 
@@ -247,6 +252,46 @@ class MockLocationService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * 系统重启服务（START_STICKY，intent 为 null）后的续跑。
+     *
+     * 之前只 `restoreOrLoadConfig()` 就 return：通知常驻、WakeLock 持有、
+     * TestProvider 已注册，但循环没起来，等于「看着在跑其实没注入」，
+     * 而 prefs 里的 KEY_RUNNING 仍是 true，UI 会一直显示「运行中」。
+     *
+     * 这里按落盘状态决定：能续跑就续跑，不能续跑就直接收摊，
+     * 不留一个空转的前台服务。
+     */
+    private fun resumeAfterSystemRestart(): Int {
+        restoreOrLoadConfig()
+        val wasRunning = prefs.getBoolean(KEY_RUNNING, false)
+        val wasPaused = prefs.getBoolean(KEY_PAUSED, false)
+        val sim = simulator
+        if (sim == null || (!wasRunning && !wasPaused)) {
+            android.util.Log.i(TAG, "system restart: nothing to resume, stopping")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (RouteRecordingService.isServiceActive.value) {
+            android.util.Log.w(TAG, "system restart: route recording is active, stopping")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (wasRunning) {
+            android.util.Log.i(TAG, "system restart: resuming simulation loop")
+            running = false
+            paused = false
+            lastTickAt = 0L
+            startLoop()
+        } else {
+            android.util.Log.i(TAG, "system restart: restoring paused state")
+            paused = true
+            updateNotification("已暂停")
+        }
+        publishProgress()
+        return START_STICKY
+    }
+
     override fun onDestroy() {
         stopLoop()
         // 注销模拟 Provider，否则下次启动 addTestProvider 会因已存在而失败
@@ -357,21 +402,26 @@ class MockLocationService : Service() {
         if (running) return
         running = true
         paused = false
+        lastTickAt = 0L
         updateNotification("模拟中")
         handler.post(tickRunnable)
+        publishProgress()
     }
 
     private fun pauseLoop() {
         if (!running) return
         running = false
         paused = true
+        lastTickAt = 0L
         handler.removeCallbacks(tickRunnable)
+        lastGlobalWriteAt = 0L
         saveProgress()
         prefs.edit()
             .putBoolean(KEY_RUNNING, false)
             .putBoolean(KEY_PAUSED, true)
             .apply()
         updateNotification("已暂停")
+        publishProgress()
         broadcastState()
     }
 
@@ -396,6 +446,7 @@ class MockLocationService : Service() {
         paused = false
         startedByUser = false
         latestHeartRateBpm = 0
+        lastTickAt = 0L
         _currentLocation.value = null
         handler.removeCallbacks(tickRunnable)
         if (resetProgress) {
@@ -422,6 +473,7 @@ class MockLocationService : Service() {
             } catch (_: Throwable) {
             }
         } else {
+            lastGlobalWriteAt = 0L
             saveProgress()
             prefs.edit()
                 .putBoolean(KEY_RUNNING, false)
@@ -429,7 +481,28 @@ class MockLocationService : Service() {
                 .apply()
         }
         updateNotification("已停止")
+        publishProgress()
         if (wasActive || resetProgress) broadcastState()
+    }
+
+    /**
+     * 把当前进度推给 UI 的单一通道。
+     *
+     * UI 之前有三条刷新路径（SharedPreferences 每秒轮询 + currentLocation +
+     * speedHistory 两个 StateFlow），这里把「里程/步数/步频/圈数/心率/运行态」
+     * 合成一个快照，UI 只需订阅这一条。
+     */
+    private fun publishProgress() {
+        val sim = simulator
+        _progress.value = SimProgress(
+            running = running,
+            paused = paused,
+            distanceMeters = sim?.currentTotalDistance ?: 0.0,
+            stepCount = sim?.currentStepCount ?: 0L,
+            cadenceSpm = sim?.currentCadence ?: 0.0,
+            loopIndex = sim?.currentLoopIndex ?: 0,
+            heartRateBpm = latestHeartRateBpm,
+        )
     }
 
     /**
@@ -463,11 +536,17 @@ class MockLocationService : Service() {
             }
             val sim = simulator ?: return
 
-            val frame = sim.advance(config.tickMillis)
+            // 用真实时间差推进：postDelayed 的累计漂移会让「标称 1s 一帧」
+            // 实际变成 1.0x s，注入速度就系统性低于配置值。
+            val now = SystemClock.elapsedRealtime()
+            val dt = if (lastTickAt == 0L) config.tickMillis else (now - lastTickAt)
+            lastTickAt = now
+            val frame = sim.advance(dt.coerceIn(MIN_TICK_MS, MAX_TICK_MS))
             latestHeartRateBpm = frame.heartRateBpm
             _speedHistory.value = (_speedHistory.value + frame.speedMps).takeLast(MAX_SPEED_HISTORY_POINTS)
             injectLocation(frame)
             _currentLocation.value = frame.point
+            publishProgress()
 
             // 联动/速度遥测：每 ~2s 一条，便于 logfox 验证速度步频是否随强度变化
             val telemetryNow = SystemClock.elapsedRealtime()
@@ -477,12 +556,13 @@ class MockLocationService : Service() {
                     TAG,
                     String.format(
                         Locale.US,
-                        "tick speed=%.2f cadence=%.1f steps=%d finished=%b linked=%b",
+                        "tick speed=%.2f cadence=%.1f steps=%d finished=%b linked=%b dt=%d",
                         frame.speedMps,
                         frame.cadenceSpm,
                         frame.stepCount,
                         frame.finished,
                         config.pacingMode == com.ghostrun.core.sim.PacingMode.LINKED,
+                        dt,
                     ),
                 )
             }
@@ -490,9 +570,12 @@ class MockLocationService : Service() {
             if (frame.finished) {
                 running = false
                 paused = false
+                lastTickAt = 0L
                 _currentLocation.value = null
                 updateNotification("已完成")
+                lastGlobalWriteAt = 0L
                 saveProgress()
+                publishProgress()
                 broadcastState()
                 return
             }
@@ -579,7 +662,7 @@ class MockLocationService : Service() {
 
     private fun saveProgressThrottled() {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastSaveAt < 1000) return
+        if (now - lastSaveAt < SAVE_INTERVAL_MS) return
         lastSaveAt = now
         saveProgress()
     }
@@ -609,9 +692,15 @@ class MockLocationService : Service() {
 
         // 发布跨进程状态串供 LSPosed 模块读取。需要 WRITE_SECURE_SETTINGS；
         // 无权限时跳过并只警告一次（模块另有 StepProvider 通道兜底，不会因此失效）。
+        //
+        // 这是走 ContentResolver → system_server 的系统级写，1Hz 太密；
+        // 步数/心率对目标 App 来说 2s 一次足够（SensorHub 另有 500ms 的 StepProvider 通道）。
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastGlobalWriteAt < GLOBAL_WRITE_INTERVAL_MS) return
         if (checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
+            lastGlobalWriteAt = now
             try {
                 android.provider.Settings.Global.putString(
                     contentResolver,
@@ -691,11 +780,23 @@ class MockLocationService : Service() {
         private val _speedHistory = kotlinx.coroutines.flow.MutableStateFlow<List<Double>>(emptyList())
         val speedHistory: kotlinx.coroutines.flow.StateFlow<List<Double>> = _speedHistory
 
+        private val _progress = kotlinx.coroutines.flow.MutableStateFlow(SimProgress())
+        /** UI 订阅的唯一进度通道：里程/步数/步频/圈数/心率/运行态合成一个快照。 */
+        val progress: kotlinx.coroutines.flow.StateFlow<SimProgress> = _progress
+
         private const val MAX_SPEED_HISTORY_POINTS = 60
         private const val TAG = "GhostRunMock"
         private const val CHANNEL_ID = "ghostrun_mock"
         private const val NOTIFICATION_ID = 1
         private const val PREFS_NAME = "ghostrun_mock"
+
+        /** 进度落盘间隔：2s 足够，1Hz 只会白白增加磁盘写。 */
+        private const val SAVE_INTERVAL_MS = 2_000L
+        /** Settings.Global 跨进程串的写入间隔（system_server IPC）。 */
+        private const val GLOBAL_WRITE_INTERVAL_MS = 2_000L
+        /** 真实 dt 的夹取范围：防止息屏/卡顿后一帧跑出几十秒。 */
+        private const val MIN_TICK_MS = 50L
+        private const val MAX_TICK_MS = 5_000L
 
         const val ACTION_START = "com.ghostrun.app.START"
         const val ACTION_PAUSE = "com.ghostrun.app.PAUSE"
@@ -750,3 +851,19 @@ class MockLocationService : Service() {
         const val EXTRA_HEART_RATE = "heart_rate"
     }
 }
+
+/**
+ * 模拟进度快照：UI 侧唯一需要订阅的运行期状态。
+ *
+ * 之前 UI 要同时读 SharedPreferences（每秒轮询）+ currentLocation + speedHistory
+ * 三条通道，三者都会各自触发整棵 UI 树重组；合成一个快照后只剩一条。
+ */
+data class SimProgress(
+    val running: Boolean = false,
+    val paused: Boolean = false,
+    val distanceMeters: Double = 0.0,
+    val stepCount: Long = 0L,
+    val cadenceSpm: Double = 0.0,
+    val loopIndex: Int = 0,
+    val heartRateBpm: Int = 0,
+)

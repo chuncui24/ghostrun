@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -224,7 +225,12 @@ fun RouteEditorScreen(
                 M3eIconButton(
                     icon = Icons.Filled.Delete,
                     contentDescription = "清空路线",
-                    onClick = onTrackClear,
+                    onClick = {
+                        // 清空不可逆，必须先入撤销栈。
+                        rememberCurrent()
+                        onTrackClear()
+                        processingNote = "已清空路线，可点撤销恢复"
+                    },
                 )
                 M3ePillButton(
                     text = if (track.loop) "已闭环" else "闭环",
@@ -304,6 +310,7 @@ fun RouteSimulateScreen(
     cadenceSpm: Double,
     loopIndex: Int,
     heartRateBpm: Int = 0,
+    speedHistory: List<Double> = emptyList(),
     satelliteMap: Boolean = false,
     currentLocation: GeoPoint? = null,
     mockPermission: Boolean,
@@ -413,6 +420,11 @@ fun RouteSimulateScreen(
 
             HorizontalDivider(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
+
+            M3eSpeedCurve(
+                speedHistory = speedHistory,
+                targetSpeedMps = config.targetSpeedMps,
             )
 
             Row(
@@ -737,13 +749,73 @@ private fun M3eParamSlider(
     }
 }
 
-private fun currentEditorCenter(track: Track): GeoPoint {
-    if (track.points.isEmpty()) return GeoPoint(39.9087, 116.3975)
-    var lat = 0.0
-    var lng = 0.0
-    for (point in track.points) {
-        lat += point.lat
-        lng += point.lng
+/** MD3E 版实时速度曲线：与 Miuix 侧的 SpeedCurveStrip 同源数据，补齐两套主题的能力差。 */
+@Composable
+private fun M3eSpeedCurve(speedHistory: List<Double>, targetSpeedMps: Double) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val guideColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "速度变化曲线",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = speedHistory.lastOrNull()?.let {
+                    String.format(Locale.US, "%.2f m/s · %.1f km/h", it, it * 3.6)
+                } ?: String.format(Locale.US, "目标 %.2f m/s", targetSpeedMps),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val plotH = (h - 8.dp.toPx()).coerceAtLeast(1f)
+                val histMax = speedHistory.maxOrNull() ?: targetSpeedMps
+                val maxY = maxOf(histMax * 1.15, targetSpeedMps * 1.25, 1.0)
+                fun yFor(v: Double): Float =
+                    4.dp.toPx() + plotH * (1f - (v / maxY).toFloat().coerceIn(0f, 1f))
+
+                drawLine(
+                    color = guideColor,
+                    start = Offset(0f, yFor(targetSpeedMps)),
+                    end = Offset(w, yFor(targetSpeedMps)),
+                    strokeWidth = 1.dp.toPx(),
+                )
+                if (speedHistory.size >= 2) {
+                    val stepX = w / (speedHistory.size - 1).toFloat()
+                    val path = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(0f, yFor(speedHistory.first()))
+                        speedHistory.forEachIndexed { idx, v ->
+                            if (idx > 0) lineTo(idx * stepX, yFor(v))
+                        }
+                    }
+                    drawPath(
+                        path = path,
+                        color = primaryColor,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()),
+                    )
+                }
+            }
+            if (speedHistory.isEmpty()) {
+                Text(
+                    text = "开始模拟后实时绘制速度曲线",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                )
+            }
+        }
     }
-    return GeoPoint(lat / track.points.size, lng / track.points.size)
 }

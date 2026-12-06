@@ -35,30 +35,40 @@ data class Track(
      * 闭环轨迹必须把首点追加到末尾，否则模拟器走完最后一个点后
      * 会瞬移回起点，产生一段凭空的跳跃。追加后首末相连，
      * 模拟出来的运动是连续的。
+     *
+     * 结果按实例缓存：模拟器每个 tick、地图每帧重组、列表页每张卡片都会调它，
+     * 不缓存的话闭环路线每次都要新建一份 `points + first`。
      */
-    fun simulationPoints(): List<TrackPoint> {
-        if (points.size < 2) return points
-        if (!loop) return points
+    fun simulationPoints(): List<TrackPoint> = cachedSimulationPoints
+
+    private val cachedSimulationPoints: List<TrackPoint> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (points.size < 2) return@lazy points
+        if (!loop) return@lazy points
         val first = points.first()
         val last = points.last()
         // 首末已经重合就不重复追加
-        if (Geo.distanceMeters(first.toGeo(), last.toGeo()) < 0.01) return points
-        return points + first
+        if (Geo.distanceMeters(first.toGeo(), last.toGeo()) < 0.01) return@lazy points
+        points + first
     }
 
     /**
      * 折线总长。
      *
      * 闭环时算上首尾相连的那一段，这样显示的长度和实际模拟跑的距离一致。
+     *
+     * 结果按实例缓存：这是纯 O(n) 的 haversine 累加，而调用点遍布
+     * 列表页（每张卡片）、编辑页副标题、地图渲染和每秒进度刷新。
      */
-    fun lengthMeters(): Double {
-        val pts = simulationPoints()
-        if (pts.size < 2) return 0.0
+    fun lengthMeters(): Double = cachedLengthMeters
+
+    private val cachedLengthMeters: Double by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val pts = cachedSimulationPoints
+        if (pts.size < 2) return@lazy 0.0
         var sum = 0.0
         for (i in 0 until pts.size - 1) {
             sum += Geo.distanceMeters(pts[i].toGeo(), pts[i + 1].toGeo())
         }
-        return sum
+        sum
     }
 
     fun simplified(toleranceMeters: Double = 2.0): Track {

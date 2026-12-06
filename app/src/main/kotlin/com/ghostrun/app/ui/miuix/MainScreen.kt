@@ -350,7 +350,7 @@ fun MainScreen(
     LaunchedEffect(hiddenRoute) {
         if (hiddenRoute != null) {
             // 给 AnimatedContent 留足时间移除旧内容，之后才允许这一页重新可见。
-            delay(320)
+            delay(GESTURE_COMMIT_HIDE_MS)
             hiddenRoute = null
         }
     }
@@ -395,10 +395,15 @@ fun MainScreen(
                 backSourceRoute = null
             }
         } catch (_: CancellationException) {
-            backProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = folmeSpring(damping = 0.85f, response = 0.35f),
-            )
+            // 手势取消：弹性回位。
+            // 必须在 NonCancellable 里跑：协程已经取消，直接调 animateTo 会立刻再抛
+            // CancellationException 并逃出这个 catch，回位动画就丢了。
+            withContext(kotlinx.coroutines.NonCancellable) {
+                backProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = folmeSpring(damping = 0.85f, response = 0.35f),
+                )
+            }
             backSourceRoute = null
         }
     }
@@ -742,6 +747,14 @@ private fun MiuixTabPage(
         content(scrollBehavior.nestedScrollConnection)
     }
 }
+
+/**
+ * 手势提交后，旧页保持不可见的时长。
+ *
+ * 必须大于「当前页滑出屏幕」那一段动画（tween 160ms）加上 AnimatedContent
+ * 移除旧内容所需的一帧余量。之前是散在代码里的字面量 320，改动画时长时容易漏改。
+ */
+private const val GESTURE_COMMIT_HIDE_MS = 320L
 
 /**
  * 页面转场：OS4 的「整页盖上来」语义，不做两页并排的视差。

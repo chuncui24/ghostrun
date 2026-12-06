@@ -8,7 +8,7 @@ REM   build.cmd apk-v7a        -> Debug APK, armeabi-v7a
 REM   build.cmd apk-v8a        -> Debug APK, arm64-v8a
 REM   build.cmd release        -> Release APKs (R8 + resource shrink), both ABIs
 REM   build.cmd release-v8a    -> Release APK, arm64-v8a
-REM   build.cmd runHttp        -> run the editor as a local web app (open browser at 127.0.0.1:8788)
+REM   build.cmd runHttp        -> run the editor as a local web app (API 127.0.0.1:8787, page 127.0.0.1:8788)
 REM   build.cmd <any gradle>   -> pass-through to gradlew
 REM
 REM UI flavors (m3e / miuix) are gone: both themes live in one app and the
@@ -30,10 +30,16 @@ set "ANDROID_HOME=D:\AndroidToolchain\sdk"
 
 cd /d "%~dp0"
 
+REM 构建时间戳：作为显式 -P 传给 Gradle，而不是让 app/build.gradle.kts 在配置阶段
+REM 调 Date()（那会破坏 configuration cache，也让 APK 不可复现）。
+for /f %%a in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmm"') do set "GR_BUILD_STAMP=%%a"
+for /f %%a in ('powershell -NoProfile -Command "Get-Date -Format 'yyyy-MM-dd HH:mm:ss'"') do set "GR_BUILD_TIME=%%a"
+set "GR_STAMP_ARGS=-Pghostrun.buildStamp=%GR_BUILD_STAMP% -Pghostrun.buildTime=%GR_BUILD_TIME%"
+
 set "ARG=%~1"
 if "%ARG%"=="" (
     echo Task = check
-    call gradlew.bat check --console=plain
+    call gradlew.bat check --console=plain %GR_STAMP_ARGS%
     exit /b %ERRORLEVEL%
 )
 if /I "%ARG%"=="apk" goto APK
@@ -43,12 +49,12 @@ if /I "%ARG%"=="release" goto RELEASE
 if /I "%ARG%"=="release-v8a" goto RELEASE_V8A
 
 echo Task = %*
-call gradlew.bat %* --console=plain
+call gradlew.bat %* --console=plain %GR_STAMP_ARGS%
 exit /b %ERRORLEVEL%
 
 :APK
 echo Task = assembleDebug (DEBUG APKs, ABI splits: armeabi-v7a + arm64-v8a)
-call gradlew.bat :app:assembleDebug --console=plain
+call gradlew.bat :app:assembleDebug --console=plain %GR_STAMP_ARGS%
 set "BUILD_RC=%ERRORLEVEL%"
 call :SHOW debug app-armeabi-v7a-debug.apk
 call :SHOW debug app-arm64-v8a-debug.apk
@@ -56,21 +62,21 @@ exit /b %BUILD_RC%
 
 :APK_V7A
 echo Task = assembleDebug (DEBUG APK, armeabi-v7a)
-call gradlew.bat :app:assembleDebug --console=plain
+call gradlew.bat :app:assembleDebug --console=plain %GR_STAMP_ARGS%
 set "BUILD_RC=%ERRORLEVEL%"
 call :SHOW debug app-armeabi-v7a-debug.apk
 exit /b %BUILD_RC%
 
 :APK_V8A
 echo Task = assembleDebug (DEBUG APK, arm64-v8a)
-call gradlew.bat :app:assembleDebug --console=plain
+call gradlew.bat :app:assembleDebug --console=plain %GR_STAMP_ARGS%
 set "BUILD_RC=%ERRORLEVEL%"
 call :SHOW debug app-arm64-v8a-debug.apk
 exit /b %BUILD_RC%
 
 :RELEASE
 echo Task = assembleRelease (RELEASE APKs, R8 + shrinkResources, both ABIs)
-call gradlew.bat :app:assembleRelease --console=plain
+call gradlew.bat :app:assembleRelease --console=plain %GR_STAMP_ARGS%
 set "BUILD_RC=%ERRORLEVEL%"
 call :SHOW release app-armeabi-v7a-release.apk
 call :SHOW release app-arm64-v8a-release.apk
@@ -78,7 +84,7 @@ exit /b %BUILD_RC%
 
 :RELEASE_V8A
 echo Task = assembleRelease (RELEASE APK, arm64-v8a)
-call gradlew.bat :app:assembleRelease --console=plain
+call gradlew.bat :app:assembleRelease --console=plain %GR_STAMP_ARGS%
 set "BUILD_RC=%ERRORLEVEL%"
 call :SHOW release app-arm64-v8a-release.apk
 exit /b %BUILD_RC%

@@ -27,8 +27,19 @@ object MockLocationPermission {
 
     fun report(context: Context): Report {
         val appOpsResult = appOpsMode(context)
+        // AppOps 已经明确「允许」时不再做实测：实测要真的 add/remove 一个 TestProvider，
+        // 是走 system_server 的 Binder 调用，而调用点在 onCreate / 每次 onResume / 每次点「开始模拟」，
+        // 全在主线程上。开发者选项里选了 GhostRun 之后 AppOps 就是 MODE_ALLOWED，实测是多余的。
+        if (appOpsResult == AppOpsManager.MODE_ALLOWED) {
+            return Report(
+                granted = true,
+                appOpsMode = appOpsModeName(appOpsResult),
+                probeOk = true,
+                detail = "AppOps=" + appOpsModeName(appOpsResult) + " · 已授权",
+            )
+        }
         val probeResult = probeTestProvider(context)
-        val granted = appOpsResult == AppOpsManager.MODE_ALLOWED || probeResult
+        val granted = probeResult
         val detail = if (granted) {
             "AppOps=" + appOpsModeName(appOpsResult) + " · 实测=" + yesNo(probeResult)
         } else {

@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +90,8 @@ internal fun MiuixSimulateScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("速度", "步频", "步幅", "联动")
     var precheckReport by remember { mutableStateOf<SimulationPrecheckReport?>(null) }
+    // 镜头是否跟随当前模拟点；用户一拖地图就自动停跟随，避免和用户抢镜头。
+    var followLocation by remember { mutableStateOf(true) }
 
     fun handleStartClick() {
         val report = SimulationPrecheck.inspect(track, config)
@@ -110,6 +113,8 @@ internal fun MiuixSimulateScreen(
             track = track,
             currentLocation = currentLocation,
             satelliteMap = satelliteMap,
+            followTarget = if (followLocation) currentLocation else null,
+            onUserInteract = { followLocation = false },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -150,6 +155,11 @@ internal fun MiuixSimulateScreen(
                     satelliteMap = satelliteMap,
                     onToggle = onToggleSatelliteMap,
                 )
+                androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp))
+                FollowLocationPill(
+                    following = followLocation,
+                    onToggle = { followLocation = !followLocation },
+                )
             }
         }
 
@@ -157,6 +167,10 @@ internal fun MiuixSimulateScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                // 底部面板在小屏/横屏下会占掉大半屏，限制高度并允许内部滚动，
+                // 至少保证地图还留得下一条可视区域、操作按钮不会被挤出屏幕。
+                .heightIn(max = 360.dp)
+                .verticalScroll(rememberScrollState())
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -403,8 +417,11 @@ internal fun MiuixSimulateScreen(
     }
 
     // 常驻组合 + show：保留 OverlayDialog 的退场动画。
+    // lastReport 用 SideEffect 更新：组合期间直接写 snapshot 状态是违规的。
     val lastReport = remember { mutableStateOf<SimulationPrecheckReport?>(null) }
-    if (precheckReport != null) lastReport.value = precheckReport
+    SideEffect {
+        if (precheckReport != null) lastReport.value = precheckReport
+    }
     lastReport.value?.let { report ->
         PrecheckDialog(
             show = precheckReport != null,

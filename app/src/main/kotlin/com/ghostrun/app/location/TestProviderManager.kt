@@ -132,16 +132,6 @@ class TestProviderManager(private val locationManager: LocationManager) {
         }
     }
 
-    /** 检查模拟位置权限是否已授予（开发者选项里选中本 App）。 */
-    fun hasMockPermission(): Boolean {
-        return try {
-            // 能注册成功就说明有权限
-            locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
     /**
      * 构造一个注入用的 Location。
      *
@@ -186,8 +176,10 @@ class TestProviderManager(private val locationManager: LocationManager) {
                 putFloat("hdop", hdop)
                 putInt("signalQuality", signalQuality)
                 putString("source", provider)
-                // 部分 App 读这个判断是不是 mock
-                putBoolean("mock", true)
+                // 之前这里写死 putBoolean("mock", true)：等于自己把「这是模拟坐标」
+                // 明牌写进 extras。目标 App 读一个字段就能 100% 判定，
+                // 本项目自己的 RouteRecordingService 也是靠这个字段过滤 mock 的。
+                // 现在不再写入，由系统按正常 TestProvider 语义处理。
             }
         }
     }

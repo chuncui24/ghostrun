@@ -16,9 +16,30 @@ class StepProvider : ContentProvider() {
 
     override fun onCreate(): Boolean = true
 
+    /**
+     * 允许读取模拟状态的调用方：本应用自己 + LSPosed 模块所在的目标进程。
+     *
+     * 模块代码跑在目标 App 的进程里，所以 `callingPackage` 是目标包名而不是 GhostRun。
+     * 调用方为 null 时（极少数 ROM 不给 attribution）按拒绝处理，宁可模块走
+     * Settings.Global 兜底通道，也不把状态开放给未知调用方。
+     */
+    private fun isCallerAllowed(): Boolean {
+        val ctx = context ?: return false
+        val caller = callingPackage ?: return false
+        return caller == ctx.packageName ||
+            caller == com.ghostrun.app.xposed.GhostRunModule.TARGET_YUNZHI ||
+            caller in com.ghostrun.app.xposed.GhostRunModule.PRESET_TARGETS
+    }
+
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val bundle = Bundle()
         val ctx = context ?: return bundle
+        if (!isCallerAllowed()) {
+            // Provider 是 exported 的（目标进程里的 LSPosed 模块要跨沙箱读它），
+            // 不做调用方校验就等于把「用户正在用模拟定位」广播给全机任何应用。
+            android.util.Log.w(TAG, "rejected call from ${callingPackage}")
+            return bundle
+        }
         val prefs = ctx.getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
 
         when (method) {
@@ -53,5 +74,7 @@ class StepProvider : ContentProvider() {
         const val AUTHORITY = "com.ghostrun.app.step_provider"
         val CONTENT_URI: Uri = Uri.parse("content://$AUTHORITY")
         const val METHOD_GET_SIM_STATE = "get_sim_state"
+
+        private const val TAG = "GhostRunStepProvider"
     }
 }

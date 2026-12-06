@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -76,6 +77,11 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var settings: SettingsStore
 
+    /** 配置落盘/推送的节流（滑条每帧回调，不能每帧落盘 + 起前台服务）。 */
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var pendingConfigPersist: Runnable? = null
+    private var lastConfigPersistAt = 0L
+
     /** Service 的进度落在同一份 SharedPreferences 里，UI 定时读它刷新里程/步数。 */
     private val progressPrefs: android.content.SharedPreferences by lazy {
         getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
@@ -130,16 +136,18 @@ class MainActivity : ComponentActivity() {
         mockPermissionState = checkMockPermission()
 
         setContent {
-            // 运行中每 2 秒从 SharedPreferences 拉一次进度。
-            //
-            // 为什么不用逐帧广播：Service 每秒注入一帧，逐帧发广播会把主线程打满。
-            // 折中方案是 Service 只在启动/停止/完成时广播一次状态，
-            // 实时数字由 UI 自己轮询落盘的进度（KEY_DISTANCE / KEY_STEPS）。
-            LaunchedEffect(runningState) {
-                while (runningState) {
-                    syncProgressFromPrefs()
-                    kotlinx.coroutines.delay(1_000L)
-                }
+            // 进度只有一条通道：Service 每次 tick / 状态变化推一个 SimProgress 快照。
+            // 之前是「SharedPreferences 每秒轮询 + currentLocation + speedHistory」三条，
+            // 三者都会各自触发整棵 UI 树重组，而且轮询每秒在主线程读 6 个 key。
+            val progress by MockLocationService.progress.collectAsState()
+            LaunchedEffect(progress) {
+                runningState = progress.running
+                pausedState = progress.paused
+                distanceState = progress.distanceMeters
+                stepsState = progress.stepCount
+                cadenceState = progress.cadenceSpm
+                loopIndexState = progress.loopIndex
+                heartRateState = progress.heartRateBpm
             }
 
             val currentSimPoint by MockLocationService.currentLocation.collectAsState()
@@ -289,6 +297,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        flushPendingConfig()
         unregisterReceiver(serviceReceiver)
         super.onStop()
     }
@@ -447,8 +456,8 @@ class MainActivity : ComponentActivity() {
         putExtra(MockLocationService.EXTRA_HR_PROFILE, cfg.heartRateProfile.name)
         putExtra(MockLocationService.EXTRA_HR_JITTER_SCALE, cfg.heartRateJitterScale)
         putExtra(MockLocationService.EXTRA_PATH_JITTER_SIDE, cfg.pathJitterSide.name)
-        putExtra(MockLocationService.EXTRA_LINK_RATIO, cfg.linkRatio.toFloat())
-        putExtra(MockLocationService.EXTRA_LINK_IDLE_TIMEOUT_SEC, cfg.linkIdleTimeoutSec.toFloat())
+        putExtra(MockLocationService.EXTRA_LINK_RATIO, cfg.linkRatio)
+        putExtra(MockLocationService.EXTRA_LINK_IDLE_TIMEOUT_SEC, cfg.linkIdleTimeoutSec)
         putExtra(MockLocationService.EXTRA_LINK_FALLBACK, cfg.linkFallbackToConfig)
         putExtra(MockLocationService.EXTRA_WIFI_BLOCK_MODE, wifiBlockModeState.name)
     }
@@ -457,6 +466,7 @@ class MainActivity : ComponentActivity() {
         val track = activeTrack
         if (!track.isUsable()) return
         if (!checkMockPermission()) return
+        flushPendingConfig()
         if (configState.pacingMode == PacingMode.LINKED && !hasActivityRecognition()) {
             Toast.makeText(this, "真实跑步联动需要『身体活动』权限，请授权后重试", Toast.LENGTH_LONG).show()
             activityRecognitionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
@@ -594,31 +604,46 @@ class MainActivity : ComponentActivity() {
      * 所以这里必须落盘，不能只改内存。
      */
     private fun updateConfig(newConfig: SimulationConfig) {
+        // 内存态立刻更新（UI 跟手），落盘与推给 Service 做节流 + 尾部补发：
+        // 滑条 onValueChange 是每帧回调的，直接同步落盘会产生每帧 16 次写 + 一次前台服务 IPC。
         configState = newConfig
-        settings.targetSpeedMps = newConfig.targetSpeedMps.toFloat()
-        settings.baseCadenceSpm = newConfig.baseCadenceSpm.toFloat()
-        settings.strideMeters = newConfig.strideMeters.toFloat()
-        settings.loopCount = newConfig.loopCount
-        settings.maxSpeedMps = newConfig.maxSpeedMps.toFloat()
-        lastEnabledMaxSpeedState = settings.lastEnabledMaxSpeedMps
-        settings.pacingMode = newConfig.pacingMode
-        settings.gnssSatelliteJitterRatio = newConfig.gnssSatelliteJitterRatio.toFloat()
-        settings.pathJitterMeters = newConfig.pathJitterMeters.toFloat()
-        settings.pathJitterSide = newConfig.pathJitterSide
-        settings.altitudeJitterMeters = newConfig.altitudeJitterMeters.toFloat()
-        settings.heartRateProfile = newConfig.heartRateProfile
-        settings.heartRateJitterScale = newConfig.heartRateJitterScale.toFloat()
-        settings.linkRatio = newConfig.linkRatio.toFloat()
-        settings.linkIdleTimeoutSec = newConfig.linkIdleTimeoutSec.toFloat()
-        settings.linkFallbackToConfig = newConfig.linkFallbackToConfig
+        scheduleConfigPersist(newConfig)
+    }
 
+    private fun scheduleConfigPersist(cfg: SimulationConfig) {
+        val now = SystemClock.elapsedRealtime()
+        pendingConfigPersist?.let { mainHandler.removeCallbacks(it) }
+        if (now - lastConfigPersistAt >= CONFIG_PERSIST_INTERVAL_MS) {
+            lastConfigPersistAt = now
+            persistAndPushConfig(cfg)
+        } else {
+            val r = Runnable {
+                lastConfigPersistAt = SystemClock.elapsedRealtime()
+                persistAndPushConfig(cfg)
+            }
+            pendingConfigPersist = r
+            mainHandler.postDelayed(r, CONFIG_PERSIST_INTERVAL_MS)
+        }
+    }
+
+    private fun persistAndPushConfig(cfg: SimulationConfig) {
+        settings.writeSimulationConfig(cfg)
+        lastEnabledMaxSpeedState = settings.lastEnabledMaxSpeedMps
         if (runningState || pausedState) {
             val intent = Intent(this, MockLocationService::class.java).apply {
                 action = MockLocationService.ACTION_UPDATE_CONFIG
-                putSimulationConfigExtras(newConfig)
+                putSimulationConfigExtras(cfg)
             }
             ContextCompat.startForegroundService(this, intent)
         }
+    }
+
+    /** 把还挂在节流队列里的最后一次配置立刻落盘/推送，避免丢最终值。 */
+    private fun flushPendingConfig() {
+        val pending = pendingConfigPersist ?: return
+        pendingConfigPersist = null
+        mainHandler.removeCallbacks(pending)
+        pending.run()
     }
 
     /**
@@ -685,7 +710,8 @@ class MainActivity : ComponentActivity() {
     /**
      * 模拟位置权限。
      *
-     * 拿不到就返回 true（乐观），让 Service 侧的 register() 兜底。
+     * 拿不到就返回 false，`startSimulation()` 会直接 return，
+     * 不会白启动一次 Service（Service 侧 register() 失败也只是记日志）。
      */
     private fun checkMockPermission(): Boolean {
         return MockLocationPermission.isGranted(this)
@@ -719,6 +745,9 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        /** 滑条拖动时配置落盘/推送的最小间隔。 */
+        private const val CONFIG_PERSIST_INTERVAL_MS = 200L
+
         /**
          * Service → UI 的状态广播 action。
          *
