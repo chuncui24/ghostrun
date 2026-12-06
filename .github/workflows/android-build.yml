@@ -69,10 +69,12 @@ jobs:
           "$SDKM/sdkmanager" "platforms;android-37" || "$SDKM/sdkmanager" "platforms;android-37.0" || true
           "$SDKM/sdkmanager" "build-tools;36.1.0" || true
 
-      - name: Prepare local.properties (placeholder; AMAP_KEY empty on purpose)
+      - name: Prepare local.properties (AMap keys from Secrets)
         run: |
           echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
-          echo "AMAP_KEY=" >> local.properties
+          echo "AMAP_KEY=${{ secrets.AMAP_KEY }}" >> local.properties
+          echo "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" >> local.properties
+          echo "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" >> local.properties
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -121,10 +123,10 @@ jobs:
           "$SDKM/sdkmanager" "platforms;android-37" || "$SDKM/sdkmanager" "platforms;android-37.0" || true
           "$SDKM/sdkmanager" "build-tools;36.1.0" || true
 
-      - name: Prepare local.properties
+      - name: Prepare local.properties (AMap key from Secrets)
         run: |
           echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
-          echo "AMAP_KEY=" >> local.properties
+          echo "AMAP_KEY=${{ secrets.AMAP_KEY }}" >> local.properties
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -167,11 +169,12 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Prepare local.properties (sdk.dir + empty AMAP key)
+      - name: Prepare local.properties (sdk.dir + AMap web keys from Secrets)
         shell: pwsh
         run: |
           "sdk.dir=$env:ANDROID_SDK_ROOT" | Out-File -Encoding ascii local.properties
-          "AMAP_KEY=" | Out-File -Encoding ascii -Append local.properties
+          "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" | Out-File -Encoding ascii -Append local.properties
+          "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" | Out-File -Encoding ascii -Append local.properties
 
       - name: Build desktop editor app-image (jpackage)
         # packageEditor 是 Exec 任务，捕获了 script 对象，无法写入配置缓存；关掉配置缓存避免其序列化报错

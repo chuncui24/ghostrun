@@ -72,12 +72,16 @@ build.cmd runHttp      # 启动编辑器（本地 HTTP 服务，浏览器访问 
 
 仓库自带 `.github/workflows/android-build.yml`，在 GitHub 的 Ubuntu runner 上：
 
-- 跑等价于 `build.cmd check` 的单测（`:core:manualTest` + `:editor:manualTest`，共 200 个 @Test）；
-- 编译 `:app:assembleDebug` 并上传两个 ABI 的 Debug APK 作为 artifact。
+- 跑等价于 `build.cmd check` 的单测（`:core:manualTest` + `:editor:manualTest`）；
+- 编译 `:app:assembleDebug` 并上传 Debug APK 作为 artifact；
+- 用 `jpackage` 打出桌面编辑器 `app-image`（zip）作为 artifact。
 
-> CI 出的是 **Debug APK 且 `AMAP_KEY` 为空**，产物可安装但**地图不可用**（只为验证编译/签名/可安装）。
-> 原因：高德 Android Key 绑包名+SHA1，CI 不接真 Key。keystore 在私有阶段随仓库带，故无需 secret；
-> 开源后按 [`docs/OPEN-SOURCE-CHECKLIST.md`](./docs/OPEN-SOURCE-CHECKLIST.md) 删除 keystore 并改造 workflow。
+> **高德 Key 通过 GitHub Secrets 注入**（仓库 Settings → Secrets and variables → Actions）：
+> `AMAP_KEY`（App 端 Android Key）、`AMAP_WEB_KEY` + `AMAP_WEB_SECURITY_CODE`（编辑器 JS API Key）。
+> 未配置对应 secret 时为空字符串，构建照常、只是地图不可用。
+> 私有阶段 CI 产物**地图可用**（下载的 APK / 编辑器 zip 直接能看图）。
+> ⚠️ 这样 Key 会随 CI 产物分发；**转公开前务必轮换这些 Key**，并按
+> [`docs/OPEN-SOURCE-CHECKLIST.md`](./docs/OPEN-SOURCE-CHECKLIST.md) 删除 keystore、改造 workflow。
 
 ## 高德 Key
 
