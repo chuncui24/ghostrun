@@ -1,6 +1,7 @@
 package com.ghostrun.app.service
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,6 +10,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -23,6 +25,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.ghostrun.app.MainActivity
+import com.ghostrun.app.R
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.location.TestProviderManager
 import com.ghostrun.core.route.RecordedLocationSample
@@ -51,6 +54,8 @@ class RouteRecordingService : Service() {
     private val recorder = TrackRecorder()
     private var listeningGps = false
     private var lastNotificationAt = 0L
+    /** Android 16+ 实况通知（Live Updates）是否可用。 */
+    private var liveUpdateSupported = false
     /** 上次发快照时的点数，用来避免每个 GPS 点都拷一遍整份列表。 */
     private var lastPublishedPointCount = -1
 
@@ -92,6 +97,7 @@ class RouteRecordingService : Service() {
         handler = Handler(handlerThread.looper)
 
         createNotificationChannel()
+        liveUpdateSupported = LiveUpdate.isSupported(this)
         startForeground(NOTIFICATION_ID, buildNotification("准备录制（已关闭位置注入）"))
         acquireWakeLock()
 
@@ -357,31 +363,122 @@ class RouteRecordingService : Service() {
                 "路径录制",
                 NotificationManager.IMPORTANCE_LOW,
             )
+            channel.description = "真实路径录制状态（Android 16+ 以实况通知展示）"
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(channel)
         }
     }
 
-    private fun buildNotification(text: String): Notification {
+    private fun contentsIntent(): PendingIntent {
         val intent = Intent(this, MainActivity::class.java)
-        val pending = PendingIntent.getActivity(
+        return PendingIntent.getActivity(
             this,
             1,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+    }
+
+    private fun serviceAction(action: String, requestCode: Int): PendingIntent =
+        PendingIntent.getService(
+            this,
+            requestCode,
+            Intent(this, RouteRecordingService::class.java).setAction(action),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    /**
+     * 前台通知。录制中用实况通知展示「录制中」的持续活动，
+     * 并给出暂停/继续、停止两个操作；其他阶段退回普通常驻通知。
+     *
+     * `setRequestPromotedOngoing` 是 API 36.1 才有的方法，调用前由
+     * [LiveUpdate.isSupported] 同时校验 SDK_INT_FULL，这里抑制 lint 的 36.0 误报。
+     */
+    @SuppressLint("NewApi")
+    private fun buildNotification(text: String, promote: Boolean = false): Notification {
+        val phase = _state.value.phase
+        val live = promote && liveUpdateSupported &&
+            (phase == RecordingPhase.RECORDING || phase == RecordingPhase.PAUSED)
+
+        // setRequestPromotedOngoing 是 API 36.1 才有的方法：36.0 只有普通进度样式。
+        if (live && Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
+            val style = Notification.ProgressStyle()
+                .setProgressIndeterminate(true)
+                .setProgressTrackerIcon(Icon.createWithResource(this, R.drawable.ic_stat_record))
+            val builder = Notification.Builder(this, CHANNEL_ID)
+                .setContentTitle("GhostRun 路径录制")
+                .setContentText(text)
+                .setSmallIcon(R.drawable.ic_stat_record)
+                .setContentIntent(contentsIntent())
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setStyle(style)
+                .setRequestPromotedOngoing(true)
+                .setShortCriticalText("录制中")
+            addRecordingActions(builder)
+            return builder.build()
+        }
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("GhostRun 路径录制")
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentIntent(pending)
+            .setSmallIcon(R.drawable.ic_stat_record)
+            .setContentIntent(contentsIntent())
             .setOngoing(true)
-            .build()
+            .setOnlyAlertOnce(true)
+        if (promote && (phase == RecordingPhase.RECORDING || phase == RecordingPhase.PAUSED)) {
+            builder.addAction(
+                NotificationCompat.Action(
+                    if (phase == RecordingPhase.PAUSED) R.drawable.ic_stat_play else R.drawable.ic_stat_pause,
+                    if (phase == RecordingPhase.PAUSED) "继续" else "暂停",
+                    serviceAction(
+                        if (phase == RecordingPhase.PAUSED) ACTION_RESUME else ACTION_PAUSE,
+                        REQ_TOGGLE,
+                    ),
+                ),
+            )
+            builder.addAction(
+                NotificationCompat.Action(
+                    R.drawable.ic_stat_stop,
+                    "停止",
+                    serviceAction(ACTION_STOP, REQ_STOP),
+                ),
+            )
+        }
+        return builder.build()
+    }
+
+    private fun addRecordingActions(builder: Notification.Builder) {
+        val paused = _state.value.phase == RecordingPhase.PAUSED
+        builder.addAction(
+            Notification.Action.Builder(
+                Icon.createWithResource(
+                    this,
+                    if (paused) R.drawable.ic_stat_play else R.drawable.ic_stat_pause,
+                ),
+                if (paused) "继续" else "暂停",
+                serviceAction(if (paused) ACTION_RESUME else ACTION_PAUSE, REQ_TOGGLE),
+            ).build(),
+        )
+        builder.addAction(
+            Notification.Action.Builder(
+                Icon.createWithResource(this, R.drawable.ic_stat_stop),
+                "停止",
+                serviceAction(ACTION_STOP, REQ_STOP),
+            ).build(),
+        )
     }
 
     private fun updateNotification(text: String) {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIFICATION_ID, buildNotification(text))
+        val phase = _state.value.phase
+        nm.notify(
+            NOTIFICATION_ID,
+            buildNotification(
+                text,
+                promote = phase == RecordingPhase.RECORDING || phase == RecordingPhase.PAUSED,
+            ),
+        )
     }
 
     private fun acquireWakeLock() {
@@ -417,6 +514,11 @@ class RouteRecordingService : Service() {
         private const val TAG = "GhostRunRecord"
         private const val CHANNEL_ID = "ghostrun_record"
         private const val NOTIFICATION_ID = 2
+
+        /** Android 16（API 36）起支持进度型实况通知。 */
+        /** 通知操作按钮的 PendingIntent requestCode。 */
+        private const val REQ_TOGGLE = 21
+        private const val REQ_STOP = 22
 
         const val ACTION_PREPARE = "com.ghostrun.app.RECORD_PREPARE"
         const val ACTION_START = "com.ghostrun.app.RECORD_START"
