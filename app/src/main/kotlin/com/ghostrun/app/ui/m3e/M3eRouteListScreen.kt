@@ -8,11 +8,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -21,11 +18,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,8 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.ghostrun.core.route.Track
 import java.util.Locale
@@ -190,37 +183,31 @@ internal fun M3eRouteListScreen(
     }
 
     renameTarget?.let { target ->
-        M3eRenameDialog(
-            initialName = target.name,
-            onDismiss = { renameTarget = null },
+        M3eInputDialog(
+            title = "重命名路线",
+            initialValue = target.name,
+            label = "路线名称",
+            confirmLabel = "确定",
+            confirmEnabled = { it.isNotBlank() },
             onConfirm = { newName ->
-                onRenameTrack(target.id, newName)
+                onRenameTrack(target.id, newName.trim())
                 renameTarget = null
             },
+            onDismiss = { renameTarget = null },
         )
     }
 
     deleteTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            shape = RoundedCornerShape(M3eRadius.hero),
-            title = { Text("删除路线？", fontWeight = FontWeight.SemiBold) },
-            text = {
-                Text("将删除「${target.name.ifBlank { "未命名路线" }}」，此操作不可撤销。")
+        M3eConfirmDialog(
+            title = "删除路线？",
+            text = "将删除「${target.name.ifBlank { "未命名路线" }}」，此操作不可撤销。",
+            confirmLabel = "删除",
+            destructive = true,
+            onConfirm = {
+                onDeleteTrack(target.id)
+                deleteTarget = null
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDeleteTrack(target.id)
-                        deleteTarget = null
-                    },
-                ) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
-            },
+            onDismiss = { deleteTarget = null },
         )
     }
 }
@@ -240,38 +227,4 @@ private fun M3eTextAction(
         }
         Text(text = text, style = LocalTextStyle.current.merge(M3eType.bodySmall))
     }
-}
-
-@Composable
-private fun M3eRenameDialog(
-    initialName: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
-) {
-    var name by remember { mutableStateOf(initialName) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(M3eRadius.hero),
-        title = { Text("重命名路线", fontWeight = FontWeight.SemiBold) },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("路线名称") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(name.trim()) }, enabled = name.isNotBlank()) {
-                Text("确定")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
 }

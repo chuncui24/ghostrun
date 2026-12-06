@@ -5,7 +5,6 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,12 +14,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -37,11 +33,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.data.AppThemeMode
@@ -811,54 +804,15 @@ private fun M3ePickerRow(
     )
 
     if (showDialog) {
-        AlertDialog(
-            onDismissRequest = { showDialog = false },
-            shape = RoundedCornerShape(M3eRadius.hero),
-            title = { Text(text = title, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    options.forEachIndexed { index, option ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showDialog = false
-                                    onSelect(index)
-                                }
-                                .padding(vertical = M3eSpace.d6),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = index == selectedIndex,
-                                onClick = {
-                                    showDialog = false
-                                    onSelect(index)
-                                },
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f).padding(start = M3eSpace.d6),
-                                verticalArrangement = Arrangement.spacedBy(M3eSpace.d2),
-                            ) {
-                                Text(
-                                    text = option.first,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    style = LocalTextStyle.current.merge(M3eType.optionTitle),
-                                )
-                                if (!option.second.isNullOrBlank()) {
-                                    Text(
-                                        text = option.second.orEmpty(),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        style = LocalTextStyle.current.merge(M3eType.captionLoose),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+        M3eSingleChoiceDialog(
+            title = title,
+            options = options,
+            selectedIndex = selectedIndex,
+            onSelect = { index ->
+                showDialog = false
+                onSelect(index)
             },
-            confirmButton = {
-                TextButton(onClick = { showDialog = false }) { Text("取消") }
-            },
+            onDismiss = { showDialog = false },
         )
     }
 }

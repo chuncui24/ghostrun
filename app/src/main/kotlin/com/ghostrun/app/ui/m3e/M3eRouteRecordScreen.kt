@@ -12,19 +12,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,8 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.ui.miuix.AMapTrackView
 import com.ghostrun.app.ui.miuix.defaultRecordedTrackName
@@ -123,6 +117,18 @@ internal fun M3eRouteRecordScreen(
         }
     }
 
+    fun saveWith(name: String, loop: Boolean, goToEditor: Boolean) {
+        val track = Track(
+            id = Track.defaultId(),
+            name = name.trim().ifBlank { defaultRecordedTrackName() },
+            points = recordingState.points,
+            loop = loop,
+            createdAt = System.currentTimeMillis(),
+        )
+        showSaveDialog = false
+        onSaveTrack(track, goToEditor)
+    }
+
     val previewTrack = remember(recordingState.points) {
         Track(
             id = "recording_preview",
@@ -171,7 +177,7 @@ internal fun M3eRouteRecordScreen(
                     horizontalArrangement = Arrangement.spacedBy(M3eSpace.d8),
                 ) {
                     M3eIconButton(
-                        icon = Icons.Filled.ArrowBack,
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "返回",
                         onClick = ::handleBackClick,
                     )
@@ -179,7 +185,7 @@ internal fun M3eRouteRecordScreen(
                         Text(
                             text = "路径录制",
                             color = MaterialTheme.colorScheme.onSurface,
-                            style = LocalTextStyle.current.merge(M3eType.subtitle),
+                            style = LocalTextStyle.current.merge(M3eType.panelTitle),
                         )
                         val (statusText, statusColor) = when {
                             !permissionGranted -> "未授予定位权限" to M3eStatus.error
@@ -371,66 +377,65 @@ internal fun M3eRouteRecordScreen(
     }
 
     if (showSaveDialog) {
-        M3eSaveRecordedTrackDialog(
-            recordingState = recordingState,
+        var loop by remember(recordingState.suggestLoop) { mutableStateOf(recordingState.suggestLoop) }
+        M3eInputDialog(
+            title = "保存录制路径",
+            initialValue = defaultRecordedTrackName(),
+            label = "路线名称",
+            summary = String.format(
+                Locale.US,
+                "已采集 %d 个航点 · %.1f m · 用时 %s",
+                recordingState.points.size,
+                recordingState.totalDistanceMeters,
+                formatDuration(recordingState.activeElapsedMillis),
+            ),
+            confirmLabel = "保存",
+            extraActionLabel = "存并编辑",
+            onConfirm = { name -> saveWith(name, loop, goToEditor = false) },
+            onExtraAction = { name -> saveWith(name, loop, goToEditor = true) },
             onDismiss = { showSaveDialog = false },
-            onSave = { name, loop, goToEditor ->
-                val track = Track(
-                    id = Track.defaultId(),
-                    name = name.ifBlank { defaultRecordedTrackName() },
-                    points = recordingState.points,
-                    loop = loop,
-                    createdAt = System.currentTimeMillis(),
+            extraContent = {
+                M3eRow(
+                    title = "闭环路线",
+                    subtitle = if (recordingState.suggestLoop) {
+                        "起终点接近，建议作为操场/环线闭环"
+                    } else {
+                        "关闭则按起终点往返或单向开环保存"
+                    },
+                    onClick = { loop = !loop },
+                    trailing = {
+                        Switch(checked = loop, onCheckedChange = { loop = it })
+                    },
                 )
-                showSaveDialog = false
-                onSaveTrack(track, goToEditor)
             },
         )
     }
 
     if (showDiscardDialog) {
-        AlertDialog(
-            onDismissRequest = { showDiscardDialog = false },
-            shape = RoundedCornerShape(M3eRadius.hero),
-            title = { Text("退出路径录制？", fontWeight = FontWeight.SemiBold) },
-            text = {
-                Text(
-                    text = if (recordingState.points.size >= 2) {
-                        "当前已有已采集轨迹，直接退出将丢弃本次录制数据。"
-                    } else {
-                        "当前有效轨迹点不足 2 个，退出将清空本次录制状态。"
-                    },
-                )
+        M3eConfirmDialog(
+            title = "退出路径录制？",
+            text = if (recordingState.points.size >= 2) {
+                "当前已有已采集轨迹，直接退出将丢弃本次录制数据。"
+            } else {
+                "当前有效轨迹点不足 2 个，退出将清空本次录制状态。"
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDiscardDialog = false
-                        onDiscardAndBack()
-                    },
-                ) {
-                    Text("放弃退出", color = MaterialTheme.colorScheme.error)
+            confirmLabel = "放弃退出",
+            destructive = true,
+            dismissLabel = "继续录制",
+            extraActionLabel = "去保存",
+            extraActionEnabled = recordingState.points.size >= 2,
+            onExtraAction = {
+                showDiscardDialog = false
+                if (recordingState.phase == RecordingPhase.RECORDING) {
+                    onPauseRecording()
                 }
+                showSaveDialog = true
             },
-            dismissButton = {
-                Row {
-                    TextButton(
-                        onClick = {
-                            showDiscardDialog = false
-                            if (recordingState.phase == RecordingPhase.RECORDING) {
-                                onPauseRecording()
-                            }
-                            showSaveDialog = true
-                        },
-                        enabled = recordingState.points.size >= 2,
-                    ) {
-                        Text("去保存")
-                    }
-                    TextButton(onClick = { showDiscardDialog = false }) {
-                        Text("继续录制")
-                    }
-                }
+            onConfirm = {
+                showDiscardDialog = false
+                onDiscardAndBack()
             },
+            onDismiss = { showDiscardDialog = false },
         )
     }
 }
@@ -502,67 +507,3 @@ private fun M3eRecordStatCell(label: String, value: String, modifier: Modifier =
     }
 }
 
-/** 保存录制路径：命名 + 是否闭环 + 「保存」/「存并编辑」。 */
-@Composable
-private fun M3eSaveRecordedTrackDialog(
-    recordingState: TrackRecorderState,
-    onDismiss: () -> Unit,
-    onSave: (name: String, loop: Boolean, goToEditor: Boolean) -> Unit,
-) {
-    var name by remember { mutableStateOf(defaultRecordedTrackName()) }
-    var loop by remember(recordingState.suggestLoop) { mutableStateOf(recordingState.suggestLoop) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(M3eRadius.hero),
-        title = { Text("保存录制路径", fontWeight = FontWeight.SemiBold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(M3eSpace.d12)) {
-                Text(
-                    text = String.format(
-                        Locale.US,
-                        "已采集 %d 个航点 · %.1f m · 用时 %s",
-                        recordingState.points.size,
-                        recordingState.totalDistanceMeters,
-                        formatDuration(recordingState.activeElapsedMillis),
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = LocalTextStyle.current.merge(M3eType.bodySmall),
-                )
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("路线名称") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                M3eRow(
-                    title = "闭环路线",
-                    subtitle = if (recordingState.suggestLoop) {
-                        "起终点接近，建议作为操场/环线闭环"
-                    } else {
-                        "关闭则按起终点往返或单向开环保存"
-                    },
-                    onClick = { loop = !loop },
-                    trailing = {
-                        Switch(checked = loop, onCheckedChange = { loop = it })
-                    },
-                )
-            }
-        },
-        confirmButton = {
-            Row {
-                TextButton(onClick = { onSave(name.trim(), loop, true) }) {
-                    Text("存并编辑")
-                }
-                TextButton(onClick = { onSave(name.trim(), loop, false) }) {
-                    Text("保存")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
-}

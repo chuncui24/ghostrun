@@ -65,6 +65,13 @@ object M3eType {
     /** 18sp SemiBold：路线卡片名。 */
     val subtitle = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
 
+    /**
+     * 18sp Bold：地图页悬浮面板标题（路线模拟 / 路径录制）。
+     *
+     * 与 [subtitle] 同字号但更重：面板标题压在地图上，需要比列表里的路线名更稳。
+     */
+    val panelTitle = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Bold)
+
     /** 16sp Medium：列表行标题 / 滑条行标题。 */
     val rowTitle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium)
 
@@ -103,6 +110,12 @@ object M3eType {
 
     /** 12sp，行高 17sp：滑条提示、单选选项副标题。 */
     val captionLoose = TextStyle(fontSize = 12.sp, lineHeight = 17.sp)
+
+    /** 11sp：地图页悬浮面板里的数据标签与提示（比 [caption] 再小一档）。 */
+    val captionSmall = TextStyle(fontSize = 11.sp)
+
+    /** 11sp Medium：速度曲线右上角的当前速度读数。 */
+    val captionSmallEmphasis = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium)
 }
 
 /**
@@ -186,6 +199,9 @@ object M3eRadius {
     /** 24dp：卡片圆角。 */
     val card = 24.dp
 
-    /** 28dp：首页状态大卡、对话框圆角。 */
+    /** 28dp：首页状态大卡、对话框、地图悬浮面板圆角。 */
     val hero = 28.dp
+
+    /** 12dp：地图页的图层 / 参数切换 chip 圆角。 */
+    val chip = 12.dp
 }
