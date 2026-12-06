@@ -82,6 +82,7 @@ jobs:
       - name: Run core + editor unit tests
         run: |
           ./gradlew :core:manualTest :editor:manualTest --no-daemon --console=plain \
+            -Pghostrun.repos=central \
             -Dorg.gradle.java.home="$JAVA_HOME"
 
   assemble-debug:
@@ -134,6 +135,7 @@ jobs:
       - name: Assemble debug
         run: |
           ./gradlew :app:assembleDebug --no-daemon --console=plain \
+            -Pghostrun.repos=central \
             -Dorg.gradle.java.home="$JAVA_HOME"
           echo '--- produced APKs ---'
           find app/build/outputs/apk -name '*.apk' -exec ls -la {} \;
@@ -178,7 +180,7 @@ jobs:
 
       - name: Build desktop editor app-image (jpackage)
         # packageEditor 是 Exec 任务，捕获了 script 对象，无法写入配置缓存；关掉配置缓存避免其序列化报错
-        run: ./gradlew :editor:packageEditor --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+        run: ./gradlew :editor:packageEditor "-Pghostrun.repos=central" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
 
       - name: Zip app-image
         shell: pwsh

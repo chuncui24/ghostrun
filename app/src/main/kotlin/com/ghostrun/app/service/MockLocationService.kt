@@ -97,9 +97,17 @@ class MockLocationService : Service() {
         val pm = com.ghostrun.app.location.TestProviderManager(locationManager)
         providerManager = pm
         if (!RouteRecordingService.isServiceActive.value) {
+            // 进程级兜底：register() 内部先 removeTestProvider 再 add（§3.5），
+            // 即使上次崩溃/被杀残留了 provider，本次启动也会一并清掉。
             val registered = pm.register()
             if (!registered) {
                 android.util.Log.e(TAG, "failed to register test provider — mock location permission not granted?")
+            }
+        } else {
+            // 录制态下不注册，但要显式清掉可能残留的旧 provider，避免无人收尾
+            try {
+                pm.unregister()
+            } catch (_: Throwable) {
             }
         }
 
@@ -111,7 +119,8 @@ class MockLocationService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // intent 为 null 说明是系统重启的，不要用默认坐标，从 prefs 恢复
+        // intent 为 null 说明是被系统重新拉起（非用户主动启动）。
+        // 绝不能因 sticky 复活去 register 一个「该停止」的 provider，也不注入默认坐标（§3.3）。
         if (intent == null) {
             return resumeAfterSystemRestart()
         }
@@ -235,22 +244,33 @@ class MockLocationService : Service() {
             }
 
             ACTION_STOP -> {
-                stopLoop(resetProgress = true)
-                try {
-                    cadenceTracker?.stop()
-                } catch (_: Throwable) {
-                }
-                cadenceTracker = null
-                WifiRootController.restore(this)
-                appliedWifiMode = null
-                settingsStore.linkStatus = "OFF"
+                // 统一收尾：停引擎 + unregister(gps+network) + 落盘复位 + 停 WiFi 策略
+                shutdownInternal()
                 stopSelf()
+                return START_NOT_STICKY
             }
         }
-        return START_STICKY
+        // 兜底：所有分支已自足，末尾不再返回 START_STICKY（AGENTS §5）
+        return START_NOT_STICKY
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    /**
+     * 划卡（从最近任务移除）时被调用。
+     *
+     * 这是「进程被杀 → onDestroy 不执行 → provider 残留」的主要补漏点：
+     * 必须在这里主动停引擎、unregister TestProvider、复位落盘状态并 stopSelf。
+     * （manifest 已声明 android:stopWithTask="true" 保证此回调可靠触发。）
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        android.util.Log.i(TAG, "onTaskRemoved: shutting down and unregistering test providers")
+        shutdownInternal()
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Throwable) {
+        }
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
 
     /**
      * 系统重启服务（START_STICKY，intent 为 null）后的续跑。
@@ -260,7 +280,7 @@ class MockLocationService : Service() {
      * 而 prefs 里的 KEY_RUNNING 仍是 true，UI 会一直显示「运行中」。
      *
      * 这里按落盘状态决定：能续跑就续跑，不能续跑就直接收摊，
-     * 不留一个空转的前台服务。
+     * 不留一个空转的前台服务。收摊前先清掉可能残留的 TestProvider（§3.6）。
      */
     private fun resumeAfterSystemRestart(): Int {
         restoreOrLoadConfig()
@@ -268,12 +288,15 @@ class MockLocationService : Service() {
         val wasPaused = prefs.getBoolean(KEY_PAUSED, false)
         val sim = simulator
         if (sim == null || (!wasRunning && !wasPaused)) {
-            android.util.Log.i(TAG, "system restart: nothing to resume, stopping")
+            // 上次已停止或没有有效路线：绝不能留下 mock provider（§3.3 不注入默认坐标）
+            android.util.Log.i(TAG, "system restart: nothing to resume; unregister leftovers and stop")
+            releaseProvider()
             stopSelf()
             return START_NOT_STICKY
         }
         if (RouteRecordingService.isServiceActive.value) {
             android.util.Log.w(TAG, "system restart: route recording is active, stopping")
+            releaseProvider()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -292,26 +315,50 @@ class MockLocationService : Service() {
         return START_STICKY
     }
 
-    override fun onDestroy() {
-        stopLoop()
-        // 注销模拟 Provider，否则下次启动 addTestProvider 会因已存在而失败
+    /**
+     * 幂等收尾：停引擎、注销 gps+network 两套 TestProvider、复位 running/paused 落盘、
+     * 还原 WiFi 策略。ACTION_STOP / onTaskRemoved / onDestroy 共用，避免任何路径漏注销。
+     * 不引入任何默认坐标（AGENTS §3.3）。
+     */
+    private fun shutdownInternal() {
+        // 停引擎并落盘复位 running/paused=false、清零里程/步数/心率/秒数（§3.6）
         try {
-            providerManager?.unregister()
+            stopLoop(resetProgress = true)
         } catch (_: Throwable) {
         }
-        providerManager = null
-        // 服务销毁必须把 WiFi 还原，否则用户会被留在断网状态
-        try {
-            WifiRootController.restore(this)
-        } catch (_: Throwable) {
-        }
-        appliedWifiMode = null
-        settingsStore.linkStatus = "OFF"
+        // 停真实步频追踪
         try {
             cadenceTracker?.stop()
         } catch (_: Throwable) {
         }
         cadenceTracker = null
+        releaseProvider()
+        // 还原 WiFi 策略，避免用户被留在断网状态
+        try {
+            WifiRootController.restore(this)
+        } catch (_: Throwable) {
+        }
+        appliedWifiMode = null
+        try {
+            settingsStore.linkStatus = "OFF"
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** 注销 gps+network 两套 TestProvider（可重复调用，§3.5/§3.6）。 */
+    private fun releaseProvider() {
+        try {
+            providerManager?.unregister()
+        } catch (_: Throwable) {
+        }
+        providerManager = null
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        // 统一收尾（幂等）：停引擎 + unregister(gps+network) + 落盘复位 + 还原 WiFi
+        shutdownInternal()
         releaseWakeLock()
         handlerThread.quitSafely()
         super.onDestroy()
