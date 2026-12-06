@@ -17,7 +17,7 @@ status: active
 cd D:\Agent_All\DSH_Tinker_折腾
 
 .\build.cmd check          # 编译 + 全部测试（core 191 + editor 9）
-.\build.cmd runEditor      # 启动 Windows 路线编辑器
+.\build.cmd runHttp        # 启动编辑器（本地 HTTP 服务，浏览器访问 127.0.0.1:8788）
 .\build.cmd apk            # Debug APK（armeabi-v7a + arm64-v8a）
 .\build.cmd apk-v8a        # Debug APK，仅 arm64-v8a
 .\build.cmd release        # Release APK（R8 + 资源裁剪），两个 ABI
@@ -74,7 +74,7 @@ cd D:\Agent_All\DSH_Tinker_折腾
 | 模块 | 类型 | 职责 | 测试 |
 |---|---|---|---|
 | `core` | 纯 JVM Kotlin | 几何、坐标转换、路线（`Track` / `TrackLibrary` / 录制 / 校验）、模拟引擎（含 LINKED 真实步频联动）、心率模型、JSON 编解码 | **191**（13 个测试类） |
-| `editor` | JVM + JavaFX | Windows 路线编辑器（Canvas + 高德 WebView 底图） | 9 |
+| `editor` | JVM | 路线编辑器 HTTP 后端（API + 静态前端，用系统浏览器访问） | 9 |
 | `app` | Android | Miuix + MD3E 双主题（`app/src/main/.../ui/{miuix,m3e}`）+ Compose + 高德 SDK + 模拟定位 / 录制前台服务 + LSPosed 模块 | 0（依赖真机/Robolectric） |
 
 `core` 是两端共享的：Android 和桌面用同一套轨迹/坐标/模拟逻辑，避免格式漂移。
@@ -117,13 +117,14 @@ cd D:\Agent_All\DSH_Tinker_折腾
 4. **`signingConfigs` 必须在 `buildTypes` 之前**声明，且不能 `create("debug")`（AGP 9 已自动创建）。
 5. **Gradle 内置 `:test` 在 Kotlin 2.4.x 下有 classpath bug**（`ClassNotFoundException`，class 文件完好）。`core` 和 `editor` 都用自定义 `manualTest` 任务绕开，**新增测试类要手动追加到 `args(...)`**。
 
-### JavaFX 类
+### JavaFX 类（已移除，2026-12-06 去 JFX 化）
 
-6. **OpenJFX 不带 classifier 的 jar 是空壳**，真正的类在 `javafx-graphics:21.0.11:win` 这种带平台 classifier 的 jar 里。Gradle 不解析 Maven 的 `${javafx.platform}`，必须显式写坐标。
-7. **Kotlin 函数名决定 main 类名**：`EditorApp.kt` 里的 `fun main` 生成 `EditorAppKt`。
+> editor 的 JavaFX 桌面壳（`EditorApp`/`AmapBridge`/`MapPageHtml`/`MapHttpServer`/`TrackPainter`/`DiagMap`）
+> 已于 2026-12-06 删除，editor 改为纯 HTTP 后端（`HttpModeKt`），用系统浏览器访问。以下为历史坑，仅供追溯：
+
+6. ~~OpenJFX 不带 classifier 的 jar 是空壳……~~（已无 JFX 依赖）
+7. **Kotlin 函数名决定 main 类名**：`HttpMode.kt` 里的 `fun main` 生成 `HttpModeKt`。
 8. **`build/classes/kotlin/main` 不在默认 classpath**，`JavaExec` 要显式补上。
-9. **`GraphicsContext` 的属性访问**（`gc.fill = ...`）在部分场景下解析失败，用 `gc.setFill(...)` 显式调用更稳。
-10. **辅助函数接收 `Canvas` 而不是 `GraphicsContext`**：JPMS 模块下 Kotlin 编译器有时解析不到 `GraphicsContext` 类名，但能通过 `canvas.graphicsContext2D` 推断出类型。
 
 ### 地图类
 
@@ -154,8 +155,10 @@ SensorHub 优先走 StepProvider（读 prefs，实时、不依赖 WRITE_SECURE_S
 
 ```bash
 sudo apt install openjdk-21-jre
-# 改 editor/build.gradle.kts 里的 classifier: "win" → "linux"
-gradle :editor:runEditor
+# editor 已不再依赖 JavaFX（去 JFX 化），直接起 HTTP 后端即可，浏览器访问 127.0.0.1:8788
+gradle :editor:runHttp
 ```
+
+> 如需单文件启动器/打包 exe，见 `docs/editor-dejfx-migration.md` 的 PR2（jpackage，零第三方依赖）。
 
 Android 端打包照常，`build.cmd` 换成 shell 脚本、路径改掉即可。

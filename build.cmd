@@ -8,7 +8,7 @@ REM   build.cmd apk-v7a        -> Debug APK, armeabi-v7a
 REM   build.cmd apk-v8a        -> Debug APK, arm64-v8a
 REM   build.cmd release        -> Release APKs (R8 + resource shrink), both ABIs
 REM   build.cmd release-v8a    -> Release APK, arm64-v8a
-REM   build.cmd runEditor      -> launch the Windows route editor
+REM   build.cmd runHttp        -> run the editor as a local web app (open browser at 127.0.0.1:8788)
 REM   build.cmd <any gradle>   -> pass-through to gradlew
 REM
 REM UI flavors (m3e / miuix) are gone: both themes live in one app and the
