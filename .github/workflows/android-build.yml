@@ -33,16 +33,28 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install required SDK components
+      - name: Locate preinstalled Android SDK
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          # compileSdk 37：platform 包名是 android-37（部分镜像带小版本 37.0）；
-          # build-tools 不要写 37.0.0（不存在），让 AGP 选默认（本机实测 36.1.0 可用），这里装 36.1.0 兜底。
-          sdkmanager "platforms;android-37" "build-tools;36.1.0" "platform-tools" || \
-            sdkmanager "platforms;android-37.0" "build-tools;36.1.0" "platform-tools"
+          # ubuntu-latest runner 已预装完整 Android SDK。不用 setup-android@v3：
+          # 它默认 packages: tools platform-tools，而新 SDK 仓库已无裸 'tools' 包，
+          # 会报 Failed to find package 'tools' 并 exit 1（这就是之前标黄的根因）。
+          SDK_ROOT="/usr/local/lib/android/sdk"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "cmdline-tools: $(ls "$SDK_ROOT/cmdline-tools" 2>/dev/null | tr '\n' ' ')"
+          echo "platforms: $(ls "$SDK_ROOT/platforms" 2>/dev/null | tr '\n' ' ')"
+          echo "build-tools: $(ls "$SDK_ROOT/build-tools" 2>/dev/null | tr '\n' ' ')"
+
+      - name: Ensure android-37 platform + build-tools
+        run: |
+          SDK_ROOT="$ANDROID_SDK_ROOT"
+          SDKM=$(ls -d "$SDK_ROOT"/cmdline-tools/*/bin 2>/dev/null | head -1)
+          echo "using sdkmanager: $SDKM/sdkmanager"
+          yes | "$SDKM/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$SDKM/sdkmanager" "platforms;android-37" || "$SDKM/sdkmanager" "platforms;android-37.0" || true
+          "$SDKM/sdkmanager" "build-tools;36.1.0" || true
+          echo '--- platforms ---'; ls "$SDK_ROOT/platforms"
+          echo '--- build-tools ---'; ls "$SDK_ROOT/build-tools"
 
       - name: Prepare local.properties (placeholder; AMAP_KEY empty on purpose)
         run: |
@@ -71,16 +83,28 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install required SDK components
+      - name: Locate preinstalled Android SDK
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          # compileSdk 37：platform 包名是 android-37（部分镜像带小版本 37.0）；
-          # build-tools 不要写 37.0.0（不存在），让 AGP 选默认（本机实测 36.1.0 可用），这里装 36.1.0 兜底。
-          sdkmanager "platforms;android-37" "build-tools;36.1.0" "platform-tools" || \
-            sdkmanager "platforms;android-37.0" "build-tools;36.1.0" "platform-tools"
+          # ubuntu-latest runner 已预装完整 Android SDK。不用 setup-android@v3：
+          # 它默认 packages: tools platform-tools，而新 SDK 仓库已无裸 'tools' 包，
+          # 会报 Failed to find package 'tools' 并 exit 1（这就是之前标黄的根因）。
+          SDK_ROOT="/usr/local/lib/android/sdk"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "cmdline-tools: $(ls "$SDK_ROOT/cmdline-tools" 2>/dev/null | tr '\n' ' ')"
+          echo "platforms: $(ls "$SDK_ROOT/platforms" 2>/dev/null | tr '\n' ' ')"
+          echo "build-tools: $(ls "$SDK_ROOT/build-tools" 2>/dev/null | tr '\n' ' ')"
+
+      - name: Ensure android-37 platform + build-tools
+        run: |
+          SDK_ROOT="$ANDROID_SDK_ROOT"
+          SDKM=$(ls -d "$SDK_ROOT"/cmdline-tools/*/bin 2>/dev/null | head -1)
+          echo "using sdkmanager: $SDKM/sdkmanager"
+          yes | "$SDKM/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$SDKM/sdkmanager" "platforms;android-37" || "$SDKM/sdkmanager" "platforms;android-37.0" || true
+          "$SDKM/sdkmanager" "build-tools;36.1.0" || true
+          echo '--- platforms ---'; ls "$SDK_ROOT/platforms"
+          echo '--- build-tools ---'; ls "$SDK_ROOT/build-tools"
 
       - name: Prepare local.properties
         run: |
