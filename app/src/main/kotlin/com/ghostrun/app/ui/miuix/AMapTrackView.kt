@@ -73,8 +73,12 @@ internal fun AMapTrackView(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    // TextureMapView 基于 TextureView，支持 Compose 页面切换动画与预测性返回的缩放/圆角裁剪
-    val mapView = remember {
+    // TextureMapView 基于 TextureView，支持 Compose 页面切换动画与预测性返回的缩放/圆角裁剪。
+    //
+    // key 必须是 lifecycleOwner：mapView 的 onDestroy 绑在下面的 DisposableEffect 上，
+    // 如果 remember 无 key，Activity 重建（系统深色模式切换、旋转、语言变更）后
+    // remember 会复用一个已经被 onDestroy 的 mapView，直接白屏/崩溃。
+    val mapView = remember(lifecycleOwner) {
         TextureMapView(context).apply {
             onCreate(Bundle())
             map.uiSettings.zoomPosition = com.amap.api.maps.AMapOptions.ZOOM_POSITION_RIGHT_CENTER
@@ -83,12 +87,12 @@ internal fun AMapTrackView(
         }
     }
     // 记住上次重置镜头的路线 ID，避免每次刷新重置视角
-    val cameraState = remember { CameraCenteringState() }
+    val cameraState = remember(mapView) { CameraCenteringState() }
     // 增量渲染 / 跟随节流状态：跨重组复用同一个对象，避免每帧 clear() 重建
-    val renderState = remember { RenderState() }
+    val renderState = remember(mapView) { RenderState() }
 
     // “跳转/定位”语义：仅首次进入或搜索跳转时用，带缩放（一次）。
-    androidx.compose.runtime.LaunchedEffect(cameraTarget) {
+    androidx.compose.runtime.LaunchedEffect(cameraTarget, mapView) {
         cameraTarget?.let { target ->
             val gcj = CoordTransform.wgs84ToGcj02(target)
             mapView.map.animateCamera(
@@ -98,7 +102,7 @@ internal fun AMapTrackView(
     }
 
     // “跟随”语义：录制时每个定位点只平移、不改缩放、无动画；带位移/时间节流，避免抖动。
-    androidx.compose.runtime.LaunchedEffect(followTarget) {
+    androidx.compose.runtime.LaunchedEffect(followTarget, mapView) {
         followTarget?.let { target ->
             val now = SystemClock.elapsedRealtime()
             val lastPoint = renderState.lastFollowPoint
@@ -112,7 +116,7 @@ internal fun AMapTrackView(
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(mapView, lifecycleOwner) {
         val observer = object : DefaultLifecycleObserver {
             override fun onResume(owner: LifecycleOwner) {
                 mapView.onResume()
@@ -130,30 +134,34 @@ internal fun AMapTrackView(
     }
 
     Box(modifier = modifier) {
-        AndroidView(
-            factory = { mapView },
-            modifier = Modifier.fillMaxSize(),
-            update = { view ->
-                val aMap = view.map
-                val targetMapType = if (satelliteMap) AMap.MAP_TYPE_SATELLITE else AMap.MAP_TYPE_NORMAL
-                if (aMap.mapType != targetMapType) {
-                    aMap.mapType = targetMapType
-                }
-                // 用户主动拖动地图即暂停自动跟随（避免和用户抢镜头）
-                aMap.setOnMapTouchListener { _ -> onUserInteract?.invoke() }
-                renderTrack(
-                    context = context,
-                    aMap = aMap,
-                    track = track,
-                    currentLocation = currentLocation,
-                    currentLocationTitle = currentLocationTitle,
-                    currentLocationSnippet = currentLocationSnippet,
-                    cameraState = cameraState,
-                    renderState = renderState,
-                    onMapClick = onMapClick,
-                )
-            },
-        )
+        // mapView 换了实例时必须重建 AndroidView 节点，否则 factory 不会被重新调用，
+        // 旧 view 会被继续复用。
+        androidx.compose.runtime.key(mapView) {
+            AndroidView(
+                factory = { mapView },
+                modifier = Modifier.fillMaxSize(),
+                update = { view ->
+                    val aMap = view.map
+                    val targetMapType = if (satelliteMap) AMap.MAP_TYPE_SATELLITE else AMap.MAP_TYPE_NORMAL
+                    if (aMap.mapType != targetMapType) {
+                        aMap.mapType = targetMapType
+                    }
+                    // 用户主动拖动地图即暂停自动跟随（避免和用户抢镜头）
+                    aMap.setOnMapTouchListener { _ -> onUserInteract?.invoke() }
+                    renderTrack(
+                        context = context,
+                        aMap = aMap,
+                        track = track,
+                        currentLocation = currentLocation,
+                        currentLocationTitle = currentLocationTitle,
+                        currentLocationSnippet = currentLocationSnippet,
+                        cameraState = cameraState,
+                        renderState = renderState,
+                        onMapClick = onMapClick,
+                    )
+                },
+            )
+        }
 
         MiuixMapZoomControl(
             onZoomIn = { mapView.map.animateCamera(CameraUpdateFactory.zoomIn()) },
@@ -224,6 +232,11 @@ private class RenderState {
     var pointCount: Int = -1
     var loop: Boolean = false
 
+    /** displayPoints 的缓存键：路线 id + 点数 + 闭环 + 点内容哈希。 */
+    var displayKey: String? = null
+    /** WGS-84 → GCJ-02 之后的显示点，按 [displayKey] 缓存。 */
+    var displayPoints: List<LatLng> = emptyList()
+
     var polyline: Polyline? = null
     var startMarker: Marker? = null
     var endMarker: Marker? = null
@@ -248,16 +261,21 @@ private fun renderTrack(
 ) {
     val density = context.resources.displayMetrics.density
 
-    val displayPoints = track.points.map { point ->
-        val gcj = CoordTransform.wgs84ToGcj02(
-            GeoPoint(point.lat, point.lng, point.alt),
-        )
-        LatLng(gcj.lat, gcj.lng)
+    // WGS-84 → GCJ-02 是纯三角函数，1000 点路线每次重组都重算一遍非常浪费
+    // （currentLocation 每秒变一次 → AndroidView 的 update 每秒跑一次）。
+    // 键里带上点内容哈希：撤销到「点数相同但内容不同」的历史版本时也要重画。
+    val displayKey = track.id + "|" + track.points.size + "|" + track.loop + "|" + track.points.hashCode()
+    val geometryChanged = renderState.displayKey != displayKey
+    if (geometryChanged) {
+        renderState.displayKey = displayKey
+        renderState.displayPoints = track.points.map { point ->
+            val gcj = CoordTransform.wgs84ToGcj02(
+                GeoPoint(point.lat, point.lng, point.alt),
+            )
+            LatLng(gcj.lat, gcj.lng)
+        }
     }
-
-    val geometryChanged = renderState.trackId != track.id ||
-        renderState.pointCount != displayPoints.size ||
-        renderState.loop != track.loop
+    val displayPoints = renderState.displayPoints
 
     if (displayPoints.isEmpty()) {
         // 路线被清空：移除已有图元

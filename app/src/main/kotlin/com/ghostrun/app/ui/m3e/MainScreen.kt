@@ -142,6 +142,7 @@ fun MainScreen(
     var currentPage by remember { mutableIntStateOf(0) }
     var pathStage by remember { mutableIntStateOf(0) }
     var settingsStage by remember { mutableIntStateOf(0) }
+    var showPermissionGuide by remember { mutableStateOf(false) }
 
     // 新建路线是「草稿」：点了新建只是进编辑页，必须点「确定」才算真的建好；
     // 直接返回时把空草稿删掉，路线列表里不会留下一条「新路线」。
@@ -185,11 +186,12 @@ fun MainScreen(
         AppThemeMode.DARK -> true
     }
 
-    val isDetail = pathStage != 0 || settingsStage != 0
+    val isDetail = pathStage != 0 || settingsStage != 0 || showPermissionGuide
     val navBarSpace = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     BackHandler(enabled = isDetail) {
         when {
+            showPermissionGuide -> showPermissionGuide = false
             pathStage == 1 -> {
                 if (running || paused) onStop()
                 cancelNewRoute()
@@ -271,6 +273,7 @@ fun MainScreen(
                             cadenceSpm = cadenceSpm,
                             loopIndex = loopIndex,
                             heartRateBpm = heartRateBpm,
+                            speedHistory = speedHistory,
                             satelliteMap = useSatelliteMap,
                             currentLocation = currentLocation,
                             mockPermission = mockPermission,
@@ -284,12 +287,19 @@ fun MainScreen(
                             onRequestMockPermission = onRequestMockPermission,
                         )
 
+                        showPermissionGuide -> M3ePermissionGuideScreen(
+                            checks = environmentChecks,
+                            onBack = { showPermissionGuide = false },
+                            onRequestLocation = onRequestPermission,
+                            onRequestMock = onRequestMockPermission,
+                        )
+
                         page == 0 -> M3eHomeScreen(
                             checks = environmentChecks,
                             onRecheck = {
                                 environmentChecks = EnvironmentChecker(context).checkAll()
                             },
-                            onOpenPermissionGuide = onRequestPermission,
+                            onOpenPermissionGuide = { showPermissionGuide = true },
                         )
 
                         page == 1 -> M3eRouteListScreen(
@@ -321,7 +331,7 @@ fun MainScreen(
                             // 转场看起来就是「新页从自己身上滑过去」。
                             stage = stage,
                             onStageChange = { settingsStage = it },
-                            onOpenPermissionGuide = onRequestPermission,
+                            onOpenPermissionGuide = { showPermissionGuide = true },
                             onConfigChange = onConfigChange,
                             onHeartRateStrategyChange = onHeartRateStrategyChange,
                             onThemeModeChange = onThemeModeChange,
@@ -339,6 +349,7 @@ fun MainScreen(
                         currentPage = index
                         pathStage = 0
                         settingsStage = 0
+                        showPermissionGuide = false
                     },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)

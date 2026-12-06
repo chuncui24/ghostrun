@@ -33,8 +33,13 @@ class EditorApiServer(
 
         s.createContext("/api/") { exchange -> dispatch(exchange) }
         s.createContext("/") { exchange ->
-            // 未匹配的路径返回 404，但带上 CORS 头方便前端调试
-            respond(exchange, 404, """{"error":"not found","path":"${exchange.requestURI.path}"}""")
+            // 未匹配的路径返回 404。path 必须走 jsonEscape：requestURI.path 是解码后的，
+            // 含 " / \ / 换行 时直接拼进 JSON 会产出非法 JSON 甚至注入字段。
+            respond(
+                exchange,
+                404,
+                """{"error":"not found","path":${jsonEscape(exchange.requestURI.path)}}""",
+            )
         }
 
         s.start()
@@ -43,10 +48,37 @@ class EditorApiServer(
         return "http://$host:$actual/"
     }
 
+    /**
+     * Origin 是否允许访问本地 API。
+     *
+     * 之前回的是 `Access-Control-Allow-Origin: *` 且放行 PUT/DELETE：
+     * 用户浏览任意网页时，该网页都能跨域读走全部路线库并删除/篡改路线。
+     * 这里只放行本机回环地址（前端静态服务端口自适应）与 Tauri 的自定义协议。
+     */
+    private fun isOriginAllowed(origin: String?): Boolean {
+        if (origin == null) return true // 非浏览器请求（curl / 本地进程），无 CORS 语义
+        if (origin == "null") return false
+        val host = origin.substringAfter("://", missingDelimiterValue = "")
+        val authority = host.substringBefore('/')
+        val hostOnly = authority.substringBefore(':')
+        return hostOnly == "127.0.0.1" ||
+            hostOnly == "localhost" ||
+            hostOnly == "tauri.localhost" ||
+            hostOnly == "[::1]"
+    }
+
     private fun dispatch(exchange: HttpExchange) {
         try {
-            // CORS：允许 Tauri 的 http://tauri.localhost 和本地开发服务器
-            exchange.responseHeaders.add("Access-Control-Allow-Origin", "*")
+            val origin = exchange.requestHeaders.getFirst("Origin")
+            if (!isOriginAllowed(origin)) {
+                respond(exchange, 403, """{"error":"origin not allowed"}""")
+                return
+            }
+            // CORS：只回显被允许的 Origin，并带 Vary: Origin 防止缓存串味。
+            if (origin != null) {
+                exchange.responseHeaders.add("Access-Control-Allow-Origin", origin)
+                exchange.responseHeaders.add("Vary", "Origin")
+            }
             exchange.responseHeaders.add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
             exchange.responseHeaders.add("Access-Control-Allow-Headers", "Content-Type")
 

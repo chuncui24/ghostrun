@@ -12,10 +12,12 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
-    <!-- 定位：模拟定位需要精确位置 -->
+    <!-- 定位：模拟定位需要精确位置。
+         ACCESS_BACKGROUND_LOCATION 之前声明了但代码里从未申请（MainActivity.requiredPermissions
+         只申请 FINE/COARSE/POST_NOTIFICATIONS/ACTIVITY_RECOGNITION）；前台服务（location 类型）
+         在应用前台启动后即可持续取位置，不需要这条权限。 -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
     <!-- 计步：真实跑步联动（LINKED 模式读取步数传感器） -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
@@ -34,17 +36,18 @@
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- 读写外部存储（导出路线文件） -->
-    <uses-permission
-        android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
-    <uses-permission
-        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" />
-
-    <!-- 包可见性：查询目标 hook 应用 -->
+    <!-- 读写外部存储：之前声明了但 app 侧没有任何文件导入/导出入口
+         （TrackJsonCodec 的 encodeToFile/decodeFile 只被桌面 editor 用）。 -->
+    <!-- 包可见性：查询目标 hook 应用。必须与 GhostRunModule.PRESET_TARGETS 保持一致，
+         否则模块在目标进程里解析 StepProvider / 探测包信息会被 Android 11+ 的可见性过滤挡掉。 -->
     <queries>
         <package android:name="com.yunzhi.tiyu" />
+        <package android:name="com.lptyu.tanke" />
+        <package android:name="com.keep.keep" />
+        <package android:name="com.yuedong.sport" />
+        <package android:name="com.codoon.gps" />
+        <package android:name="org.lsposed.manager" />
+        <package android:name="io.github.lsposed.manager" />
     </queries>
 
     <application

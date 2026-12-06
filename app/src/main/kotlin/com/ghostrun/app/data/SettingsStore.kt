@@ -292,6 +292,37 @@ class SettingsStore(context: Context) {
         )
     }
 
+    /**
+     * 一次性把整份 [SimulationConfig] 落盘。
+     *
+     * 设置页/模拟页的滑条是每帧回调的：逐个走 setter 会产生 16 次
+     * `prefs.edit().apply()`（16 次异步磁盘写），拖动时非常浪费。
+     * 这里合并成一次 editor，语义与逐个 setter 完全一致。
+     */
+    fun writeSimulationConfig(cfg: SimulationConfig) {
+        val editor = prefs.edit()
+            .putString(KEY_PACING_MODE, cfg.pacingMode.name)
+            .putFloat(KEY_SPEED, cfg.targetSpeedMps.toFloat())
+            .putFloat(KEY_CADENCE, cfg.baseCadenceSpm.toFloat())
+            .putFloat(KEY_STRIDE, cfg.strideMeters.toFloat())
+            .putInt(KEY_LOOPS, cfg.loopCount.coerceAtLeast(1))
+            .putFloat(KEY_MAX_SPEED, cfg.maxSpeedMps.toFloat())
+            .putFloat(KEY_GNSS_JITTER, cfg.gnssSatelliteJitterRatio.toFloat().coerceIn(0f, 1f))
+            .putFloat(KEY_PATH_JITTER, cfg.pathJitterMeters.toFloat().coerceAtLeast(0f))
+            .putString(KEY_PATH_JITTER_SIDE, cfg.pathJitterSide.name)
+            .putFloat(KEY_ALT_JITTER, cfg.altitudeJitterMeters.toFloat().coerceAtLeast(0f))
+            .putString(KEY_HR_PROFILE, cfg.heartRateProfile.name)
+            .putFloat(KEY_HR_JITTER_SCALE, cfg.heartRateJitterScale.toFloat().coerceIn(0f, 2f))
+            .putFloat(KEY_LINK_RATIO, cfg.linkRatio.toFloat().coerceIn(0.5f, 3.0f))
+            .putFloat(KEY_LINK_IDLE_TIMEOUT_SEC, cfg.linkIdleTimeoutSec.toFloat().coerceIn(1f, 10f))
+            .putBoolean(KEY_LINK_FALLBACK, cfg.linkFallbackToConfig)
+        // 与 maxSpeedMps setter 保持一致：开启限速时顺手记下最后一次有效上限
+        if (cfg.maxSpeedMps > 0.0) {
+            editor.putFloat(KEY_LAST_MAX_SPEED, cfg.maxSpeedMps.toFloat().coerceIn(1f, 12f))
+        }
+        editor.apply()
+    }
+
     companion object {
         const val PREFS_NAME = "ghostrun_mock"
 

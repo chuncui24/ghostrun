@@ -229,6 +229,14 @@ class TrackRecorder(
         return Geo.distanceMeters(points.first().toGeo(), points.last().toGeo()) <= config.autoLoopThresholdMeters
     }
 
+    /**
+     * 已采集的航点数。
+     *
+     * 给「要不要重发快照」的判断用：不需要像 [snapshot] 那样把整份点列表拷出来。
+     */
+    @Synchronized
+    fun pointCount(): Int = points.size
+
     @Synchronized
     fun snapshot(nowMs: Long = System.currentTimeMillis()): TrackRecorderState {
         val elapsed = if (phase == RecordingPhase.RECORDING) {

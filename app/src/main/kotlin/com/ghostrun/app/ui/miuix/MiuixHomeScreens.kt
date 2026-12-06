@@ -21,12 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Security
@@ -91,11 +88,17 @@ internal fun MiuixCircularBackButton(
     }
 }
 
-/** 状态色：所有页面共用，保证提示语义一致。 */
+/**
+ * 状态色：所有页面共用，保证提示语义一致。
+ *
+ * 这是唯一一份状态色映射。之前并存 `miuixStatusColor`（OK=0xFF34C759 / ERROR=0xFFFF453A /
+ * WARN=0xFFFFB020）和本函数（OK=0xFF4CD964 / ERROR=0xFFFF6A60 / WARN=0xFFFFC044）两套，
+ * 首页状态卡的图标和列表里的状态点用的是不同绿色/红色，同一屏出现两种语义色。
+ */
 internal fun miuixStatusAccent(status: EnvStatus): Color = when (status) {
-    EnvStatus.OK -> Color(0xFF4CD964)
-    EnvStatus.ERROR -> Color(0xFFFF6A60)
-    EnvStatus.WARN, EnvStatus.PENDING -> Color(0xFFFFC044)
+    EnvStatus.OK -> Color(0xFF34C759)
+    EnvStatus.ERROR -> Color(0xFFFF453A)
+    EnvStatus.WARN, EnvStatus.PENDING -> Color(0xFFFFB020)
 }
 
 /** 状态图标：提示类图标放在文字前面（leading），不要做成被裁切的大装饰。 */
@@ -214,12 +217,12 @@ internal fun MiuixHomeScreen(
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {
-            checks.forEachIndexed { index, check ->
-                if (index > 0) {
-                }
+            checks.forEach { check ->
                 BasicComponent(
-                    title = check.label,
-                    summary = check.value,
+                    // 标题带结论值，副标题给可操作的原因（root uid / 框架版本 / 未授权原因等）。
+                    // 之前只显示 value，detail 被整段丢掉，用户看到「未授权」却不知道下一步做什么。
+                    title = check.label + " · " + check.value,
+                    summary = check.detail,
                     startAction = { StatusDot(check.status) },
                 )
             }
@@ -248,7 +251,7 @@ private fun StatusDot(status: EnvStatus) {
             modifier = Modifier
                 .size(8.dp)
                 .clip(CircleShape)
-                .background(miuixStatusColor(status)),
+                .background(miuixStatusAccent(status)),
         )
     }
 }
@@ -507,18 +510,4 @@ private fun summaryStatus(checks: List<EnvCheck>): EnvStatus = when {
     checks.any { it.status == EnvStatus.ERROR } -> EnvStatus.ERROR
     checks.any { it.status == EnvStatus.PENDING || it.status == EnvStatus.WARN } -> EnvStatus.PENDING
     else -> EnvStatus.OK
-}
-
-internal fun miuixStatusColor(status: EnvStatus): Color = when (status) {
-    EnvStatus.OK -> Color(0xFF34C759)
-    EnvStatus.WARN -> Color(0xFFFFB020)
-    EnvStatus.ERROR -> Color(0xFFFF453A)
-    EnvStatus.PENDING -> Color(0xFF8E8E93)
-}
-
-internal fun miuixStatusIcon(status: EnvStatus): ImageVector = when (status) {
-    EnvStatus.OK -> Icons.Filled.CheckCircle
-    EnvStatus.WARN -> Icons.Filled.WarningAmber
-    EnvStatus.ERROR -> Icons.Filled.ErrorOutline
-    EnvStatus.PENDING -> Icons.AutoMirrored.Filled.HelpOutline
 }

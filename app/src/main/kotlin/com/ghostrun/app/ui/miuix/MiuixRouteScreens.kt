@@ -48,6 +48,7 @@ import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackGeometry
+import com.ghostrun.app.ui.currentEditorCenter
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -280,7 +281,9 @@ internal fun MiuixRouteEditorScreen(
 ) {
     val context = LocalContext.current
     var undoStack by remember { mutableStateOf(listOf<Track>()) }
-    var processingNote by remember { mutableStateOf<String?>(null) }
+    // 初始提示：路线处理是「点选即执行」，进页面时 TabRow 的第 0 项看起来是选中态但其实没执行过，
+    // 不给提示用户会以为路线已经被加密过。
+    var processingNote by remember { mutableStateOf<String?>("点选下方一种处理方式即可应用，可撤销") }
     var selectedProcessing by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var cameraTarget by remember { mutableStateOf<GeoPoint?>(null) }
@@ -518,7 +521,10 @@ internal fun MiuixRouteEditorScreen(
                         }
                         IconButton(
                             onClick = {
+                                // 清空是不可逆的大动作，必须先入撤销栈，否则误触后「撤销」救不回来。
+                                rememberCurrent()
                                 onTrackClear()
+                                processingNote = "已清空路线，可点撤销恢复"
                             },
                         ) {
                             Icon(
@@ -550,7 +556,6 @@ internal fun MiuixRouteEditorScreen(
                             },
                         )
                     }
-
                     // 路线处理是一个 Miuix TabRow 单选控件，和模拟页的参数 Tab 同一套交互。
                     CleanMiuixTabRow(
                         tabs = processingTabs,
@@ -594,15 +599,4 @@ internal fun MapLayerTogglePill(
             modifier = Modifier.padding(start = 5.dp),
         )
     }
-}
-
-private fun currentEditorCenter(track: Track): GeoPoint {
-    if (track.points.isEmpty()) return GeoPoint(39.9087, 116.3975)
-    var lat = 0.0
-    var lng = 0.0
-    for (point in track.points) {
-        lat += point.lat
-        lng += point.lng
-    }
-    return GeoPoint(lat / track.points.size, lng / track.points.size)
 }

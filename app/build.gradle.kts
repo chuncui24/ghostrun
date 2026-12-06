@@ -1,7 +1,3 @@
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-
 plugins {
     // AGP 9 内置 Kotlin，不再需要单独的 kotlin-android 插件。
     // 但 Compose 编译插件仍需显式声明。
@@ -14,8 +10,14 @@ val appVersionName = "0.6.0"
 val appVersionCode = 6
 
 // 编译时间戳：写入 versionName 后缀与 BuildConfig，方便在 APK / 应用信息里辨认构建产物。
-val buildTimeFull = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-val buildTimeStamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+//
+// 刻意不做成 `SimpleDateFormat(...).format(Date())`：那会在配置阶段每次求值，
+// 与 gradle.properties 里的 org.gradle.configuration-cache=true 冲突——
+// 配置缓存要么把它当未跟踪输入复用旧值（时间戳冻结），要么每次失效全量重编。
+// 现在由 build.cmd / CI 显式传 -Pghostrun.buildStamp / -Pghostrun.buildTime，
+// 没传就是稳定的 "dev"，构建可复现。
+val buildTimeFull = providers.gradleProperty("ghostrun.buildTime").orNull ?: "dev"
+val buildTimeStamp = providers.gradleProperty("ghostrun.buildStamp").orNull ?: "dev"
 
 android {
     namespace = "com.ghostrun.app"
@@ -38,7 +40,7 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         // 把编译日期时间打进产物（应用信息里可直接看到，如 0.2.0-build.20261128-2120）
-        versionNameSuffix = "-build.$buildTimeStamp"
+        versionNameSuffix = if (buildTimeStamp == "dev") "" else "-build.$buildTimeStamp"
 
         // 高德 Key 从 local.properties 读，不进版本库
         manifestPlaceholders["AMAP_KEY"] = localProperty("AMAP_KEY")
@@ -66,6 +68,16 @@ android {
             storePassword = propOr("KEYSTORE_PASSWORD", "ghostrun")
             keyAlias = propOr("KEY_ALIAS", "ghostrun")
             keyPassword = propOr("KEYSTORE_PASSWORD", "ghostrun")
+            if (storePassword == "ghostrun" || keyAlias == "ghostrun") {
+                // 兜底口令是本机历史遗留（仓库自带的临时 keystore 就是用它生成的）。
+                // 不能直接删掉——删了本机就构建不出来；但必须吵一下，
+                // 免得「忘了配 secret」变成静默用弱口令签出正式包。
+                logger.warn(
+                    "[GhostRun] 签名凭证走的是 fallback 口令/别名（ghostrun）。" +
+                        "正式发布前请在 local.properties 配 KEYSTORE_PASSWORD / KEY_ALIAS，" +
+                        "并按 docs/OPEN-SOURCE-CHECKLIST.md 移除入库的 keystore。",
+                )
+            }
         }
     }
 
