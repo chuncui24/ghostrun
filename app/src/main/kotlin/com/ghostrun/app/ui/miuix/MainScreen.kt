@@ -1,16 +1,7 @@
 package com.ghostrun.app.ui.miuix
 
-import androidx.activity.BackEventCompat
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,8 +9,8 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -36,12 +27,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
@@ -54,13 +45,10 @@ import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackRecorderState
 import com.ghostrun.core.sim.SimulationConfig
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.anim.SinOutEasing
-import top.yukonga.miuix.kmp.anim.folmeSpring
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
@@ -74,20 +62,34 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.nav.core.NavController
+import top.yukonga.miuix.kmp.nav.core.NavCornerClipMode
+import top.yukonga.miuix.kmp.nav.core.NavDisplay
+import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
+import top.yukonga.miuix.kmp.nav.core.NavKey
+import top.yukonga.miuix.kmp.nav.core.navBackStackOf
+import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
+import top.yukonga.miuix.kmp.nav.transition.NavTransitions
+import top.yukonga.miuix.kmp.nav.transition.navGraphicsTransition
+import top.yukonga.miuix.kmp.nav.transition.navTransitionSource
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
-import androidx.compose.runtime.derivedStateOf
+import kotlin.math.roundToInt
 
 /**
  * 页面路由。
  *
- * [rank] 决定前后方向：rank 变大 = 进二级页（新页从右侧推入），变小 = 返回。
+ * 实现 miuix-nav 的 [NavKey]：NavDisplay 用它做条目身份（contentKey）与 saveable state 命名空间，
+ * 所以成员必须是 data class / data object（`toString()` 要值稳定，不能是默认的身份哈希）。
+ * 内存栈（[navBackStackOf]）不要求 `@Serializable`，所以不引入 kotlinx.serialization 插件。
+ *
+ * [rank] 保留给底栏与返回判定；[isDetail] 决定底栏是否隐藏。
  */
-private sealed interface MiuixRoute {
+private sealed interface MiuixRoute : NavKey {
     val rank: Int
 
-    /** 二级页：隐藏悬浮底栏，返回手势可以预览目标页。 */
+    /** 二级页：隐藏悬浮底栏。 */
     val isDetail: Boolean
 
     data class TopTab(val index: Int) : MiuixRoute {
@@ -121,12 +123,24 @@ private sealed interface MiuixRoute {
     }
 }
 
-/** 返回目标：预测返回手势要把它渲染在当前页下面（Miuix 官方标准做法）。 */
-private fun MiuixRoute.parentRoute(): MiuixRoute? = when (this) {
-    is MiuixRoute.TopTab -> if (index != 0) MiuixRoute.TopTab(0) else null
-    is MiuixRoute.SettingsPage -> MiuixRoute.TopTab(2)
-    MiuixRoute.PermissionGuide -> MiuixRoute.TopTab(0)
-    MiuixRoute.RouteEditor, MiuixRoute.Simulate, MiuixRoute.RouteRecord -> MiuixRoute.TopTab(1)
+/**
+ * 全局默认转场：几何与 [NavTransitions.MiuixDefault] 一致，但**去掉被覆盖页的 alpha**。
+ *
+ * §28 禁止跨页 alpha：两个 fillMaxSize 页面之间只要出现一帧半透明，上下两页文字就会互相透视。
+ * 所以这里只设 translationX，不设 alpha；压暗也交给 `NavDisplayEffects.dimAmount = 0f` 关掉。
+ * 圆角走 `NavDisplayEffects` + [rememberNavSystemCornerRadius]，不在转场里自己裁。
+ */
+private val ghostRunSlide = navGraphicsTransition(opaqueDepth = 1f) { scope ->
+    val w = scope.layoutSize.width.toFloat()
+    val d = scope.relativeDepth
+    val rtl = scope.layoutDirection == LayoutDirection.Rtl
+    if (d <= 0f) {
+        // 进入 / 离开栈顶：整幅从尾边滑入（RTL 镜像），吸附到整像素避免抗锯齿边闪烁。
+        translationX = ((if (rtl) -1f else 1f) * (-d).coerceIn(0f, 1f) * w).roundToInt().toFloat()
+    } else {
+        // 被覆盖：向首边视差 1/4 屏，保持不透明。
+        translationX = (if (rtl) 1f else -1f) * d.coerceIn(0f, 1f) * w * 0.25f
+    }
 }
 
 private fun miuixSettingsStageTitle(stage: Int): String = when (stage) {
@@ -172,6 +186,7 @@ fun MainScreen(
     lastEnabledMaxSpeedMps: Float = SettingsStore.DEFAULT_MAX_SPEED_MPS,
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     uiTheme: AppUiTheme = AppUiTheme.MIUIX,
+    monetEnabled: Boolean,
     useSatelliteMap: Boolean = false,
     wifiBlockMode: com.ghostrun.app.data.WifiBlockMode = com.ghostrun.app.data.WifiBlockMode.OFF,
     recordingState: TrackRecorderState = TrackRecorderState(),
@@ -192,6 +207,7 @@ fun MainScreen(
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit = {},
     onThemeModeChange: (AppThemeMode) -> Unit = {},
     onUiThemeChange: (AppUiTheme) -> Unit = {},
+    onMonetChange: (Boolean) -> Unit,
     onUseSatelliteMapChange: (Boolean) -> Unit = {},
     onWifiBlockModeChange: (com.ghostrun.app.data.WifiBlockMode) -> Unit = {},
     onStart: () -> Unit,
@@ -226,11 +242,12 @@ fun MainScreen(
         refreshChecks()
     }
 
-    var selectedPage by remember { mutableIntStateOf(0) }
-    var pathStage by remember { mutableIntStateOf(0) }
-    var settingsStage by remember { mutableIntStateOf(0) }
-    var showPermissionGuide by remember { mutableStateOf(false) }
     var recordExitPromptTick by remember { mutableIntStateOf(0) }
+
+    // miuix-nav 内存栈：NavDisplay 的唯一真源。contentKey 由路由值本身决定，
+    // 所以同一个路由值不能在栈里出现两次（否则 reconcile 会抛 IllegalArgumentException）。
+    val backStack = remember { navBackStackOf(MiuixRoute.TopTab(0)) }
+    val nav = remember(backStack) { NavController(backStack) }
 
     // 新建路线是草稿：进编辑页只是开始，点「保存」才算建好；直接返回时丢掉空草稿。
     var pendingDraft by remember { mutableStateOf(false) }
@@ -243,15 +260,44 @@ fun MainScreen(
         }
     }
 
+    /** 进二级页：push 前判重，重复的 contentKey 会被 NavDisplay 拒绝。 */
+    fun pushRoute(key: MiuixRoute) {
+        if (key !in backStack) {
+            nav.push(key)
+        } else {
+            // 已在栈里：回到已有实例（popUntil 恒保留根），不要静默吞掉点击。
+            nav.popUntil { it == key }
+        }
+    }
+
+    /**
+     * 分两帧执行的 push。
+     *
+     * 同一帧里 pop + push 会让 `backStack.lastIndex` 保持不变，`NavDisplay` 的
+     * `animateTopTo`（`LaunchedEffect(target)`）不会重启、离开条目又因为
+     * `index < currentSize` 被 `renderEntries` 直接过滤掉 —— 结果是**完全没有转场**的瞬切。
+     * 所以先让 pop 落地一帧（离开条目开始退场），下一帧再 push（lastIndex 变化 → 真正触发进入转场）。
+     */
+    var pendingPush by remember { mutableStateOf<MiuixRoute?>(null) }
+
+    LaunchedEffect(pendingPush) {
+        val key = pendingPush ?: return@LaunchedEffect
+        withFrameNanos { }
+        if (pendingPush == key) {
+            pendingPush = null
+            pushRoute(key)
+        }
+    }
+
     fun startNewRoute() {
         onCreateTrack()
         pendingDraft = true
-        pathStage = 1
+        pushRoute(MiuixRoute.RouteEditor)
     }
 
     fun confirmNewRoute() {
         draftTrackId = null
-        pathStage = 0
+        nav.pop()
     }
 
     fun cancelNewRoute() {
@@ -263,150 +309,90 @@ fun MainScreen(
             }
         }
         draftTrackId = null
-        pathStage = 0
+        nav.pop()
     }
 
-    // 一级页的滚动状态提升到这里：预测返回手势中「返回目标页」要在当前页下面再渲染一份，
-    // 共用同一个 ScrollState 才能保证手势里看到的位置和松手后完全一致。
+    // 一级页的滚动状态提升到这里：二级页盖上来时一级页仍被 NavDisplay 保持在合成里，
+    // 共用同一个 ScrollState 才能保证返回时位置和离开前完全一致。
     val homeScrollState = rememberScrollState()
     val routeScrollState = rememberScrollState()
     val settingsScrollState = rememberScrollState()
 
     val colorSchemeMode = when (themeMode) {
-        AppThemeMode.SYSTEM -> ColorSchemeMode.System
-        AppThemeMode.LIGHT -> ColorSchemeMode.Light
-        AppThemeMode.DARK -> ColorSchemeMode.Dark
+        AppThemeMode.SYSTEM -> if (monetEnabled) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
+        AppThemeMode.LIGHT  -> if (monetEnabled) ColorSchemeMode.MonetLight  else ColorSchemeMode.Light
+        AppThemeMode.DARK   -> if (monetEnabled) ColorSchemeMode.MonetDark   else ColorSchemeMode.Dark
     }
     val controller = remember(colorSchemeMode) { ThemeController(colorSchemeMode) }
 
-    val currentRoute: MiuixRoute = when {
-        showPermissionGuide -> MiuixRoute.PermissionGuide
-        selectedPage == 1 && pathStage == 1 -> MiuixRoute.RouteEditor
-        selectedPage == 1 && pathStage == 2 -> MiuixRoute.Simulate
-        selectedPage == 1 && pathStage == 3 -> MiuixRoute.RouteRecord
-        selectedPage == 2 && settingsStage > 0 -> MiuixRoute.SettingsPage(settingsStage)
-        else -> MiuixRoute.TopTab(selectedPage)
-    }
-    val backTarget = currentRoute.parentRoute()
+    val currentRoute: MiuixRoute = backStack.lastOrNull() as? MiuixRoute ?: MiuixRoute.TopTab(0)
+    // 底栏选中项：一级页始终是栈底那一条 TopTab（tab 切换走 replace，栈里只留一条）。
+    val selectedTabIndex: Int = backStack.lastOrNull { it is MiuixRoute.TopTab }
+        ?.let { (it as MiuixRoute.TopTab).index } ?: 0
+    val hasUnsavedRecording: Boolean =
+        recordingState.phase != RecordingPhase.IDLE || recordingState.points.isNotEmpty()
 
     fun exitSimulation() {
         if (running || paused) onStop()
-        pathStage = 0
+        nav.pop()
     }
 
     fun exitRecording() {
         onStopRecording()
-        pathStage = 0
+        nav.pop()
     }
 
     fun selectTopTab(index: Int) {
-        if (selectedPage == 1 && pathStage == 2 && (running || paused)) {
+        val top = backStack.lastOrNull()
+        if (top == MiuixRoute.Simulate && (running || paused)) {
             onStop()
         }
-        if (selectedPage == 1 && pathStage == 3) {
+        if (top == MiuixRoute.RouteRecord) {
             onStopRecording()
         }
-        selectedPage = index
-        pathStage = 0
-        settingsStage = 0
-        showPermissionGuide = false
+        nav.popUntil { it is MiuixRoute.TopTab }
+        if (backStack.lastOrNull() != MiuixRoute.TopTab(index)) {
+            nav.replace(MiuixRoute.TopTab(index))
+        }
+    }
+
+    /** 设置页的 stage 跳转：0 = 回到一级页；其余在设置二级页之间同层替换。 */
+    fun openSettingsStage(stage: Int) {
+        if (stage <= 0) {
+            nav.popUntil { it is MiuixRoute.TopTab }
+            return
+        }
+        val key = MiuixRoute.SettingsPage(stage)
+        if (key in backStack) {
+            nav.popUntil { it == key }
+            return
+        }
+        if (backStack.lastOrNull() is MiuixRoute.SettingsPage) {
+            // 设置 stage 之间：不能同帧 pop + push（会被 NavDisplay 判成 replace → 瞬切），
+            // 分两帧执行才能保住原来的滑动转场。
+            nav.pop()
+            pendingPush = key
+        } else {
+            nav.push(key)
+        }
     }
 
     fun performBack() {
-        when (currentRoute) {
-            MiuixRoute.PermissionGuide -> showPermissionGuide = false
-            MiuixRoute.Simulate -> exitSimulation()
-            MiuixRoute.RouteEditor -> cancelNewRoute()
-            MiuixRoute.RouteRecord -> {
-                val hasUnsavedRecording =
-                    recordingState.phase != RecordingPhase.IDLE || recordingState.points.isNotEmpty()
-                if (hasUnsavedRecording) {
-                    recordExitPromptTick++
-                } else {
-                    exitRecording()
-                }
+        when (val top = backStack.lastOrNull()) {
+            is MiuixRoute.TopTab -> if (top.index != 0) selectTopTab(0)
+            is MiuixRoute.SettingsPage -> nav.popUntil { it is MiuixRoute.TopTab }
+            is MiuixRoute.PermissionGuide -> nav.pop()
+            is MiuixRoute.RouteEditor -> cancelNewRoute()
+            is MiuixRoute.Simulate -> exitSimulation()
+            is MiuixRoute.RouteRecord -> {
+                if (hasUnsavedRecording) recordExitPromptTick++ else exitRecording()
             }
-            is MiuixRoute.SettingsPage -> settingsStage = 0
-            is MiuixRoute.TopTab -> if (currentRoute.index != 0) selectedPage = 0
+            else -> nav.pop()
         }
     }
 
-    // 预测性返回：手势进度直接驱动「当前页右移 + 目标页视差」，松手取消时弹性回位。
-    val canGoBack = backTarget != null
-    val backProgress = remember { Animatable(0f) }
-    // 只订阅「是否在跟手」这个布尔量：进度本身在 graphicsLayer 里读，
-    // 这样拖动时只走绘制阶段，不会每帧重组整棵树。
-    val gestureActive by remember { derivedStateOf { backProgress.value > 0.001f } }
-    var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
-    // 跟手位移只作用于「发起手势的那一页」。不能用 route == currentRoute：
-    // performBack() 切换路由后目标页会变成 current，继承 p≈1 就会被推出屏幕。
-    var backSourceRoute by remember { mutableStateOf<MiuixRoute?>(null) }
-    // 手势提交后旧页必须保持「不可见」，直到确认 AnimatedContent 已经把它移出合成。
-    // 否则换页那一帧它会被画回原位盖住目标页 —— 这就是手势返回时看到的那一下闪屏。
-    var hiddenRoute by remember { mutableStateOf<MiuixRoute?>(null) }
-    // 手势提交后不再播常规转场：当前页已经滑出屏幕、目标页也已经画在下面，直接落位最自然。
-    var skipNextTransition by remember { mutableStateOf(false) }
-
-    LaunchedEffect(hiddenRoute) {
-        if (hiddenRoute != null) {
-            // 给 AnimatedContent 留足时间移除旧内容，之后才允许这一页重新可见。
-            delay(GESTURE_COMMIT_HIDE_MS)
-            hiddenRoute = null
-        }
-    }
-
-    LaunchedEffect(currentRoute) {
-        skipNextTransition = false
-    }
-
-    PredictiveBackHandler(enabled = canGoBack) { progress ->
-        try {
-            progress.collect { backEvent ->
-                backSwipeEdge = backEvent.swipeEdge
-                if (backSourceRoute == null) backSourceRoute = currentRoute
-                backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
-            }
-            // 只有「返回确实会切页」时才跳过常规转场：
-            // 录制页有未保存数据时返回只是弹确认框，路由不变，这时候跳过转场会把标记留成 true。
-            val backChangesRoute = !(
-                currentRoute == MiuixRoute.RouteRecord &&
-                    (recordingState.phase != RecordingPhase.IDLE || recordingState.points.isNotEmpty())
-                )
-            if (backChangesRoute) {
-                // 先把当前页滑到完全出屏，再切路由：换页那一帧旧页已经在屏幕外，
-                // 就算 AnimatedContent 还把它留在合成里一帧，也不会盖住目标页。
-                backProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(160, easing = SinOutEasing),
-                )
-                hiddenRoute = backSourceRoute ?: currentRoute
-                skipNextTransition = true
-                performBack()
-                // 旧页已被 hiddenRoute 隐藏，这里复位进度不会让它重新出现在原位。
-                backSourceRoute = null
-                backProgress.snapTo(0f)
-            } else {
-                skipNextTransition = false
-                performBack()
-                backProgress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = folmeSpring(damping = 0.85f, response = 0.35f),
-                )
-                backSourceRoute = null
-            }
-        } catch (_: CancellationException) {
-            // 手势取消：弹性回位。
-            // 必须在 NonCancellable 里跑：协程已经取消，直接调 animateTo 会立刻再抛
-            // CancellationException 并逃出这个 catch，回位动画就丢了。
-            withContext(kotlinx.coroutines.NonCancellable) {
-                backProgress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = folmeSpring(damping = 0.85f, response = 0.35f),
-                )
-            }
-            backSourceRoute = null
-        }
-    }
+    // 预测性返回由 NavDisplay 接管：手势进度直接驱动 ghostRunSlide 的 relativeDepth，
+    // 提交时调 onBack（= performBack），取消时由 NavDisplay 的共享弹簧回位。
 
     // OS4 底栏：GlassNavigationBar 自己处理「收起/展开」的玻璃动画（visible 参数），
     // 不参与上层布局动画，页面也不会因为底栏高度变化而重排（§29）。
@@ -415,14 +401,14 @@ fun MainScreen(
      * 渲染一个路由对应的页面（含它自己的标题栏）。
      *
      * 定义成 MainScreen 内的局部函数，方便直接拿到全部业务回调；
-     * 一级页与二级页共用同一个入口，保证预测返回手势里「底层页」和正常转场渲染的是同一套 UI。
+     * NavDisplay 的 entry<T> 把它当作条目内容，转场时上下两层渲染的是同一套 UI。
      */
     @Composable
     fun RouteHost(route: MiuixRoute) {
         when (route) {
             MiuixRoute.PermissionGuide -> MiuixPermissionGuideScreen(
                 checks = environmentChecks,
-                onBack = { showPermissionGuide = false },
+                onBack = { nav.pop() },
                 onRequestLocation = onRequestPermission,
                 onRequestMock = onRequestMockPermission,
             )
@@ -443,10 +429,12 @@ fun MainScreen(
                 ) { conn ->
                     MiuixHomeScreen(
                         checks = environmentChecks,
-                        onOpenPermissionGuide = { showPermissionGuide = true },
+                        onOpenPermissionGuide = { pushRoute(MiuixRoute.PermissionGuide) },
                         scrollConnection = conn,
                         scrollState = homeScrollState,
                         bottomPadding = 120.dp,
+                        // 无缝（Expansion）入口之二：首页状态卡 → 模拟页。
+                        statusCardModifier = Modifier.navTransitionSource(MiuixRoute.Simulate),
                     )
                 }
 
@@ -456,7 +444,7 @@ fun MainScreen(
                     actions = {
                         IconButton(onClick = {
                             if (running || paused) onStop()
-                            pathStage = 3
+                            pushRoute(MiuixRoute.RouteRecord)
                         }) {
                             Icon(
                                 imageVector = Icons.Filled.FiberManualRecord,
@@ -474,22 +462,24 @@ fun MainScreen(
                         onCreateRoute = ::startNewRoute,
                         onOpenRecord = {
                             if (running || paused) onStop()
-                            pathStage = 3
+                            pushRoute(MiuixRoute.RouteRecord)
                         },
                         onSelectTrack = onSelectTrack,
                         onOpenEditor = { id ->
                             onSelectTrack(id)
-                            pathStage = 1
+                            pushRoute(MiuixRoute.RouteEditor)
                         },
                         onOpenSimulate = { id ->
                             onSelectTrack(id)
-                            pathStage = 2
+                            pushRoute(MiuixRoute.Simulate)
                         },
                         onRenameTrack = onRenameTrack,
                         onDeleteTrack = onDeleteTrack,
                         scrollConnection = conn,
                         scrollState = routeScrollState,
                         bottomPadding = 120.dp,
+                        // 无缝（Expansion）入口之一：路线卡片 → 路线编辑页。
+                        trackCardModifier = Modifier.navTransitionSource(MiuixRoute.RouteEditor),
                     )
                 }
 
@@ -500,14 +490,16 @@ fun MainScreen(
                         lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
                         themeMode = themeMode,
                         uiTheme = uiTheme,
+                        monetEnabled = monetEnabled,
                         wifiBlockMode = wifiBlockMode,
                         stage = 0,
-                        onStageChange = { settingsStage = it },
-                        onOpenPermissionGuide = { showPermissionGuide = true },
+                        onStageChange = { openSettingsStage(it) },
+                        onOpenPermissionGuide = { pushRoute(MiuixRoute.PermissionGuide) },
                         onConfigChange = onConfigChange,
                         onHeartRateStrategyChange = onHeartRateStrategyChange,
                         onThemeModeChange = onThemeModeChange,
                         onUiThemeChange = onUiThemeChange,
+                        onMonetChange = onMonetChange,
                         onWifiBlockModeChange = onWifiBlockModeChange,
                         scrollConnection = conn,
                         homeScrollState = settingsScrollState,
@@ -519,7 +511,7 @@ fun MainScreen(
             is MiuixRoute.SettingsPage -> MiuixTabPage(
                 title = miuixSettingsStageTitle(route.stage),
                 large = false,
-                onBack = { settingsStage = 0 },
+                onBack = { nav.popUntil { it is MiuixRoute.TopTab } },
             ) {
                 MiuixSettingsScreen(
                     config = config,
@@ -527,14 +519,16 @@ fun MainScreen(
                     lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
                     themeMode = themeMode,
                     uiTheme = uiTheme,
+                    monetEnabled = monetEnabled,
                     wifiBlockMode = wifiBlockMode,
                     stage = route.stage,
-                    onStageChange = { settingsStage = it },
-                    onOpenPermissionGuide = { showPermissionGuide = true },
+                    onStageChange = { openSettingsStage(it) },
+                    onOpenPermissionGuide = { pushRoute(MiuixRoute.PermissionGuide) },
                     onConfigChange = onConfigChange,
                     onHeartRateStrategyChange = onHeartRateStrategyChange,
                     onThemeModeChange = onThemeModeChange,
                     onUiThemeChange = onUiThemeChange,
+                    onMonetChange = onMonetChange,
                     onWifiBlockModeChange = onWifiBlockModeChange,
                     bottomPadding = 24.dp,
                 )
@@ -591,7 +585,10 @@ fun MainScreen(
                 onResetRecording = onResetRecording,
                 onSaveTrack = { recordedTrack, goToEditor ->
                     onSaveRecordedTrack(recordedTrack)
-                    pathStage = if (goToEditor) 1 else 0
+                    // 退出录制页；选择「去编辑」时下一帧再进编辑页。
+                    // 同帧 pop + push 会被 NavDisplay 判成替换（lastIndex 不变 → 无转场），分两帧才真正触发转场。
+                    nav.pop()
+                    if (goToEditor) pendingPush = MiuixRoute.RouteEditor
                 },
                 onDiscardAndBack = ::exitRecording,
             )
@@ -599,6 +596,14 @@ fun MainScreen(
     }
 
     MiuixTheme(controller = controller) {
+        // 两处无缝（Expansion）过渡共用的预设；containerColor 必须是目标页背景色。
+        // 必须在 MiuixTheme {} 内部读：LocalColors 是 staticCompositionLocalOf，
+        // 在主题外读到的是库默认浅色 surface，与 app 的深色 / Monet 无关。
+        val expansionContainerColor = MiuixTheme.colorScheme.surface
+        val expansionTransition = remember(expansionContainerColor) {
+            NavTransitions.expansion(containerColor = expansionContainerColor)
+        }
+
         // OS4 玻璃底栏的采样源：必须是「页面内容本身」，不能把底栏自己也录进去。
         val backdrop = rememberLayerBackdrop()
         CompositionLocalProvider(LocalMiuixBackdrop provides backdrop) {
@@ -607,95 +612,132 @@ fun MainScreen(
             bottomBar = {
                 // 使用 Miuix 自带的 OS4 玻璃底栏；高度恒定，隐藏由 visible 自己完成动画。
                 // 不要在外面再包 navigationBarsPadding：GlassNavigationBar 自带底部安全区。
-                GlassNavigationBar(
-                    items = listOf(
-                        GlassNavigationItem(
-                            icon = Icons.Filled.Home,
-                            label = "首页",
+                // 底栏常驻组合（禁止 AnimatedVisibility，否则 Scaffold 的 contentPadding 会突变成 0，
+                // 正在跑的页面转场会整块重排，§29）；大屏只做限宽 + 居中。
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GlassNavigationBar(
+                        items = listOf(
+                            GlassNavigationItem(
+                                icon = Icons.Filled.Home,
+                                label = "首页",
+                            ),
+                            GlassNavigationItem(
+                                icon = Icons.Filled.Map,
+                                label = "路径",
+                            ),
+                            GlassNavigationItem(
+                                icon = Icons.Filled.Settings,
+                                label = "设置",
+                            ),
                         ),
-                        GlassNavigationItem(
-                            icon = Icons.Filled.Map,
-                            label = "路径",
-                        ),
-                        GlassNavigationItem(
-                            icon = Icons.Filled.Settings,
-                            label = "设置",
-                        ),
-                    ),
-                    selectedIndex = selectedPage,
-                    onSelect = { selectTopTab(it) },
-                    backdrop = backdrop,
-                    visible = !(
-                        // 跟手返回时按目标页决定底栏：从二级页回一级页，底栏应随目标页
-                        // 一起在下面出现，不能等松手后突然弹出来。
-                        backTarget?.takeIf { gestureActive && backSourceRoute == currentRoute }?.isDetail
-                            ?: currentRoute.isDetail
-                        ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp),
-                )
+                        selectedIndex = selectedTabIndex,
+                        onSelect = { selectTopTab(it) },
+                        backdrop = backdrop,
+                        // 用栈顶路由判定：二级页隐藏，返回一级页后恢复。
+                        visible = currentRoute.isDetail.not(),
+                        modifier = Modifier
+                            .widthIn(max = 560.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp),
+                    )
+                }
             },
         ) {
             // 不使用 Scaffold 的 padding：顶部由每个页面自己的标题栏处理，
             // 底部让内容穿透到悬浮底栏下面（页面自己给滚动内容加底部留白）。
-            // layerBackdrop 要在 background 之前，玻璃才能采样到页面底色 + 内容。
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .layerBackdrop(backdrop)
                     .background(MiuixTheme.colorScheme.surface),
             ) {
-                // 预测返回手势中：目标页保持原色、完整地铺在下面，不再压 45% 黑遮罩
-                //（那会把白底压成灰幕，看起来像坏了）。两页之间用当前页的圆角 + 阴影分层。
-                // 只在「手势源页仍是当前页」时铺底：提交后源页已不是 currentRoute，
-                // 预览页与 AnimatedContent 的新内容是同一页，交给 AnimatedContent 即可。
-                if (gestureActive && backTarget != null && backSourceRoute == currentRoute) {
-                    RouteHost(route = backTarget)
-                }
-
-                AnimatedContent(
-                    targetState = currentRoute,
-                    transitionSpec = {
-                        if (skipNextTransition) {
-                            EnterTransition.None togetherWith ExitTransition.None
-                        } else {
-                            routeTransition(initialState, targetState)
-                        }
-                    },
-                    label = "miuix_page_transition",
-                ) { route ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            // 页面自己必须不透明（转场时两页共存），且只做位移、不改 alpha。
-                            // 跟手位移只认「发起手势的旧页」，目标页永远从 p=0 起画。
-                            .graphicsLayer {
-                                val p = if (backSourceRoute == route) backProgress.value else 0f
-                                translationX = p * size.width
-                                // 轻微缩小 + 左上角 28dp 圆角 + 阴影，模拟 OS4 的「卡片式返回」。
-                                // 目标页保持原色，不再压黑遮罩。
-                                val scale = 1f - 0.04f * p
-                                scaleX = scale
-                                scaleY = scale
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                                shape = if (p > 0.001f) {
-                                    RoundedCornerShape((28f * p).dp)
-                                } else {
-                                    androidx.compose.ui.graphics.RectangleShape
-                                }
-                                clip = p > 0.001f
-                                shadowElevation = 16.dp.toPx() * p
-                                // 手势提交后旧页保持不可见，直到确认它已被移出合成。
-                                alpha = if (hiddenRoute == route) 0f else 1f
-                            }
-                            .background(MiuixTheme.colorScheme.surface),
-                    ) {
-                        RouteHost(route = route)
+                // layerBackdrop 挂在 NavDisplay 容器上：玻璃采样的是「页面内容本身」，
+                // 而 NavDisplay 的根 Box 正好装着全部条目（含 effects.backdropColor 那一层）。
+                NavDisplay(
+                    backStack = backStack,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(backdrop),
+                    onBack = { performBack() },
+                    transition = ghostRunSlide,
+                    effects = NavDisplayEffects(
+                        enableCornerClip = true,
+                        cornerClipRadius = rememberNavSystemCornerRadius(),
+                        cornerClipMode = NavCornerClipMode.Leading,
+                        // §28：禁止跨页 alpha，所以不压暗。
+                        dimAmount = 0f,
+                        // 被覆盖层与滑入层之间露出的那条缝用页面底色填满，保持不透明。
+                        backdropColor = MiuixTheme.colorScheme.surface,
+                    ),
+                ) {
+                    entry<MiuixRoute.TopTab> { key ->
+                        MiuixPageFrame { RouteHost(key) }
+                    }
+                    entry<MiuixRoute.SettingsPage> { key ->
+                        MiuixPageFrame { RouteHost(key) }
+                    }
+                    entry<MiuixRoute.PermissionGuide> {
+                        MiuixPageFrame { RouteHost(MiuixRoute.PermissionGuide) }
+                    }
+                    entry<MiuixRoute.RouteEditor>(transition = expansionTransition) {
+                        MiuixPageFrame { RouteHost(MiuixRoute.RouteEditor) }
+                    }
+                    entry<MiuixRoute.Simulate>(transition = expansionTransition) {
+                        MiuixPageFrame { RouteHost(MiuixRoute.Simulate) }
+                    }
+                    entry<MiuixRoute.RouteRecord> {
+                        MiuixPageFrame { RouteHost(MiuixRoute.RouteRecord) }
                     }
                 }
+
+                // 两个 NavDisplay 覆盖不到的返回场景（它只在 backStack.size > 1 时接管手势）：
+                // 1. 录制页有未保存轨迹时返回只弹确认框 —— 若交给 NavDisplay，提交后栈不变，
+                //    共享驱动不会重新落位，页面会卡在跟手位置；
+                // 2. 非首页 Tab 上返回回首页（历史行为）。
+                // 组合在 NavDisplay 之后 → 后注册 → 在共享 dispatcher 的 LIFO 仲裁里优先。
+                val blockBackForRecord =
+                    currentRoute == MiuixRoute.RouteRecord && hasUnsavedRecording
+                val backToHomeTab =
+                    backStack.size == 1 && currentRoute is MiuixRoute.TopTab && currentRoute.index != 0
+                // 录制页拦截返回：消费掉整个手势（NavDisplay 收不到 progress，页面不会跟手，
+                // 也就不存在「卡在跟手位置」），只有 commit 才弹确认框，cancel 什么都不做。
+                // 行为变化：录制页有未保存轨迹时，返回手势不再有跟手动画 + 弹性回位。
+                PredictiveBackHandler(enabled = blockBackForRecord) { progress ->
+                    progress.collect { }
+                    recordExitPromptTick++
+                }
+                BackHandler(enabled = backToHomeTab) { selectTopTab(0) }
             }
         }
+        }
+    }
+}
+
+/**
+ * 大屏限宽 + 留白：内容水平居中，最大 840dp。
+ *
+ * 窄屏（宽度 < 840dp）行为完全不变；平板/桌面上只是不再把内容拉满整屏。
+ * 不改页面内部结构，只包一层。
+ */
+@Composable
+private fun MiuixPageFrame(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            // 每页自带不透明底：NavDisplay 只有一层全局 backdropColor（静止时被不透明的栈顶页盖住），
+            // NavEntryHost 的 entryModifier / contentModifier 都不带背景，dimAmount = 0f 也没有遮罩；
+            // opaqueDepth = 1f 保留的被覆盖页会从上层页的透明区透出来（§28「控件堆叠」）。
+            .background(MiuixTheme.colorScheme.surface),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize(),
+        ) {
+            content()
         }
     }
 }
@@ -716,7 +758,12 @@ private fun MiuixTabPage(
     content: @Composable (NestedScrollConnection) -> Unit,
 ) {
     val scrollBehavior = MiuixScrollBehavior()
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            // 页内根也不透明：与 MiuixPageFrame 的外层底色一致，避免转场时透出被覆盖页。
+            .background(MiuixTheme.colorScheme.surface),
+    ) {
         if (large) {
             TopAppBar(
                 title = title,
@@ -748,58 +795,3 @@ private fun MiuixTabPage(
     }
 }
 
-/**
- * 手势提交后，旧页保持不可见的时长。
- *
- * 必须大于「当前页滑出屏幕」那一段动画（tween 160ms）加上 AnimatedContent
- * 移除旧内容所需的一帧余量。之前是散在代码里的字面量 320，改动画时长时容易漏改。
- */
-private const val GESTURE_COMMIT_HIDE_MS = 320L
-
-/**
- * 页面转场：OS4 的「整页盖上来」语义，不做两页并排的视差。
- *
- * - 前进 / 进二级页：新页从右侧整幅滑入，旧页原地不动、不淡出；
- * - 返回：上层页整幅向右滑走，下层页原地逐像素露出，不预先左移；
- * - 一级页切 Tab：只做一个 1/8 屏的短滑，旧页同样不动。
- *
- * 三处都是「只有一页在动」，避免旧页被裁掉标题、也不会出现两页各露一半的接缝。
- * 旧页必须保持 alpha = 1，否则会透出下层页面（§28 的跨页 alpha 禁止）。
- */
-private fun routeTransition(initial: MiuixRoute, target: MiuixRoute): ContentTransform {
-    val forward = target.rank >= initial.rank
-    val bothTopTabs = initial is MiuixRoute.TopTab && target is MiuixRoute.TopTab
-    val pushLike = target.isDetail || initial.isDetail
-    val spec = tween<androidx.compose.ui.unit.IntOffset>(
-        durationMillis = if (pushLike) 300 else 220,
-        easing = SinOutEasing,
-    )
-
-    return when {
-        bothTopTabs -> ContentTransform(
-            targetContentEnter = slideInHorizontally(
-                animationSpec = tween(220, easing = SinOutEasing),
-            ) { fullWidth -> if (forward) fullWidth / 8 else -fullWidth / 8 },
-            // 退出必须有一个极小但非零的位移：0px 的 slideOut 会被 Compose 视为
-            // 已完成，旧页在目标页滑入前就被移除，转场开头会露出一帧黑底。
-            initialContentExit = slideOutHorizontally(spec) { 1 },
-            targetContentZIndex = 1f,
-            sizeTransform = null,
-        )
-
-        forward -> ContentTransform(
-            targetContentEnter = slideInHorizontally(spec) { it },
-            initialContentExit = slideOutHorizontally(spec) { 1 },
-            targetContentZIndex = 1f,
-            sizeTransform = null,
-        )
-
-        else -> ContentTransform(
-            // 返回时目标页也留 1px 位移，避免 0px 进入被当成已完成而少画一帧。
-            targetContentEnter = slideInHorizontally(spec) { 1 },
-            initialContentExit = slideOutHorizontally(spec) { it },
-            targetContentZIndex = -1f,
-            sizeTransform = null,
-        )
-    }
-}

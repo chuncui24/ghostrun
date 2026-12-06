@@ -102,8 +102,11 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        // miuix-nav 的 NavEntryBuilder.entry 是 inline 函数，且 miuix 全家桶的 class 文件是
+        // major 65（Java 21）。JVM target 17 时内联它的字节码会报
+        // INLINE_FROM_HIGHER_PLATFORM，只能把 app 模块抬到 21（core/editor 不受影响）。
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     packaging {
@@ -117,7 +120,7 @@ android {
 
 kotlin {
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
     }
 }
 
@@ -139,6 +142,8 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc05")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc05")
     implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc05")
+    // miuix-nav：NavDisplay + NavTransitions 取代手写 AnimatedContent / PredictiveBackHandler。
+    implementation("top.yukonga.miuix.kmp:miuix-nav-android:0.9.5-rc05")
     // Miuix 官方 Symbol 图标（Undo / Delete 等），与 Miuix 组件同版本。
     implementation("top.yukonga.miuix.kmp:miuix-icons-symbol-android:0.9.5-rc05")
 

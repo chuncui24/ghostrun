@@ -535,12 +535,14 @@ private fun DiscardRecordingDialog(
     }
 }
 
-private fun defaultRecordedTrackName(): String {
+// 这两个小工具被 MD3E 录制页共用（com.ghostrun.app.ui.m3e.M3eRouteRecordScreen）：
+// 两套主题必须产出完全一致的默认路线名与时长格式，否则同一段录制在两套 UI 里会显示不同。
+internal fun defaultRecordedTrackName(): String {
     val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)
     return "录制路线 ${fmt.format(Date())}"
 }
 
-private fun formatDuration(millis: Long): String {
+internal fun formatDuration(millis: Long): String {
     val totalSec = (millis / 1000L).coerceAtLeast(0L)
     val h = totalSec / 3600L
     val m = (totalSec % 3600L) / 60L

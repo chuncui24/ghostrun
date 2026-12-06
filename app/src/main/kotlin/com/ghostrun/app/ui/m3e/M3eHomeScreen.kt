@@ -1,5 +1,6 @@
 package com.ghostrun.app.ui.m3e
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,21 +10,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.home.EnvCheck
 import com.ghostrun.app.home.EnvStatus
@@ -41,6 +39,7 @@ internal fun M3eHomeScreen(
     checks: List<EnvCheck>,
     onRecheck: () -> Unit,
     onOpenPermissionGuide: () -> Unit,
+    scrollState: ScrollState,
 ) {
     val summary = when {
         checks.isEmpty() -> EnvStatus.PENDING
@@ -73,10 +72,10 @@ internal fun M3eHomeScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(top = 16.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .verticalScroll(scrollState)
+            .padding(horizontal = M3eSpace.d20)
+            .padding(top = M3eSpace.d16, bottom = M3eSpace.d24),
+        verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
     ) {
         M3eLargeHeader(
             title = "Ghost",
@@ -91,15 +90,15 @@ internal fun M3eHomeScreen(
             },
         )
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(M3eSpace.d6))
 
         // 状态大卡：tonal container + 大字号，MD3 表达性靠色块和字号建立层级
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(color = heroContainer, shape = RoundedCornerShape(28.dp))
-                .padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .background(color = heroContainer, shape = RoundedCornerShape(M3eRadius.hero))
+                .padding(M3eSpace.d22),
+            verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -109,26 +108,23 @@ internal fun M3eHomeScreen(
                     Text(
                         text = heroTitle,
                         color = heroOnContainer,
-                        fontSize = 34.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp,
+                        style = LocalTextStyle.current.merge(M3eType.hero),
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(M3eSpace.d6))
                     Text(
                         text = heroDesc,
                         color = heroOnContainer.copy(alpha = 0.82f),
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
+                        style = LocalTextStyle.current.merge(M3eType.heroBody),
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(M3eSpace.d2))
             Text(
                 text = "$okCount / ${checks.size} 项通过 · GhostRun ${BuildConfig.VERSION_NAME}",
                 color = heroOnContainer.copy(alpha = 0.7f),
-                fontSize = 12.sp,
+                style = LocalTextStyle.current.merge(M3eType.caption),
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(M3eSpace.d4))
             M3ePillButton(
                 text = "申请权限",
                 onClick = onOpenPermissionGuide,
@@ -158,7 +154,7 @@ internal fun M3eHomeScreen(
 
         // 首页只保留结论、自检和权限入口；诊断细节、设备信息收进设置/关于页，
         // 避免首屏堆成状态报表。
-        Spacer(modifier = Modifier.height(96.dp))
+        Spacer(modifier = Modifier.height(M3eSpace.d96))
     }
 }
 
@@ -167,5 +163,5 @@ internal fun M3eHomeScreen(
 internal fun m3eStatusColor(status: EnvStatus): Color = when (status) {
     EnvStatus.OK -> MaterialTheme.colorScheme.primary
     EnvStatus.ERROR -> MaterialTheme.colorScheme.error
-    EnvStatus.WARN, EnvStatus.PENDING -> Color(0xFFE8A33D)
+    EnvStatus.WARN, EnvStatus.PENDING -> M3eStatus.warning
 }

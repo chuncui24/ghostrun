@@ -1,8 +1,9 @@
 package com.ghostrun.app.ui.m3e
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -23,7 +24,10 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
@@ -31,23 +35,24 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
@@ -62,7 +67,9 @@ import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackRecorderState
 import com.ghostrun.core.sim.SimulationConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * MD3E 主壳（Material 3 表达性风格）。
@@ -95,6 +102,7 @@ fun MainScreen(
     lastEnabledMaxSpeedMps: Float = SettingsStore.DEFAULT_MAX_SPEED_MPS,
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     uiTheme: AppUiTheme = AppUiTheme.MD3E,
+    monetEnabled: Boolean,
     useSatelliteMap: Boolean = false,
     wifiBlockMode: com.ghostrun.app.data.WifiBlockMode = com.ghostrun.app.data.WifiBlockMode.OFF,
     recordingState: TrackRecorderState = TrackRecorderState(),
@@ -115,6 +123,7 @@ fun MainScreen(
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit = {},
     onThemeModeChange: (AppThemeMode) -> Unit = {},
     onUiThemeChange: (AppUiTheme) -> Unit = {},
+    onMonetChange: (Boolean) -> Unit,
     onUseSatelliteMapChange: (Boolean) -> Unit = {},
     onWifiBlockModeChange: (com.ghostrun.app.data.WifiBlockMode) -> Unit = {},
     onStart: () -> Unit,
@@ -140,9 +149,21 @@ fun MainScreen(
     }
 
     var currentPage by remember { mutableIntStateOf(0) }
+    // pathStage：0 = 路线列表；1 = 编辑；2 = 模拟；3 = 真实路径录制。
     var pathStage by remember { mutableIntStateOf(0) }
     var settingsStage by remember { mutableIntStateOf(0) }
     var showPermissionGuide by remember { mutableStateOf(false) }
+    // 录制页「有未保存轨迹时先弹确认」的触发计数：返回手势/返回键只负责 +1，
+    // 由录制页自己决定弹不弹（与 Miuix 侧 recordExitPromptTick 同一做法）。
+    var recordExitPromptTick by remember { mutableIntStateOf(0) }
+
+    // 滚动状态提升到这里：转场期间旧页仍被 AnimatedContent 保持在合成里，
+    // 共用同一个 ScrollState 才能保证返回时位置和离开前完全一致（与 Miuix 侧同一思路）。
+    val homeScrollState = rememberScrollState()
+    val routeScrollState = rememberScrollState()
+    val permissionGuideScrollState = rememberScrollState()
+    val settingsScrollState = rememberScrollState()
+    val settingsSubPageScrollState = rememberScrollState()
 
     // 新建路线是「草稿」：点了新建只是进编辑页，必须点「确定」才算真的建好；
     // 直接返回时把空草稿删掉，路线列表里不会留下一条「新路线」。
@@ -189,12 +210,31 @@ fun MainScreen(
     val isDetail = pathStage != 0 || settingsStage != 0 || showPermissionGuide
     val navBarSpace = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    BackHandler(enabled = isDetail) {
+    // 与 Miuix 侧 hasUnsavedRecording 同一口径：有进度就别让返回手势直接把人踢出录制页。
+    val hasUnsavedRecording: Boolean =
+        recordingState.phase != RecordingPhase.IDLE || recordingState.points.isNotEmpty()
+
+    /** 退出录制页：必须先停服务（MockLocationService 停止 + TestProviderManager.unregister + 落盘复位）。 */
+    fun exitRecording() {
+        onStopRecording()
+        pathStage = 0
+    }
+
+    // 预测性返回：手势进行中只把 progress 喂给「当前页」（转场静止时 AnimatedContent 里
+    // 只有当前页），不做任何跨页 alpha；松手提交走原来的 pop 逻辑，取消则回弹。
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    var backGestureActive by remember { mutableStateOf(false) }
+
+    fun popBack() {
         when {
             showPermissionGuide -> showPermissionGuide = false
             pathStage == 1 -> {
                 if (running || paused) onStop()
                 cancelNewRoute()
+            }
+            pathStage == 3 -> {
+                // 有进度时只弹确认（录制页自己监听 recordExitPromptTick）；没进度直接退。
+                if (hasUnsavedRecording) recordExitPromptTick++ else exitRecording()
             }
             pathStage != 0 -> {
                 if (running || paused) onStop()
@@ -204,7 +244,29 @@ fun MainScreen(
         }
     }
 
-    M3eTheme(dark = dark) {
+    PredictiveBackHandler(enabled = isDetail) { progress ->
+        try {
+            backGestureActive = true
+            progress.collect { backProgress = it.progress }
+            // 手势提交：交给原有 pop 逻辑，缩放/圆角/阴影由下面的回弹动画归位。
+            backGestureActive = false
+            popBack()
+        } catch (e: CancellationException) {
+            // 手势取消：不 pop，交给回弹动画回到 0。
+            backGestureActive = false
+        }
+    }
+
+    // 手势结束（取消或提交）后把 progress 平滑收回到 0，避免页面"啪"地跳回原尺寸。
+    LaunchedEffect(backGestureActive) {
+        if (!backGestureActive && backProgress > 0f) {
+            animate(backProgress, 0f, animationSpec = tween(200)) { value, _ ->
+                backProgress = value
+            }
+        }
+    }
+
+    M3eTheme(dark = dark, monet = monetEnabled) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -212,6 +274,17 @@ fun MainScreen(
         ) {
             AnimatedContent(
                 targetState = Triple(currentPage, pathStage, settingsStage),
+                // 预测性返回的几何：手势进行中容器里只有当前页，所以这层变换只作用在当前页上，
+                // 不涉及任何 alpha（§28 禁止跨页半透明）。p = 0 时是无圆角矩形 + 零阴影，等于没加。
+                modifier = Modifier.graphicsLayer {
+                    val p = backProgress
+                    val scale = 1f - 0.04f * p
+                    scaleX = scale
+                    scaleY = scale
+                    shape = RoundedCornerShape(28.dp * p)
+                    clip = true
+                    shadowElevation = 16.dp.toPx() * p
+                },
                 transitionSpec = {
                     // 与 Miuix 侧同一套「只有一页在动」几何：旧页原地不动，避免被裁掉标题、
                     // 也避免两页各露一半的接缝。两页都不透明，不做 alpha 交叉。
@@ -238,17 +311,27 @@ fun MainScreen(
                 },
                 label = "m3e_page",
             ) { (page, path, stage) ->
+                // 大屏限宽 + 留白：内容水平居中、最大 840dp；窄屏（< 840dp）行为完全不变。
+                // 只包一层，不改页面内部结构（与 Miuix 侧 MiuixPageFrame 同一做法）。
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
-                        // 编辑页要沉浸：地图铺到状态栏后面，页头自己加 statusBarsPadding；
-                        // 其他页面仍从这里统一让出状态栏。
-                        .then(if (path == 1 || path == 2) Modifier else Modifier.statusBarsPadding())
-                        // 一级页只让出系统导航栏：内容可以滑到悬浮胶囊底下（和 Miuix 侧一致），
-                        // 页面自己在滚动内容末尾补 96dp 空白，避免最后一项被胶囊压住。
-                        .padding(bottom = navBarSpace),
+                        .background(MaterialTheme.colorScheme.background),
+                    contentAlignment = Alignment.TopCenter,
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = 840.dp)
+                            .fillMaxSize()
+                            // 每页自带不透明底：转场时下层页不能从上层页透出来（§28）。
+                            .background(MaterialTheme.colorScheme.background)
+                            // 编辑页 / 模拟页 / 录制页要沉浸：地图铺到状态栏后面，页头自己加 statusBarsPadding；
+                            // 其他页面仍从这里统一让出状态栏。
+                            .then(if (path == 1 || path == 2 || path == 3) Modifier else Modifier.statusBarsPadding())
+                            // 一级页只让出系统导航栏：内容可以滑到悬浮胶囊底下（和 Miuix 侧一致），
+                            // 页面自己在滚动内容末尾补 96dp 空白，避免最后一项被胶囊压住。
+                            .padding(bottom = navBarSpace),
+                    ) {
                     when {
                         path == 1 -> RouteEditorScreen(
                             track = track,
@@ -287,8 +370,32 @@ fun MainScreen(
                             onRequestMockPermission = onRequestMockPermission,
                         )
 
+                        path == 3 -> M3eRouteRecordScreen(
+                            recordingState = recordingState,
+                            gpsProviderEnabled = gpsProviderEnabled,
+                            permissionGranted = permissionGranted,
+                            satelliteMap = useSatelliteMap,
+                            exitPromptTick = recordExitPromptTick,
+                            onToggleSatelliteMap = { onUseSatelliteMapChange(!useSatelliteMap) },
+                            onRequestPermission = onRequestPermission,
+                            onPrepareRecording = onPrepareRecording,
+                            onStartRecording = onStartRecording,
+                            onPauseRecording = onPauseRecording,
+                            onResumeRecording = onResumeRecording,
+                            onResetRecording = onResetRecording,
+                            onSaveTrack = { recordedTrack, goToEditor ->
+                                onSaveRecordedTrack(recordedTrack)
+                                // m3e 的页面状态是单个 pathStage 整数，不存在 Miuix 那边
+                                // 「同帧 pop+push 被判成 replace」的问题，直接落到目标页即可：
+                                // 保存后进编辑页（1），否则回列表（0）。
+                                pathStage = if (goToEditor) 1 else 0
+                            },
+                            onDiscardAndBack = ::exitRecording,
+                        )
+
                         showPermissionGuide -> M3ePermissionGuideScreen(
                             checks = environmentChecks,
+                            scrollState = permissionGuideScrollState,
                             onBack = { showPermissionGuide = false },
                             onRequestLocation = onRequestPermission,
                             onRequestMock = onRequestMockPermission,
@@ -296,6 +403,7 @@ fun MainScreen(
 
                         page == 0 -> M3eHomeScreen(
                             checks = environmentChecks,
+                            scrollState = homeScrollState,
                             onRecheck = {
                                 environmentChecks = EnvironmentChecker(context).checkAll()
                             },
@@ -305,6 +413,7 @@ fun MainScreen(
                         page == 1 -> M3eRouteListScreen(
                             tracks = tracks,
                             activeTrackId = activeTrackId,
+                            scrollState = routeScrollState,
                             onCreateRoute = ::startNewRoute,
                             onSelectTrack = onSelectTrack,
                             onOpenEditor = { id ->
@@ -315,6 +424,7 @@ fun MainScreen(
                                 onSelectTrack(id)
                                 pathStage = 2
                             },
+                            onOpenRecord = { pathStage = 3 },
                             onRenameTrack = onRenameTrack,
                             onDeleteTrack = onDeleteTrack,
                         )
@@ -325,7 +435,10 @@ fun MainScreen(
                             lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
                             themeMode = themeMode,
                             uiTheme = uiTheme,
+                            monetEnabled = monetEnabled,
                             wifiBlockMode = wifiBlockMode,
+                            homeScrollState = settingsScrollState,
+                            subPageScrollState = settingsSubPageScrollState,
                             // 必须用 AnimatedContent 解构出来的 stage：
                             // 用外层的 settingsStage 会让「正在退出的那一页」也渲染成新页面，
                             // 转场看起来就是「新页从自己身上滑过去」。
@@ -336,8 +449,10 @@ fun MainScreen(
                             onHeartRateStrategyChange = onHeartRateStrategyChange,
                             onThemeModeChange = onThemeModeChange,
                             onUiThemeChange = onUiThemeChange,
+                            onMonetChange = onMonetChange,
                             onWifiBlockModeChange = onWifiBlockModeChange,
                         )
+                    }
                     }
                 }
             }
@@ -354,9 +469,9 @@ fun MainScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(
-                            start = 24.dp,
-                            end = 24.dp,
-                            bottom = navBarSpace + 12.dp,
+                            start = M3eSpace.d24,
+                            end = M3eSpace.d24,
+                            bottom = navBarSpace + M3eSpace.d12,
                         ),
                 )
             }
@@ -384,7 +499,9 @@ private fun M3eFloatingNavBar(
         M3eNavItem("设置", Icons.Filled.Settings),
     )
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        // 大屏限宽：胶囊最大 560dp 并水平居中（外层 align 已做居中）；
+        // 窄屏（< 560dp + 左右留白）行为完全不变。
+        modifier = modifier.widthIn(max = 560.dp).fillMaxWidth(),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 3.dp,
@@ -393,8 +510,8 @@ private fun M3eFloatingNavBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = M3eSpace.d10, vertical = M3eSpace.d8),
+            horizontalArrangement = Arrangement.spacedBy(M3eSpace.d6),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items.forEachIndexed { index, item ->
@@ -425,12 +542,11 @@ private fun M3eFloatingNavBar(
                             modifier = Modifier.size(22.dp),
                         )
                         if (isSelected) {
-                            Spacer(modifier = Modifier.size(6.dp))
+                            Spacer(modifier = Modifier.size(M3eSpace.d6))
                             Text(
                                 text = item.label,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                style = LocalTextStyle.current.merge(M3eType.navLabel),
                             )
                         }
                     }

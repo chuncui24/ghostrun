@@ -3,8 +3,8 @@ package com.ghostrun.app.ui.m3e
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,12 +14,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -34,12 +31,11 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,9 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
@@ -80,6 +74,7 @@ internal fun M3eSettingsScreen(
     lastEnabledMaxSpeedMps: Float,
     themeMode: AppThemeMode,
     uiTheme: AppUiTheme,
+    monetEnabled: Boolean,
     wifiBlockMode: WifiBlockMode,
     stage: Int,
     onStageChange: (Int) -> Unit,
@@ -88,50 +83,60 @@ internal fun M3eSettingsScreen(
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onUiThemeChange: (AppUiTheme) -> Unit,
+    onMonetChange: (Boolean) -> Unit,
     onWifiBlockModeChange: (WifiBlockMode) -> Unit,
+    homeScrollState: ScrollState,
+    subPageScrollState: ScrollState,
 ) {
     when (stage) {
-        1 -> M3eSubPage(title = "配速", onBack = { onStageChange(0) }) {
+        1 -> M3eSubPage(title = "配速", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
             M3ePacingSection(config, lastEnabledMaxSpeedMps, onConfigChange)
         }
 
-        2 -> M3eSubPage(title = "心率", onBack = { onStageChange(0) }) {
+        2 -> M3eSubPage(title = "心率", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
             M3eHeartRateSection(config, heartRateStrategy, onConfigChange, onHeartRateStrategyChange)
         }
 
-        3 -> M3eSubPage(title = "GNSS 仿真噪声", onBack = { onStageChange(0) }) {
+        3 -> M3eSubPage(title = "GNSS 仿真噪声", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
             M3eGnssSection(config, onConfigChange)
         }
 
-        4 -> M3eSubPage(title = "反检测（WiFi）", onBack = { onStageChange(0) }) {
+        4 -> M3eSubPage(title = "反检测（WiFi）", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
             M3eWifiSection(wifiBlockMode, onWifiBlockModeChange)
         }
 
-        5 -> M3eSubPage(title = "外观", onBack = { onStageChange(0) }) {
-            M3eAppearanceSection(themeMode, uiTheme, onThemeModeChange, onUiThemeChange)
+        5 -> M3eSubPage(title = "外观", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+            M3eAppearanceSection(
+                themeMode = themeMode,
+                uiTheme = uiTheme,
+                monetEnabled = monetEnabled,
+                onThemeModeChange = onThemeModeChange,
+                onUiThemeChange = onUiThemeChange,
+                onMonetChange = onMonetChange,
+            )
         }
 
-        6 -> M3eSubPage(title = "关于", onBack = { onStageChange(0) }) {
+        6 -> M3eSubPage(title = "关于", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
             M3eAboutSection(onOpenPermissionGuide)
         }
 
-        else -> M3eSettingsHome(onOpenCategory = onStageChange)
+        else -> M3eSettingsHome(onOpenCategory = onStageChange, scrollState = homeScrollState)
     }
 }
 
 @Composable
-private fun M3eSettingsHome(onOpenCategory: (Int) -> Unit) {
+private fun M3eSettingsHome(onOpenCategory: (Int) -> Unit, scrollState: ScrollState) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(top = 16.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .verticalScroll(scrollState)
+            .padding(horizontal = M3eSpace.d20)
+            .padding(top = M3eSpace.d16, bottom = M3eSpace.d24),
+        verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
     ) {
         M3eLargeHeader(title = "设置", subtitle = "配速、心率、外观与关于")
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(M3eSpace.d6))
 
         M3eCard {
             M3eCategoryRow(
@@ -176,7 +181,7 @@ private fun M3eSettingsHome(onOpenCategory: (Int) -> Unit) {
                 onClick = { onOpenCategory(6) },
             )
         }
-        Spacer(modifier = Modifier.height(96.dp))
+        Spacer(modifier = Modifier.height(M3eSpace.d96))
     }
 }
 
@@ -184,20 +189,21 @@ private fun M3eSettingsHome(onOpenCategory: (Int) -> Unit) {
 private fun M3eSubPage(
     title: String,
     onBack: () -> Unit,
+    scrollState: ScrollState,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(top = 12.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .verticalScroll(scrollState)
+            .padding(horizontal = M3eSpace.d20)
+            .padding(top = M3eSpace.d12, bottom = M3eSpace.d24),
+        verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(M3eSpace.d12),
         ) {
             M3eIconButton(
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
@@ -207,11 +213,10 @@ private fun M3eSubPage(
             Text(
                 text = title,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
+                style = LocalTextStyle.current.merge(M3eType.title),
             )
         }
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(M3eSpace.d4))
         content()
     }
 }
@@ -545,8 +550,10 @@ private fun M3eWifiSection(
 private fun M3eAppearanceSection(
     themeMode: AppThemeMode,
     uiTheme: AppUiTheme,
+    monetEnabled: Boolean,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onUiThemeChange: (AppUiTheme) -> Unit,
+    onMonetChange: (Boolean) -> Unit,
 ) {
     M3eCard {
         M3ePickerRow(
@@ -589,6 +596,13 @@ private fun M3eAppearanceSection(
             },
         )
         M3eDivider()
+        M3eSwitchRow(
+            title = "动态取色（Monet）",
+            subtitle = "跟随系统壁纸颜色",
+            checked = monetEnabled,
+            onCheckedChange = onMonetChange,
+        )
+        M3eDivider()
         M3eRow(
             title = "日志 WebDAV 上传（规划中）",
             subtitle = "后续将支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
@@ -615,12 +629,12 @@ private fun M3eAboutSection(onOpenPermissionGuide: () -> Unit) {
 
     M3eCard {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth().padding(M3eSpace.d20),
+            verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(M3eSpace.d14),
             ) {
                 Box(
                     modifier = Modifier
@@ -639,13 +653,12 @@ private fun M3eAboutSection(onOpenPermissionGuide: () -> Unit) {
                     Text(
                         text = "GhostRun",
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
+                        style = LocalTextStyle.current.merge(M3eType.titleSmall),
                     )
                     Text(
                         text = "版本 ${BuildConfig.VERSION_NAME}",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp,
+                        style = LocalTextStyle.current.merge(M3eType.bodySmall),
                     )
                 }
             }
@@ -654,13 +667,12 @@ private fun M3eAboutSection(onOpenPermissionGuide: () -> Unit) {
                 text = "GhostRun 是基于 LSPosed 注入与高德地图能力的运行环境辅助工具，" +
                     "提供路径编辑、轨迹模拟、设备自检与权限引导。",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
+                style = LocalTextStyle.current.merge(M3eType.bodySmallLoose),
             )
             Text(
                 text = "构建时间 ${BuildConfig.BUILD_TIME}",
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                fontSize = 12.sp,
+                style = LocalTextStyle.current.merge(M3eType.caption),
             )
         }
     }
@@ -728,8 +740,8 @@ private fun M3eSliderRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = M3eSpace.d18, vertical = M3eSpace.d14),
+        verticalArrangement = Arrangement.spacedBy(M3eSpace.d6),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -738,15 +750,13 @@ private fun M3eSliderRow(
             Text(
                 text = title,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
+                style = LocalTextStyle.current.merge(M3eType.rowTitle),
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = valueText,
                 color = MaterialTheme.colorScheme.primary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = LocalTextStyle.current.merge(M3eType.bodyEmphasis),
             )
         }
         Slider(
@@ -757,8 +767,7 @@ private fun M3eSliderRow(
             Text(
                 text = hint,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
+                style = LocalTextStyle.current.merge(M3eType.captionLoose),
             )
         }
     }
@@ -784,7 +793,7 @@ private fun M3ePickerRow(
             Text(
                 text = selectedLabel,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 14.sp,
+                style = LocalTextStyle.current.merge(M3eType.body),
             )
             Icon(
                 imageVector = Icons.Filled.ChevronRight,
@@ -795,56 +804,15 @@ private fun M3ePickerRow(
     )
 
     if (showDialog) {
-        AlertDialog(
-            onDismissRequest = { showDialog = false },
-            shape = RoundedCornerShape(28.dp),
-            title = { Text(text = title, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    options.forEachIndexed { index, option ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showDialog = false
-                                    onSelect(index)
-                                }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = index == selectedIndex,
-                                onClick = {
-                                    showDialog = false
-                                    onSelect(index)
-                                },
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f).padding(start = 6.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = option.first,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                if (!option.second.isNullOrBlank()) {
-                                    Text(
-                                        text = option.second.orEmpty(),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontSize = 12.sp,
-                                        lineHeight = 17.sp,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+        M3eSingleChoiceDialog(
+            title = title,
+            options = options,
+            selectedIndex = selectedIndex,
+            onSelect = { index ->
+                showDialog = false
+                onSelect(index)
             },
-            confirmButton = {
-                TextButton(onClick = { showDialog = false }) { Text("取消") }
-            },
+            onDismiss = { showDialog = false },
         )
     }
 }

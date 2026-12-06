@@ -159,6 +159,8 @@ internal fun MiuixHomeScreen(
     scrollConnection: NestedScrollConnection? = null,
     scrollState: ScrollState = rememberScrollState(),
     bottomPadding: Dp = 24.dp,
+    /** 状态卡的附加 modifier（miuix-nav 的 navTransitionSource 无缝过渡源）。 */
+    statusCardModifier: Modifier = Modifier,
 ) {
     val summary = summaryStatus(checks)
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
@@ -189,7 +191,7 @@ internal fun MiuixHomeScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().then(statusCardModifier),
             colors = CardDefaults.defaultColors(color = heroBg, contentColor = Color.White),
         ) {
             Column(

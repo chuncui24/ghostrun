@@ -94,6 +94,7 @@ internal fun MiuixSettingsScreen(
     lastEnabledMaxSpeedMps: Float,
     themeMode: AppThemeMode,
     uiTheme: AppUiTheme,
+    monetEnabled: Boolean,
     wifiBlockMode: WifiBlockMode,
     stage: Int,
     onStageChange: (Int) -> Unit,
@@ -105,6 +106,7 @@ internal fun MiuixSettingsScreen(
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onUiThemeChange: (AppUiTheme) -> Unit,
+    onMonetChange: (Boolean) -> Unit,
     onWifiBlockModeChange: (WifiBlockMode) -> Unit,
 ) {
     when (stage) {
@@ -140,8 +142,10 @@ internal fun MiuixSettingsScreen(
             AppearanceSection(
                 themeMode = themeMode,
                 uiTheme = uiTheme,
+                monetEnabled = monetEnabled,
                 onThemeModeChange = onThemeModeChange,
                 onUiThemeChange = onUiThemeChange,
+                onMonetChange = onMonetChange,
             )
         }
 
@@ -684,8 +688,10 @@ private fun WifiSection(
 private fun AppearanceSection(
     themeMode: AppThemeMode,
     uiTheme: AppUiTheme,
+    monetEnabled: Boolean,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onUiThemeChange: (AppUiTheme) -> Unit,
+    onMonetChange: (Boolean) -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -711,6 +717,13 @@ private fun AppearanceSection(
             ThemeModeSection(
                 themeMode = themeMode,
                 onThemeModeChange = onThemeModeChange,
+            )
+
+            SettingsSwitchRow(
+                title = "动态取色（Monet）",
+                subtitle = "跟随系统壁纸颜色",
+                checked = monetEnabled,
+                onCheckedChange = onMonetChange,
             )
 
             BasicComponent(

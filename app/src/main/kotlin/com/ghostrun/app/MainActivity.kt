@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity() {
     private var lastEnabledMaxSpeedState by mutableStateOf(SettingsStore.DEFAULT_MAX_SPEED_MPS)
     private var themeModeState by mutableStateOf(AppThemeMode.SYSTEM)
     private var uiThemeState by mutableStateOf(AppUiTheme.MIUIX)
+    private var monetState by mutableStateOf(true)
     private var useSatelliteMapState by mutableStateOf(false)
     private var wifiBlockModeState by mutableStateOf(WifiBlockMode.OFF)
 
@@ -128,6 +129,7 @@ class MainActivity : ComponentActivity() {
         lastEnabledMaxSpeedState = settings.lastEnabledMaxSpeedMps
         themeModeState = settings.themeMode
         uiThemeState = settings.uiTheme
+        monetState = settings.monetEnabled
         useSatelliteMapState = settings.useSatelliteMap
         wifiBlockModeState = settings.wifiBlockMode
         syncProgressFromPrefs()
@@ -183,6 +185,7 @@ class MainActivity : ComponentActivity() {
                         lastEnabledMaxSpeedMps = lastEnabledMaxSpeedState,
                         themeMode = themeModeState,
                         uiTheme = uiThemeState,
+                        monetEnabled = monetState,
                         useSatelliteMap = useSatelliteMapState,
                         wifiBlockMode = wifiBlockModeState,
                         recordingState = recordingState,
@@ -203,6 +206,7 @@ class MainActivity : ComponentActivity() {
                         onHeartRateStrategyChange = ::updateHeartRateStrategy,
                         onThemeModeChange = ::updateThemeMode,
                         onUiThemeChange = ::updateUiTheme,
+                        onMonetChange = ::updateMonet,
                         onUseSatelliteMapChange = ::updateUseSatelliteMap,
                         onWifiBlockModeChange = ::updateWifiBlockMode,
                         onStart = ::startSimulation,
@@ -238,6 +242,7 @@ class MainActivity : ComponentActivity() {
                         lastEnabledMaxSpeedMps = lastEnabledMaxSpeedState,
                         themeMode = themeModeState,
                         uiTheme = uiThemeState,
+                        monetEnabled = monetState,
                         useSatelliteMap = useSatelliteMapState,
                         wifiBlockMode = wifiBlockModeState,
                         recordingState = recordingState,
@@ -258,6 +263,7 @@ class MainActivity : ComponentActivity() {
                         onHeartRateStrategyChange = ::updateHeartRateStrategy,
                         onThemeModeChange = ::updateThemeMode,
                         onUiThemeChange = ::updateUiTheme,
+                        onMonetChange = ::updateMonet,
                         onUseSatelliteMapChange = ::updateUseSatelliteMap,
                         onWifiBlockModeChange = ::updateWifiBlockMode,
                         onStart = ::startSimulation,
@@ -681,6 +687,11 @@ class MainActivity : ComponentActivity() {
     private fun updateUiTheme(theme: AppUiTheme) {
         uiThemeState = theme
         settings.uiTheme = theme
+    }
+
+    private fun updateMonet(enabled: Boolean) {
+        monetState = enabled
+        settings.monetEnabled = enabled
     }
 
     private fun updateUseSatelliteMap(satellite: Boolean) {

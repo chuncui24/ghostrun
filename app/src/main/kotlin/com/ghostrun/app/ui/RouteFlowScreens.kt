@@ -29,6 +29,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -52,6 +53,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ghostrun.app.ui.m3e.M3eIconButton
 import com.ghostrun.app.ui.m3e.M3ePillButton
+import com.ghostrun.app.ui.m3e.M3eRadius
+import com.ghostrun.app.ui.m3e.M3eSpace
+import com.ghostrun.app.ui.m3e.M3eType
 import com.ghostrun.app.ui.miuix.AMapTrackView
 import com.ghostrun.app.ui.miuix.LocationSearchHelper
 import com.ghostrun.core.geo.Geo
@@ -342,11 +346,11 @@ fun RouteSimulateScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(M3eSpace.d12),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(M3eSpace.d10),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 M3eIconButton(
@@ -357,9 +361,8 @@ fun RouteSimulateScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "路线模拟",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
+                        style = LocalTextStyle.current.merge(M3eType.panelTitle),
                     )
                     val statusText = when {
                         running -> "运行中"
@@ -368,12 +371,12 @@ fun RouteSimulateScreen(
                     }
                     Text(
                         text = track.name.ifBlank { "未命名路线" } + " · " + statusText,
-                        fontSize = 12.sp,
                         color = when {
                             running -> MaterialTheme.colorScheme.primary
                             paused -> MaterialTheme.colorScheme.tertiary
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                        style = LocalTextStyle.current.merge(M3eType.caption),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -389,11 +392,11 @@ fun RouteSimulateScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(M3eSpace.d12),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(M3eSpace.d4),
             ) {
                 val distText = if (distanceMeters >= 1000.0) {
                     String.format(Locale.US, "%.2f km", distanceMeters / 1000.0)
@@ -429,17 +432,21 @@ fun RouteSimulateScreen(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(M3eSpace.d6),
             ) {
                 tabs.forEachIndexed { index, label ->
                     FilterChip(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
                         label = {
-                            Text(text = label, fontSize = 12.sp, maxLines = 1)
+                            Text(
+                                text = label,
+                                style = LocalTextStyle.current.merge(M3eType.caption),
+                                maxLines = 1,
+                            )
                         },
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(M3eRadius.chip),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -501,14 +508,13 @@ fun RouteSimulateScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "真实跑步联动",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
+                            style = LocalTextStyle.current.merge(M3eType.bodyEmphasis),
                         )
                         Text(
                             text = "按手机真实步频驱动虚拟跑步；需授予「身体活动」权限。",
-                            fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = LocalTextStyle.current.merge(M3eType.captionSmall),
                         )
                     }
                     Switch(
@@ -527,26 +533,26 @@ fun RouteSimulateScreen(
             if (!mockPermission) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(M3eSpace.d8),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "模拟位置未授权",
-                        fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.error,
+                        style = LocalTextStyle.current.merge(M3eType.captionSmall),
                         modifier = Modifier.weight(1f),
                     )
                     M3ePillButton(
                         text = "去授权",
                         onClick = onRequestMockPermission,
-                        horizontalPadding = 16.dp,
+                        horizontalPadding = M3eSpace.d16,
                     )
                 }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(M3eSpace.d8),
             ) {
                 val primaryText = when {
                     running -> "暂停模拟"
@@ -589,7 +595,7 @@ private fun M3eMapPanel(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(M3eRadius.hero),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         tonalElevation = 3.dp,
         shadowElevation = 8.dp,
@@ -597,8 +603,8 @@ private fun M3eMapPanel(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(M3eSpace.d12),
+            verticalArrangement = Arrangement.spacedBy(M3eSpace.d8),
             content = content,
         )
     }
@@ -677,7 +683,7 @@ private fun M3eMapLayerChip(
         label = {
             Text(
                 text = if (satelliteMap) "卫星图" else "标准图",
-                fontSize = 11.sp,
+                style = LocalTextStyle.current.merge(M3eType.captionSmall),
                 maxLines = 1,
             )
         },
@@ -688,7 +694,7 @@ private fun M3eMapLayerChip(
                 modifier = Modifier.size(16.dp),
             )
         },
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(M3eRadius.chip),
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
             selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -705,14 +711,13 @@ private fun M3eStat(
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = value,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
+            style = LocalTextStyle.current.merge(M3eType.bodyEmphasis),
         )
         Text(
             text = label,
-            fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = LocalTextStyle.current.merge(M3eType.captionSmall),
         )
     }
 }
@@ -724,22 +729,20 @@ private fun M3eParamSlider(
     fraction: Double,
     onFractionChange: (Double) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(M3eSpace.d4)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 text = title,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
+                style = LocalTextStyle.current.merge(M3eType.bodyEmphasis),
             )
             Text(
                 text = valueText,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
+                style = LocalTextStyle.current.merge(M3eType.bodyEmphasis),
             )
         }
         Slider(
@@ -754,23 +757,22 @@ private fun M3eParamSlider(
 private fun M3eSpeedCurve(speedHistory: List<Double>, targetSpeedMps: Double) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val guideColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(M3eSpace.d4)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 text = "速度变化曲线",
-                fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = LocalTextStyle.current.merge(M3eType.captionSmall),
             )
             Text(
                 text = speedHistory.lastOrNull()?.let {
                     String.format(Locale.US, "%.2f m/s · %.1f km/h", it, it * 3.6)
                 } ?: String.format(Locale.US, "目标 %.2f m/s", targetSpeedMps),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.primary,
+                style = LocalTextStyle.current.merge(M3eType.captionSmallEmphasis),
             )
         }
         Box(
@@ -812,8 +814,8 @@ private fun M3eSpeedCurve(speedHistory: List<Double>, targetSpeedMps: Double) {
             if (speedHistory.isEmpty()) {
                 Text(
                     text = "开始模拟后实时绘制速度曲线",
-                    fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    style = LocalTextStyle.current.merge(M3eType.captionSmall),
                 )
             }
         }
