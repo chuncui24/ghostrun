@@ -174,7 +174,8 @@ jobs:
           "AMAP_KEY=" | Out-File -Encoding ascii -Append local.properties
 
       - name: Build desktop editor app-image (jpackage)
-        run: ./gradlew :editor:packageEditor --no-daemon --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+        # packageEditor 是 Exec 任务，捕获了 script 对象，无法写入配置缓存；关掉配置缓存避免其序列化报错
+        run: ./gradlew :editor:packageEditor --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
 
       - name: Zip app-image
         shell: pwsh
