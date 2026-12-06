@@ -833,3 +833,127 @@ FloatingNavigationBar {
 
 ### 32.5 代码位置
 `MainScreen.kt`：`FloatingNavigationBar` 底栏、`MiuixSettingsScreen(onOpenPermissionGuide = …)`；`MiuixHomeScreens.kt`：`miuixStatusAccent()` / `miuixStatusGlyph()` / `StatusInlineIcon()`、`MiuixPermissionGuideScreen()`、`GuideSection()`、`GuideCard()`；`MiuixSettingsScreen.kt`：`stage = 6`、`AboutScreen()`。
+
+## 33. Miuix 设计规范整体落地 + MD3E 独立套件（2026-12-06 第二轮）
+
+用户反馈四条：①弹窗是「原生安卓样子」；②底栏下方一大片空白、不像 OS4 悬浮底栏；③顶部深色区块没有 MIUI 的按压/折叠动画；④切到 MD3E 后设置页只剩一个主题切换。本轮全部按库规范重做。
+
+### 33.1 弹窗一律走 `OverlayDialog`，禁止 `androidx.compose.ui.window.Dialog`
+- `Dialog` 是系统窗口：遮罩是平铺半透明、圆角/边距/进出动画全靠自绘，拼出来就是「原生弹窗」。
+- 现在统一用 `top.yukonga.miuix.kmp.overlay.OverlayDialog`：`windowDimming` 遮罩、squircle 面板、MIUI 进出场动效、`DialogDefaults` 的 12/24dp 内外边距，全部与系统弹窗一致。
+- 封装在 `ui/miuix/MiuixDialogs.kt`：`MiuixOptionDialog`（单选，选项行用 `BasicComponent` + `RadioButton`）、`MiuixConfirmDialog`、`MiuixInputDialog`、`MiuixDialogActions`（横排两键）、`MiuixDialogActionStack`（三键以上竖排）。
+- 已迁移：设置页选择器、路线重命名/删除、录制保存/放弃、模拟预检查。**新增弹窗不要再写 `Dialog + Card`。**
+
+### 33.2 底栏空白：`FloatingNavigationBar` 已自带底部安全区
+`defaultWindowInsetsPadding = true` 时它会按手势条/三键导航算好底部间距（系统 ≤16dp 给 24dp，否则 12dp + 系统高度）。外面再包一层 `windowInsetsPadding(WindowInsets.navigationBars)` 就是**双倍**，底栏被顶到离屏幕底一大截，中间留白——这就是用户看到的那片空白。现在只保留库自己的计算。
+
+### 33.3 顶部标题：交给 Scaffold 的 `TopAppBar`
+- 一级 tab 用 `TopAppBar(title, largeTitle, subtitle, scrollBehavior = MiuixScrollBehavior())`：滚动时大标题收起、小标题淡入，就是 MIUI 的折叠动画；页面里不再自己画 32sp 标题。
+- 设置子页用 `SmallTopAppBar` + `navigationIcon` 返回键，页面里不再画返回头（否则两条标题、两套层级）。
+- 折叠需要内容侧配合：每个可滚动页面都要接 `Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)`。
+- 切路由时要把 `scrollBehavior.state.heightOffset/contentOffset` 归零，否则从已折叠页切过去新页一进来就是收起态。
+- 顶部留白和底部留白一样**按页面**施加（一级页 = TopAppBar 高度，二级页 = 状态栏高度），否则进出二级页时整块布局会突然上移。
+
+### 33.4 首页卡片：`Card` + `PressFeedbackType.Sink`
+`Card` 的按压反馈默认是 `None`。要 MIUI 那种「按住缩一下」必须显式传 `pressFeedbackType = PressFeedbackType.Sink`（`onClick` 也要给，否则不可按压）。自绘 `Box.background(...)` 永远不会有这个反馈。
+
+### 33.5 列表行：`BasicComponent` 是唯一行组件
+设置项、分类入口、自检行、操作入口全部换成 `BasicComponent(title, summary, startAction, endActions, onClick)`，行高/字号/内边距/按压反馈与系统设置页一致。自绘 `Row + clickable + 15sp/12sp` 的手搓行不要再加。
+
+### 33.6 MD3E 是独立套件，不是「换皮」
+- `ui/m3e/M3eDesign.kt`：自己的 `ColorScheme`（浅/深）、`Shapes`（24/30dp）、`M3eCard`/`M3eRow`/`M3ePillButton`/`M3eLargeHeader`/`M3eIconButton`/`M3eSectionLabel`。
+- `ui/m3e/M3eHomeScreen.kt`：双色大标题 + tonal 状态大卡 + 分区标签 + 药丸按钮。
+- `ui/m3e/M3eSettingsScreen.kt`：**完整六类设置**（配速/心率/GNSS/反检测/外观/关于），与 Miuix 侧功能等价；单选弹窗用 MD3 `AlertDialog`（那是 MD3 规范，不是系统原生样式）。
+- `ui/m3e/M3eRouteListScreen.kt`：多路线列表 + 重命名/删除。
+- `ui/m3e/MainScreen.kt`：自己的悬浮药丸底栏（不是 Material `NavigationBar` 的整条贴底样式）。
+- 转场同样**禁止跨页 alpha**：用 `slideInHorizontally` 位移，不用 `fadeIn/fadeOut`。
+
+## 34. 转场/底栏/弹窗第三轮修正（2026-12-06 实机反馈）
+
+### 34.1 内容必须穿透到悬浮底栏下面
+用户反馈「悬浮底栏下面还有空白截断区，内容没有穿透到底下」。根因是外层把整块内容按底栏高度往上抬了。
+现在：
+- Scaffold 的内容区**不加任何底部 padding**，页面铺满整屏（含底栏下方）；
+- 每个一级页自己给滚动内容补底部留白（`bottomPadding = 104.dp`），最后一项能滑到胶囊上面；
+- 二级页（地图/编辑/模拟/录制/权限引导）自己做 `statusBarsPadding().navigationBarsPadding()`，
+  不再依赖外层统一 padding。
+
+### 34.2 标题栏属于页面自己
+上一轮把 `TopAppBar` 放在 Scaffold 的 `topBar` 槽里，导致切页时**标题瞬间被新页顶掉**，
+旧页的大标题凭空消失（录屏里能逐帧看到）。现在每个页面是：
+
+```kotlin
+Column {
+    TopAppBar(...)   // 或 SmallTopAppBar + 返回键
+    内容
+}
+```
+
+标题栏跟着页面一起滑，`SmallTopAppBar` 的返回键也只属于那个页面。
+
+### 34.3 预测返回按 `NavTransitions.MiuixDefault` 的标准
+官方几何（miuix-nav `NavTransitions.kt`）：
+- 进入/离开的顶层页：`translationX = -d * width`（整幅位移，线性，跟手 1:1）；
+- 被覆盖页：`translationX = -0.25 * width * coverProgress`，`alpha = 1 - 0.1 * coverProgress`；
+- 圆角裁剪与暗色遮罩是独立的效果层（`enableCornerClip` / `dimAmount`），不属于转场本身。
+
+本项目实现：
+- 手势中把**返回目标页**真的渲染在当前页下面（共用一级页提升到 MainScreen 的 `ScrollState`，
+  所以手势里看到的位置和松手后一致），加 `0.55 * (1-p)` 的黑色遮罩；
+- 当前页 `translationX = p * width` + `28dp * p` 圆角裁剪，**不改 alpha**；
+- 提交时 `skipNextTransition = true` 直接落位（页面已在屏幕外，再播一次转场会闪）；
+  取消时 `folmeSpring` 弹回。
+- 进度只在 `graphicsLayer` 里读（`derivedStateOf` 只订阅「是否跟手」），拖动时不重组整棵树。
+
+### 34.4 单选设置改行内下拉
+设置页的「默认配速模式 / 体质预设 / 拦截策略 / 抖动方向 / 界面风格 / 主题外观」不再弹居中对话框，
+改成 `MiuixDropdownRow`：行尾当前值 + 下拉箭头，点击在**该行下方**弹出选项列表
+（`OverlayListPopup` + `ListPopupColumn` + `BasicComponent`），选中项右侧打勾。
+这是 MIUI 设置页的标准形态，也是参考视频里 `TopAppBar Style` 的交互。
+
+### 34.5 新建路线必须「确定」才落库
+点「新建」只是开一个**草稿**（`draftTrackId`）：编辑页点「确定/保存」才算建好；
+直接返回时若草稿还没画点就把它删掉，路线列表里不再留一条空的「新路线」。
+Miuix 与 MD3E 两套都按这个语义实现。
+
+### 34.6 MD3E 补齐
+- `M3ePillButton` / `M3eIconButton`：Surface 的 content 会被 `propagateMinConstraints` 撑满，
+  Row/Box 必须 `fillMaxSize()` + 居中对齐，否则文字贴左上角（用户截图反馈）。
+- 路径编辑页改用 `AMapTrackView`（与 Miuix 侧同一套高德地图），不再是只有线条的自绘 `RouteCanvas`；
+  页头加「确定」按钮。
+- 一级页同样让内容穿透底栏，末尾补 96dp 空白。
+
+## 35. 转场方向、下拉弹层与主题预览（2026-12-06 第四轮）
+
+### 35.1 返回转场方向写反了
+之前 pop 写成「父页从 -1 屏滑入 + 上层页只走 1/4」，看起来像父页从左边撞进来。
+按 `NavTransitions.MiuixDefault` 修正为：
+
+| 方向 | 进入页 | 退出页 |
+|---|---|---|
+| 前进 | `+width -> 0` | `0 -> -width/4`，alpha `1 -> 0.9` |
+| 返回 | `-width/4 -> 0` | `0 -> +width` |
+
+预测返回手势的几何本来就与之一致，不需要另写一套。
+
+### 35.2 MD3E 转场「新页从自己身上滑过去」
+`AnimatedContent` 的解构参数里已经有 `stage`，但渲染设置页时用的是外层 `settingsStage`，
+导致**正在退出的那一页也被渲染成新页面**。必须用解构出来的 `stage`。
+另外 MD3E 的 `rank` 要同时算 tab / pathStage / settingsStage，返回时才会真的反向播。
+
+### 35.3 下拉弹层（对齐 Miuix Gallery）
+- 选项**只放标题**，单行紧凑；详细说明留在该行的 subtitle 里，不在弹层重复；
+- `alignment = PopupPositionProvider.Align.End`：弹层右对齐到该行；
+- `enableWindowDim = false`：下拉不压暗背景；
+- 选中项文字用主色 + 行尾打勾。
+
+### 35.4 文字和下拉箭头必须留间距
+`DropdownArrowEndAction(modifier = Modifier.padding(start = 8.dp))`，否则箭头贴着文字。
+
+### 35.5 卡片内不要行分割线
+Miuix 的卡片靠**行内边距**分隔，不画 `HorizontalDivider`（Basic Component 规范图就是这个）。
+设置页 17 条、首页 2 条、路径列表 1 条全部删除。弹窗底部按钮之间的细线是弹窗 chrome，保留。
+
+### 35.6 主题明暗改成预览卡
+「主题外观」不再是下拉：两张 112dp 高的缩略页面卡（浅色/深色）+「跟随系统」开关。
+选中项 2dp 主色描边 + 文字主色；跟随系统打开时两张卡置灰（alpha 0.55）且不可点。

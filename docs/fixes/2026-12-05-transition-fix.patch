@@ -1,0 +1,198 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index 6e84352..b9ce7f2 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -159,6 +159,13 @@ build.cmd runEditor    :: 启动桌面路线编辑器
+ - `Service` 里 `stopSelf()` 之后要 `return START_NOT_STICKY`。
+ - M3E flavor 已废弃：只保证 `compileM3eDebugKotlin` 通过，实际 UI 全在 `app/src/miuix/...`。
+ 
++### Compose / 转场动画（`MainScreen.kt`）
++
++- **全屏页面转场禁止跨页 alpha**：两个 `fillMaxSize` 页面之间只要出现一帧半透明（`fadeIn`/`fadeOut`），上下两页的文字就会同时可见、互相透视，被用户描述成"控件堆叠"。改任何转场都先读 `docs/layout/UX-FINAL.md` §28。
++- **每个页面必须自带不透明底**：页面根布局原来是透明 `Column`，只有外层容器有背景，所以转场时下层页面文字会透上来。`MainScreen` 里已在 `AnimatedContent` 内容外加 `.graphicsLayer{…}.background(MiuixTheme.colorScheme.background)`，**新页面不要再自己套一层透明根**。
++- **层序要显式**：`targetContentZIndex` 必须按"谁盖住谁"写（进入二级页 `1f`、返回 `-1f`），两页都留 0 时绘制顺序不确定，返回动画会逐帧抖。
++- **预测性返回的 `progress` 只能喂给当前页和正在退出的二级页**，喂给入场页会让入场页跟着缩小变淡（又变成双层）。
++
+ ### 本机环境（DSH / 网络）
+ 
+ - 本机 Windows **schannel TLS 栈可能故障**：`curl`/`git`/`.NET` 报 `schannel: AcquireCredentialsHandle failed (SEC_E_NO_CREDENTIALS)`，而 `gh`（自带 HTTP 栈）和 Python（OpenSSL）正常。此时 `git push` 会失败——**不要改用 GitHub API 手工推送绕过 `.gitignore`**，先去修系统 TLS（重启 / `Restart-Service CryptSvc` / 检查透明代理）或换一台机器推。
+diff --git a/app/src/miuix/kotlin/com/ghostrun/app/ui/MainScreen.kt b/app/src/miuix/kotlin/com/ghostrun/app/ui/MainScreen.kt
+index 90b2d66..c5e4b9c 100644
+--- a/app/src/miuix/kotlin/com/ghostrun/app/ui/MainScreen.kt
++++ b/app/src/miuix/kotlin/com/ghostrun/app/ui/MainScreen.kt
+@@ -243,8 +243,16 @@ fun MainScreen(
+     val backProgress = remember { Animatable(0f) }
+     var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+ 
++    // 手势结束后（提交或取消）预览缩放要平滑归位。
++    // 之前这里是 snapTo(0f)：提交返回的一瞬间，正在滑出的二级页会从 0.9x 猛跳回 1x，
++    // 叠加上整幅位移看起来就是「画面抽一下」。
+     LaunchedEffect(currentRoute) {
+-        backProgress.snapTo(0f)
++        if (backProgress.value > 0.001f) {
++            backProgress.animateTo(
++                targetValue = 0f,
++                animationSpec = tween(200, easing = SinOutEasing),
++            )
++        }
+     }
+ 
+     PredictiveBackHandler(enabled = canGoBack) { progress ->
+@@ -306,7 +314,15 @@ fun MainScreen(
+                     transitionSpec = { routeTransition(initialState, targetState) },
+                     label = "miuix_page_transition",
+                 ) { route ->
+-                    val progress = if (route == currentRoute) backProgress.value else 0f
++                    // 只有「当前页」和「正在退出的二级页」跟随预测性返回手势缩放。
++                    // 入场页必须保持 0：否则退场页在缩小、入场页也在缩小/变淡，两页都会透出对方。
++                    val progress = if (
++                        route == currentRoute || (route.isDetail && !currentRoute.isDetail)
++                    ) {
++                        backProgress.value
++                    } else {
++                        0f
++                    }
+                     val edgeSign = if (backSwipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                     val previewShape = if (progress > 0.001f) {
+                         RoundedCornerShape((28f * progress).dp)
+@@ -317,6 +333,9 @@ fun MainScreen(
+                     Box(
+                         modifier = Modifier
+                             .fillMaxSize()
++                            // 页面自己必须是不透明的：转场时两页同时存在，
++                            // 页面根布局若是透明的，下层页面的文字/卡片会直接透上来（「控件堆叠」）。
++                            // 放在 graphicsLayer 之后，缩放与圆角裁剪才会带着背景一起走。
+                             .graphicsLayer {
+                                 if (progress > 0.001f) {
+                                     val scale = 1f - 0.10f * progress
+@@ -327,7 +346,8 @@ fun MainScreen(
+                                     shape = previewShape
+                                     clip = true
+                                 }
+-                            },
++                            }
++                            .background(MiuixTheme.colorScheme.background),
+                     ) {
+                         when (route) {
+                             MiuixRoute.PermissionGuide -> MiuixPermissionGuideScreen(
+@@ -448,15 +468,35 @@ fun MainScreen(
+     }
+ }
+ 
++/**
++ * 全屏页面转场。
++ *
++ * 2026-12-05 修复「返回动画控件堆叠」后定下的硬规则，改动前先读：
++ *
++ * 1. **禁止任何跨页 alpha 过渡**（fadeIn / fadeOut）。
++ *    这些页面都是 fillMaxSize 的全屏页面，一旦中间出现 alpha < 1 的帧，
++ *    上层页面的文字就会半透明、把下层页面的文字透上来，视觉上就是两套 UI 叠在一起。
++ *    原有的写法恰好是「入场页 fadeIn(0 -> 1) + 退场页 fadeOut(1 -> 0)」，
++ *    动画速度被调慢后整段都是双层半透明，这就是录屏里那团「堆叠」。
++ *
++ * 2. **按「谁盖住谁」定 zIndex，不靠先后顺序碰运气**：
++ *    - 进入二级页：二级页整幅推入并盖住父页 -> targetContentZIndex = 1f
++ *    - 从二级页返回：二级页在上面滑走、父页在下面回位 -> targetContentZIndex = -1f
++ *    两页 zIndex 都为 0 时绘制顺序不确定，返回动画会随帧抖动。
++ *
++ * 3. **只用位移建立层次**：盖住观众的那一页整幅移动，被盖住的那一页只做 1/4 视差。
++ *    这样屏幕上任意时刻都是两块互不重叠的画面（左新右旧 / 左旧右新）。
++ */
+ private fun routeTransition(initial: MiuixRoute, target: MiuixRoute): ContentTransform {
+     return when {
++        // 一级页 -> 二级页：二级页从右侧整幅推入，父页让出 1/4 屏做视差
+         !initial.isDetail && target.isDetail -> {
+             val enter = slideInHorizontally(
+-                animationSpec = tween(220, easing = SinOutEasing),
+-            ) { it } + fadeIn(animationSpec = tween(180, easing = SinOutEasing))
++                animationSpec = tween(260, easing = SinOutEasing),
++            ) { it }
+             val exit = slideOutHorizontally(
+-                animationSpec = tween(220, easing = SinOutEasing),
+-            ) { -(it / 4) } + fadeOut(animationSpec = tween(180, easing = SinOutEasing), targetAlpha = 0.85f)
++                animationSpec = tween(260, easing = SinOutEasing),
++            ) { -(it / 4) }
+             ContentTransform(
+                 targetContentEnter = enter,
+                 initialContentExit = exit,
+@@ -465,34 +505,38 @@ private fun routeTransition(initial: MiuixRoute, target: MiuixRoute): ContentTra
+             )
+         }
+ 
++        // 二级页 -> 一级页（返回）：二级页整幅滑出屏外，父页从 -1/4 视差回位。
++        // 二级页压在上面（zIndex 靠 targetContentZIndex = -1f 把父页压到下层），
++        // 父页是在二级页让出的空隙里「露出来」的，而不是两页一起半透明。
+         initial.isDetail && !target.isDetail -> {
+             val enter = slideInHorizontally(
+-                animationSpec = tween(200, easing = SinOutEasing),
+-            ) { -(it / 4) } + fadeIn(animationSpec = tween(180, easing = SinOutEasing), initialAlpha = 0.85f)
++                animationSpec = tween(240, easing = SinOutEasing),
++            ) { -(it / 4) }
+             val exit = slideOutHorizontally(
+-                animationSpec = tween(200, easing = SinOutEasing),
+-            ) { it } + fadeOut(animationSpec = tween(180, easing = SinOutEasing))
++                animationSpec = tween(240, easing = SinOutEasing),
++            ) { it }
+             ContentTransform(
+                 targetContentEnter = enter,
+                 initialContentExit = exit,
+-                targetContentZIndex = 0f,
++                targetContentZIndex = -1f,
+                 sizeTransform = null,
+             )
+         }
+ 
++        // 一级 tab 之间：新页整幅盖上来、旧页反向小幅让位，纯位移、无淡入淡出。
++        // 两页都不透明且新页在上层，所以重叠区域只会被完整盖住，不会透出下层文字。
+         else -> {
+             val forward = target.rank >= initial.rank
+             val enter = slideInHorizontally(
+-                animationSpec = tween(180, easing = SinOutEasing),
+-            ) { if (forward) (it * 0.14f).toInt() else -(it * 0.14f).toInt() } +
+-                fadeIn(animationSpec = tween(160, easing = SinOutEasing))
++                animationSpec = tween(200, easing = SinOutEasing),
++            ) { if (forward) (it * 0.14f).toInt() else -(it * 0.14f).toInt() }
+             val exit = slideOutHorizontally(
+-                animationSpec = tween(180, easing = SinOutEasing),
+-            ) { if (forward) -(it * 0.14f).toInt() else (it * 0.14f).toInt() } +
+-                fadeOut(animationSpec = tween(160, easing = SinOutEasing))
++                animationSpec = tween(200, easing = SinOutEasing),
++            ) { if (forward) -(it * 0.14f).toInt() else (it * 0.14f).toInt() }
+             ContentTransform(
+                 targetContentEnter = enter,
+                 initialContentExit = exit,
++                targetContentZIndex = 1f,
+                 sizeTransform = null,
+             )
+         }
+diff --git a/docs/layout/UX-FINAL.md b/docs/layout/UX-FINAL.md
+index 0a9b92d..d8714da 100644
+--- a/docs/layout/UX-FINAL.md
++++ b/docs/layout/UX-FINAL.md
+@@ -702,3 +702,26 @@ cmd /c build.cmd assembleMiuixDebug --no-daemon            -> BUILD SUCCESSFUL
+ 
+ 
+ 
++## 28. 全屏页面转场重写：消除「返回动画控件堆叠」（2026-12-05）
++
++### 28.1 症状
++把系统动画速度调慢后，一级页 ↔ 二级页的推入/返回过程中，**两页的文字、卡片、按钮同时可见且互相透视**（不是并排，是叠在同一块区域里），观感像控件堆叠。
++
++### 28.2 真因（两条，缺一不可）
++1. **页面自己没有不透明背景**：各页面根布局都是 `Column(Modifier.fillMaxSize().verticalScroll(...))`，只有外层 `MainScreen` 的容器 Box 有背景。转场期间两页同时在树里，上层页面的空白区域是透明的，下层页面的文字会直接透上来。
++2. **转场用了跨页 alpha**：`routeTransition` 里入场页 `fadeIn(initialAlpha=…)`、退场页 `fadeOut(…)`，中间任意一帧两页都是半透明，必然出现双层文字。动画放慢后被放大成「堆叠」。
++
++### 28.3 现行规则（改转场前必须遵守）
++- **每个页面必须自带不透明底**：`Modifier.fillMaxSize().graphicsLayer{…}.background(MiuixTheme.colorScheme.background)`。背景写在 `graphicsLayer` 之后，预测性返回的缩小/圆角裁剪才会连背景一起缩放。
++- **禁止跨页 alpha**：全屏页之间只允许位移（`slideInHorizontally` / `slideOutHorizontally`），不允许 `fadeIn` / `fadeOut` 参与转场。
++- **按「谁盖住谁」显式定层**：
++  | 方向 | 入场页 | 退场页 | `targetContentZIndex` |
++  |---|---|---|---|
++  | 一级 → 二级 | 右侧整幅推入 | 让出 1/4 屏视差 | `1f`（二级页在上） |
++  | 二级 → 一级（返回） | 从 -1/4 视差回位 | 整幅滑出屏外 | `-1f`（父页压到下层） |
++  | 一级 tab 互切 | 从 ±0.14W 盖上来 | 反向让 0.14W | `1f` |
++- **时序**：进入 260 ms、返回 240 ms、tab 200 ms，统一 `SinOutEasing`；底部导航条隐藏/显示仍是 260/220 ms 的竖向滑入滑出（它与页面不在同一层，允许淡入淡出）。
++- **预测性返回**：手势缩放的 `progress` 只允许作用于「当前页」和「正在退出的二级页」；入场页必须固定 0，否则入场页也会跟着缩小/变淡。手势提交后 `progress` 用 200 ms 平滑归零，不再 `snapTo(0f)`（否则退出页会从 0.9x 直接弹回 1x）。
++
++### 28.4 代码位置
++`app/src/miuix/kotlin/com/ghostrun/app/ui/MainScreen.kt`：`routeTransition()`、`AnimatedContent` 内容包装、`PredictiveBackHandler` 附近的归位逻辑。
