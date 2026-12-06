@@ -6,11 +6,12 @@
          本应用 minSdk 31：33 以下自动退化为不透明材质，这里只解除清单合并限制。 -->
     <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
 
-    <!-- 网络 -->
+    <!-- 网络：高德地图瓦片、地点搜索与网络状态判断。
+         CHANGE_WIFI_STATE 之前声明了但从未调用：SYSTEM_OFF 走 su/svc，
+         读 WiFi 状态只需要 ACCESS_WIFI_STATE。 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
     <!-- 定位：模拟定位需要精确位置。
          ACCESS_BACKGROUND_LOCATION 之前声明了但代码里从未申请（MainActivity.requiredPermissions
@@ -26,20 +27,22 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 16+ 实况通知（Live Updates）：普通权限，缺失时系统不会提升常驻通知。 -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- 模拟位置：开发者选项里授权本应用 -->
     <uses-permission
         android:name="android.permission.ACCESS_MOCK_LOCATION"
         tools:ignore="MockLocation,ProtectedPermissions" />
+    <!-- 跨进程状态串（Settings.Global）供 LSPosed 模块兜底读取 -->
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- 读写外部存储：之前声明了但 app 侧没有任何文件导入/导出入口
-         （TrackJsonCodec 的 encodeToFile/decodeFile 只被桌面 editor 用）。 -->
     <!-- 包可见性：查询目标 hook 应用。必须与 GhostRunModule.PRESET_TARGETS 保持一致，
-         否则模块在目标进程里解析 StepProvider / 探测包信息会被 Android 11+ 的可见性过滤挡掉。 -->
+         否则模块在目标进程里解析 StepProvider / 探测包信息会被 Android 11+ 的可见性过滤挡掉。
+         后两个是 HyperOS 权限引导的系统设置深链目标，不加就 resolve/拉起不到。 -->
     <queries>
         <package android:name="com.yunzhi.tiyu" />
         <package android:name="com.lptyu.tanke" />
@@ -48,6 +51,8 @@
         <package android:name="com.codoon.gps" />
         <package android:name="org.lsposed.manager" />
         <package android:name="io.github.lsposed.manager" />
+        <package android:name="com.miui.securitycenter" />
+        <package android:name="com.miui.powerkeeper" />
     </queries>
 
     <application
@@ -104,6 +109,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

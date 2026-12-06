@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -49,6 +50,8 @@ import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.WifiBlockMode
+import com.ghostrun.app.ui.settings.SettingsActions
+import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.core.sim.HeartRateProfile
 import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.PathJitterSide
@@ -64,7 +67,10 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeController
 import java.util.Locale
 import kotlin.math.roundToInt
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -75,7 +81,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.width
-import androidx.compose.ui.graphics.Color
 
 /**
  * Miuix 设置页：主页只列分类卡片，点击分类进入全屏子页（非 Tab、非折叠）。
@@ -90,31 +95,28 @@ import androidx.compose.ui.graphics.Color
  */
 @Composable
 internal fun MiuixSettingsScreen(
-    config: SimulationConfig,
-    heartRateStrategy: HeartRateStrategy,
-    lastEnabledMaxSpeedMps: Float,
-    themeMode: AppThemeMode,
-    uiTheme: AppUiTheme,
-    monetEnabled: Boolean,
-    wifiBlockMode: WifiBlockMode,
+    state: SettingsState,
+    actions: SettingsActions,
     stage: Int,
     onStageChange: (Int) -> Unit,
     scrollConnection: NestedScrollConnection? = null,
     homeScrollState: ScrollState = rememberScrollState(),
     bottomPadding: Dp = 24.dp,
-    onConfigChange: (SimulationConfig) -> Unit,
-    onHeartRateStrategyChange: (HeartRateStrategy) -> Unit,
-    onThemeModeChange: (AppThemeMode) -> Unit,
-    onUiThemeChange: (AppUiTheme) -> Unit,
-    onMonetChange: (Boolean) -> Unit,
-    onWifiBlockModeChange: (WifiBlockMode) -> Unit,
 ) {
+    val config = state.config
+    val heartRateStrategy = state.heartRateStrategy
+    val lastEnabledMaxSpeedMps = state.lastEnabledMaxSpeedMps
+    val themeMode = state.themeMode
+    val uiTheme = state.uiTheme
+    val monetEnabled = state.monetEnabled
+    val wifiBlockMode = state.wifiBlockMode
+
     when (stage) {
         1 -> SettingsSubPage {
             PacingSection(
                 config = config,
                 lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
-                onConfigChange = onConfigChange,
+                onConfigChange = actions.onConfigChange,
             )
         }
 
@@ -122,19 +124,19 @@ internal fun MiuixSettingsScreen(
             HeartRateSection(
                 config = config,
                 heartRateStrategy = heartRateStrategy,
-                onConfigChange = onConfigChange,
-                onHeartRateStrategyChange = onHeartRateStrategyChange,
+                onConfigChange = actions.onConfigChange,
+                onHeartRateStrategyChange = actions.onHeartRateStrategyChange,
             )
         }
 
         3 -> SettingsSubPage {
-            GnssSection(config = config, onConfigChange = onConfigChange)
+            GnssSection(config = config, onConfigChange = actions.onConfigChange)
         }
 
         4 -> SettingsSubPage {
             WifiSection(
                 wifiBlockMode = wifiBlockMode,
-                onWifiBlockModeChange = onWifiBlockModeChange,
+                onWifiBlockModeChange = actions.onWifiBlockModeChange,
             )
         }
 
@@ -143,9 +145,9 @@ internal fun MiuixSettingsScreen(
                 themeMode = themeMode,
                 uiTheme = uiTheme,
                 monetEnabled = monetEnabled,
-                onThemeModeChange = onThemeModeChange,
-                onUiThemeChange = onUiThemeChange,
-                onMonetChange = onMonetChange,
+                onThemeModeChange = actions.onThemeModeChange,
+                onUiThemeChange = actions.onUiThemeChange,
+                onMonetChange = actions.onMonetChange,
             )
         }
 
@@ -185,7 +187,8 @@ private fun SettingsHome(
                     Modifier
                 },
             )
-            .verticalScroll(scrollState)
+            .miuixScrollEndHaptic()
+            .miuixPageVerticalScroll(scrollState)
             .padding(horizontal = 16.dp)
             .padding(top = 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -343,7 +346,8 @@ private fun SettingsSubPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .miuixScrollEndHaptic()
+            .miuixPageVerticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -707,6 +711,7 @@ private fun AppearanceSection(
 
             ThemeModeSection(
                 themeMode = themeMode,
+                monetEnabled = monetEnabled,
                 onThemeModeChange = onThemeModeChange,
             )
 
@@ -734,10 +739,18 @@ private fun AppearanceSection(
 @Composable
 private fun ThemeModeSection(
     themeMode: AppThemeMode,
+    monetEnabled: Boolean,
     onThemeModeChange: (AppThemeMode) -> Unit,
 ) {
     val followSystem = themeMode == AppThemeMode.SYSTEM
     val manualMode = if (themeMode == AppThemeMode.DARK) AppThemeMode.DARK else AppThemeMode.LIGHT
+
+    // 预览必须用「Miuix 里面那套」真配色：非 Monet 时是 Miuix 官方 Light / Dark；
+    // 开了 Monet 就换成跟随壁纸的 MonetLight / MonetDark，和实际选中后的页面一致。
+    val lightMode = if (monetEnabled) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
+    val darkMode = if (monetEnabled) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
+    val lightColors = remember(lightMode) { ThemeController(lightMode) }.currentColors()
+    val darkColors = remember(darkMode) { ThemeController(darkMode) }.currentColors()
 
     Row(
         modifier = Modifier
@@ -747,7 +760,7 @@ private fun ThemeModeSection(
     ) {
         ThemePreviewCard(
             label = "浅色",
-            dark = false,
+            colors = lightColors,
             selected = !followSystem && manualMode == AppThemeMode.LIGHT,
             enabled = !followSystem,
             modifier = Modifier.weight(1f),
@@ -755,7 +768,7 @@ private fun ThemeModeSection(
         )
         ThemePreviewCard(
             label = "深色",
-            dark = true,
+            colors = darkColors,
             selected = !followSystem && manualMode == AppThemeMode.DARK,
             enabled = !followSystem,
             modifier = Modifier.weight(1f),
@@ -784,16 +797,17 @@ private fun ThemeModeSection(
 @Composable
 private fun ThemePreviewCard(
     label: String,
-    dark: Boolean,
+    colors: Colors,
     selected: Boolean,
     enabled: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(18.dp)
-    val pageBg = if (dark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
-    val blockBg = if (dark) Color(0xFF2C2C2E) else Color(0xFFF2F2F7)
-    val lineColor = if (dark) Color(0xFF3A3A3C) else Color(0xFFE5E5EA)
+    // 直接用对应 Miuix 配色的层级色，浅色 / 深色预览不再写死 iOS 灰。
+    val pageBg = colors.background
+    val blockBg = colors.surfaceContainer
+    val lineColor = colors.surfaceContainerHigh
     val accent = MiuixTheme.colorScheme.primary
 
     Column(
@@ -828,7 +842,7 @@ private fun ThemePreviewCard(
                         .width(44.dp)
                         .height(8.dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(if (dark) Color(0xFFE5E5EA) else Color(0xFF1C1C1E)),
+                        .background(colors.onSurface.copy(alpha = 0.82f)),
                 )
                 Box(
                     modifier = Modifier

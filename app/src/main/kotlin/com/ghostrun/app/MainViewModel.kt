@@ -1,0 +1,621 @@
+package com.ghostrun.app
+
+import android.Manifest
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.ghostrun.app.data.AppThemeMode
+import com.ghostrun.app.data.AppUiTheme
+import com.ghostrun.app.data.HeartRateStrategy
+import com.ghostrun.app.data.SettingsStore
+import com.ghostrun.app.data.WifiBlockMode
+import com.ghostrun.app.location.MockLocationPermission
+import com.ghostrun.app.service.MockLocationService
+import com.ghostrun.app.service.RouteRecordingService
+import com.ghostrun.core.geo.GeoPoint
+import com.ghostrun.core.io.TrackJsonCodec
+import com.ghostrun.core.route.Track
+import com.ghostrun.core.route.TrackLibrary
+import com.ghostrun.core.route.TrackPoint
+import com.ghostrun.core.sim.PacingMode
+import com.ghostrun.core.sim.SimulationConfig
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * 主界面状态与业务动作的唯一持有者（issue #24）。
+ *
+ * 从 `MainActivity` 搬出来的东西：
+ * - 19 个 `by mutableStateOf` 字段 → 一个 [MainUiState] + [MutableStateFlow]；
+ * - 路线库读写、模拟启停、录制启停、设置落盘 → 本类的方法；
+ * - Service 进度/定位/录制状态的 collect → `viewModelScope`（原来在 composition 里）。
+ *
+ * 刻意**没有**搬进来的：
+ * - 权限申请（需要 Activity result launcher）与「跳到开发者选项」（需要 startActivity），
+ *   仍由 Activity 发起，结果回传给 [onPermissionResult] / [onActivityRecognitionResult]。
+ * - 配置落盘的 200ms 节流逻辑保持原样：滑条每帧回调不能每帧写盘 + 起服务。
+ */
+class MainViewModel(application: Application) : AndroidViewModel(application), MainUiActions {
+
+    private val settings = SettingsStore(application)
+
+    private val _uiState = MutableStateFlow(
+        MainUiState(
+            config = settings.toSimulationConfig(),
+            heartRateStrategy = settings.heartRateStrategy,
+            lastEnabledMaxSpeedMps = settings.lastEnabledMaxSpeedMps,
+            themeMode = settings.themeMode,
+            uiTheme = settings.uiTheme,
+            monetEnabled = settings.monetEnabled,
+            useSatelliteMap = settings.useSatelliteMap,
+            wifiBlockMode = settings.wifiBlockMode,
+        ),
+    )
+    val uiState = _uiState.asStateFlow()
+
+    private val activityPermissionRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val activityPermissionRequest = activityPermissionRequests.asSharedFlow()
+
+    /** 配置落盘/推送的节流（滑条每帧回调，不能每帧落盘 + 起前台服务）。 */
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingConfigPersist: Runnable? = null
+    private var lastConfigPersistAt = 0L
+
+    /** Service 的进度落在同一份 SharedPreferences 里，冷启动时先读它补齐状态。 */
+    private val progressPrefs: android.content.SharedPreferences by lazy {
+        application.getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    /**
+     * Service 状态广播接收器。
+     *
+     * Service 目前只在启动/停止/完成时发一次广播，不是每帧都发
+     * （每帧发广播会把主线程打满）。实时里程/步数走 `MockLocationService.progress`。
+     */
+    private val serviceReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != MainActivity.ACTION_SIM_STATE) return
+            _uiState.update {
+                it.copy(
+                    running = intent.getBooleanExtra(MainActivity.EXTRA_RUNNING, false),
+                    paused = intent.getBooleanExtra(MainActivity.EXTRA_PAUSED, false),
+                    distanceMeters = intent.getDoubleExtra(MainActivity.EXTRA_DISTANCE, 0.0),
+                    stepCount = intent.getLongExtra(MainActivity.EXTRA_STEPS, 0L),
+                    cadenceSpm = intent.getDoubleExtra(MainActivity.EXTRA_CADENCE, 0.0),
+                    loopIndex = intent.getIntExtra(MainActivity.EXTRA_LOOP_INDEX, 0),
+                    heartRateBpm = intent.getIntExtra(MainActivity.EXTRA_HEART_RATE, 0),
+                )
+            }
+        }
+    }
+
+    init {
+        loadTrackLibrary()
+        syncProgressFromPrefs()
+        refreshPermissions()
+
+        val app = getApplication<Application>()
+
+        // 进度只有一条通道：Service 每次 tick / 状态变化推一个 SimProgress 快照。
+        viewModelScope.launch {
+            MockLocationService.progress.collect { progress ->
+                _uiState.update {
+                    it.copy(
+                        running = progress.running,
+                        paused = progress.paused,
+                        distanceMeters = progress.distanceMeters,
+                        stepCount = progress.stepCount,
+                        cadenceSpm = progress.cadenceSpm,
+                        loopIndex = progress.loopIndex,
+                        heartRateBpm = progress.heartRateBpm,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            MockLocationService.currentLocation.collect { point ->
+                _uiState.update { it.copy(simPoint = point) }
+            }
+        }
+        viewModelScope.launch {
+            MockLocationService.speedHistory.collect { history ->
+                _uiState.update { it.copy(speedHistory = history) }
+            }
+        }
+        viewModelScope.launch {
+            RouteRecordingService.state.collect { state ->
+                _uiState.update { it.copy(recordingState = state) }
+            }
+        }
+        viewModelScope.launch {
+            RouteRecordingService.gpsProviderEnabled.collect { enabled ->
+                _uiState.update { it.copy(gpsProviderEnabled = enabled) }
+            }
+        }
+
+        ContextCompat.registerReceiver(
+            app,
+            serviceReceiver,
+            IntentFilter(MainActivity.ACTION_SIM_STATE),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    override fun onCleared() {
+        pendingConfigPersist?.let { mainHandler.removeCallbacks(it) }
+        mainHandler.removeCallbacksAndMessages(null)
+        runCatching { getApplication<Application>().unregisterReceiver(serviceReceiver) }
+        super.onCleared()
+    }
+
+    // ---------- 权限 ----------
+
+    /** Activity 回到前台时调用：系统设置里改了权限，界面要跟上。 */
+    fun refreshPermissions() {
+        val context = getApplication<Application>()
+        val granted = REQUIRED_PERMISSIONS.all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+        _uiState.update {
+            it.copy(
+                permissionGranted = granted,
+                mockPermission = MockLocationPermission.isGranted(context),
+            )
+        }
+    }
+
+    fun onPermissionResult(granted: Boolean) {
+        _uiState.update { it.copy(permissionGranted = granted) }
+        refreshPermissions()
+    }
+
+    fun onActivityRecognitionResult(granted: Boolean) {
+        if (granted && _uiState.value.config.pacingMode == PacingMode.LINKED) {
+            startSimulation()
+        }
+    }
+
+    // ---------- 路线库 ----------
+
+    /** 把当前路线库整体落盘：tracks_json + active_track_id（同时刷新 track_json 兼容）。 */
+    private fun saveLibraryState() {
+        val state = _uiState.value
+        val lib = TrackLibrary(state.tracks, state.activeTrackId).normalized()
+        _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
+        settings.tracksJson = TrackJsonCodec.encodeLibrary(lib)
+        settings.activeTrackId = lib.activeTrackId
+        lib.activeTrack?.let { settings.trackJson = TrackJsonCodec.encode(it) }
+    }
+
+    /** 首次启动加载路线库；旧版单条 track_json 自动迁移。 */
+    private fun loadTrackLibrary() {
+        val libJson = settings.tracksJson
+        var lib: TrackLibrary? = null
+        if (!libJson.isNullOrBlank()) {
+            lib = runCatching { TrackJsonCodec.decodeLibrary(libJson) }.getOrNull()
+        }
+        if (lib == null || lib.tracks.isEmpty()) {
+            val single = settings.trackJson
+            if (!single.isNullOrBlank()) {
+                val legacy = runCatching { TrackJsonCodec.decode(single) }.getOrNull()
+                if (legacy != null && (legacy.isUsable() || legacy.points.isNotEmpty())) {
+                    lib = TrackLibrary(listOf(legacy), legacy.id)
+                }
+            }
+        }
+        if (lib != null && lib.tracks.isNotEmpty()) {
+            _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
+            // 旧数据首次迁移：原本没有 tracks_json 则补写落盘
+            if (libJson.isNullOrBlank()) saveLibraryState()
+        }
+    }
+
+    /** 对当前选中路线做变换并落盘；无选中则不操作。 */
+    private fun updateActiveTrack(transform: (Track) -> Track) {
+        val state = _uiState.value
+        val id = state.activeTrackId ?: return
+        if (state.tracks.none { it.id == id }) return
+        _uiState.update { current ->
+            current.copy(tracks = current.tracks.map { if (it.id == id) transform(it) else it })
+        }
+        saveLibraryState()
+    }
+
+    override fun onCreateTrack() {
+        val state = _uiState.value
+        val track = Track(
+            id = Track.defaultId(),
+            name = "新路线",
+            points = emptyList(),
+            loop = false,
+            createdAt = System.currentTimeMillis(),
+        )
+        val lib = TrackLibrary(state.tracks, state.activeTrackId).add(track, select = true).normalized()
+        _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
+        saveLibraryState()
+    }
+
+    override fun onSelectTrack(id: String) {
+        if (_uiState.value.tracks.none { it.id == id }) return
+        _uiState.update { it.copy(activeTrackId = id) }
+        saveLibraryState()
+    }
+
+    override fun onRenameTrack(id: String, name: String) {
+        _uiState.update { state ->
+            state.copy(tracks = TrackLibrary(state.tracks, state.activeTrackId).rename(id, name).tracks)
+        }
+        saveLibraryState()
+    }
+
+    override fun onDeleteTrack(id: String) {
+        val state = _uiState.value
+        val lib = TrackLibrary(state.tracks, state.activeTrackId).remove(id)
+        _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
+        saveLibraryState()
+    }
+
+    /**
+     * 加一个点。
+     *
+     * 坐标来自画布的反投影，已经是 WGS-84，直接塞进 TrackPoint，不要再转一次。
+     */
+    override fun onTrackPointAdd(point: GeoPoint) {
+        updateActiveTrack {
+            it.copy(points = it.points + TrackPoint(point.lat, point.lng, point.alt))
+        }
+    }
+
+    override fun onTrackClear() {
+        updateActiveTrack { it.copy(points = emptyList(), loop = false) }
+    }
+
+    override fun onTrackToggleLoop(loop: Boolean) {
+        updateActiveTrack { it.copy(loop = loop) }
+    }
+
+    override fun onTrackPointDelete(index: Int) {
+        updateActiveTrack { track ->
+            if (index !in track.points.indices) track
+            else track.copy(points = track.points.filterIndexed { i, _ -> i != index })
+        }
+    }
+
+    override fun onTrackReplace(track: Track) {
+        updateActiveTrack { it.copy(points = track.points, loop = track.loop) }
+    }
+
+    override fun onTrackLoadSample(center: GeoPoint) {
+        val sample = Track.loopAround(
+            name = "示例跑道",
+            center = center,
+            radiusMeters = 200.0,
+            vertices = 64,
+        )
+        updateActiveTrack { it.copy(points = sample.points, loop = sample.loop, name = sample.name) }
+    }
+
+    override fun onSaveRecordedTrack(recorded: Track) {
+        // 追加到路线库并选中，不再覆盖旧路线
+        val state = _uiState.value
+        val lib = TrackLibrary(state.tracks, state.activeTrackId).add(recorded, select = true).normalized()
+        _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
+        saveLibraryState()
+        stopRouteRecording()
+    }
+
+    // ---------- 模拟启停 ----------
+
+    /** 冷启动/回前台时从 SharedPreferences 同步后台服务最新进度。 */
+    fun syncProgressFromPrefs() {
+        val state = _uiState.value
+        val running = progressPrefs.getBoolean(SettingsStore.KEY_RUNNING, state.running)
+        _uiState.update {
+            it.copy(
+                running = running,
+                paused = !running && progressPrefs.getBoolean(SettingsStore.KEY_PAUSED, state.paused),
+                distanceMeters = progressPrefs.getFloat(SettingsStore.KEY_DISTANCE, 0f).toDouble(),
+                stepCount = progressPrefs.getLong(SettingsStore.KEY_STEPS, 0L),
+                cadenceSpm = progressPrefs.getFloat(SettingsStore.KEY_CADENCE, 0f).toDouble(),
+                heartRateBpm = if (running) {
+                    progressPrefs.getInt(SettingsStore.KEY_HEART_RATE, 0)
+                } else {
+                    0
+                },
+            )
+        }
+    }
+
+    private fun Intent.putSimulationConfigExtras(cfg: SimulationConfig) {
+        putExtra(MockLocationService.EXTRA_SPEED, cfg.targetSpeedMps)
+        putExtra(MockLocationService.EXTRA_CADENCE, cfg.baseCadenceSpm)
+        putExtra(MockLocationService.EXTRA_STRIDE, cfg.strideMeters)
+        putExtra(MockLocationService.EXTRA_PACING_MODE, cfg.pacingMode.name)
+        putExtra(MockLocationService.EXTRA_MAX_SPEED, cfg.maxSpeedMps)
+        putExtra(MockLocationService.EXTRA_LOOPS, cfg.loopCount)
+        putExtra(MockLocationService.EXTRA_GNSS_JITTER, cfg.gnssSatelliteJitterRatio)
+        putExtra(MockLocationService.EXTRA_PATH_JITTER, cfg.pathJitterMeters)
+        putExtra(MockLocationService.EXTRA_ALT_JITTER, cfg.altitudeJitterMeters)
+        putExtra(MockLocationService.EXTRA_HR_PROFILE, cfg.heartRateProfile.name)
+        putExtra(MockLocationService.EXTRA_HR_JITTER_SCALE, cfg.heartRateJitterScale)
+        putExtra(MockLocationService.EXTRA_PATH_JITTER_SIDE, cfg.pathJitterSide.name)
+        putExtra(MockLocationService.EXTRA_LINK_RATIO, cfg.linkRatio)
+        putExtra(MockLocationService.EXTRA_LINK_IDLE_TIMEOUT_SEC, cfg.linkIdleTimeoutSec)
+        putExtra(MockLocationService.EXTRA_LINK_FALLBACK, cfg.linkFallbackToConfig)
+        putExtra(MockLocationService.EXTRA_WIFI_BLOCK_MODE, _uiState.value.wifiBlockMode.name)
+    }
+
+    /**
+     * 启动模拟。
+     *
+     * 两道闸门（HANDOFF round3 第 2.1 节）：
+     *  1. track.isUsable() 为 false 直接 return，绝不把空路线交给 Service；
+     *  2. 模拟位置权限没给也 return，Service 侧 register() 会失败，白启动一次。
+     */
+    override fun onStart() {
+        startSimulation()
+    }
+
+    private fun startSimulation() {
+        val context = getApplication<Application>()
+        val state = _uiState.value
+        val track = state.activeTrack
+        if (!track.isUsable()) return
+        if (!MockLocationPermission.isGranted(context)) return
+        flushPendingConfig()
+        if (state.config.pacingMode == PacingMode.LINKED && !hasActivityRecognition()) {
+            Toast.makeText(context, "真实跑步联动需要『身体活动』权限，请授权后重试", Toast.LENGTH_LONG).show()
+            activityPermissionRequests.tryEmit(Unit)
+            return
+        }
+        if (RouteRecordingService.isServiceActive.value) {
+            stopRouteRecording()
+        }
+
+        val intent = Intent(context, MockLocationService::class.java).apply {
+            action = MockLocationService.ACTION_START
+            putExtra(MockLocationService.EXTRA_TRACK_JSON, TrackJsonCodec.encode(track))
+            putSimulationConfigExtras(state.config)
+        }
+        context.startForegroundService(intent)
+        _uiState.update { it.copy(running = true, paused = false) }
+    }
+
+    override fun onPause() {
+        val state = _uiState.value
+        if (!state.running) return
+        val context = getApplication<Application>()
+        context.startService(Intent(context, MockLocationService::class.java).apply {
+            action = MockLocationService.ACTION_PAUSE
+        })
+        _uiState.update { it.copy(running = false, paused = true) }
+    }
+
+    override fun onResume() {
+        val state = _uiState.value
+        if (state.running || !state.paused) return
+        val context = getApplication<Application>()
+        context.startForegroundService(Intent(context, MockLocationService::class.java).apply {
+            action = MockLocationService.ACTION_RESUME
+        })
+        _uiState.update { it.copy(running = true, paused = false) }
+    }
+
+    override fun onStop() {
+        val context = getApplication<Application>()
+        context.startService(Intent(context, MockLocationService::class.java).apply {
+            action = MockLocationService.ACTION_STOP
+        })
+        _uiState.update {
+            it.copy(
+                running = false,
+                paused = false,
+                distanceMeters = 0.0,
+                stepCount = 0L,
+                cadenceSpm = 0.0,
+                loopIndex = 0,
+                heartRateBpm = 0,
+            )
+        }
+    }
+
+    // ---------- 路径录制 ----------
+
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(
+            getApplication(),
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasActivityRecognition(): Boolean =
+        ContextCompat.checkSelfPermission(
+            getApplication(),
+            Manifest.permission.ACTIVITY_RECOGNITION,
+        ) == PackageManager.PERMISSION_GRANTED
+
+    override fun onPrepareRecording() {
+        if (!hasLocationPermission()) return
+        if (_uiState.value.running || _uiState.value.paused) {
+            onStop()
+        }
+        val context = getApplication<Application>()
+        context.startForegroundService(Intent(context, RouteRecordingService::class.java).apply {
+            action = RouteRecordingService.ACTION_PREPARE
+        })
+    }
+
+    override fun onStartRecording() {
+        if (!hasLocationPermission()) return
+        if (_uiState.value.running || _uiState.value.paused) {
+            onStop()
+        }
+        val context = getApplication<Application>()
+        context.startForegroundService(Intent(context, RouteRecordingService::class.java).apply {
+            action = RouteRecordingService.ACTION_START
+        })
+    }
+
+    override fun onPauseRecording() {
+        val context = getApplication<Application>()
+        context.startService(Intent(context, RouteRecordingService::class.java).apply {
+            action = RouteRecordingService.ACTION_PAUSE
+        })
+    }
+
+    override fun onResumeRecording() {
+        if (!hasLocationPermission()) return
+        if (_uiState.value.running || _uiState.value.paused) {
+            onStop()
+        }
+        val context = getApplication<Application>()
+        context.startForegroundService(Intent(context, RouteRecordingService::class.java).apply {
+            action = RouteRecordingService.ACTION_RESUME
+        })
+    }
+
+    override fun onResetRecording() {
+        val context = getApplication<Application>()
+        context.startService(Intent(context, RouteRecordingService::class.java).apply {
+            action = RouteRecordingService.ACTION_RESET
+        })
+    }
+
+    override fun onStopRecording() {
+        stopRouteRecording()
+    }
+
+    private fun stopRouteRecording() {
+        if (RouteRecordingService.isServiceActive.value) {
+            val context = getApplication<Application>()
+            context.startService(Intent(context, RouteRecordingService::class.java).apply {
+                action = RouteRecordingService.ACTION_STOP
+            })
+        }
+    }
+
+    // ---------- 设置 ----------
+
+    /**
+     * 设置页改动 → 写 SharedPreferences + 更新内存里的 config。
+     *
+     * Service 下次 ACTION_START 会从同一份 key 读，所以这里必须落盘，不能只改内存。
+     */
+    override fun onConfigChange(config: SimulationConfig) {
+        // 内存态立刻更新（UI 跟手），落盘与推给 Service 做节流 + 尾部补发。
+        _uiState.update { it.copy(config = config) }
+        scheduleConfigPersist(config)
+    }
+
+    private fun scheduleConfigPersist(cfg: SimulationConfig) {
+        val now = SystemClock.elapsedRealtime()
+        pendingConfigPersist?.let { mainHandler.removeCallbacks(it) }
+        if (now - lastConfigPersistAt >= CONFIG_PERSIST_INTERVAL_MS) {
+            lastConfigPersistAt = now
+            persistAndPushConfig(cfg)
+        } else {
+            val runnable = Runnable {
+                lastConfigPersistAt = SystemClock.elapsedRealtime()
+                persistAndPushConfig(cfg)
+            }
+            pendingConfigPersist = runnable
+            mainHandler.postDelayed(runnable, CONFIG_PERSIST_INTERVAL_MS)
+        }
+    }
+
+    private fun persistAndPushConfig(cfg: SimulationConfig) {
+        settings.writeSimulationConfig(cfg)
+        _uiState.update { it.copy(lastEnabledMaxSpeedMps = settings.lastEnabledMaxSpeedMps) }
+        val state = _uiState.value
+        if (state.running || state.paused) {
+            val context = getApplication<Application>()
+            val intent = Intent(context, MockLocationService::class.java).apply {
+                action = MockLocationService.ACTION_UPDATE_CONFIG
+                putSimulationConfigExtras(cfg)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+    }
+
+    /** 把还挂在节流队列里的最后一次配置立刻落盘/推送，避免丢最终值。 */
+    fun flushPendingConfig() {
+        val pending = pendingConfigPersist ?: return
+        pendingConfigPersist = null
+        mainHandler.removeCallbacks(pending)
+        pending.run()
+    }
+
+    /** 设置页改 WiFi 反检测策略：落盘 + 推给运行中的 Service。 */
+    override fun onWifiBlockModeChange(mode: WifiBlockMode) {
+        _uiState.update { it.copy(wifiBlockMode = mode) }
+        settings.wifiBlockMode = mode
+        val state = _uiState.value
+        if (state.running || state.paused) {
+            val context = getApplication<Application>()
+            val intent = Intent(context, MockLocationService::class.java).apply {
+                action = MockLocationService.ACTION_UPDATE_CONFIG
+                putSimulationConfigExtras(state.config)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+    }
+
+    override fun onHeartRateStrategyChange(strategy: HeartRateStrategy) {
+        _uiState.update { it.copy(heartRateStrategy = strategy) }
+        settings.heartRateStrategy = strategy
+        val state = _uiState.value
+        if (state.running) {
+            val context = getApplication<Application>()
+            val intent = Intent(context, MockLocationService::class.java).apply {
+                action = MockLocationService.ACTION_UPDATE_CONFIG
+                putSimulationConfigExtras(state.config)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+    }
+
+    override fun onThemeModeChange(mode: AppThemeMode) {
+        _uiState.update { it.copy(themeMode = mode) }
+        settings.themeMode = mode
+    }
+
+    override fun onUiThemeChange(theme: AppUiTheme) {
+        _uiState.update { it.copy(uiTheme = theme) }
+        settings.uiTheme = theme
+    }
+
+    override fun onMonetChange(enabled: Boolean) {
+        _uiState.update { it.copy(monetEnabled = enabled) }
+        settings.monetEnabled = enabled
+    }
+
+    override fun onUseSatelliteMapChange(enabled: Boolean) {
+        _uiState.update { it.copy(useSatelliteMap = enabled) }
+        settings.useSatelliteMap = enabled
+    }
+
+    companion object {
+        /** 滑条拖动时配置落盘/推送的最小间隔。 */
+        private const val CONFIG_PERSIST_INTERVAL_MS = 200L
+
+        private val REQUIRED_PERMISSIONS = arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.POST_NOTIFICATIONS,
+            Manifest.permission.ACTIVITY_RECOGNITION,
+        )
+    }
+}

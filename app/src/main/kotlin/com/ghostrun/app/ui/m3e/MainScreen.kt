@@ -57,10 +57,13 @@ import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.SettingsStore
+import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.home.EnvCheck
 import com.ghostrun.app.home.EnvironmentChecker
 import com.ghostrun.app.ui.RouteEditorScreen
 import com.ghostrun.app.ui.RouteSimulateScreen
+import com.ghostrun.app.ui.settings.SettingsActions
+import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.Track
@@ -141,6 +144,27 @@ fun MainScreen(
 ) {
     val context = LocalContext.current
     var environmentChecks by remember { mutableStateOf(listOf<EnvCheck>()) }
+
+    // 设置页共享模型（issue #23）：业务值与动作不再平铺成 14 个参数。
+    val settingsState = SettingsState(
+        config = config,
+        heartRateStrategy = heartRateStrategy,
+        lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
+        themeMode = themeMode,
+        uiTheme = uiTheme,
+        monetEnabled = monetEnabled,
+        useSatelliteMap = useSatelliteMap,
+        wifiBlockMode = wifiBlockMode,
+    )
+    val settingsActions = SettingsActions(
+        onConfigChange = onConfigChange,
+        onHeartRateStrategyChange = onHeartRateStrategyChange,
+        onThemeModeChange = onThemeModeChange,
+        onUiThemeChange = onUiThemeChange,
+        onMonetChange = onMonetChange,
+        onUseSatelliteMapChange = onUseSatelliteMapChange,
+        onWifiBlockModeChange = onWifiBlockModeChange,
+    )
 
     LaunchedEffect(Unit) {
         environmentChecks = withContext(Dispatchers.IO) {
@@ -430,13 +454,8 @@ fun MainScreen(
                         )
 
                         else -> M3eSettingsScreen(
-                            config = config,
-                            heartRateStrategy = heartRateStrategy,
-                            lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
-                            themeMode = themeMode,
-                            uiTheme = uiTheme,
-                            monetEnabled = monetEnabled,
-                            wifiBlockMode = wifiBlockMode,
+                            state = settingsState,
+                            actions = settingsActions,
                             homeScrollState = settingsScrollState,
                             subPageScrollState = settingsSubPageScrollState,
                             // 必须用 AnimatedContent 解构出来的 stage：
@@ -444,12 +463,6 @@ fun MainScreen(
                             // 转场看起来就是「新页从自己身上滑过去」。
                             stage = stage,
                             onStageChange = { settingsStage = it },
-                            onConfigChange = onConfigChange,
-                            onHeartRateStrategyChange = onHeartRateStrategyChange,
-                            onThemeModeChange = onThemeModeChange,
-                            onUiThemeChange = onUiThemeChange,
-                            onMonetChange = onMonetChange,
-                            onWifiBlockModeChange = onWifiBlockModeChange,
                         )
                     }
                     }

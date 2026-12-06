@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,6 +72,8 @@ import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.WifiBlockMode
+import com.ghostrun.app.ui.settings.SettingsActions
+import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.core.sim.HeartRateProfile
 import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.PathJitterSide
@@ -90,39 +93,41 @@ import kotlin.math.roundToInt
  */
 @Composable
 internal fun M3eSettingsScreen(
-    config: SimulationConfig,
-    heartRateStrategy: HeartRateStrategy,
-    lastEnabledMaxSpeedMps: Float,
-    themeMode: AppThemeMode,
-    uiTheme: AppUiTheme,
-    monetEnabled: Boolean,
-    wifiBlockMode: WifiBlockMode,
+    state: SettingsState,
+    actions: SettingsActions,
     stage: Int,
     onStageChange: (Int) -> Unit,
-    onConfigChange: (SimulationConfig) -> Unit,
-    onHeartRateStrategyChange: (HeartRateStrategy) -> Unit,
-    onThemeModeChange: (AppThemeMode) -> Unit,
-    onUiThemeChange: (AppUiTheme) -> Unit,
-    onMonetChange: (Boolean) -> Unit,
-    onWifiBlockModeChange: (WifiBlockMode) -> Unit,
-    homeScrollState: ScrollState,
-    subPageScrollState: ScrollState,
+    homeScrollState: ScrollState = rememberScrollState(),
+    subPageScrollState: ScrollState = rememberScrollState(),
 ) {
+    val config = state.config
+    val heartRateStrategy = state.heartRateStrategy
+    val lastEnabledMaxSpeedMps = state.lastEnabledMaxSpeedMps
+    val themeMode = state.themeMode
+    val uiTheme = state.uiTheme
+    val monetEnabled = state.monetEnabled
+    val wifiBlockMode = state.wifiBlockMode
+
     when (stage) {
         1 -> M3eSubPage(title = "配速", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
-            M3ePacingSection(config, lastEnabledMaxSpeedMps, onConfigChange)
+            M3ePacingSection(config, lastEnabledMaxSpeedMps, actions.onConfigChange)
         }
 
         2 -> M3eSubPage(title = "心率", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
-            M3eHeartRateSection(config, heartRateStrategy, onConfigChange, onHeartRateStrategyChange)
+            M3eHeartRateSection(
+                config,
+                heartRateStrategy,
+                actions.onConfigChange,
+                actions.onHeartRateStrategyChange,
+            )
         }
 
         3 -> M3eSubPage(title = "GNSS 仿真噪声", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
-            M3eGnssSection(config, onConfigChange)
+            M3eGnssSection(config, actions.onConfigChange)
         }
 
         4 -> M3eSubPage(title = "反检测（WiFi）", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
-            M3eWifiSection(wifiBlockMode, onWifiBlockModeChange)
+            M3eWifiSection(wifiBlockMode, actions.onWifiBlockModeChange)
         }
 
         5 -> M3eSubPage(title = "外观", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
@@ -130,9 +135,9 @@ internal fun M3eSettingsScreen(
                 themeMode = themeMode,
                 uiTheme = uiTheme,
                 monetEnabled = monetEnabled,
-                onThemeModeChange = onThemeModeChange,
-                onUiThemeChange = onUiThemeChange,
-                onMonetChange = onMonetChange,
+                onThemeModeChange = actions.onThemeModeChange,
+                onUiThemeChange = actions.onUiThemeChange,
+                onMonetChange = actions.onMonetChange,
             )
         }
 
