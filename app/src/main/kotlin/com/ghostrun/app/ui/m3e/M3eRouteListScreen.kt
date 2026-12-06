@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -54,6 +55,7 @@ internal fun M3eRouteListScreen(
     onSelectTrack: (String) -> Unit,
     onOpenEditor: (String) -> Unit,
     onOpenSimulate: (String) -> Unit,
+    onOpenRecord: () -> Unit,
     onRenameTrack: (String, String) -> Unit,
     onDeleteTrack: (String) -> Unit,
     scrollState: ScrollState,
@@ -84,13 +86,19 @@ internal fun M3eRouteListScreen(
                 primary = true,
                 modifier = Modifier.weight(1f),
             )
+            M3ePillButton(
+                text = "录制轨迹",
+                icon = Icons.Filled.FiberManualRecord,
+                onClick = onOpenRecord,
+                modifier = Modifier.weight(1f),
+            )
         }
 
         if (tracks.isEmpty()) {
             M3eCard {
                 M3eRow(
                     title = "还没有路线",
-                    subtitle = "点上面的「新建路线」手绘一条；录制轨迹请在 Miuix 界面的路径页完成。",
+                    subtitle = "点上面的「新建路线」手绘一条，或用「录制轨迹」采集真实 GPS 轨迹。",
                 )
             }
         }

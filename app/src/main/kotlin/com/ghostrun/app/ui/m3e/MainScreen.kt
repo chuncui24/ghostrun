@@ -149,9 +149,13 @@ fun MainScreen(
     }
 
     var currentPage by remember { mutableIntStateOf(0) }
+    // pathStage：0 = 路线列表；1 = 编辑；2 = 模拟；3 = 真实路径录制。
     var pathStage by remember { mutableIntStateOf(0) }
     var settingsStage by remember { mutableIntStateOf(0) }
     var showPermissionGuide by remember { mutableStateOf(false) }
+    // 录制页「有未保存轨迹时先弹确认」的触发计数：返回手势/返回键只负责 +1，
+    // 由录制页自己决定弹不弹（与 Miuix 侧 recordExitPromptTick 同一做法）。
+    var recordExitPromptTick by remember { mutableIntStateOf(0) }
 
     // 滚动状态提升到这里：转场期间旧页仍被 AnimatedContent 保持在合成里，
     // 共用同一个 ScrollState 才能保证返回时位置和离开前完全一致（与 Miuix 侧同一思路）。
@@ -206,6 +210,16 @@ fun MainScreen(
     val isDetail = pathStage != 0 || settingsStage != 0 || showPermissionGuide
     val navBarSpace = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
+    // 与 Miuix 侧 hasUnsavedRecording 同一口径：有进度就别让返回手势直接把人踢出录制页。
+    val hasUnsavedRecording: Boolean =
+        recordingState.phase != RecordingPhase.IDLE || recordingState.points.isNotEmpty()
+
+    /** 退出录制页：必须先停服务（MockLocationService 停止 + TestProviderManager.unregister + 落盘复位）。 */
+    fun exitRecording() {
+        onStopRecording()
+        pathStage = 0
+    }
+
     // 预测性返回：手势进行中只把 progress 喂给「当前页」（转场静止时 AnimatedContent 里
     // 只有当前页），不做任何跨页 alpha；松手提交走原来的 pop 逻辑，取消则回弹。
     var backProgress by remember { mutableFloatStateOf(0f) }
@@ -217,6 +231,10 @@ fun MainScreen(
             pathStage == 1 -> {
                 if (running || paused) onStop()
                 cancelNewRoute()
+            }
+            pathStage == 3 -> {
+                // 有进度时只弹确认（录制页自己监听 recordExitPromptTick）；没进度直接退。
+                if (hasUnsavedRecording) recordExitPromptTick++ else exitRecording()
             }
             pathStage != 0 -> {
                 if (running || paused) onStop()
@@ -307,9 +325,9 @@ fun MainScreen(
                             .fillMaxSize()
                             // 每页自带不透明底：转场时下层页不能从上层页透出来（§28）。
                             .background(MaterialTheme.colorScheme.background)
-                            // 编辑页要沉浸：地图铺到状态栏后面，页头自己加 statusBarsPadding；
+                            // 编辑页 / 模拟页 / 录制页要沉浸：地图铺到状态栏后面，页头自己加 statusBarsPadding；
                             // 其他页面仍从这里统一让出状态栏。
-                            .then(if (path == 1 || path == 2) Modifier else Modifier.statusBarsPadding())
+                            .then(if (path == 1 || path == 2 || path == 3) Modifier else Modifier.statusBarsPadding())
                             // 一级页只让出系统导航栏：内容可以滑到悬浮胶囊底下（和 Miuix 侧一致），
                             // 页面自己在滚动内容末尾补 96dp 空白，避免最后一项被胶囊压住。
                             .padding(bottom = navBarSpace),
@@ -352,6 +370,29 @@ fun MainScreen(
                             onRequestMockPermission = onRequestMockPermission,
                         )
 
+                        path == 3 -> M3eRouteRecordScreen(
+                            recordingState = recordingState,
+                            gpsProviderEnabled = gpsProviderEnabled,
+                            permissionGranted = permissionGranted,
+                            satelliteMap = useSatelliteMap,
+                            exitPromptTick = recordExitPromptTick,
+                            onToggleSatelliteMap = { onUseSatelliteMapChange(!useSatelliteMap) },
+                            onRequestPermission = onRequestPermission,
+                            onPrepareRecording = onPrepareRecording,
+                            onStartRecording = onStartRecording,
+                            onPauseRecording = onPauseRecording,
+                            onResumeRecording = onResumeRecording,
+                            onResetRecording = onResetRecording,
+                            onSaveTrack = { recordedTrack, goToEditor ->
+                                onSaveRecordedTrack(recordedTrack)
+                                // m3e 的页面状态是单个 pathStage 整数，不存在 Miuix 那边
+                                // 「同帧 pop+push 被判成 replace」的问题，直接落到目标页即可：
+                                // 保存后进编辑页（1），否则回列表（0）。
+                                pathStage = if (goToEditor) 1 else 0
+                            },
+                            onDiscardAndBack = ::exitRecording,
+                        )
+
                         showPermissionGuide -> M3ePermissionGuideScreen(
                             checks = environmentChecks,
                             scrollState = permissionGuideScrollState,
@@ -383,6 +424,7 @@ fun MainScreen(
                                 onSelectTrack(id)
                                 pathStage = 2
                             },
+                            onOpenRecord = { pathStage = 3 },
                             onRenameTrack = onRenameTrack,
                             onDeleteTrack = onDeleteTrack,
                         )
