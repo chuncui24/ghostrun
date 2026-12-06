@@ -98,7 +98,6 @@ internal fun MiuixSettingsScreen(
     wifiBlockMode: WifiBlockMode,
     stage: Int,
     onStageChange: (Int) -> Unit,
-    onOpenPermissionGuide: () -> Unit,
     scrollConnection: NestedScrollConnection? = null,
     homeScrollState: ScrollState = rememberScrollState(),
     bottomPadding: Dp = 24.dp,
@@ -150,7 +149,7 @@ internal fun MiuixSettingsScreen(
         }
 
         6 -> SettingsSubPage {
-            AboutScreen(onOpenPermissionGuide = onOpenPermissionGuide)
+            AboutScreen()
         }
 
         else -> SettingsHome(
@@ -238,7 +237,7 @@ private fun SettingsHome(
  * 下面是 GlassCard + ArrowPreference 分组，而不是设置主页那种「图标 + 副标题 + 自绘 chevron」。
  */
 @Composable
-private fun AboutScreen(onOpenPermissionGuide: () -> Unit) {
+private fun AboutScreen() {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
@@ -298,11 +297,6 @@ private fun AboutScreen(onOpenPermissionGuide: () -> Unit) {
     }
 
     GlassCard(modifier = Modifier.fillMaxWidth()) {
-        ArrowPreference(
-            title = "权限引导",
-            summary = "查看并申请运行所需的系统权限",
-            onClick = onOpenPermissionGuide,
-        )
         ArrowPreference(
             title = "应用信息",
             summary = "在系统设置中查看权限与存储占用",

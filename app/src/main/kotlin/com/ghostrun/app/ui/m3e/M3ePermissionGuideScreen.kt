@@ -1,8 +1,5 @@
 package com.ghostrun.app.ui.m3e
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,7 +14,6 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import com.ghostrun.app.home.EnvCheck
 import com.ghostrun.app.home.EnvStatus
 import com.ghostrun.app.home.EnvironmentChecker
@@ -30,7 +26,10 @@ import com.ghostrun.app.xposed.XposedManager
  *
  * Miuix 侧早就有这个二级页，MD3E 侧一直把「权限引导」入口错绑到「申请定位权限」，
  * 切到 MD3E 主题就点不到引导页。这里按同样的信息层级补齐：
- * 核心权限 → 系统入口 → 增强能力（可选）。
+ * 核心权限 → 增强能力（可选）。
+ *
+ * 「系统入口（应用信息 / 开发者选项）」已按反馈移除：这两个入口属于系统设置页的职责，
+ * 列在权限引导里会稀释「核心权限 → 增强能力」这条主线的优先级。
  */
 @Composable
 internal fun M3ePermissionGuideScreen(
@@ -40,25 +39,6 @@ internal fun M3ePermissionGuideScreen(
     onRequestMock: () -> Unit,
     scrollState: ScrollState,
 ) {
-    val context = LocalContext.current
-
-    fun openAppInfo() {
-        context.startActivity(
-            Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:" + context.packageName),
-            ),
-        )
-    }
-
-    fun openDeveloperOptions() {
-        try {
-            context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-        } catch (_: Throwable) {
-            openAppInfo()
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -91,27 +71,6 @@ internal fun M3ePermissionGuideScreen(
                 status = statusOf(checks, EnvironmentChecker.ID_MOCK_PERMISSION),
                 actionText = "去设置",
                 onAction = onRequestMock,
-            )
-        }
-
-        M3eSectionLabel("系统入口")
-        M3eCard {
-            M3eGuideRow(
-                icon = Icons.Filled.Info,
-                title = "应用信息",
-                subtitle = "查看本应用的权限、通知与存储占用。",
-                status = null,
-                actionText = "打开",
-                onAction = { openAppInfo() },
-            )
-            M3eDivider()
-            M3eGuideRow(
-                icon = Icons.Filled.Settings,
-                title = "开发者选项",
-                subtitle = "模拟位置应用、USB 调试等系统开关。",
-                status = null,
-                actionText = "打开",
-                onAction = { openDeveloperOptions() },
             )
         }
 

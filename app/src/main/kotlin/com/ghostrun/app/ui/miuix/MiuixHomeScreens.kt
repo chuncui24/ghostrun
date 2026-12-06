@@ -1,8 +1,5 @@
 package com.ghostrun.app.ui.miuix
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,7 +33,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -272,8 +268,10 @@ internal fun MiuixChevron() {
 /**
  * 二级页面：权限引导。
  *
- * 信息层级：页头 → 核心权限 → 系统入口 → 增强能力（可选）。
+ * 信息层级：页头 → 核心权限 → 增强能力（可选）。
  * 状态提示统一为「图标在文字前」+ 状态色，不再用裸文本或右侧大图标。
+ *
+ * 「系统入口（应用信息 / 开发者选项）」已按反馈移除，与 MD3E 侧保持同一信息层级。
  */
 @Composable
 internal fun MiuixPermissionGuideScreen(
@@ -282,24 +280,6 @@ internal fun MiuixPermissionGuideScreen(
     onRequestLocation: () -> Unit,
     onRequestMock: () -> Unit,
 ) {
-    val context = LocalContext.current
-
-    fun openAppInfo() {
-        val intent = Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.parse("package:" + context.packageName),
-        )
-        context.startActivity(intent)
-    }
-
-    fun openDeveloperOptions() {
-        try {
-            context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-        } catch (_: Throwable) {
-            openAppInfo()
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -347,27 +327,6 @@ internal fun MiuixPermissionGuideScreen(
                 statusText = statusText(checks, EnvironmentChecker.ID_MOCK_PERMISSION),
                 actionText = "去设置",
                 onAction = onRequestMock,
-            )
-        }
-
-        GuideSection(title = "系统入口") {
-            GuideCard(
-                icon = Icons.Filled.Info,
-                title = "应用信息",
-                detail = "查看本应用的权限、通知与存储占用。",
-                status = null,
-                statusText = "入口",
-                actionText = "打开",
-                onAction = { openAppInfo() },
-            )
-            GuideCard(
-                icon = Icons.Filled.Settings,
-                title = "开发者选项",
-                detail = "模拟位置应用、USB 调试等系统开关。",
-                status = null,
-                statusText = "入口",
-                actionText = "打开",
-                onAction = { openDeveloperOptions() },
             )
         }
 

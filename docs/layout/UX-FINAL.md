@@ -1224,3 +1224,24 @@ miuix 全家桶统一 `0.9.5-rc05`：`miuix-ui-android`、`miuix-preference-andr
 - `ui/m3e/M3eHomeScreen.m3eStatusColor` 的 OK/ERROR 用 `colorScheme.primary` / `colorScheme.error`，而 `ui/m3e/M3ePermissionGuideScreen` 的同名函数用 `M3eStatus.success` / `M3eStatus.error` —— 同一状态在两页语义色不一致。
 - `M3eSettingsScreen` 的 `Slider` 重载弃用告警（既有，非本轮引入）。
 
+
+---
+
+## 40. 关于页重做与权限引导收敛（2026-12-07）
+
+### 40.1 权限引导只留「核心 + 增强」
+
+- MD3E 与 Miuix 两套权限引导页都删掉「系统入口（应用信息 / 开发者选项）」分组，信息层级收敛为 **核心权限 → 增强能力（可选）**。理由：这两个入口属于系统设置页的职责，列在引导页里会稀释主线优先级。
+- 权限引导的唯一入口保留在首页状态卡：Miuix `MiuixHomeScreen` 状态卡、MD3E `M3eHomeScreen` 状态卡。关于页不再放权限引导入口。
+
+### 40.2 MD3E 关于页（形态对齐 SukiSU Nova）
+
+- 顶部整宽 hero 卡：`M3eRadius.hero` 圆角 + `colorScheme.primaryContainer` 底色，左上白色圆角图标块（启动器前景 `ic_launcher_foreground`，与桌面图标一致），底部 34sp 应用名（`M3eType.hero`）+ 版本号（`M3eType.body`）。中间留 56dp 呼吸区，名字沉在色块下部。
+- 下方两组卡片：`应用`（应用信息 / 开源许可 / LSPosed 框架，带图标行）、`链接`（在 GitHub 查看源码 / 提交问题反馈，纯文字行）。
+- 页脚保留应用简介与构建时间（`caption`），不再重复版本号卡片。
+- Miuix 关于页同步删除「权限引导」行，两套主题的关于页信息层级一致。
+
+### 40.3 转场现状（「无缝动画在各个领域」的边界）
+
+- **已统一**：MD3E 全站页面级切换走同一个 `AnimatedContent`（`ui/m3e/MainScreen.kt:275-312`，260ms 单页位移 + 退出 1px 保活），覆盖首页 / 路线 / 设置 / 六个设置子页 / 编辑 / 模拟 / 录制；返回手势由 `PredictiveBackHandler` 驱动 4% 缩放 + 28dp 圆角。
+- **未覆盖**：① 共享元素（首页状态卡 → 模拟页、路线卡 → 编辑页）未接 `SharedTransitionLayout`；② 平级 tab 切换复用同一套水平位移，未按 Material 规范改 fade-through；③ 对话框沿用 Material 默认动效，未统一曲线。这三项属于独立改造，不在本轮范围。

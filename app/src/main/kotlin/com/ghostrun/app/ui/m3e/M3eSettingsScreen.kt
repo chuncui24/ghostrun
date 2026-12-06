@@ -3,8 +3,10 @@ package com.ghostrun.app.ui.m3e
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,13 +16,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
@@ -43,10 +49,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.BuildConfig
+import com.ghostrun.app.R
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
@@ -78,7 +89,6 @@ internal fun M3eSettingsScreen(
     wifiBlockMode: WifiBlockMode,
     stage: Int,
     onStageChange: (Int) -> Unit,
-    onOpenPermissionGuide: () -> Unit,
     onConfigChange: (SimulationConfig) -> Unit,
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
@@ -117,7 +127,7 @@ internal fun M3eSettingsScreen(
         }
 
         6 -> M3eSubPage(title = "关于", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
-            M3eAboutSection(onOpenPermissionGuide)
+            M3eAboutSection()
         }
 
         else -> M3eSettingsHome(onOpenCategory = onStageChange, scrollState = homeScrollState)
@@ -615,8 +625,9 @@ private fun M3eAppearanceSection(
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun M3eAboutSection(onOpenPermissionGuide: () -> Unit) {
+private fun M3eAboutSection() {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
 
     fun openAppInfo() {
         context.startActivity(
@@ -627,85 +638,150 @@ private fun M3eAboutSection(onOpenPermissionGuide: () -> Unit) {
         )
     }
 
-    M3eCard {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(M3eSpace.d20),
-            verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(M3eSpace.d14),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .background(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
-                Column {
-                    Text(
-                        text = "GhostRun",
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = LocalTextStyle.current.merge(M3eType.titleSmall),
-                    )
-                    Text(
-                        text = "版本 ${BuildConfig.VERSION_NAME}",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = LocalTextStyle.current.merge(M3eType.bodySmall),
-                    )
-                }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Text(
-                text = "GhostRun 是基于 LSPosed 注入与高德地图能力的运行环境辅助工具，" +
-                    "提供路径编辑、轨迹模拟、设备自检与权限引导。",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = LocalTextStyle.current.merge(M3eType.bodySmallLoose),
-            )
-            Text(
-                text = "构建时间 ${BuildConfig.BUILD_TIME}",
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                style = LocalTextStyle.current.merge(M3eType.caption),
-            )
-        }
-    }
+    M3eAboutHero()
 
+    M3eSectionLabel("应用")
     M3eCard {
-        M3eRow(
-            title = "权限引导",
-            subtitle = "查看并申请运行所需的系统权限",
-            icon = Icons.Filled.Info,
-            onClick = onOpenPermissionGuide,
-            trailing = {
-                Icon(
-                    imageVector = Icons.Filled.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-        )
-        M3eDivider()
         M3eRow(
             title = "应用信息",
             subtitle = "在系统设置中查看权限与存储占用",
             icon = Icons.Filled.Settings,
             onClick = { openAppInfo() },
-            trailing = {
-                Icon(
-                    imageVector = Icons.Filled.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
+            trailing = { M3eRowChevron() },
+        )
+        M3eDivider()
+        M3eRow(
+            title = "开源许可",
+            subtitle = "GhostRun 以 GPL-3.0 许可发布",
+            icon = Icons.Filled.Description,
+            onClick = { uriHandler.openUri("https://www.gnu.org/licenses/gpl-3.0.html") },
+            trailing = { M3eRowEndText("GPL-3.0") },
+        )
+        M3eDivider()
+        M3eRow(
+            title = "LSPosed 框架",
+            subtitle = "运行环境注入所依赖的开源框架",
+            icon = Icons.Filled.Extension,
+            onClick = { uriHandler.openUri("https://github.com/LSPosed/LSPosed") },
+            trailing = { M3eRowEndText("GitHub") },
         )
     }
+
+    M3eSectionLabel("链接")
+    M3eCard {
+        M3eTextLinkRow("在 GitHub 查看源码") {
+            uriHandler.openUri("https://github.com/chuncui24/ghostrun")
+        }
+        M3eDivider()
+        M3eTextLinkRow("提交问题反馈") {
+            uriHandler.openUri("https://github.com/chuncui24/ghostrun/issues")
+        }
+    }
+
+    Column(
+        modifier = Modifier.padding(horizontal = M3eSpace.d4, vertical = M3eSpace.d8),
+        verticalArrangement = Arrangement.spacedBy(M3eSpace.d6),
+    ) {
+        Text(
+            text = "GhostRun 是基于 LSPosed 注入与高德地图能力的运行环境辅助工具，" +
+                "提供路径编辑、轨迹模拟、设备自检与运行环境检查。",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = LocalTextStyle.current.merge(M3eType.bodySmallLoose),
+        )
+        Text(
+            text = "构建时间 ${BuildConfig.BUILD_TIME}",
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            style = LocalTextStyle.current.merge(M3eType.caption),
+        )
+    }
+}
+
+/**
+ * 关于页的 hero 卡：大色块（primaryContainer）+ 应用图标 + 大号应用名 + 版本号。
+ *
+ * 形态对齐用户给的 SukiSU Nova 关于页：先一个整宽大色块立住品牌，
+ * 下面再用普通卡片列入口，而不是把「应用名 / 版本」塞进一张普通设置卡。
+ * 图标用启动器前景（蓝色跑步小人）放在白色圆角块里，与桌面图标一致。
+ */
+@Composable
+private fun M3eAboutHero() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(M3eRadius.hero))
+            .background(MaterialTheme.colorScheme.primaryContainer)
+            .padding(M3eSpace.d22),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color.White),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_launcher_foreground),
+                contentDescription = null,
+                modifier = Modifier.size(64.dp),
+            )
+        }
+        // 参考图的关键比例：图标在上、名字沉在色块下部，中间留出大片呼吸区。
+        Spacer(modifier = Modifier.height(56.dp))
+        Text(
+            text = "GhostRun",
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            style = LocalTextStyle.current.merge(M3eType.hero),
+        )
+        Text(
+            text = "v${BuildConfig.VERSION_NAME}",
+            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
+            style = LocalTextStyle.current.merge(M3eType.body),
+            modifier = Modifier.padding(top = M3eSpace.d6),
+        )
+    }
+}
+
+/** 纯文字链接行：无图标、单行标题，形态对齐参考图底部的「在 GitHub 查看源码」。 */
+@Composable
+private fun M3eTextLinkRow(text: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(horizontal = M3eSpace.d18, vertical = M3eSpace.d16),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            color = MaterialTheme.colorScheme.onSurface,
+            style = LocalTextStyle.current.merge(M3eType.rowTitle),
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = Icons.Filled.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun M3eRowChevron() {
+    Icon(
+        imageVector = Icons.Filled.ChevronRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun M3eRowEndText(text: String) {
+    Text(
+        text = text,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = LocalTextStyle.current.merge(M3eType.bodySmall),
+    )
 }
 
 // ---------------------------------------------------------------------------

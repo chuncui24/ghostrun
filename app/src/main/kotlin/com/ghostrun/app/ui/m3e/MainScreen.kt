@@ -444,7 +444,6 @@ fun MainScreen(
                             // 转场看起来就是「新页从自己身上滑过去」。
                             stage = stage,
                             onStageChange = { settingsStage = it },
-                            onOpenPermissionGuide = { showPermissionGuide = true },
                             onConfigChange = onConfigChange,
                             onHeartRateStrategyChange = onHeartRateStrategyChange,
                             onThemeModeChange = onThemeModeChange,
