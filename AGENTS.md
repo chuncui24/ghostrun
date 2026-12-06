@@ -98,7 +98,7 @@ build.cmd :editor:manualTest  :: 只跑 editor 测试
 build.cmd apk-v8a       :: 构建并显示 arm64-v8a Debug APK
 build.cmd release-v8a   :: 构建并显示 arm64-v8a Release APK（R8 + 资源裁剪）
 build.cmd apk           :: 两个 ABI 的 Debug APK
-build.cmd runEditor     :: 启动桌面路线编辑器
+build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0.0.1:8788）
 ```
 
 > **云编译（GitHub Actions）**：`.github/workflows/android-build.yml` 在 Ubuntu runner 上跑
@@ -138,7 +138,7 @@ build.cmd runEditor     :: 启动桌面路线编辑器
 - `gradle.properties` 里路径要转义：`D\:/AndroidToolchain/jdk21`，否则 Lint 报 `PropertyEscape`。
 - `signingConfigs` 必须写在 `buildTypes` **之前**；AGP 9 已自动创建 `debug` 签名配置，重新创建会冲突（项目里叫 `ghost`）。
 - 新增 `manualTest` 测试类要手动登记（见 §4.3）。
-- 构建前如果开着 `runEditor` / `runHttp`，先停掉它们（否则 Gradle 可能报锁/占用）。
+- 构建前如果开着 `runHttp`，先停掉它（否则 Gradle 可能报锁/占用）。
 
 ### JavaFX（`editor` 模块）
 

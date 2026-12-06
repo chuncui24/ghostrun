@@ -50,7 +50,7 @@ build.cmd apk          # Debug：armeabi-v7a + arm64-v8a 两个 APK
 build.cmd apk-v8a      # Debug：只出 arm64-v8a
 build.cmd release      # Release（R8 + 资源裁剪）：两个 ABI
 build.cmd release-v8a  # Release：只出 arm64-v8a（推荐真机验证用）
-build.cmd runEditor    # 启动 Windows 路线编辑器
+build.cmd runHttp      # 启动编辑器（本地 HTTP 服务，浏览器访问 127.0.0.1:8788）
 ```
 
 > Miuix 与 MD3E 是**同一 App 内的两套可切换主题**，默认 Miuix；已移除 `m3e` / `miuix`
