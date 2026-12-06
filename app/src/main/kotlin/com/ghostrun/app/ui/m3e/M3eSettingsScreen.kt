@@ -1,0 +1,859 @@
+package com.ghostrun.app.ui.m3e
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ghostrun.app.BuildConfig
+import com.ghostrun.app.data.AppThemeMode
+import com.ghostrun.app.data.AppUiTheme
+import com.ghostrun.app.data.HeartRateStrategy
+import com.ghostrun.app.data.WifiBlockMode
+import com.ghostrun.core.sim.HeartRateProfile
+import com.ghostrun.core.sim.PacingMode
+import com.ghostrun.core.sim.PathJitterSide
+import com.ghostrun.core.sim.SimulationConfig
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * MD3E 设置页：与 Miuix 那套**功能等价、风格独立**。
+ *
+ * 这里是完整设置，不是「只放一个主题切换」的占位页：
+ * 配速 / 心率 / GNSS 噪声 / 反检测 / 外观 / 关于 六个分类全部可用，
+ * 切换界面风格也在这里（否则用户切到 MD3E 就回不去了）。
+ *
+ * stage 由 MainScreen 持有，手势返回与子页返回按钮共用同一层级。
+ */
+@Composable
+internal fun M3eSettingsScreen(
+    config: SimulationConfig,
+    heartRateStrategy: HeartRateStrategy,
+    lastEnabledMaxSpeedMps: Float,
+    themeMode: AppThemeMode,
+    uiTheme: AppUiTheme,
+    wifiBlockMode: WifiBlockMode,
+    stage: Int,
+    onStageChange: (Int) -> Unit,
+    onOpenPermissionGuide: () -> Unit,
+    onConfigChange: (SimulationConfig) -> Unit,
+    onHeartRateStrategyChange: (HeartRateStrategy) -> Unit,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    onUiThemeChange: (AppUiTheme) -> Unit,
+    onWifiBlockModeChange: (WifiBlockMode) -> Unit,
+) {
+    when (stage) {
+        1 -> M3eSubPage(title = "配速", onBack = { onStageChange(0) }) {
+            M3ePacingSection(config, lastEnabledMaxSpeedMps, onConfigChange)
+        }
+
+        2 -> M3eSubPage(title = "心率", onBack = { onStageChange(0) }) {
+            M3eHeartRateSection(config, heartRateStrategy, onConfigChange, onHeartRateStrategyChange)
+        }
+
+        3 -> M3eSubPage(title = "GNSS 仿真噪声", onBack = { onStageChange(0) }) {
+            M3eGnssSection(config, onConfigChange)
+        }
+
+        4 -> M3eSubPage(title = "反检测（WiFi）", onBack = { onStageChange(0) }) {
+            M3eWifiSection(wifiBlockMode, onWifiBlockModeChange)
+        }
+
+        5 -> M3eSubPage(title = "外观", onBack = { onStageChange(0) }) {
+            M3eAppearanceSection(themeMode, uiTheme, onThemeModeChange, onUiThemeChange)
+        }
+
+        6 -> M3eSubPage(title = "关于", onBack = { onStageChange(0) }) {
+            M3eAboutSection(onOpenPermissionGuide)
+        }
+
+        else -> M3eSettingsHome(onOpenCategory = onStageChange)
+    }
+}
+
+@Composable
+private fun M3eSettingsHome(onOpenCategory: (Int) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(top = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        M3eLargeHeader(title = "设置", subtitle = "配速、心率、外观与关于")
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        M3eCard {
+            M3eCategoryRow(
+                icon = Icons.Filled.Speed,
+                title = "配速",
+                subtitle = "安全限速、默认配速模式、步频步幅与圈数",
+                onClick = { onOpenCategory(1) },
+            )
+            M3eDivider()
+            M3eCategoryRow(
+                icon = Icons.Filled.Favorite,
+                title = "心率",
+                subtitle = "体质预设、Health Connect 拦截策略与生理微扰",
+                onClick = { onOpenCategory(2) },
+            )
+            M3eDivider()
+            M3eCategoryRow(
+                icon = Icons.Filled.GpsFixed,
+                title = "GNSS 仿真噪声",
+                subtitle = "卫星数、横向与海拔抖动、抖动方向",
+                onClick = { onOpenCategory(3) },
+            )
+            M3eDivider()
+            M3eCategoryRow(
+                icon = Icons.Filled.Wifi,
+                title = "反检测（WiFi）",
+                subtitle = "模拟运行时的 WiFi 处理策略",
+                onClick = { onOpenCategory(4) },
+            )
+            M3eDivider()
+            M3eCategoryRow(
+                icon = Icons.Filled.Palette,
+                title = "外观",
+                subtitle = "界面风格、主题明暗配色",
+                onClick = { onOpenCategory(5) },
+            )
+            M3eDivider()
+            M3eCategoryRow(
+                icon = Icons.Filled.Info,
+                title = "关于",
+                subtitle = "应用名称、版本信息与相关入口",
+                onClick = { onOpenCategory(6) },
+            )
+        }
+        Spacer(modifier = Modifier.height(96.dp))
+    }
+}
+
+@Composable
+private fun M3eSubPage(
+    title: String,
+    onBack: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            M3eIconButton(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "返回",
+                onClick = onBack,
+            )
+            Text(
+                text = title,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        content()
+    }
+}
+
+@Composable
+private fun M3eCategoryRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    M3eRow(
+        title = title,
+        subtitle = subtitle,
+        icon = icon,
+        onClick = onClick,
+        trailing = {
+            Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 分类 1：配速
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun M3ePacingSection(
+    config: SimulationConfig,
+    lastEnabledMaxSpeedMps: Float,
+    onConfigChange: (SimulationConfig) -> Unit,
+) {
+    val speedLimitEnabled = config.hasMaxSpeed()
+    val isInfiniteLoop = config.loopCount >= M3E_INFINITE_LOOP_THRESHOLD
+
+    M3eCard {
+        M3eSwitchRow(
+            title = "启用全局速度上限",
+            subtitle = if (speedLimitEnabled) {
+                "同时约束速度、步频反推与联动推进，并作为模拟页速度滑条顶端"
+            } else {
+                "已关闭限速（0 = 不限），速度滑条顶端扩展至 ${m3eFmt(SimulationConfig.DEFAULT_UNCAPPED_SPEED_MPS, 1, " m/s")}"
+            },
+            checked = speedLimitEnabled,
+            onCheckedChange = { enabled ->
+                val nextMax = if (enabled) {
+                    lastEnabledMaxSpeedMps.toDouble().coerceIn(M3E_MIN_MAX_SPEED, M3E_MAX_MAX_SPEED)
+                } else {
+                    0.0
+                }
+                onConfigChange(config.copy(maxSpeedMps = nextMax))
+            },
+        )
+
+        if (speedLimitEnabled) {
+            M3eDivider()
+            M3eSliderRow(
+                title = "速度上限",
+                valueText = "${m3eFmt(config.maxSpeedMps, 1, " m/s")} (${m3eFmt(config.maxSpeedMps * 3.6, 1, " km/h")})",
+                fraction = ((config.maxSpeedMps - M3E_MIN_MAX_SPEED) / (M3E_MAX_MAX_SPEED - M3E_MIN_MAX_SPEED))
+                    .coerceIn(0.0, 1.0),
+                onFractionChange = { f ->
+                    val raw = M3E_MIN_MAX_SPEED + (M3E_MAX_MAX_SPEED - M3E_MIN_MAX_SPEED) * f
+                    val stepped = ((raw * 10.0).roundToInt() / 10.0).coerceIn(M3E_MIN_MAX_SPEED, M3E_MAX_MAX_SPEED)
+                    onConfigChange(config.copy(maxSpeedMps = stepped))
+                },
+            )
+        }
+
+        M3eDivider()
+        M3ePickerRow(
+            title = "默认配速模式",
+            selectedLabel = if (config.pacingMode == PacingMode.CADENCE) "步频优先" else "速度优先",
+            subtitle = "恒等关系：速度 = 步频 / 60 × 步幅，当前推导 " +
+                m3eFmt(config.speedForCadence(config.baseCadenceSpm), 2, " m/s"),
+            options = listOf(
+                "步频优先" to "按基准步频与步幅推导速度",
+                "速度优先" to "按目标速度反推所需步频",
+            ),
+            onSelect = { idx ->
+                val mode = if (idx == 0) PacingMode.CADENCE else PacingMode.SPEED
+                onConfigChange(config.copy(pacingMode = mode))
+            },
+        )
+
+        M3eDivider()
+        M3eSliderRow(
+            title = "基准步频",
+            valueText = "${config.baseCadenceSpm.roundToInt()} 步/分",
+            fraction = ((config.baseCadenceSpm - M3E_MIN_CADENCE) / (M3E_MAX_CADENCE - M3E_MIN_CADENCE))
+                .coerceIn(0.0, 1.0),
+            onFractionChange = { f ->
+                val cadence = (M3E_MIN_CADENCE + (M3E_MAX_CADENCE - M3E_MIN_CADENCE) * f).roundToInt().toDouble()
+                onConfigChange(config.copy(baseCadenceSpm = cadence))
+            },
+        )
+
+        M3eDivider()
+        M3eSliderRow(
+            title = "默认步幅",
+            valueText = m3eFmt(config.strideMeters, 2, " m"),
+            fraction = ((config.strideMeters - M3E_MIN_STRIDE) / (M3E_MAX_STRIDE - M3E_MIN_STRIDE)).coerceIn(0.0, 1.0),
+            onFractionChange = { f ->
+                val raw = M3E_MIN_STRIDE + (M3E_MAX_STRIDE - M3E_MIN_STRIDE) * f
+                val stepped = ((raw * 100.0).roundToInt() / 100.0).coerceIn(M3E_MIN_STRIDE, M3E_MAX_STRIDE)
+                onConfigChange(config.copy(strideMeters = stepped))
+            },
+        )
+
+        M3eDivider()
+        M3eSwitchRow(
+            title = "无限跑模式",
+            subtitle = "跑完当前路线后自动从起点继续，直到手动停止",
+            checked = isInfiniteLoop,
+            onCheckedChange = { infinite ->
+                onConfigChange(config.copy(loopCount = if (infinite) Int.MAX_VALUE else 1))
+            },
+        )
+
+        if (!isInfiniteLoop) {
+            M3eDivider()
+            M3eSliderRow(
+                title = "默认圈数",
+                valueText = "${config.loopCount} 圈",
+                fraction = ((config.loopCount - 1).toDouble() / (M3E_MAX_LOOPS - 1)).coerceIn(0.0, 1.0),
+                onFractionChange = { f ->
+                    val loops = (1 + (f * (M3E_MAX_LOOPS - 1)).roundToInt()).coerceIn(1, M3E_MAX_LOOPS)
+                    onConfigChange(config.copy(loopCount = loops))
+                },
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 分类 2：心率
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun M3eHeartRateSection(
+    config: SimulationConfig,
+    heartRateStrategy: HeartRateStrategy,
+    onConfigChange: (SimulationConfig) -> Unit,
+    onHeartRateStrategyChange: (HeartRateStrategy) -> Unit,
+) {
+    val hrParams = config.heartRateProfile.toParams(config.heartRateJitterScale)
+    val strategySummary = when (heartRateStrategy) {
+        HeartRateStrategy.SMART_PROTECT -> "仅当外设写入静息心率时原地替换为拟合运动心率（推荐）。"
+        HeartRateStrategy.FORCE_INJECT -> "即使无穿戴记录也构造同源拟合心率曲线返回。"
+        HeartRateStrategy.DISABLED -> "关闭 Health Connect 心率拦截，仅本地模拟计算。"
+    }
+
+    M3eCard {
+        M3ePickerRow(
+            title = "体质预设",
+            selectedLabel = if (config.heartRateProfile == HeartRateProfile.STANDARD) "一般体质" else "体质较差",
+            subtitle = "静息 ${hrParams.restingHrBpm.roundToInt()} · 稳态 ${hrParams.baseSteadyHrBpm.roundToInt()} bpm · " +
+                "爬升 τ=${hrParams.tauRiseSeconds.roundToInt()}s / 恢复 τ=${hrParams.tauFallSeconds.roundToInt()}s · " +
+                "漂移上限 +${hrParams.maxDriftBpm.roundToInt()} bpm",
+            options = listOf(
+                "一般体质" to "健康青年/大学生，中等有氧基础",
+                "体质较差" to "静息心率偏高、恢复更慢、漂移更早",
+            ),
+            onSelect = { idx ->
+                onConfigChange(
+                    config.copy(
+                        heartRateProfile = if (idx == 0) HeartRateProfile.STANDARD else HeartRateProfile.LOW_FITNESS,
+                    ),
+                )
+            },
+        )
+
+        M3eDivider()
+        M3ePickerRow(
+            title = "Health Connect 拦截策略",
+            selectedLabel = when (heartRateStrategy) {
+                HeartRateStrategy.SMART_PROTECT -> "智能防护"
+                HeartRateStrategy.FORCE_INJECT -> "强制注入"
+                HeartRateStrategy.DISABLED -> "关闭"
+            },
+            subtitle = strategySummary,
+            options = listOf(
+                "智能防护" to "仅当外设写入静息心率时原地替换为拟合运动心率（推荐）",
+                "强制注入" to "即使无穿戴记录也构造同源拟合心率曲线返回",
+                "关闭" to "关闭 Health Connect 心率拦截，仅本地模拟计算",
+            ),
+            onSelect = { idx ->
+                onHeartRateStrategyChange(
+                    when (idx) {
+                        0 -> HeartRateStrategy.SMART_PROTECT
+                        1 -> HeartRateStrategy.FORCE_INJECT
+                        else -> HeartRateStrategy.DISABLED
+                    },
+                )
+            },
+        )
+
+        M3eDivider()
+        M3eSliderRow(
+            title = "生理微扰强度",
+            valueText = if (config.heartRateJitterScale <= 0.01) {
+                "关闭 (0.0x)"
+            } else {
+                m3eFmt(config.heartRateJitterScale, 2, "x")
+            },
+            hint = "控制 RSA 呼吸窦性波动与高斯微扰幅度（0 = 平滑输出，1.0 = 默认）",
+            fraction = (config.heartRateJitterScale / 2.0).coerceIn(0.0, 1.0),
+            onFractionChange = { f ->
+                val scaled = ((f * 20.0).roundToInt() / 10.0).coerceIn(0.0, 2.0)
+                onConfigChange(config.copy(heartRateJitterScale = scaled))
+            },
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 分类 3：GNSS 噪声
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun M3eGnssSection(
+    config: SimulationConfig,
+    onConfigChange: (SimulationConfig) -> Unit,
+) {
+    M3eCard {
+        M3eSliderRow(
+            title = "卫星数抖动",
+            valueText = "${(config.gnssSatelliteJitterRatio * 100).roundToInt()}%",
+            fraction = config.gnssSatelliteJitterRatio.coerceIn(0.0, 1.0),
+            onFractionChange = { f ->
+                val stepped = ((f * 100.0).roundToInt() / 100.0).coerceIn(0.0, 1.0)
+                onConfigChange(config.copy(gnssSatelliteJitterRatio = stepped))
+            },
+        )
+        M3eDivider()
+        M3eSliderRow(
+            title = "轨迹横向抖动",
+            valueText = m3eFmt(config.pathJitterMeters, 1, " m"),
+            fraction = (config.pathJitterMeters / M3E_MAX_PATH_JITTER).coerceIn(0.0, 1.0),
+            onFractionChange = { f ->
+                val stepped = ((f * M3E_MAX_PATH_JITTER * 10.0).roundToInt() / 10.0)
+                    .coerceIn(0.0, M3E_MAX_PATH_JITTER)
+                onConfigChange(config.copy(pathJitterMeters = stepped))
+            },
+        )
+        M3eDivider()
+        M3ePickerRow(
+            title = "横向抖动方向",
+            selectedLabel = when (config.pathJitterSide) {
+                PathJitterSide.SYMMETRIC -> "双向"
+                PathJitterSide.LEFT -> "偏左"
+                PathJitterSide.RIGHT -> "偏右"
+            },
+            subtitle = "录制点位于跑道边缘时，可让它只向一侧偏移以贴近跑道面",
+            options = listOf(
+                "双向" to "向路径两侧等概率偏移",
+                "偏左" to "只向路径左侧偏移",
+                "偏右" to "只向路径右侧偏移",
+            ),
+            onSelect = { idx ->
+                onConfigChange(
+                    config.copy(
+                        pathJitterSide = when (idx) {
+                            0 -> PathJitterSide.SYMMETRIC
+                            1 -> PathJitterSide.LEFT
+                            else -> PathJitterSide.RIGHT
+                        },
+                    ),
+                )
+            },
+        )
+        M3eDivider()
+        M3eSliderRow(
+            title = "海拔抖动",
+            valueText = m3eFmt(config.altitudeJitterMeters, 1, " m"),
+            fraction = (config.altitudeJitterMeters / M3E_MAX_ALT_JITTER).coerceIn(0.0, 1.0),
+            onFractionChange = { f ->
+                val stepped = ((f * M3E_MAX_ALT_JITTER * 10.0).roundToInt() / 10.0)
+                    .coerceIn(0.0, M3E_MAX_ALT_JITTER)
+                onConfigChange(config.copy(altitudeJitterMeters = stepped))
+            },
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 分类 4：反检测（WiFi）
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun M3eWifiSection(
+    wifiBlockMode: WifiBlockMode,
+    onWifiBlockModeChange: (WifiBlockMode) -> Unit,
+) {
+    M3eCard {
+        M3ePickerRow(
+            title = "模拟时 WiFi",
+            selectedLabel = when (wifiBlockMode) {
+                WifiBlockMode.OFF -> "不处理"
+                WifiBlockMode.SYSTEM_OFF -> "系统关闭WiFi"
+                WifiBlockMode.HOOK_TARGET -> "仅对目标App隐藏"
+            },
+            subtitle = "系统关闭最稳（需 root，影响整机）；仅隐藏为目标 App 伪装 WiFi 断开（实验）",
+            options = listOf(
+                "不处理" to "保持系统 WiFi 原样，不做任何干预",
+                "系统关闭WiFi" to "需 root，影响整机，但最稳",
+                "仅对目标App隐藏" to "为目标 App 伪装 WiFi 断开（实验）",
+            ),
+            onSelect = { idx ->
+                onWifiBlockModeChange(
+                    when (idx) {
+                        0 -> WifiBlockMode.OFF
+                        1 -> WifiBlockMode.SYSTEM_OFF
+                        else -> WifiBlockMode.HOOK_TARGET
+                    },
+                )
+            },
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 分类 5：外观
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun M3eAppearanceSection(
+    themeMode: AppThemeMode,
+    uiTheme: AppUiTheme,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    onUiThemeChange: (AppUiTheme) -> Unit,
+) {
+    M3eCard {
+        M3ePickerRow(
+            title = "界面风格",
+            selectedLabel = when (uiTheme) {
+                AppUiTheme.MIUIX -> "Miuix"
+                AppUiTheme.MD3E -> "MD3E"
+            },
+            subtitle = "两套界面完全独立，切换后立即生效并保留到下次启动",
+            options = listOf(
+                "Miuix" to "Miuix / HyperOS 风格完整界面",
+                "MD3E" to "Material 3 表达性风格界面",
+            ),
+            onSelect = { idx ->
+                onUiThemeChange(if (idx == 0) AppUiTheme.MIUIX else AppUiTheme.MD3E)
+            },
+        )
+        M3eDivider()
+        M3ePickerRow(
+            title = "主题外观",
+            selectedLabel = when (themeMode) {
+                AppThemeMode.SYSTEM -> "跟随系统"
+                AppThemeMode.LIGHT -> "浅色"
+                AppThemeMode.DARK -> "深色"
+            },
+            subtitle = "控制全局界面明暗配色",
+            options = listOf(
+                "跟随系统" to "随系统深色模式自动切换",
+                "浅色" to "始终使用浅色配色",
+                "深色" to "始终使用深色配色",
+            ),
+            onSelect = { idx ->
+                onThemeModeChange(
+                    when (idx) {
+                        0 -> AppThemeMode.SYSTEM
+                        1 -> AppThemeMode.LIGHT
+                        else -> AppThemeMode.DARK
+                    },
+                )
+            },
+        )
+        M3eDivider()
+        M3eRow(
+            title = "日志 WebDAV 上传（规划中）",
+            subtitle = "后续将支持模拟日志归档与 WebDAV 同步；当前环境诊断开关位于「首页」。",
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 分类 6：关于
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun M3eAboutSection(onOpenPermissionGuide: () -> Unit) {
+    val context = LocalContext.current
+
+    fun openAppInfo() {
+        context.startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + context.packageName),
+            ),
+        )
+    }
+
+    M3eCard {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .background(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+                Column {
+                    Text(
+                        text = "GhostRun",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "版本 ${BuildConfig.VERSION_NAME}",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Text(
+                text = "GhostRun 是基于 LSPosed 注入与高德地图能力的运行环境辅助工具，" +
+                    "提供路径编辑、轨迹模拟、设备自检与权限引导。",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+            )
+            Text(
+                text = "构建时间 ${BuildConfig.BUILD_TIME}",
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                fontSize = 12.sp,
+            )
+        }
+    }
+
+    M3eCard {
+        M3eRow(
+            title = "权限引导",
+            subtitle = "查看并申请运行所需的系统权限",
+            icon = Icons.Filled.Info,
+            onClick = onOpenPermissionGuide,
+            trailing = {
+                Icon(
+                    imageVector = Icons.Filled.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+        )
+        M3eDivider()
+        M3eRow(
+            title = "应用信息",
+            subtitle = "在系统设置中查看权限与存储占用",
+            icon = Icons.Filled.Settings,
+            onClick = { openAppInfo() },
+            trailing = {
+                Icon(
+                    imageVector = Icons.Filled.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 通用行：开关 / 滑条 / 单选
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun M3eSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    M3eRow(
+        title = title,
+        subtitle = subtitle,
+        onClick = { onCheckedChange(!checked) },
+        trailing = {
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
+        },
+    )
+}
+
+@Composable
+private fun M3eSliderRow(
+    title: String,
+    valueText: String,
+    fraction: Double,
+    hint: String? = null,
+    onFractionChange: (Double) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = valueText,
+                color = MaterialTheme.colorScheme.primary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Slider(
+            value = fraction.toFloat().coerceIn(0f, 1f),
+            onValueChange = { onFractionChange(it.toDouble()) },
+        )
+        if (!hint.isNullOrBlank()) {
+            Text(
+                text = hint,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
+        }
+    }
+}
+
+/** 单选行：点击弹出 Material 3 单选对话框（不是系统原生风格弹窗，是 MD3 的 AlertDialog）。 */
+@Composable
+private fun M3ePickerRow(
+    title: String,
+    selectedLabel: String,
+    subtitle: String,
+    options: List<Pair<String, String?>>,
+    onSelect: (Int) -> Unit,
+) {
+    var showDialog by remember { mutableStateOf(false) }
+    val selectedIndex = options.indexOfFirst { it.first == selectedLabel }
+
+    M3eRow(
+        title = title,
+        subtitle = subtitle,
+        onClick = { showDialog = true },
+        trailing = {
+            Text(
+                text = selectedLabel,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 14.sp,
+            )
+            Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+    )
+
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            shape = RoundedCornerShape(28.dp),
+            title = { Text(text = title, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    options.forEachIndexed { index, option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = index == selectedIndex,
+                                onClick = {
+                                    showDialog = false
+                                    onSelect(index)
+                                },
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f).padding(start = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = option.first,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                if (!option.second.isNullOrBlank()) {
+                                    Text(
+                                        text = option.second.orEmpty(),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 12.sp,
+                                        lineHeight = 17.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDialog = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+private fun m3eFmt(value: Double, decimals: Int, suffix: String): String =
+    String.format(Locale.US, "%.${decimals}f%s", value, suffix)
+
+private const val M3E_MIN_MAX_SPEED = 1.0
+private const val M3E_MAX_MAX_SPEED = 12.0
+private const val M3E_MIN_CADENCE = 60.0
+private const val M3E_MAX_CADENCE = 200.0
+private const val M3E_MIN_STRIDE = 0.5
+private const val M3E_MAX_STRIDE = 1.5
+private const val M3E_MAX_LOOPS = 20
+private const val M3E_MAX_PATH_JITTER = 3.0
+private const val M3E_MAX_ALT_JITTER = 2.0
+private const val M3E_INFINITE_LOOP_THRESHOLD = Int.MAX_VALUE / 2

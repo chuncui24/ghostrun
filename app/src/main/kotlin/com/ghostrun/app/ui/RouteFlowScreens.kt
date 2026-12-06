@@ -32,6 +32,10 @@ import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackGeometry
 import com.ghostrun.core.sim.SimulationConfig
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
 
 @Composable
 fun RouteListScreen(
@@ -107,6 +111,7 @@ fun RouteEditorScreen(
     onTrackToggleLoop: (Boolean) -> Unit,
     onTrackLoadSample: (GeoPoint) -> Unit,
     onTrackReplace: (Track) -> Unit,
+    onConfirm: (() -> Unit)? = null,
 ) {
     var undoStack by remember { mutableStateOf(listOf<Track>()) }
     var processingNote by remember { mutableStateOf<String?>(null) }
@@ -121,19 +126,32 @@ fun RouteEditorScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            OutlinedButton(onClick = onBack) { Text("← 返回") }
+            com.ghostrun.app.ui.m3e.M3eIconButton(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "返回",
+                onClick = onBack,
+            )
             Text(
                 text = track.name.ifBlank { "未命名路线" },
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 12.dp),
+                modifier = Modifier.weight(1f),
             )
+            if (onConfirm != null) {
+                com.ghostrun.app.ui.m3e.M3ePillButton(
+                    text = "确定",
+                    onClick = onConfirm,
+                    primary = true,
+                )
+            }
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            RouteCanvas(
-                points = track.points,
-                loop = track.loop,
+            // 和 Miuix 侧共用同一套高德地图视图：MD3E 的编辑页也必须能看到真实地图，
+            // 之前用的是自绘 RouteCanvas（只有一条线，没有底图）。
+            com.ghostrun.app.ui.miuix.AMapTrackView(
+                track = track,
                 modifier = Modifier.fillMaxSize(),
                 onMapClick = { clicked ->
                     val first = track.points.firstOrNull()
@@ -146,13 +164,19 @@ fun RouteEditorScreen(
                         onTrackPointAdd(clicked)
                     }
                 },
-                interactive = true,
             )
             Text(
-                text = if (track.points.size >= 3) "点首点可切换闭合" else "点击画布加点",
+                text = if (track.points.size >= 3) "点首点可切换闭合" else "点击地图加点",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(12.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+                    .background(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
 

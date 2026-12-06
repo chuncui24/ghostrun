@@ -50,6 +50,11 @@ import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
+import androidx.compose.foundation.layout.heightIn
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 
 /**
  * Miuix 版模拟页：全屏高德地图 + 悬浮控件。
@@ -94,7 +99,13 @@ internal fun MiuixSimulateScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            // 页面自己处理系统栏：外层不再统一加 padding，内容才能穿透到底栏下面。
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
         AMapTrackView(
             track = track,
             currentLocation = currentLocation,
@@ -392,8 +403,12 @@ internal fun MiuixSimulateScreen(
         }
     }
 
-    precheckReport?.let { report ->
+    // 常驻组合 + show：保留 OverlayDialog 的退场动画。
+    val lastReport = remember { mutableStateOf<SimulationPrecheckReport?>(null) }
+    if (precheckReport != null) lastReport.value = precheckReport
+    lastReport.value?.let { report ->
         PrecheckDialog(
+            show = precheckReport != null,
             report = report,
             onDismiss = { precheckReport = null },
             onConfirmLaunch = {
@@ -552,90 +567,64 @@ private fun SpeedCurveStrip(
 
 @Composable
 private fun PrecheckDialog(
+    show: Boolean,
     report: SimulationPrecheckReport,
     onDismiss: () -> Unit,
     onConfirmLaunch: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        Card(modifier = Modifier.fillMaxWidth()) {
+    OverlayDialog(
+        show = show,
+        title = if (report.hasBlockingErrors) "无法启动模拟" else "模拟前检查提醒",
+        summary = "路线点数 ${report.trackReport.pointCount} · 总长 " +
+            String.format(Locale.US, "%.1f", report.trackReport.lengthMeters) + " m",
+        onDismissRequest = onDismiss,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .heightIn(max = 280.dp)
+                    .verticalScroll(rememberScrollState()),
             ) {
-                Text(
-                    text = if (report.hasBlockingErrors) "无法启动模拟" else "模拟前检查提醒",
-                    color = MiuixTheme.colorScheme.onBackground,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "路线点数 ${report.trackReport.pointCount} · 总长 ${String.format(Locale.US, "%.1f", report.trackReport.lengthMeters)} m",
-                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-                    fontSize = 12.sp,
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    report.issues.forEach { issue ->
-                        val dotColor = if (issue.severity == PrecheckSeverity.ERROR) {
-                            Color(0xFFFF453A)
-                        } else {
-                            Color(0xFFFFB020)
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
+                report.issues.forEach { issue ->
+                    val dotColor = if (issue.severity == PrecheckSeverity.ERROR) {
+                        MiuixTheme.colorScheme.error
+                    } else {
+                        Color(0xFFFFB020)
+                    }
+                    BasicComponent(
+                        title = issue.title,
+                        summary = issue.detail,
+                        startAction = {
                             Box(
-                                modifier = Modifier
-                                    .padding(top = 6.dp)
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor),
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = issue.title,
-                                    color = MiuixTheme.colorScheme.onBackground,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Text(
-                                    text = issue.detail,
-                                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.65f),
-                                    fontSize = 12.sp,
+                                modifier = Modifier.size(20.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor),
                                 )
                             }
-                        }
-                    }
+                        },
+                    )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = onDismiss,
-                        colors = if (report.hasBlockingErrors) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(text = "返回调整")
-                    }
-                    if (!report.hasBlockingErrors) {
-                        Button(
-                            onClick = onConfirmLaunch,
-                            colors = ButtonDefaults.buttonColorsPrimary(),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(text = "仍要启动")
-                        }
-                    }
-                }
+            }
+            if (report.hasBlockingErrors) {
+                MiuixDialogActions(
+                    dismissText = null,
+                    confirmText = "返回调整",
+                    onDismiss = onDismiss,
+                    onConfirm = onDismiss,
+                )
+            } else {
+                MiuixDialogActions(
+                    dismissText = "返回调整",
+                    confirmText = "仍要启动",
+                    onDismiss = onDismiss,
+                    onConfirm = onConfirmLaunch,
+                )
             }
         }
     }

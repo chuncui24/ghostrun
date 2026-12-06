@@ -1,31 +1,37 @@
 package com.ghostrun.app.ui.m3e
 
-import com.ghostrun.app.ui.HomeCheckScreen
-import com.ghostrun.app.ui.RouteEditorScreen
-import com.ghostrun.app.ui.RouteListScreen
-import com.ghostrun.app.ui.RouteSimulateScreen
-
-import androidx.compose.foundation.clickable
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,27 +44,35 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.home.EnvCheck
-import com.ghostrun.app.home.EnvStatus
 import com.ghostrun.app.home.EnvironmentChecker
+import com.ghostrun.app.ui.RouteEditorScreen
+import com.ghostrun.app.ui.RouteSimulateScreen
+import com.ghostrun.core.geo.GeoPoint
+import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackRecorderState
 import com.ghostrun.core.sim.SimulationConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * 主界面：三项底部导航 + 当前页内容。
+ * MD3E 主壳（Material 3 表达性风格）。
  *
- * UX-FINAL 第 1 步的壳：
- * - 首页：环境概览；
- * - 路径：沿用现有 RouteDrawScreen，保留手绘与模拟入口；
- * - 设置：先占位，但明确告诉用户这是预设入口。
+ * 与 Miuix 那套是**两个独立的界面套件**，只是共用业务回调：
+ * - 自己的配色/圆角/字号/组件（[M3eDesign]）；
+ * - 自己的悬浮底栏（药丸选中态，不是 Material 默认的 NavigationBar）；
+ * - 自己的设置页（完整六类设置，不是只有一个主题切换的占位）；
+ * - 自己的关于页。
  *
- * 无定位权限时，只在路径页显示申请入口；首页和设置仍可进入。
+ * 页面层级与 Miuix 一致：一级 tab -> 二级（编辑/模拟/设置子页/权限引导）。
  */
 @Composable
 fun MainScreen(
@@ -86,11 +100,11 @@ fun MainScreen(
     recordingState: TrackRecorderState = TrackRecorderState(),
     gpsProviderEnabled: Boolean = true,
     mockPermission: Boolean,
-    currentLocation: com.ghostrun.core.geo.GeoPoint? = null,
-    onTrackPointAdd: (com.ghostrun.core.geo.GeoPoint) -> Unit,
+    currentLocation: GeoPoint? = null,
+    onTrackPointAdd: (GeoPoint) -> Unit,
     onTrackClear: () -> Unit,
     onTrackToggleLoop: (Boolean) -> Unit,
-    onTrackLoadSample: (com.ghostrun.core.geo.GeoPoint) -> Unit,
+    onTrackLoadSample: (GeoPoint) -> Unit,
     onTrackReplace: (Track) -> Unit,
     onTrackPointDelete: (Int) -> Unit,
     onSelectTrack: (String) -> Unit = {},
@@ -120,89 +134,122 @@ fun MainScreen(
     val context = LocalContext.current
     var environmentChecks by remember { mutableStateOf(listOf<EnvCheck>()) }
 
-    fun refreshChecks() {
-        environmentChecks = EnvironmentChecker(context).checkAll()
-    }
-
     LaunchedEffect(Unit) {
-        refreshChecks()
+        environmentChecks = withContext(Dispatchers.IO) {
+            EnvironmentChecker(context).checkAll()
+        }
     }
 
-    val navTabs = listOf(
-        NavTab("首页", Icons.Filled.Home),
-        NavTab("路径", Icons.Filled.Map),
-        NavTab("设置", Icons.Filled.Settings),
-    )
     var currentPage by remember { mutableIntStateOf(0) }
     var pathStage by remember { mutableIntStateOf(0) }
+    var settingsStage by remember { mutableIntStateOf(0) }
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                navTabs.forEachIndexed { index, tab ->
-                    NavigationBarItem(
-                        selected = currentPage == index,
-                        onClick = { currentPage = index },
-                        icon = {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
-                            )
-                        },
-                        label = { Text(tab.label) },
-                    )
-                }
+    // 新建路线是「草稿」：点了新建只是进编辑页，必须点「确定」才算真的建好；
+    // 直接返回时把空草稿删掉，路线列表里不会留下一条「新路线」。
+    var pendingDraft by remember { mutableStateOf(false) }
+    var draftTrackId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(activeTrackId, pendingDraft) {
+        if (pendingDraft) {
+            draftTrackId = activeTrackId
+            pendingDraft = false
+        }
+    }
+
+    fun startNewRoute() {
+        onCreateTrack()
+        pendingDraft = true
+        pathStage = 1
+    }
+
+    fun confirmNewRoute() {
+        draftTrackId = null
+        pathStage = 0
+    }
+
+    fun cancelNewRoute() {
+        val id = draftTrackId
+        if (id != null && id == activeTrackId) {
+            val draft = tracks.firstOrNull { it.id == id }
+            // 只在草稿还没画点时丢弃：已经画了轨迹却误触返回，不删用户的数据。
+            if (draft == null || draft.points.isEmpty()) {
+                onDeleteTrack(id)
             }
-        },
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            when (currentPage) {
-                0 -> HomeCheckScreen(
-                    checks = environmentChecks,
-                    onRecheck = { refreshChecks() },
-                    onFix = {
-                        refreshChecks()
-                        val hasLocationError = environmentChecks.any {
-                            it.id == EnvironmentChecker.ID_LOCATION_PERMISSION && it.status == EnvStatus.ERROR
-                        }
-                        val hasMockError = environmentChecks.any {
-                            it.id == EnvironmentChecker.ID_MOCK_PERMISSION && it.status == EnvStatus.ERROR
-                        }
-                        if (hasLocationError) onRequestPermission()
-                        else if (hasMockError) onRequestMockPermission()
-                    },
-                    onCheckClick = { check ->
-                        when (check.id) {
-                            EnvironmentChecker.ID_LOCATION_PERMISSION -> onRequestPermission()
-                            EnvironmentChecker.ID_MOCK_PERMISSION -> onRequestMockPermission()
-                            else -> Unit
-                        }
-                    },
-                )
-                1 -> if (!permissionGranted) {
-                    PermissionGate(onRequestPermission = onRequestPermission)
-                } else {
-                    when (pathStage) {
-                        0 -> RouteListScreen(
+        }
+        draftTrackId = null
+        pathStage = 0
+    }
+
+    val dark = when (themeMode) {
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    }
+
+    val isDetail = pathStage != 0 || settingsStage != 0
+    val navBarSpace = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    BackHandler(enabled = isDetail) {
+        when {
+            pathStage == 1 -> {
+                if (running || paused) onStop()
+                cancelNewRoute()
+            }
+            pathStage != 0 -> {
+                if (running || paused) onStop()
+                pathStage = 0
+            }
+            else -> settingsStage = 0
+        }
+    }
+
+    M3eTheme(dark = dark) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            AnimatedContent(
+                targetState = Triple(currentPage, pathStage, settingsStage),
+                transitionSpec = {
+                    // 与 Miuix 侧同一套几何：新页整幅推入，旧页 1/4 屏视差；
+                    // 两页都不透明，只做位移不做 alpha 交叉。
+                    // rank 把 tab / 子页 / 设置 stage 都算进去，返回时才会真的反向播。
+                    fun rank(t: Triple<Int, Int, Int>) = t.first * 100 + t.second * 10 + t.third
+                    val forward = rank(targetState) >= rank(initialState)
+                    val spec = tween<androidx.compose.ui.unit.IntOffset>(260)
+                    if (forward) {
+                        slideInHorizontally(spec) { it } togetherWith
+                            slideOutHorizontally(spec) { -(it / 4) }
+                    } else {
+                        slideInHorizontally(spec) { -(it / 4) } togetherWith
+                            slideOutHorizontally(spec) { it }
+                    }
+                },
+                label = "m3e_page",
+            ) { (page, path, stage) ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .statusBarsPadding()
+                        // 一级页只让出系统导航栏：内容可以滑到悬浮胶囊底下（和 Miuix 侧一致），
+                        // 页面自己在滚动内容末尾补 96dp 空白，避免最后一项被胶囊压住。
+                        .padding(bottom = navBarSpace),
+                ) {
+                    when {
+                        path == 1 -> RouteEditorScreen(
                             track = track,
-                            onCreateRoute = {
-                                onTrackClear()
-                                pathStage = 1
-                            },
-                            onOpenEditor = { pathStage = 1 },
-                            onOpenSimulate = { pathStage = 2 },
-                            onClearRoute = onTrackClear,
-                        )
-                        1 -> RouteEditorScreen(
-                            track = track,
-                            onBack = { pathStage = 0 },
+                            onBack = ::cancelNewRoute,
+                            onConfirm = ::confirmNewRoute,
                             onTrackPointAdd = onTrackPointAdd,
                             onTrackClear = onTrackClear,
                             onTrackToggleLoop = onTrackToggleLoop,
                             onTrackLoadSample = onTrackLoadSample,
                             onTrackReplace = onTrackReplace,
                         )
-                        else -> RouteSimulateScreen(
+
+                        path == 2 -> RouteSimulateScreen(
                             track = track,
                             config = config,
                             running = running,
@@ -217,95 +264,150 @@ fun MainScreen(
                             onStop = onStop,
                             onRequestMockPermission = onRequestMockPermission,
                         )
+
+                        page == 0 -> M3eHomeScreen(
+                            checks = environmentChecks,
+                            showDiagnostics = showHomeDiagnostics,
+                            onShowDiagnosticsChange = onShowHomeDiagnosticsChange,
+                            onRecheck = {
+                                environmentChecks = EnvironmentChecker(context).checkAll()
+                            },
+                            onOpenPermissionGuide = onRequestPermission,
+                        )
+
+                        page == 1 -> M3eRouteListScreen(
+                            tracks = tracks,
+                            activeTrackId = activeTrackId,
+                            onCreateRoute = ::startNewRoute,
+                            onSelectTrack = onSelectTrack,
+                            onOpenEditor = { id ->
+                                onSelectTrack(id)
+                                pathStage = 1
+                            },
+                            onOpenSimulate = { id ->
+                                onSelectTrack(id)
+                                pathStage = 2
+                            },
+                            onRenameTrack = onRenameTrack,
+                            onDeleteTrack = onDeleteTrack,
+                        )
+
+                        else -> M3eSettingsScreen(
+                            config = config,
+                            heartRateStrategy = heartRateStrategy,
+                            lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
+                            themeMode = themeMode,
+                            uiTheme = uiTheme,
+                            wifiBlockMode = wifiBlockMode,
+                            // 必须用 AnimatedContent 解构出来的 stage：
+                            // 用外层的 settingsStage 会让「正在退出的那一页」也渲染成新页面，
+                            // 转场看起来就是「新页从自己身上滑过去」。
+                            stage = stage,
+                            onStageChange = { settingsStage = it },
+                            onOpenPermissionGuide = onRequestPermission,
+                            onConfigChange = onConfigChange,
+                            onHeartRateStrategyChange = onHeartRateStrategyChange,
+                            onThemeModeChange = onThemeModeChange,
+                            onUiThemeChange = onUiThemeChange,
+                            onWifiBlockModeChange = onWifiBlockModeChange,
+                        )
                     }
                 }
-                else -> M3eSettingsScreen(
-                    uiTheme = uiTheme,
-                    onUiThemeChange = onUiThemeChange,
+            }
+
+            if (!isDetail) {
+                M3eFloatingNavBar(
+                    selected = currentPage,
+                    onSelect = { index ->
+                        currentPage = index
+                        pathStage = 0
+                        settingsStage = 0
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            start = 24.dp,
+                            end = 24.dp,
+                            bottom = navBarSpace + 12.dp,
+                        ),
                 )
             }
         }
     }
 }
 
-private data class NavTab(val label: String, val icon: ImageVector)
-
-@Composable
-private fun PermissionGate(onRequestPermission: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(text = "路径页需要定位权限", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            text = "首页和设置仍然可用；进入路径页前请授予定位权限。",
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        Button(onClick = onRequestPermission) {
-            Text("申请权限")
-        }
-    }
-}
+private data class M3eNavItem(val label: String, val icon: ImageVector)
 
 /**
- * MD3E 主题的设置页。
+ * MD3E 悬浮底栏：药丸容器 + 选中项药丸。
  *
- * 原 m3e flavor 的设置页是占位符，合并后必须提供「界面风格」入口，
- * 否则用户切到 MD3E 后无法切回 Miuix。其余参数请到 Miuix 的「设置 → 外观」调整。
+ * 不用 Material 的 NavigationBar（它是贴底的整条，不是悬浮胶囊）；
+ * 这里按表达性风格做成浮在内容之上的胶囊，选中项是 secondaryContainer 药丸。
  */
 @Composable
-private fun M3eSettingsScreen(
-    uiTheme: AppUiTheme,
-    onUiThemeChange: (AppUiTheme) -> Unit,
+private fun M3eFloatingNavBar(
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    val items = listOf(
+        M3eNavItem("首页", Icons.Filled.Home),
+        M3eNavItem("路径", Icons.Filled.Map),
+        M3eNavItem("设置", Icons.Filled.Settings),
+    )
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 3.dp,
+        shadowElevation = 8.dp,
     ) {
-        Text(text = "设置", style = MaterialTheme.typography.headlineMedium)
-        Text(text = "界面风格 / 主题", style = MaterialTheme.typography.titleMedium)
-        listOf(
-            AppUiTheme.MIUIX to "Miuix — 完整界面（默认）",
-            AppUiTheme.MD3E to "MD3E — Material 3 简版",
-        ).forEach { (theme, label) ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onUiThemeChange(theme) }
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(
-                    selected = uiTheme == theme,
-                    onClick = { onUiThemeChange(theme) },
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(text = label, style = MaterialTheme.typography.bodyLarge)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEachIndexed { index, item ->
+                val isSelected = index == selected
+                Surface(
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = CircleShape,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    onClick = { onSelect(index) },
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                            tint = if (isSelected) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(22.dp),
+                        )
+                        if (isSelected) {
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = item.label,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
             }
         }
-        Text(
-            text = "其他设置项请在 Miuix 界面的「设置」中调整。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/** 未开发页面的占位，明确说明状态，不留空白页。 */
-@Composable
-private fun PlaceholderScreen(title: String, message: String) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(text = title, style = MaterialTheme.typography.headlineMedium)
-        Text(text = message, style = MaterialTheme.typography.bodyLarge)
-        Text(
-            text = "这一页是预设入口，核心路径流程已经可用。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }

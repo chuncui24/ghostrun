@@ -59,6 +59,15 @@ import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.TabRowDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 
 /**
  * 通用圆形返回键：正常粗细的圆形箭头按钮。
@@ -135,15 +144,13 @@ internal fun CleanMiuixTabRow(
 }
 
 /**
- * 首页：参照 LSPosed 首屏重排的「大标题 + 状态卡 + 信息卡 + 行式操作」。
+ * 首页：运行环境自检。
  *
- * 视觉硬规则（改动前先读 docs/layout/UX-FINAL.md §31）：
- * - 纯黑/纯白底、20 dp 水平边距、32 dp 大标题；
- * - 状态卡 22 dp 圆角，右侧超大环形状态图标被卡片边缘裁切；
- * - 信息卡按键/值分组，键 16 sp 粗体、值 14 sp 次级色，组间 22 dp；
- * - 操作改为行式卡片 + chevron，不再用并排实心按钮。
- *
- * 功能回调保持不变：自检列表、诊断开关、权限引导、重新检测。
+ * 全部使用 Miuix 原生组件，不再手搓卡片：
+ * - 标题/副标题由 Scaffold 的 [TopAppBar] 负责（大标题随滚动折叠），页面里不再画 32sp 标题；
+ * - 状态卡是 [Card] + `PressFeedbackType.Sink`：按住会像系统卡片一样整体缩一下（MIUI 按压反馈）；
+ * - 自检项是 [BasicComponent]（标题 + 副说明 + 左侧状态点），行高/字号/分隔线与设置页一致；
+ * - 开关行用 [BasicComponent] + [Switch]，操作行用 [BasicComponent] + chevron。
  */
 @Composable
 internal fun MiuixHomeScreen(
@@ -152,63 +159,57 @@ internal fun MiuixHomeScreen(
     onShowDiagnosticsChange: (Boolean) -> Unit,
     onRecheck: () -> Unit,
     onOpenPermissionGuide: () -> Unit,
+    scrollConnection: NestedScrollConnection? = null,
+    scrollState: ScrollState = rememberScrollState(),
+    bottomPadding: Dp = 24.dp,
 ) {
     val summary = summaryStatus(checks)
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-    val pageBg = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
-    val cardBg = if (dark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)
-    val textPrimary = if (dark) Color.White else Color(0xFF1C1C1E)
-    val textSecondary = if (dark) Color(0xFF98989F) else Color(0xFF6E6E73)
-    val textTertiary = if (dark) Color(0xFF6E6E73) else Color(0xFFAEAEB2)
-
-    val (heroBg, heroTitle) = when (summary) {
-        EnvStatus.OK -> Color(0xFF1B3A2B) to "已就绪"
-        EnvStatus.ERROR -> Color(0xFF3A1F22) to "需处理"
-        EnvStatus.WARN, EnvStatus.PENDING -> Color(0xFF37301C) to "待完善"
+    val heroBg = when (summary) {
+        EnvStatus.OK -> if (dark) Color(0xFF17351F) else Color(0xFF1B3A2B)
+        EnvStatus.ERROR -> if (dark) Color(0xFF3A1F22) else Color(0xFF3A1F22)
+        EnvStatus.WARN, EnvStatus.PENDING -> if (dark) Color(0xFF332C18) else Color(0xFF37301C)
+    }
+    val heroTitle = when (summary) {
+        EnvStatus.OK -> "已就绪"
+        EnvStatus.ERROR -> "需处理"
+        EnvStatus.WARN, EnvStatus.PENDING -> "待完善"
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(pageBg)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(top = 26.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "GhostRun",
-                color = textPrimary,
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Medium,
+            .then(
+                if (scrollConnection != null) {
+                    Modifier.nestedScroll(scrollConnection)
+                } else {
+                    Modifier
+                },
             )
-            Text(text = "运行环境", color = textSecondary, fontSize = 14.sp)
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(150.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(heroBg),
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp)
+            .padding(top = 4.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.defaultColors(color = heroBg, contentColor = Color.White),
+            pressFeedbackType = PressFeedbackType.Sink,
+            onClick = onRecheck,
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    // 警告图标按提示规范置于状态文字之前，且完整可见，不再放右侧裁切。
-                    StatusInlineIcon(status = summary)
+                    StatusInlineIcon(status = summary, sizeDp = 22)
                     Text(
                         text = heroTitle,
                         color = Color.White,
-                        fontSize = 22.sp,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -230,133 +231,81 @@ internal fun MiuixHomeScreen(
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(cardBg)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
-        ) {
-            checks.forEach { check ->
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(
-                        text = check.label,
-                        color = textPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(miuixStatusColor(check.status)),
-                        )
-                        Text(text = check.value, color = textSecondary, fontSize = 14.sp)
+        Card(modifier = Modifier.fillMaxWidth()) {
+            checks.forEachIndexed { index, check ->
+                if (index > 0) {
+                }
+                BasicComponent(
+                    title = check.label,
+                    summary = buildString {
+                        append(check.value)
                         if (showDiagnostics && check.detail.isNotBlank() && check.detail != check.value) {
-                            Text(
-                                text = "· ${check.detail}",
-                                color = textTertiary,
-                                fontSize = 12.sp,
-                            )
+                            append(" · ")
+                            append(check.detail)
                         }
-                    }
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(cardBg)
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Text(
-                        text = "显示诊断信息",
-                        color = textPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = "在环境自检行内附带框架与权限详情",
-                        color = textTertiary,
-                        fontSize = 12.sp,
-                    )
-                }
-                Switch(
-                    checked = showDiagnostics,
-                    onCheckedChange = onShowDiagnosticsChange,
+                    },
+                    startAction = { StatusDot(check.status) },
                 )
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(cardBg),
-        ) {
-            HomeActionRow(
+        Card(modifier = Modifier.fillMaxWidth()) {
+            BasicComponent(
+                title = "显示诊断信息",
+                summary = "在自检行内附带框架与权限详情",
+                onClick = { onShowDiagnosticsChange(!showDiagnostics) },
+                endActions = {
+                    Switch(
+                        checked = showDiagnostics,
+                        onCheckedChange = onShowDiagnosticsChange,
+                    )
+                },
+            )
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            BasicComponent(
                 title = "权限引导",
-                textColor = textPrimary,
-                chevronColor = textTertiary,
+                summary = "按顺序完成定位、模拟位置与框架授权",
                 onClick = onOpenPermissionGuide,
+                endActions = { MiuixChevron() },
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
-                    .height(0.6.dp)
-                    .background(textTertiary.copy(alpha = 0.25f)),
-            )
-            HomeActionRow(
+            BasicComponent(
                 title = "重新检测",
-                textColor = textPrimary,
-                chevronColor = textTertiary,
+                summary = "重新读取权限、root 与框架状态",
                 onClick = onRecheck,
+                endActions = { MiuixChevron() },
             )
         }
     }
 }
 
-/** 行式操作入口：标题 + 右侧 chevron，替代原来的并排实心按钮。 */
+/** 状态圆点：放在 [BasicComponent] 的 startAction 里，尺寸跟随行高。 */
 @Composable
-private fun HomeActionRow(
-    title: String,
-    textColor: Color,
-    chevronColor: Color,
-    onClick: () -> Unit,
-) {
-    Row(
+private fun StatusDot(status: EnvStatus) {
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .size(20.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(text = title, color = textColor, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-        Icon(
-            imageVector = Icons.Filled.ChevronRight,
-            contentDescription = null,
-            tint = chevronColor,
-            modifier = Modifier.size(20.dp),
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(miuixStatusColor(status)),
         )
     }
+}
+
+/** 行尾 chevron：统一颜色与尺寸，避免每处各写一份。 */
+@Composable
+internal fun MiuixChevron() {
+    Icon(
+        imageVector = Icons.Filled.ChevronRight,
+        contentDescription = null,
+        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        modifier = Modifier.size(20.dp),
+    )
 }
 
 /**
@@ -393,6 +342,8 @@ internal fun MiuixPermissionGuideScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),

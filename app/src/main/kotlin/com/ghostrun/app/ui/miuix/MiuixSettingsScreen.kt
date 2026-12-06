@@ -61,6 +61,15 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
 import kotlin.math.roundToInt
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.Color
 
 /**
  * Miuix 设置页：主页只列分类卡片，点击分类进入全屏子页（非 Tab、非折叠）。
@@ -84,6 +93,9 @@ internal fun MiuixSettingsScreen(
     stage: Int,
     onStageChange: (Int) -> Unit,
     onOpenPermissionGuide: () -> Unit,
+    scrollConnection: NestedScrollConnection? = null,
+    homeScrollState: ScrollState = rememberScrollState(),
+    bottomPadding: Dp = 24.dp,
     onConfigChange: (SimulationConfig) -> Unit,
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
@@ -91,7 +103,7 @@ internal fun MiuixSettingsScreen(
     onWifiBlockModeChange: (WifiBlockMode) -> Unit,
 ) {
     when (stage) {
-        1 -> SettingsSubPage(title = "配速", onBack = { onStageChange(0) }) {
+        1 -> SettingsSubPage {
             PacingSection(
                 config = config,
                 lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
@@ -99,7 +111,7 @@ internal fun MiuixSettingsScreen(
             )
         }
 
-        2 -> SettingsSubPage(title = "心率", onBack = { onStageChange(0) }) {
+        2 -> SettingsSubPage {
             HeartRateSection(
                 config = config,
                 heartRateStrategy = heartRateStrategy,
@@ -108,18 +120,18 @@ internal fun MiuixSettingsScreen(
             )
         }
 
-        3 -> SettingsSubPage(title = "GNSS 仿真噪声", onBack = { onStageChange(0) }) {
+        3 -> SettingsSubPage {
             GnssSection(config = config, onConfigChange = onConfigChange)
         }
 
-        4 -> SettingsSubPage(title = "反检测（WiFi）", onBack = { onStageChange(0) }) {
+        4 -> SettingsSubPage {
             WifiSection(
                 wifiBlockMode = wifiBlockMode,
                 onWifiBlockModeChange = onWifiBlockModeChange,
             )
         }
 
-        5 -> SettingsSubPage(title = "外观", onBack = { onStageChange(0) }) {
+        5 -> SettingsSubPage {
             AppearanceSection(
                 themeMode = themeMode,
                 uiTheme = uiTheme,
@@ -128,76 +140,84 @@ internal fun MiuixSettingsScreen(
             )
         }
 
-        6 -> SettingsSubPage(title = "关于", onBack = { onStageChange(0) }) {
+        6 -> SettingsSubPage {
             AboutScreen(onOpenPermissionGuide = onOpenPermissionGuide)
         }
 
-        else -> SettingsHome(onOpenCategory = onStageChange)
+        else -> SettingsHome(
+            onOpenCategory = onStageChange,
+            scrollConnection = scrollConnection,
+            scrollState = homeScrollState,
+            bottomPadding = bottomPadding,
+        )
     }
 }
 
-/** 设置主页：标题 + 分类卡片列表（前置 icon + 标题 + 副说明 + 右侧 chevron）。 */
+/**
+ * 设置主页：分类卡片列表。
+ *
+ * 标题「设置」由 Scaffold 的 [TopAppBar] 负责（大标题随滚动折叠），页面里不再自己画标题。
+ * 每一行都是 [BasicComponent]，行高、字号、按压反馈与系统设置页一致。
+ */
 @Composable
-private fun SettingsHome(onOpenCategory: (Int) -> Unit) {
+private fun SettingsHome(
+    onOpenCategory: (Int) -> Unit,
+    scrollConnection: NestedScrollConnection? = null,
+    scrollState: ScrollState = rememberScrollState(),
+    bottomPadding: Dp = 24.dp,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .then(
+                if (scrollConnection != null) {
+                    Modifier.nestedScroll(scrollConnection)
+                } else {
+                    Modifier
+                },
+            )
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp)
+            .padding(top = 4.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = "设置",
-            color = MiuixTheme.colorScheme.onBackground,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 4.dp),
-        )
-
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsCategoryRow(
-                    icon = Icons.Filled.Speed,
-                    title = "配速",
-                    subtitle = "安全限速、默认配速模式、步频步幅与圈数",
-                    onClick = { onOpenCategory(1) },
-                )
-                SettingsDivider()
-                SettingsCategoryRow(
-                    icon = Icons.Filled.Favorite,
-                    title = "心率",
-                    subtitle = "体质预设、Health Connect 拦截策略与生理微扰",
-                    onClick = { onOpenCategory(2) },
-                )
-                SettingsDivider()
-                SettingsCategoryRow(
-                    icon = Icons.Filled.GpsFixed,
-                    title = "GNSS 仿真噪声",
-                    subtitle = "卫星数、横向与海拔抖动、抖动方向",
-                    onClick = { onOpenCategory(3) },
-                )
-                SettingsDivider()
-                SettingsCategoryRow(
-                    icon = Icons.Filled.Wifi,
-                    title = "反检测（WiFi）",
-                    subtitle = "模拟运行时的 WiFi 处理策略",
-                    onClick = { onOpenCategory(4) },
-                )
-                SettingsDivider()
-                SettingsCategoryRow(
-                    icon = Icons.Filled.Palette,
-                    title = "外观",
-                    subtitle = "界面风格、主题明暗配色",
-                    onClick = { onOpenCategory(5) },
-                )
-                SettingsDivider()
-                SettingsCategoryRow(
-                    icon = Icons.Filled.Info,
-                    title = "关于",
-                    subtitle = "应用名称、版本信息与相关入口",
-                    onClick = { onOpenCategory(6) },
-                )
-            }
+            SettingsCategoryRow(
+                icon = Icons.Filled.Speed,
+                title = "配速",
+                subtitle = "安全限速、默认配速模式、步频步幅与圈数",
+                onClick = { onOpenCategory(1) },
+            )
+            SettingsCategoryRow(
+                icon = Icons.Filled.Favorite,
+                title = "心率",
+                subtitle = "体质预设、Health Connect 拦截策略与生理微扰",
+                onClick = { onOpenCategory(2) },
+            )
+            SettingsCategoryRow(
+                icon = Icons.Filled.GpsFixed,
+                title = "GNSS 仿真噪声",
+                subtitle = "卫星数、横向与海拔抖动、抖动方向",
+                onClick = { onOpenCategory(3) },
+            )
+            SettingsCategoryRow(
+                icon = Icons.Filled.Wifi,
+                title = "反检测（WiFi）",
+                subtitle = "模拟运行时的 WiFi 处理策略",
+                onClick = { onOpenCategory(4) },
+            )
+            SettingsCategoryRow(
+                icon = Icons.Filled.Palette,
+                title = "外观",
+                subtitle = "界面风格、主题明暗配色",
+                onClick = { onOpenCategory(5) },
+            )
+            SettingsCategoryRow(
+                icon = Icons.Filled.Info,
+                title = "关于",
+                subtitle = "应用名称、版本信息与相关入口",
+                onClick = { onOpenCategory(6) },
+            )
         }
     }
 }
@@ -267,7 +287,6 @@ private fun AboutScreen(onOpenPermissionGuide: () -> Unit) {
                     subtitle = "查看并申请运行所需的系统权限",
                     onClick = onOpenPermissionGuide,
                 )
-                SettingsDivider()
                 SettingsCategoryRow(
                     icon = Icons.Filled.Settings,
                     title = "应用信息",
@@ -279,39 +298,29 @@ private fun AboutScreen(onOpenPermissionGuide: () -> Unit) {
     }
 }
 
-/** 分类子页外壳：左上返回箭头 + 分类标题 + 该分类内容。 */
+/**
+ * 分类子页外壳：只有内容本体。
+ *
+ * 返回键与分类标题都在 Scaffold 的 [SmallTopAppBar] 里（`onBack` = 退回设置主页），
+ * 页面里再画一遍会出现两条标题，也会让「手势返回」和「点返回」出现两个视觉层级。
+ */
 @Composable
 private fun SettingsSubPage(
-    title: String,
-    onBack: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp)
+            .padding(top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            MiuixCircularBackButton(onClick = onBack)
-            Text(
-                text = title,
-                color = MiuixTheme.colorScheme.onBackground,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-
         content()
     }
 }
 
-/** 分类列表行：前置 icon + 标题 + 副说明 + 右侧 chevron。 */
+/** 分类列表行：前置 icon + 标题 + 副说明 + 右侧 chevron，全部交给 [BasicComponent]。 */
 @Composable
 private fun SettingsCategoryRow(
     icon: ImageVector,
@@ -319,44 +328,27 @@ private fun SettingsCategoryRow(
     subtitle: String,
     onClick: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MiuixTheme.colorScheme.primary,
-            modifier = Modifier.size(24.dp),
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                color = MiuixTheme.colorScheme.onBackground,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
+    BasicComponent(
+        title = title,
+        summary = subtitle,
+        onClick = onClick,
+        startAction = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp),
             )
-            Text(
-                text = subtitle,
-                color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f),
-                fontSize = 12.sp,
+        },
+        endActions = {
+            Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.size(20.dp),
             )
-        }
-        Icon(
-            imageVector = Icons.Filled.ChevronRight,
-            contentDescription = null,
-            tint = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.4f),
-            modifier = Modifier.size(20.dp),
-        )
-    }
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -374,8 +366,7 @@ private fun PacingSection(
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             SettingsSwitchRow(
                 title = "启用全局速度上限",
@@ -404,7 +395,6 @@ private fun PacingSection(
                 )
             }
 
-            SettingsDivider()
 
             SettingsPickerRow(
                 title = "默认配速模式",
@@ -420,6 +410,7 @@ private fun PacingSection(
                 },
             )
 
+
             SettingsSliderItem(
                 label = "基准步频",
                 valueText = "${config.baseCadenceSpm.roundToInt()} 步/分",
@@ -429,6 +420,7 @@ private fun PacingSection(
                     onConfigChange(config.copy(baseCadenceSpm = cadence))
                 },
             )
+
 
             SettingsSliderItem(
                 label = "默认步幅",
@@ -441,7 +433,6 @@ private fun PacingSection(
                 },
             )
 
-            SettingsDivider()
 
             SettingsSwitchRow(
                 title = "无限跑模式",
@@ -483,8 +474,7 @@ private fun HeartRateSection(
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             SettingsPickerRow(
                 title = "体质预设",
@@ -500,7 +490,6 @@ private fun HeartRateSection(
                 },
             )
 
-            SettingsDivider()
 
             val strategySummary = when (heartRateStrategy) {
                 HeartRateStrategy.SMART_PROTECT -> "仅当外设写入静息心率时原地替换为拟合运动心率（推荐）。"
@@ -530,7 +519,6 @@ private fun HeartRateSection(
                 },
             )
 
-            SettingsDivider()
 
             SettingsSliderItem(
                 label = "生理微扰强度",
@@ -557,8 +545,7 @@ private fun GnssSection(
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             SettingsSliderItem(
                 label = "卫星数抖动",
@@ -569,6 +556,7 @@ private fun GnssSection(
                     onConfigChange(config.copy(gnssSatelliteJitterRatio = stepped))
                 },
             )
+
             SettingsSliderItem(
                 label = "轨迹横向抖动",
                 valueText = fmt(config.pathJitterMeters, 1, " m"),
@@ -578,6 +566,7 @@ private fun GnssSection(
                     onConfigChange(config.copy(pathJitterMeters = stepped))
                 },
             )
+
             SettingsPickerRow(
                 title = "横向抖动方向",
                 selectedLabel = when (config.pathJitterSide) {
@@ -600,6 +589,7 @@ private fun GnssSection(
                     onConfigChange(config.copy(pathJitterSide = side))
                 },
             )
+
             SettingsSliderItem(
                 label = "海拔抖动",
                 valueText = fmt(config.altitudeJitterMeters, 1, " m"),
@@ -624,8 +614,7 @@ private fun WifiSection(
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             SettingsPickerRow(
                 title = "模拟时 WiFi",
@@ -667,8 +656,7 @@ private fun AppearanceSection(
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             SettingsPickerRow(
                 title = "界面风格",
@@ -686,47 +674,156 @@ private fun AppearanceSection(
                 },
             )
 
-            SettingsDivider()
 
-            SettingsPickerRow(
-                title = "主题外观",
-                selectedLabel = when (themeMode) {
-                    AppThemeMode.SYSTEM -> "跟随系统"
-                    AppThemeMode.LIGHT -> "浅色"
-                    AppThemeMode.DARK -> "深色"
-                },
-                subtitle = "控制全局 Miuix 界面明暗配色",
-                options = listOf(
-                    "跟随系统" to "随系统深色模式自动切换",
-                    "浅色" to "始终使用浅色配色",
-                    "深色" to "始终使用深色配色",
-                ),
-                onSelect = { idx ->
-                    val next = when (idx) {
-                        0 -> AppThemeMode.SYSTEM
-                        1 -> AppThemeMode.LIGHT
-                        else -> AppThemeMode.DARK
-                    }
-                    onThemeModeChange(next)
-                },
+            ThemeModeSection(
+                themeMode = themeMode,
+                onThemeModeChange = onThemeModeChange,
             )
 
-            SettingsDivider()
+            BasicComponent(
+                title = "日志 WebDAV 上传（规划中）",
+                summary = "后续将支持模拟日志归档与 WebDAV 同步；当前环境诊断开关位于「首页」。",
+            )
+        }
+    }
+}
 
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = "日志 WebDAV 上传（规划中）",
-                    color = MiuixTheme.colorScheme.onBackground,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
+/**
+ * 主题明暗选择：两张预览卡 + 「跟随系统」开关。
+ *
+ * 和 Miuix 官方 Gallery 的 Theme Settings 一致：用真实配色的缩略预览选浅色/深色，
+ * 比下拉列表直观；跟随系统打开时两张卡置灰，明暗交给系统。
+ */
+@Composable
+private fun ThemeModeSection(
+    themeMode: AppThemeMode,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+) {
+    val followSystem = themeMode == AppThemeMode.SYSTEM
+    val manualMode = if (themeMode == AppThemeMode.DARK) AppThemeMode.DARK else AppThemeMode.LIGHT
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ThemePreviewCard(
+            label = "浅色",
+            dark = false,
+            selected = !followSystem && manualMode == AppThemeMode.LIGHT,
+            enabled = !followSystem,
+            modifier = Modifier.weight(1f),
+            onClick = { onThemeModeChange(AppThemeMode.LIGHT) },
+        )
+        ThemePreviewCard(
+            label = "深色",
+            dark = true,
+            selected = !followSystem && manualMode == AppThemeMode.DARK,
+            enabled = !followSystem,
+            modifier = Modifier.weight(1f),
+            onClick = { onThemeModeChange(AppThemeMode.DARK) },
+        )
+    }
+
+    BasicComponent(
+        title = "跟随系统",
+        summary = "随系统深色模式自动切换",
+        onClick = {
+            onThemeModeChange(if (followSystem) manualMode else AppThemeMode.SYSTEM)
+        },
+        endActions = {
+            Switch(
+                checked = followSystem,
+                onCheckedChange = { on ->
+                    onThemeModeChange(if (on) AppThemeMode.SYSTEM else manualMode)
+                },
+            )
+        },
+    )
+}
+
+/** 单张主题预览卡：缩略页面 + 选中描边 + 底部文案。 */
+@Composable
+private fun ThemePreviewCard(
+    label: String,
+    dark: Boolean,
+    selected: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    val pageBg = if (dark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
+    val blockBg = if (dark) Color(0xFF2C2C2E) else Color(0xFFF2F2F7)
+    val lineColor = if (dark) Color(0xFF3A3A3C) else Color(0xFFE5E5EA)
+    val accent = MiuixTheme.colorScheme.primary
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(112.dp)
+                .clip(shape)
+                .background(pageBg)
+                .border(
+                    width = if (selected) 2.dp else 1.dp,
+                    color = if (selected) {
+                        accent
+                    } else {
+                        MiuixTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    },
+                    shape = shape,
                 )
-                Text(
-                    text = "后续将支持模拟日志归档与 WebDAV 同步；当前环境诊断开关位于「首页」。",
-                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f),
-                    fontSize = 12.sp,
+                .alpha(if (enabled) 1f else 0.55f)
+                .clickable(enabled = enabled, onClick = onClick),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(44.dp)
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (dark) Color(0xFFE5E5EA) else Color(0xFF1C1C1E)),
                 )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(blockBg),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(24.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(blockBg),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(24.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(lineColor),
+                    )
+                }
             }
         }
+        Text(
+            text = label,
+            color = if (selected) accent else MiuixTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        )
     }
 }
 
@@ -735,8 +832,10 @@ private fun AppearanceSection(
 // ---------------------------------------------------------------------------
 
 /**
- * 点击弹出单选的选择器行：收起态一行（title 左 / 当前值中右 / chevron 右），
- * 点击后弹出 [Dialog]，纵向列出全部选项（文案完整显示、可带副说明、当前项蓝色 + 勾）。
+ * 单选选择器行：左侧标题 + 副说明，右侧当前值 + 下拉箭头；点击在该行下方弹出选项列表。
+ *
+ * 用 [MiuixDropdownRow]（行内下拉），不是居中弹窗 —— 与 MIUI 设置页、以及参考视频里的
+ * 「TopAppBar Style」选择交互一致。
  *
  * @param options 每项为 (显示文案, 可选副说明)。
  */
@@ -748,123 +847,14 @@ private fun SettingsPickerRow(
     options: List<Pair<String, String?>>,
     onSelect: (Int) -> Unit,
 ) {
-    var showPicker by remember { mutableStateOf(false) }
     val selectedIndex = options.indexOfFirst { it.first == selectedLabel }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable { showPicker = true }
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                color = MiuixTheme.colorScheme.onBackground,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = subtitle,
-                color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f),
-                fontSize = 12.sp,
-            )
-        }
-        Text(
-            text = selectedLabel,
-            color = MiuixTheme.colorScheme.primary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(end = 4.dp),
-        )
-        Icon(
-            imageVector = Icons.Filled.ChevronRight,
-            contentDescription = null,
-            tint = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.4f),
-            modifier = Modifier.size(20.dp),
-        )
-    }
-
-    if (showPicker) {
-        SettingsPickerDialog(
-            options = options,
-            selectedIndex = selectedIndex,
-            onDismiss = { showPicker = false },
-            onSelect = { idx ->
-                showPicker = false
-                onSelect(idx)
-            },
-        )
-    }
-}
-
-/** 单选弹层：圆角 Card 内纵向列出选项。 */
-@Composable
-private fun SettingsPickerDialog(
-    options: List<Pair<String, String?>>,
-    selectedIndex: Int,
-    onDismiss: () -> Unit,
-    onSelect: (Int) -> Unit,
-) {
-    Dialog(onDismissRequest = onDismiss) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 20.dp,
-        ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                options.forEachIndexed { index, option ->
-                    val selected = index == selectedIndex
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clickable { onSelect(index) }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = option.first,
-                                color = if (selected) {
-                                    MiuixTheme.colorScheme.primary
-                                } else {
-                                    MiuixTheme.colorScheme.onBackground
-                                },
-                                fontSize = 15.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            )
-                            val desc = option.second
-                            if (!desc.isNullOrBlank()) {
-                                Text(
-                                    text = desc,
-                                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f),
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = null,
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+    MiuixDropdownRow(
+        title = title,
+        subtitle = subtitle,
+        options = options.map { MiuixDialogOption(title = it.first, summary = it.second) },
+        selectedIndex = selectedIndex,
+        onSelect = onSelect,
+    )
 }
 
 @Composable
@@ -874,31 +864,14 @@ private fun SettingsSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(
-            modifier = Modifier.weight(1f).padding(end = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                color = MiuixTheme.colorScheme.onBackground,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = subtitle,
-                color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f),
-                fontSize = 12.sp,
-            )
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
+    BasicComponent(
+        title = title,
+        summary = subtitle,
+        onClick = { onCheckedChange(!checked) },
+        endActions = {
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
+        },
+    )
 }
 
 @Composable
@@ -909,46 +882,23 @@ private fun SettingsSliderItem(
     hint: String? = null,
     onFractionChange: (Double) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                color = MiuixTheme.colorScheme.onBackground,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-            )
+    BasicComponent(
+        title = label,
+        summary = hint,
+        endActions = {
             Text(
                 text = valueText,
-                color = MiuixTheme.colorScheme.primary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = MiuixTheme.textStyles.body1.fontSize,
             )
-        }
-        Slider(
-            value = fraction.toFloat().coerceIn(0f, 1f),
-            onValueChange = { onFractionChange(it.toDouble()) },
-        )
-        if (!hint.isNullOrBlank()) {
-            Text(
-                text = hint,
-                color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f),
-                fontSize = 12.sp,
+        },
+        bottomAction = {
+            Slider(
+                value = fraction.toFloat().coerceIn(0f, 1f),
+                onValueChange = { onFractionChange(it.toDouble()) },
+                modifier = Modifier.fillMaxWidth(),
             )
-        }
-    }
-}
-
-@Composable
-private fun SettingsDivider() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(0.6.dp)
-            .background(MiuixTheme.colorScheme.onBackground.copy(alpha = 0.1f)),
+        },
     )
 }
 
