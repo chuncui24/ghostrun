@@ -36,8 +36,13 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install required SDK platforms
-        run: sdkmanager "platforms;android-37" "build-tools;37.0.0" || true
+      - name: Install required SDK components
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          # compileSdk 37：platform 包名是 android-37（部分镜像带小版本 37.0）；
+          # build-tools 不要写 37.0.0（不存在），让 AGP 选默认（本机实测 36.1.0 可用），这里装 36.1.0 兜底。
+          sdkmanager "platforms;android-37" "build-tools;36.1.0" "platform-tools" || \
+            sdkmanager "platforms;android-37.0" "build-tools;36.1.0" "platform-tools"
 
       - name: Prepare local.properties (placeholder; AMAP_KEY empty on purpose)
         run: |
@@ -69,8 +74,13 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install required SDK platforms
-        run: sdkmanager "platforms;android-37" "build-tools;37.0.0" || true
+      - name: Install required SDK components
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          # compileSdk 37：platform 包名是 android-37（部分镜像带小版本 37.0）；
+          # build-tools 不要写 37.0.0（不存在），让 AGP 选默认（本机实测 36.1.0 可用），这里装 36.1.0 兜底。
+          sdkmanager "platforms;android-37" "build-tools;36.1.0" "platform-tools" || \
+            sdkmanager "platforms;android-37.0" "build-tools;36.1.0" "platform-tools"
 
       - name: Prepare local.properties
         run: |
