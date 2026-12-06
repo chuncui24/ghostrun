@@ -209,3 +209,46 @@ build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0
 | `study/apk-size/` | APK 体积拆解 |
 
 Obsidian vault（`D:\Agent_All\ObsidianVault`，不随仓库分发）里 `00-Inbox/` 有更完整的历史交接：`HANDOFF-notes.md`、`HANDOFF-prompt-round3.md`、`HANDOFF-录制与多路线-2026-11-27.md`。
+
+---
+
+## 8. Issue 格式（bug / 任务留档）
+
+> 用于 GitHub Issue 与工作留档。贯彻本文「证据优先」原则：**结论必须附文件:行或命令输出**。
+
+```markdown
+## 现象
+<一句话说清发生了什么>
+
+## 复现步骤
+1. ...
+2. ...
+（可复现才写；偶发就写"偶发，约 N 次中 1 次" + 触发条件）
+
+## 归因（附证据：文件:行 / 命令输出）
+<定位到哪个模块/文件。确定性错误还是环境/依赖问题？贴关键报错原文>
+
+## 影响范围
+<是否阻塞 main / 其他 PR；能否绕过>
+
+## 建议修复
+1. <方案一>
+2. <方案二（备选）>
+
+## Logs
+```
+<粘关键日志：只贴相关行，别整段刷屏>
+```
+
+## 备注 / 日志获取方式
+- **Android（App/Xposed）**：
+  - 命令：`adb logcat -d | grep -E "<正则>"`（或 `adb logcat -d -s <TAG>`）
+  - **LogFox**（`com.f0x1d.logfox`）按正则筛选，常用：`GhostRunXposed|Synced via`（注入）、
+    `TestProvider|removeTestProvider|MockLocation`（mock 注册/注销）、`ghostrun_sim_state`（步频状态）
+- **桌面编辑器 / 构建**：`build.cmd check` 只留 `BUILD SUCCESSFUL/FAILED` + 失败前 30 行；
+  CI 用 `gh run view <run-id> --log-failed` 或 Actions 页面日志。
+- **CI/环境类**：贴 Actions 报错原文（如 `Could not find ...`）+ run 链接。
+- 关联：PR #x / Issue #y。本格式为初始约定，按需微调。
+```
+
+GitHub 新建 issue 时用 `.github/ISSUE_TEMPLATE/bug_report.md` 自动套用本模板。

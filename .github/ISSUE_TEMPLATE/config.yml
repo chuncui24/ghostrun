@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 协作规范（AGENTS.md）
+    url: https://github.com/chuncui24/ghostrun/blob/main/AGENTS.md
+    about: 开工前必读：Git 工作流、代码硬约束、构建与排查、Issue 格式（§8）
