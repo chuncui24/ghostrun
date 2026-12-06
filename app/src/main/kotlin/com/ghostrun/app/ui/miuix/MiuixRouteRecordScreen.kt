@@ -27,7 +27,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.Track
@@ -43,6 +42,11 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.ui.text.style.TextAlign
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 
 /**
  * Miuix 版真实路径录制页：全屏高德地图 + 实时 GPS 轨迹 + 悬浮控制台。
@@ -114,7 +118,13 @@ internal fun MiuixRouteRecordScreen(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            // 页面自己处理系统栏：外层不再统一加 padding，内容才能穿透到底栏下面。
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
         AMapTrackView(
             track = previewTrack,
             currentLocation = recordingState.currentLocation,
@@ -339,41 +349,41 @@ internal fun MiuixRouteRecordScreen(
         }
     }
 
-    if (showSaveDialog) {
-        SaveRecordedTrackDialog(
-            recordingState = recordingState,
-            onDismiss = { showSaveDialog = false },
-            onSave = { name, loop, goToEditor ->
-                val track = Track(
-                    id = Track.defaultId(),
-                    name = name.ifBlank { defaultRecordedTrackName() },
-                    points = recordingState.points,
-                    loop = loop,
-                    createdAt = System.currentTimeMillis(),
-                )
-                showSaveDialog = false
-                onSaveTrack(track, goToEditor)
-            },
-        )
-    }
+    // 常驻组合 + show 开关：这样关闭时 OverlayDialog 能播完退场动画，
+    // 而不是被直接从组合里移除（会「啪」地消失）。
+    SaveRecordedTrackDialog(
+        show = showSaveDialog,
+        recordingState = recordingState,
+        onDismiss = { showSaveDialog = false },
+        onSave = { name, loop, goToEditor ->
+            val track = Track(
+                id = Track.defaultId(),
+                name = name.ifBlank { defaultRecordedTrackName() },
+                points = recordingState.points,
+                loop = loop,
+                createdAt = System.currentTimeMillis(),
+            )
+            showSaveDialog = false
+            onSaveTrack(track, goToEditor)
+        },
+    )
 
-    if (showDiscardDialog) {
-        DiscardRecordingDialog(
-            canSave = recordingState.points.size >= 2,
-            onContinue = { showDiscardDialog = false },
-            onSaveInstead = {
-                showDiscardDialog = false
-                if (recordingState.phase == RecordingPhase.RECORDING) {
-                    onPauseRecording()
-                }
-                showSaveDialog = true
-            },
-            onDiscard = {
-                showDiscardDialog = false
-                onDiscardAndBack()
-            },
-        )
-    }
+    DiscardRecordingDialog(
+        show = showDiscardDialog,
+        canSave = recordingState.points.size >= 2,
+        onContinue = { showDiscardDialog = false },
+        onSaveInstead = {
+            showDiscardDialog = false
+            if (recordingState.phase == RecordingPhase.RECORDING) {
+                onPauseRecording()
+            }
+            showSaveDialog = true
+        },
+        onDiscard = {
+            showDiscardDialog = false
+            onDiscardAndBack()
+        },
+    )
 }
 
 @Composable
@@ -422,6 +432,7 @@ private fun RecordStatCell(label: String, value: String, modifier: Modifier = Mo
 
 @Composable
 private fun SaveRecordedTrackDialog(
+    show: Boolean,
     recordingState: TrackRecorderState,
     onDismiss: () -> Unit,
     onSave: (name: String, loop: Boolean, goToEditor: Boolean) -> Unit,
@@ -430,150 +441,86 @@ private fun SaveRecordedTrackDialog(
     val nameState = rememberTextFieldState(initialText = defaultName)
     var loop by remember(recordingState.suggestLoop) { mutableStateOf(recordingState.suggestLoop) }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = "保存录制路径",
-                    color = MiuixTheme.colorScheme.onBackground,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = String.format(
-                        Locale.US,
-                        "已采集 %d 个航点 · %.1f m · 用时 %s",
-                        recordingState.points.size,
-                        recordingState.totalDistanceMeters,
-                        formatDuration(recordingState.activeElapsedMillis),
-                    ),
-                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.65f),
-                    fontSize = 12.sp,
-                )
-                TextField(
-                    state = nameState,
-                    label = "路线名称",
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f).padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "闭环路线",
-                            color = MiuixTheme.colorScheme.onBackground,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = if (recordingState.suggestLoop) {
-                                "起终点接近，建议作为操场/环线闭环"
-                            } else {
-                                "关闭则按起终点往返或单向开环保存"
-                            },
-                            color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f),
-                            fontSize = 12.sp,
-                        )
-                    }
+    OverlayDialog(
+        show = show,
+        title = "保存录制路径",
+        onDismissRequest = onDismiss,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = String.format(
+                    Locale.US,
+                    "已采集 %d 个航点 · %.1f m · 用时 %s",
+                    recordingState.points.size,
+                    recordingState.totalDistanceMeters,
+                    formatDuration(recordingState.activeElapsedMillis),
+                ),
+                color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                fontSize = MiuixTheme.textStyles.body2.fontSize,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            )
+            TextField(
+                state = nameState,
+                label = "路线名称",
+                useLabelAsPlaceholder = true,
+                lineLimits = TextFieldLineLimits.SingleLine,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            BasicComponent(
+                title = "闭环路线",
+                summary = if (recordingState.suggestLoop) {
+                    "起终点接近，建议作为操场/环线闭环"
+                } else {
+                    "关闭则按起终点往返或单向开环保存"
+                },
+                onClick = { loop = !loop },
+                endActions = {
                     Switch(checked = loop, onCheckedChange = { loop = it })
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(text = "取消")
-                    }
-                    Button(
-                        onClick = { onSave(nameState.text.toString().trim(), loop, true) },
-                        colors = ButtonDefaults.buttonColors(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(text = "存并编辑")
-                    }
-                    Button(
-                        onClick = { onSave(nameState.text.toString().trim(), loop, false) },
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(text = "保存")
-                    }
-                }
-            }
+                },
+            )
+            MiuixDialogActionStack(
+                actions = listOf(
+                    "保存" to { onSave(nameState.text.toString().trim(), loop, false) },
+                    "存并编辑" to { onSave(nameState.text.toString().trim(), loop, true) },
+                    "取消" to onDismiss,
+                ),
+            )
         }
     }
 }
 
 @Composable
 private fun DiscardRecordingDialog(
+    show: Boolean,
     canSave: Boolean,
     onContinue: () -> Unit,
     onSaveInstead: () -> Unit,
     onDiscard: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onContinue) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = "退出路径录制？",
-                    color = MiuixTheme.colorScheme.onBackground,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = if (canSave) {
-                        "当前已有已采集轨迹，直接退出将丢弃本次录制数据。"
-                    } else {
-                        "当前有效轨迹点不足 2 个，退出将清空本次录制状态。"
-                    },
-                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.65f),
-                    fontSize = 13.sp,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = onDiscard,
-                        colors = ButtonDefaults.buttonColors(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(text = "放弃退出")
-                    }
-                    if (canSave) {
-                        Button(
-                            onClick = onSaveInstead,
-                            colors = ButtonDefaults.buttonColors(),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(text = "去保存")
-                        }
-                    }
-                    Button(
-                        onClick = onContinue,
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(text = "继续录制")
-                    }
-                }
-            }
+    OverlayDialog(
+        show = show,
+        title = "退出路径录制？",
+        onDismissRequest = onContinue,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = if (canSave) {
+                    "当前已有已采集轨迹，直接退出将丢弃本次录制数据。"
+                } else {
+                    "当前有效轨迹点不足 2 个，退出将清空本次录制状态。"
+                },
+                color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                fontSize = MiuixTheme.textStyles.body1.fontSize,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            )
+            MiuixDialogActionStack(
+                actions = buildList {
+                    add("继续录制" to onContinue)
+                    if (canSave) add("去保存" to onSaveInstead)
+                    add("放弃退出" to onDiscard)
+                },
+            )
         }
     }
 }

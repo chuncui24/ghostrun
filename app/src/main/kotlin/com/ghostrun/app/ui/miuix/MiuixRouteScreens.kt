@@ -34,7 +34,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import java.util.Locale
 import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
@@ -47,8 +46,24 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.TextButton
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 
-/** Miuix 版路径列表页：多路线卡片，先选路径，再决定编辑/模拟/重命名/删除。 */
+/**
+ * Miuix 版路径列表页：多路线卡片，先选路径，再决定编辑/模拟/重命名/删除。
+ *
+ * 页面里不再画标题行：「新建 / 录制」是 Scaffold 顶部栏的 action，标题是顶部栏的大标题。
+ * 每张路线卡是 [Card] + [BasicComponent]，选中态用左侧对勾 + 行尾「当前」，
+ * 展开的操作按钮用 [TextButton]（透明底、主色文字），与 MIUI 列表内的行内操作一致。
+ */
 @Composable
 internal fun MiuixRouteListScreen(
     tracks: List<Track>,
@@ -60,6 +75,9 @@ internal fun MiuixRouteListScreen(
     onOpenSimulate: (String) -> Unit,
     onRenameTrack: (String, String) -> Unit,
     onDeleteTrack: (String) -> Unit,
+    scrollConnection: NestedScrollConnection? = null,
+    scrollState: ScrollState = rememberScrollState(),
+    bottomPadding: Dp = 24.dp,
 ) {
     var renameTarget by remember { mutableStateOf<Track?>(null) }
     var deleteTarget by remember { mutableStateOf<Track?>(null) }
@@ -67,35 +85,25 @@ internal fun MiuixRouteListScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .then(
+                if (scrollConnection != null) {
+                    Modifier.nestedScroll(scrollConnection)
+                } else {
+                    Modifier
+                },
+            )
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp)
+            .padding(top = 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "路径（" + tracks.size + "）",
-                color = MiuixTheme.colorScheme.onBackground,
-                modifier = Modifier.weight(1f),
-            )
-            Button(onClick = onOpenRecord, colors = ButtonDefaults.buttonColors()) {
-                Text(text = "录制")
-            }
-            Button(onClick = onCreateRoute, colors = ButtonDefaults.buttonColorsPrimary()) {
-                Text(text = "新建")
-            }
-        }
-
         if (tracks.isEmpty()) {
             Card(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "还没有路线。点「新建」手绘一条，或点「录制」走一段真实 GPS 轨迹。",
-                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(16.dp),
+                BasicComponent(
+                    title = "还没有路线",
+                    summary = "点右上角「+」手绘一条，或点录制按钮走一段真实 GPS 轨迹。",
+                    onClick = onCreateRoute,
+                    endActions = { MiuixChevron() },
                 )
             }
         }
@@ -103,61 +111,51 @@ internal fun MiuixRouteListScreen(
         for (track in tracks) {
             val selected = track.id == activeTrackId
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { onSelectTrack(track.id) },
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (selected) {
+                BasicComponent(
+                    title = track.name.ifBlank { "未命名路线" },
+                    summary = buildString {
+                        append(track.points.size).append(" 点 · ")
+                        append(if (track.loop) "闭环" else "开环")
+                        append(" · ")
+                        append(String.format(Locale.US, "%.1f m", track.lengthMeters()))
+                    },
+                    startAction = if (selected) {
+                        {
                             Icon(
                                 imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = "当前选中",
+                                contentDescription = "当前路线",
                                 tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
-                        Text(
-                            text = track.name.ifBlank { "未命名路线" },
-                            color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onBackground,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = String.format(Locale.US, "%.1f m", track.lengthMeters()),
-                            color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.7f),
-                            fontSize = 12.sp,
-                        )
-                    }
-                    Text(
-                        text = track.points.size.toString() + " 点 · " +
-                            (if (track.loop) "闭环" else "开环") + (if (selected) " · 当前" else ""),
-                        color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f),
-                        fontSize = 12.sp,
-                    )
-                    if (selected) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { onOpenEditor(track.id) },
-                                colors = ButtonDefaults.buttonColorsPrimary(),
-                            ) { Text(text = "编辑") }
-                            Button(
-                                onClick = { onOpenSimulate(track.id) },
-                                enabled = track.isUsable(),
-                                colors = ButtonDefaults.buttonColors(),
-                            ) { Text(text = "模拟") }
-                            Button(
-                                onClick = { renameTarget = track },
-                                colors = ButtonDefaults.buttonColors(),
-                            ) { Text(text = "重命名") }
-                            Button(
-                                onClick = { deleteTarget = track },
-                                colors = ButtonDefaults.buttonColors(),
-                            ) { Text(text = "删除") }
+                    } else {
+                        null
+                    },
+                    endActions = {
+                        if (selected) {
+                            Text(
+                                text = "当前",
+                                color = MiuixTheme.colorScheme.primary,
+                                fontSize = MiuixTheme.textStyles.body2.fontSize,
+                            )
                         }
+                    },
+                    onClick = { onSelectTrack(track.id) },
+                )
+                if (selected) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RowActionButton(text = "编辑", primary = true) { onOpenEditor(track.id) }
+                        RowActionButton(text = "模拟", enabled = track.isUsable()) {
+                            onOpenSimulate(track.id)
+                        }
+                        RowActionButton(text = "重命名") { renameTarget = track }
+                        RowActionButton(text = "删除") { deleteTarget = track }
                     }
                 }
             }
@@ -165,8 +163,9 @@ internal fun MiuixRouteListScreen(
 
         Text(
             text = "点卡片切换当前路线；选中后可编辑、模拟、重命名或删除。录制会追加为新路线，不再覆盖旧路线。",
-            color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            fontSize = MiuixTheme.textStyles.footnote1.fontSize,
+            modifier = Modifier.padding(horizontal = 4.dp),
         )
     }
 
@@ -192,49 +191,44 @@ internal fun MiuixRouteListScreen(
     }
 }
 
+/** 卡片内的行内操作按钮：透明底 + 文字色，主操作用主色。 */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.RowActionButton(
+    text: String,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    TextButton(
+        text = text,
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.weight(1f),
+        colors = ButtonDefaults.textButtonColors(
+            color = Color.Transparent,
+            textColor = if (primary) {
+                MiuixTheme.colorScheme.primary
+            } else {
+                MiuixTheme.colorScheme.onSurface
+            },
+        ),
+    )
+}
+
 @Composable
 private fun RenameTrackDialog(
     initialName: String,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
-    val nameState = rememberTextFieldState(initialText = initialName)
-    Dialog(onDismissRequest = onDismiss) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = "重命名路线",
-                    color = MiuixTheme.colorScheme.onBackground,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                TextField(
-                    state = nameState,
-                    label = "路线名称",
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(),
-                        modifier = Modifier.weight(1f),
-                    ) { Text(text = "取消") }
-                    Button(
-                        onClick = { onConfirm(nameState.text.toString()) },
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                        modifier = Modifier.weight(1f),
-                    ) { Text(text = "确定") }
-                }
-            }
-        }
-    }
+    MiuixInputDialog(
+        show = true,
+        title = "重命名路线",
+        label = "路线名称",
+        initialValue = initialName,
+        onDismissRequest = onDismiss,
+        onConfirm = onConfirm,
+    )
 }
 
 @Composable
@@ -243,41 +237,15 @@ private fun DeleteTrackDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = "删除路线？",
-                    color = MiuixTheme.colorScheme.onBackground,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "将删除「" + name.ifBlank { "未命名路线" } + "」，此操作不可撤销。",
-                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.65f),
-                    fontSize = 13.sp,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(),
-                        modifier = Modifier.weight(1f),
-                    ) { Text(text = "取消") }
-                    Button(
-                        onClick = onConfirm,
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                        modifier = Modifier.weight(1f),
-                    ) { Text(text = "删除") }
-                }
-            }
-        }
-    }
+    MiuixConfirmDialog(
+        show = true,
+        title = "删除路线？",
+        message = "将删除「" + name.ifBlank { "未命名路线" } + "」，此操作不可撤销。",
+        confirmText = "删除",
+        destructive = true,
+        onDismissRequest = onDismiss,
+        onConfirm = onConfirm,
+    )
 }
 
 /** Miuix 版路线编辑页：全屏高德地图 + 悬浮工具条。 */
@@ -317,7 +285,13 @@ internal fun MiuixRouteEditorScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            // 页面自己处理系统栏：外层不再统一加 padding，内容才能穿透到底栏下面。
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
         AMapTrackView(
             track = track,
             modifier = Modifier.fillMaxSize(),
