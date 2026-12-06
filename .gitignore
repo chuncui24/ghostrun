@@ -20,6 +20,7 @@ captures/
 .plan-mode/
 .gradle-home/
 .ssh443-kit/
+.tmp/
 
 # ---- 上游参考克隆（LSPosed / libxposed / fuckschoolrun，按各自仓库另行 clone）----
 _upstream/
