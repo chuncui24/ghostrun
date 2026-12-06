@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -590,7 +591,7 @@ private fun M3eAppearanceSection(
         M3eDivider()
         M3eRow(
             title = "日志 WebDAV 上传（规划中）",
-            subtitle = "后续将支持模拟日志归档与 WebDAV 同步；当前环境诊断开关位于「首页」。",
+            subtitle = "后续将支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
         )
     }
 }
@@ -804,6 +805,10 @@ private fun M3ePickerRow(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clickable {
+                                    showDialog = false
+                                    onSelect(index)
+                                }
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

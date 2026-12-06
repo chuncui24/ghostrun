@@ -237,13 +237,6 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_UI_THEME, value.name).apply()
         }
 
-    /** 首页环境诊断详情开关（仅控制首页展示）。 */
-    var showHomeDiagnostics: Boolean
-        get() = prefs.getBoolean(KEY_SHOW_HOME_DIAGNOSTICS, true)
-        set(value) {
-            prefs.edit().putBoolean(KEY_SHOW_HOME_DIAGNOSTICS, value).apply()
-        }
-
     /** 地图是否使用卫星底图（方便路线绘制）。 */
     var useSatelliteMap: Boolean
         get() = prefs.getBoolean(KEY_SATELLITE_MAP, false)
@@ -320,7 +313,6 @@ class SettingsStore(context: Context) {
         const val KEY_LAST_MAX_SPEED = "last_max_speed"
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_UI_THEME = "ui_theme"
-        const val KEY_SHOW_HOME_DIAGNOSTICS = "show_home_diagnostics"
         const val KEY_SATELLITE_MAP = "use_satellite_map"
         const val KEY_PATH_JITTER_SIDE = "path_jitter_side"
         const val KEY_WIFI_BLOCK_MODE = "wifi_block_mode"

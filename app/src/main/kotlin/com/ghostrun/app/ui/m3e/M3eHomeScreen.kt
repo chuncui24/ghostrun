@@ -1,9 +1,7 @@
 package com.ghostrun.app.ui.m3e
 
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,18 +9,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -40,14 +33,12 @@ import com.ghostrun.app.home.EnvStatus
  *
  * 结构与 Miuix 那套完全独立：
  * - 双色大标题 + 圆形刷新按钮（Material 3 表达性的大字重对比）；
- * - 状态区用 tonal container 的大卡片（圆角 28dp），不是深色自绘方块；
- * - 自检项是带图标的 M3 行；操作入口用 pill 按钮 + 行式入口。
+ * - 状态区用 tonal container 的大卡片（圆角 28dp），不再堆设备/诊断信息；
+ * - 自检项是带状态点的 M3 行；重新检测只保留标题右侧的刷新按钮。
  */
 @Composable
 internal fun M3eHomeScreen(
     checks: List<EnvCheck>,
-    showDiagnostics: Boolean,
-    onShowDiagnosticsChange: (Boolean) -> Unit,
     onRecheck: () -> Unit,
     onOpenPermissionGuide: () -> Unit,
 ) {
@@ -130,19 +121,6 @@ internal fun M3eHomeScreen(
                         lineHeight = 20.sp,
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .background(color = heroOnContainer.copy(alpha = 0.12f), shape = CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Shield,
-                        contentDescription = null,
-                        tint = heroOnContainer,
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
             }
             Spacer(modifier = Modifier.height(2.dp))
             Text(
@@ -151,19 +129,12 @@ internal fun M3eHomeScreen(
                 fontSize = 12.sp,
             )
             Spacer(modifier = Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                M3ePillButton(
-                    text = "申请权限",
-                    onClick = onOpenPermissionGuide,
-                    primary = true,
-                    modifier = Modifier.weight(1f),
-                )
-                M3ePillButton(
-                    text = "重新检测",
-                    onClick = onRecheck,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            M3ePillButton(
+                text = "申请权限",
+                onClick = onOpenPermissionGuide,
+                primary = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         M3eSectionLabel(text = "自检结果")
@@ -174,13 +145,7 @@ internal fun M3eHomeScreen(
                 }
                 M3eRow(
                     title = check.label,
-                    subtitle = buildString {
-                        append(check.value)
-                        if (showDiagnostics && check.detail.isNotBlank() && check.detail != check.value) {
-                            append(" · ")
-                            append(check.detail)
-                        }
-                    },
+                    subtitle = check.value,
                     trailing = {
                         M3eDot(color = m3eStatusColor(check.status))
                     },
@@ -191,48 +156,8 @@ internal fun M3eHomeScreen(
             }
         }
 
-        M3eSectionLabel(text = "显示与操作")
-        M3eCard {
-            M3eRow(
-                title = "显示诊断信息",
-                subtitle = "在自检行内附带框架与权限详情",
-                onClick = { onShowDiagnosticsChange(!showDiagnostics) },
-                trailing = {
-                    Switch(
-                        checked = showDiagnostics,
-                        onCheckedChange = onShowDiagnosticsChange,
-                    )
-                },
-            )
-            M3eDivider()
-            M3eRow(
-                title = "申请权限",
-                subtitle = "授予定位、模拟位置与框架所需权限",
-                onClick = onOpenPermissionGuide,
-                trailing = {
-                    Icon(
-                        imageVector = Icons.Filled.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-            )
-        }
-
-        M3eSectionLabel(text = "本机")
-        M3eCard {
-            M3eRow(
-                title = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}",
-                subtitle = "Android ${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}",
-            )
-            M3eDivider()
-            M3eRow(
-                title = "GhostRun ${BuildConfig.VERSION_NAME}",
-                subtitle = "构建时间 ${BuildConfig.BUILD_TIME}",
-            )
-        }
-
-        // 底部留白：内容可以滑到悬浮胶囊底下，最后一张卡不被压住。
+        // 首页只保留结论、自检和权限入口；诊断细节、设备信息收进设置/关于页，
+        // 避免首屏堆成状态报表。
         Spacer(modifier = Modifier.height(96.dp))
     }
 }

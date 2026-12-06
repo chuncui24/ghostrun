@@ -2,7 +2,6 @@ package com.ghostrun.app.ui.miuix
 
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -54,7 +53,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.TabRowDefaults
 import top.yukonga.miuix.kmp.basic.Text
@@ -63,7 +61,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.utils.PressFeedbackType
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -77,13 +75,12 @@ internal fun MiuixCircularBackButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(MiuixTheme.colorScheme.surface)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
+    GlassIconButton(
+        onClick = onClick,
+        modifier = modifier,
+        // 不能复用页面内容的 layerBackdrop：按钮自己就在采样层里，会形成自采样递归，
+        // RenderThread 在 MiBackgroundBlurBlend 里直接栈溢出（SIGSEGV）。
+        backdrop = null,
     ) {
         Icon(
             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -148,16 +145,13 @@ internal fun CleanMiuixTabRow(
  *
  * 全部使用 Miuix 原生组件，不再手搓卡片：
  * - 标题/副标题由 Scaffold 的 [TopAppBar] 负责（大标题随滚动折叠），页面里不再画 32sp 标题；
- * - 状态卡是 [Card] + `PressFeedbackType.Sink`：按住会像系统卡片一样整体缩一下（MIUI 按压反馈）；
+ * - 状态卡是 [Card]：展示整体结论与版本，不再堆设备型号/诊断细节；
  * - 自检项是 [BasicComponent]（标题 + 副说明 + 左侧状态点），行高/字号/分隔线与设置页一致；
- * - 开关行用 [BasicComponent] + [Switch]，操作行用 [BasicComponent] + chevron。
+ * - 重新检测只保留顶栏右上角的刷新按钮，页面内不再放重复入口。
  */
 @Composable
 internal fun MiuixHomeScreen(
     checks: List<EnvCheck>,
-    showDiagnostics: Boolean,
-    onShowDiagnosticsChange: (Boolean) -> Unit,
-    onRecheck: () -> Unit,
     onOpenPermissionGuide: () -> Unit,
     scrollConnection: NestedScrollConnection? = null,
     scrollState: ScrollState = rememberScrollState(),
@@ -194,8 +188,6 @@ internal fun MiuixHomeScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.defaultColors(color = heroBg, contentColor = Color.White),
-            pressFeedbackType = PressFeedbackType.Sink,
-            onClick = onRecheck,
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
@@ -218,16 +210,6 @@ internal fun MiuixHomeScreen(
                     color = Color.White.copy(alpha = 0.92f),
                     fontSize = 14.sp,
                 )
-                Text(
-                    text = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}",
-                    color = Color.White.copy(alpha = 0.92f),
-                    fontSize = 14.sp,
-                )
-                Text(
-                    text = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
-                    color = Color.White.copy(alpha = 0.92f),
-                    fontSize = 14.sp,
-                )
             }
         }
 
@@ -237,13 +219,7 @@ internal fun MiuixHomeScreen(
                 }
                 BasicComponent(
                     title = check.label,
-                    summary = buildString {
-                        append(check.value)
-                        if (showDiagnostics && check.detail.isNotBlank() && check.detail != check.value) {
-                            append(" · ")
-                            append(check.detail)
-                        }
-                    },
+                    summary = check.value,
                     startAction = { StatusDot(check.status) },
                 )
             }
@@ -251,29 +227,9 @@ internal fun MiuixHomeScreen(
 
         Card(modifier = Modifier.fillMaxWidth()) {
             BasicComponent(
-                title = "显示诊断信息",
-                summary = "在自检行内附带框架与权限详情",
-                onClick = { onShowDiagnosticsChange(!showDiagnostics) },
-                endActions = {
-                    Switch(
-                        checked = showDiagnostics,
-                        onCheckedChange = onShowDiagnosticsChange,
-                    )
-                },
-            )
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            BasicComponent(
                 title = "权限引导",
                 summary = "按顺序完成定位、模拟位置与框架授权",
                 onClick = onOpenPermissionGuide,
-                endActions = { MiuixChevron() },
-            )
-            BasicComponent(
-                title = "重新检测",
-                summary = "重新读取权限、root 与框架状态",
-                onClick = onRecheck,
                 endActions = { MiuixChevron() },
             )
         }
@@ -353,13 +309,7 @@ internal fun MiuixPermissionGuideScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回",
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+            MiuixCircularBackButton(onClick = onBack)
             Text(
                 text = "权限引导",
                 color = MiuixTheme.colorScheme.onBackground,
@@ -537,9 +487,12 @@ private fun GuideCard(
                     fontSize = 13.sp,
                 )
             }
-            Button(onClick = onAction, colors = ButtonDefaults.buttonColorsPrimary()) {
-                Text(text = actionText)
-            }
+            MiuixOs4Button(
+                text = actionText,
+                onClick = onAction,
+                role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
+                minHeight = 40.dp,
+            )
         }
     }
 }

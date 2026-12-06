@@ -44,7 +44,6 @@ import com.ghostrun.core.sim.SimulationPrecheck
 import com.ghostrun.core.sim.SimulationPrecheckReport
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
@@ -52,6 +51,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
 import androidx.compose.foundation.layout.heightIn
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -113,43 +113,44 @@ internal fun MiuixSimulateScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        Row(
+        // 顶栏与路线编辑页共用一套 A3 面板：返回键、标题/状态、底图切换同卡。
+        MiuixGlassPanel(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 MiuixCircularBackButton(onClick = onBack)
-                Card {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        Text(
-                            text = track.name.ifBlank { "未命名路线" },
-                            color = MiuixTheme.colorScheme.onBackground,
-                        )
-                        val (statusText, statusColor) = when {
-                            running -> "运行中" to MiuixTheme.colorScheme.primary
-                            paused -> "已暂停" to Color(0xFFFFB020)
-                            else -> "未启动" to MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f)
-                        }
-                        Text(
-                            text = statusText,
-                            color = statusColor,
-                            fontSize = 12.sp,
-                        )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "路线模拟",
+                        color = MiuixTheme.colorScheme.onBackground,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    val (statusText, statusColor) = when {
+                        running -> "运行中" to MiuixTheme.colorScheme.primary
+                        paused -> "已暂停" to Color(0xFFFFB020)
+                        else -> "未启动" to MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f)
                     }
+                    Text(
+                        text = track.name.ifBlank { "未命名路线" } + " · " + statusText,
+                        color = statusColor,
+                        fontSize = 11.sp,
+                    )
                 }
+                MapLayerTogglePill(
+                    satelliteMap = satelliteMap,
+                    onToggle = onToggleSatelliteMap,
+                )
             }
-
-            MapLayerTogglePill(
-                satelliteMap = satelliteMap,
-                onToggle = onToggleSatelliteMap,
-            )
         }
 
         Column(
@@ -159,7 +160,9 @@ internal fun MiuixSimulateScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            MiuixGlassPanel(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -218,7 +221,9 @@ internal fun MiuixSimulateScreen(
                 }
             }
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            MiuixGlassPanel(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -360,44 +365,38 @@ internal fun MiuixSimulateScreen(
             }
 
             if (!mockPermission) {
-                Button(
+                MiuixOs4Button(
+                    text = "模拟位置未授权 · 去授权",
                     onClick = onRequestMockPermission,
-                    colors = ButtonDefaults.buttonColors(),
                     modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(text = "模拟位置未授权 · 去授权")
-                }
+                )
             }
 
             when {
                 running -> {
-                    Button(
+                    MiuixOs4Button(
+                        text = "暂停模拟",
                         onClick = onPause,
-                        colors = ButtonDefaults.buttonColors(),
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(text = "暂停模拟")
-                    }
+                    )
                 }
                 paused -> {
-                    Button(
+                    MiuixOs4Button(
+                        text = "继续模拟",
                         onClick = onResume,
                         enabled = mockPermission,
-                        colors = ButtonDefaults.buttonColorsPrimary(),
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(text = "继续模拟")
-                    }
+                        role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
+                    )
                 }
                 else -> {
-                    Button(
+                    MiuixOs4Button(
+                        text = "开始模拟",
                         onClick = ::handleStartClick,
                         enabled = mockPermission,
-                        colors = ButtonDefaults.buttonColorsPrimary(),
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(text = "开始模拟")
-                    }
+                        role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
+                    )
                 }
             }
         }
@@ -572,11 +571,13 @@ private fun PrecheckDialog(
     onDismiss: () -> Unit,
     onConfirmLaunch: () -> Unit,
 ) {
-    OverlayDialog(
+    GlassDialog(
         show = show,
         title = if (report.hasBlockingErrors) "无法启动模拟" else "模拟前检查提醒",
         summary = "路线点数 ${report.trackReport.pointCount} · 总长 " +
             String.format(Locale.US, "%.1f", report.trackReport.lengthMeters) + " m",
+        // 页面内弹窗不能复用页面 layerBackdrop，避免玻璃自采样导致 RenderThread 栈溢出。
+        backdrop = null,
         onDismissRequest = onDismiss,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -270,13 +271,16 @@ internal fun M3ePillButton(
     primary: Boolean = false,
     enabled: Boolean = true,
     icon: ImageVector? = null,
+    horizontalPadding: Dp = 20.dp,
+    containerColor: Color? = null,
+    contentColor: Color? = null,
 ) {
-    val container = when {
+    val container = containerColor ?: when {
         !enabled -> MaterialTheme.colorScheme.surfaceContainerHighest
         primary -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.secondaryContainer
     }
-    val contentColor = when {
+    val contentTint = contentColor ?: when {
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
         primary -> MaterialTheme.colorScheme.onPrimary
         else -> MaterialTheme.colorScheme.onSecondaryContainer
@@ -291,7 +295,7 @@ internal fun M3ePillButton(
         // Surface 的 content 会被撑满（propagateMinConstraints），
         // Row 必须 fillMaxSize + 居中对齐，否则文字会贴在左上角（实机反馈过）。
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPadding),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
@@ -299,13 +303,13 @@ internal fun M3ePillButton(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = contentColor,
+                    tint = contentTint,
                     modifier = Modifier.size(18.dp),
                 )
             }
             Text(
                 text = text,
-                color = contentColor,
+                color = contentTint,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -370,18 +374,20 @@ internal fun M3eIconButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     Surface(
         modifier = modifier.size(44.dp),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         onClick = onClick,
+        enabled = enabled,
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.4f),
                 modifier = Modifier.size(20.dp),
             )
         }

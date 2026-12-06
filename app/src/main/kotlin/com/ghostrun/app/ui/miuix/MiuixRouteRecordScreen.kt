@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,6 +45,8 @@ import java.util.Date
 import java.util.Locale
 import androidx.compose.ui.text.style.TextAlign
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -139,27 +142,31 @@ internal fun MiuixRouteRecordScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // 顶部状态栏：返回 + 录制状态徽标 + 底图/跟随快捷胶囊
-        Row(
+        // 顶栏与路线编辑页共用 A3 面板：返回键、标题/录制状态在同一张玻璃卡内。
+        MiuixGlassPanel(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                MiuixCircularBackButton(onClick = ::handleBackClick)
-                Card {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MiuixCircularBackButton(onClick = ::handleBackClick)
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "路径录制",
                             color = MiuixTheme.colorScheme.onBackground,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
                         )
                         val (statusText, statusColor) = when {
                             !permissionGranted -> "未授予定位权限" to Color(0xFFFF453A)
@@ -176,171 +183,170 @@ internal fun MiuixRouteRecordScreen(
                         Text(
                             text = statusText,
                             color = statusColor,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                         )
                     }
                 }
-            }
 
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MapLayerTogglePill(
-                    satelliteMap = satelliteMap,
-                    onToggle = onToggleSatelliteMap,
-                )
-                FollowLocationPill(
-                    following = followLocation,
-                    onToggle = { followLocation = !followLocation },
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MapLayerTogglePill(
+                        satelliteMap = satelliteMap,
+                        onToggle = onToggleSatelliteMap,
+                    )
+                    androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
+                    FollowLocationPill(
+                        following = followLocation,
+                        onToggle = { followLocation = !followLocation },
+                    )
+                }
             }
         }
 
-        // 底部悬浮数据与控制面板
-        Column(
+        // 底部数据 + 控制合并成一张玻璃卡，不再让按钮散落在卡片外面。
+        MiuixGlassPanel(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        val distText = if (recordingState.totalDistanceMeters >= 1000.0) {
-                            String.format(Locale.US, "%.2f km", recordingState.totalDistanceMeters / 1000.0)
-                        } else {
-                            String.format(Locale.US, "%.0f m", recordingState.totalDistanceMeters)
-                        }
-                        val accText = recordingState.lastAccuracyMeters?.let {
-                            String.format(Locale.US, "%.1f m", it)
-                        } ?: "--"
-                        RecordStatCell("里程", distText, Modifier.weight(1f))
-                        RecordStatCell("用时", formatDuration(recordingState.activeElapsedMillis), Modifier.weight(1f))
-                        RecordStatCell("点数", "${recordingState.points.size}", Modifier.weight(1f))
-                        RecordStatCell("精度", accText, Modifier.weight(1f))
-                    }
-
-                    if (recordingState.rejectedMockCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0x22FF453A))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = "已过滤 ${recordingState.rejectedMockCount} 个模拟定位点，请关闭外部模拟位置应用。",
-                                color = Color(0xFFFF453A),
-                                fontSize = 12.sp,
-                            )
-                        }
+                    val distText = if (recordingState.totalDistanceMeters >= 1000.0) {
+                        String.format(Locale.US, "%.2f km", recordingState.totalDistanceMeters / 1000.0)
                     } else {
-                        val hintText = when {
-                            !permissionGranted -> "需要精确位置权限才可采集真实 GPS 轨迹。"
-                            !gpsProviderEnabled -> "请在系统设置中开启位置信息（GPS）开关。"
-                            recordingState.phase == RecordingPhase.IDLE ->
-                                "录制期间已停用位置注入，仅采集真实 WGS-84 轨迹（点距 >= 4m、精度 <= 25m）。"
-                            recordingState.points.size < 2 ->
-                                "保持移动以采集至少 2 个有效 GPS 航点后即可保存路线。"
-                            else ->
-                                String.format(
-                                    Locale.US,
-                                    "当前速度 %.2f m/s · 已滤除低精度/跳变 %d 次",
-                                    recordingState.currentSpeedMps,
-                                    recordingState.rejectedLowAccuracyCount + recordingState.rejectedJumpCount,
-                                )
-                        }
+                        String.format(Locale.US, "%.0f m", recordingState.totalDistanceMeters)
+                    }
+                    val accText = recordingState.lastAccuracyMeters?.let {
+                        String.format(Locale.US, "%.1f m", it)
+                    } ?: "--"
+                    RecordStatCell("里程", distText, Modifier.weight(1f))
+                    RecordStatCell("用时", formatDuration(recordingState.activeElapsedMillis), Modifier.weight(1f))
+                    RecordStatCell("点数", "${recordingState.points.size}", Modifier.weight(1f))
+                    RecordStatCell("精度", accText, Modifier.weight(1f))
+                }
+
+                if (recordingState.rejectedMockCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x22FF453A))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
                         Text(
-                            text = hintText,
-                            color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                            text = "已过滤 ${recordingState.rejectedMockCount} 个模拟定位点，请关闭外部模拟位置应用。",
+                            color = Color(0xFFFF453A),
                             fontSize = 12.sp,
                         )
                     }
-                }
-            }
-
-            if (!permissionGranted) {
-                Button(
-                    onClick = onRequestPermission,
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(text = "授予定位权限")
-                }
-            } else {
-                when (recordingState.phase) {
-                    RecordingPhase.IDLE -> {
-                        Button(
-                            onClick = onStartRecording,
-                            enabled = gpsProviderEnabled,
-                            colors = ButtonDefaults.buttonColorsPrimary(),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(text = "开始录制")
-                        }
+                } else {
+                    val hintText = when {
+                        !permissionGranted -> "需要精确位置权限才可采集真实 GPS 轨迹。"
+                        !gpsProviderEnabled -> "请在系统设置中开启位置信息（GPS）开关。"
+                        recordingState.phase == RecordingPhase.IDLE ->
+                            "录制期间已停用位置注入，仅采集真实 WGS-84 轨迹（点距 >= 4m、精度 <= 25m）。"
+                        recordingState.points.size < 2 ->
+                            "保持移动以采集至少 2 个有效 GPS 航点后即可保存路线。"
+                        else ->
+                            String.format(
+                                Locale.US,
+                                "当前速度 %.2f m/s · 已滤除低精度/跳变 %d 次",
+                                recordingState.currentSpeedMps,
+                                recordingState.rejectedLowAccuracyCount + recordingState.rejectedJumpCount,
+                            )
                     }
+                    Text(
+                        text = hintText,
+                        color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                        fontSize = 12.sp,
+                    )
+                }
 
-                    RecordingPhase.RECORDING -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Button(
-                                onClick = onPauseRecording,
-                                colors = ButtonDefaults.buttonColors(),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text(text = "暂停")
-                            }
-                            Button(
-                                onClick = {
-                                    onPauseRecording()
-                                    showSaveDialog = true
-                                },
-                                enabled = recordingState.points.size >= 2,
-                                colors = ButtonDefaults.buttonColorsPrimary(),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text(text = "完成保存")
-                            }
-                        }
-                    }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(MiuixTheme.colorScheme.onBackground.copy(alpha = 0.08f)),
+                )
 
-                    RecordingPhase.PAUSED -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Button(
-                                onClick = onResumeRecording,
+                if (!permissionGranted) {
+                    MiuixOs4Button(
+                        text = "授予定位权限",
+                        onClick = onRequestPermission,
+                        modifier = Modifier.fillMaxWidth(),
+                        role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
+                    )
+                } else {
+                    when (recordingState.phase) {
+                        RecordingPhase.IDLE -> {
+                            MiuixOs4Button(
+                                text = "开始录制",
+                                onClick = onStartRecording,
                                 enabled = gpsProviderEnabled,
-                                colors = ButtonDefaults.buttonColorsPrimary(),
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth(),
+                                role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
+                            )
+                        }
+
+                        RecordingPhase.RECORDING -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(text = "继续")
+                                MiuixOs4Button(
+                                    text = "暂停",
+                                    onClick = onPauseRecording,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MiuixOs4Button(
+                                    text = "完成保存",
+                                    onClick = {
+                                        onPauseRecording()
+                                        showSaveDialog = true
+                                    },
+                                    enabled = recordingState.points.size >= 2,
+                                    modifier = Modifier.weight(1f),
+                                    role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
+                                )
                             }
-                            Button(
-                                onClick = onResetRecording,
-                                colors = ButtonDefaults.buttonColors(),
-                                modifier = Modifier.weight(1f),
+                        }
+
+                        RecordingPhase.PAUSED -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(text = "重录")
-                            }
-                            Button(
-                                onClick = { showSaveDialog = true },
-                                enabled = recordingState.points.size >= 2,
-                                colors = ButtonDefaults.buttonColorsPrimary(),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text(text = "保存")
+                                MiuixOs4Button(
+                                    text = "继续",
+                                    onClick = onResumeRecording,
+                                    enabled = gpsProviderEnabled,
+                                    modifier = Modifier.weight(1f),
+                                    role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
+                                )
+                                MiuixOs4Button(
+                                    text = "重录",
+                                    onClick = onResetRecording,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MiuixOs4Button(
+                                    text = "保存",
+                                    onClick = { showSaveDialog = true },
+                                    enabled = recordingState.points.size >= 2,
+                                    modifier = Modifier.weight(1f),
+                                    role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
+                                )
                             }
                         }
                     }
@@ -441,9 +447,11 @@ private fun SaveRecordedTrackDialog(
     val nameState = rememberTextFieldState(initialText = defaultName)
     var loop by remember(recordingState.suggestLoop) { mutableStateOf(recordingState.suggestLoop) }
 
-    OverlayDialog(
+    GlassDialog(
         show = show,
         title = "保存录制路径",
+        // 页面内弹窗不能复用页面 layerBackdrop，避免玻璃自采样导致 RenderThread 栈溢出。
+        backdrop = null,
         onDismissRequest = onDismiss,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -459,7 +467,7 @@ private fun SaveRecordedTrackDialog(
                 fontSize = MiuixTheme.textStyles.body2.fontSize,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             )
-            TextField(
+            GlassTextField(
                 state = nameState,
                 label = "路线名称",
                 useLabelAsPlaceholder = true,
@@ -497,9 +505,11 @@ private fun DiscardRecordingDialog(
     onSaveInstead: () -> Unit,
     onDiscard: () -> Unit,
 ) {
-    OverlayDialog(
+    GlassDialog(
         show = show,
         title = "退出路径录制？",
+        // 页面内弹窗不能复用页面 layerBackdrop，避免玻璃自采样导致 RenderThread 栈溢出。
+        backdrop = null,
         onDismissRequest = onContinue,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

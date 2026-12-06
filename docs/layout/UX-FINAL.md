@@ -807,7 +807,9 @@ bottom = if (bottomBar 的 placeable 为空) contentWindowInsets.bottom else bot
 ## 32. 权限引导重做、OS4 原生底栏与关于页（2026-12-06）
 
 ### 32.1 底栏：禁止自制，直接用 MIUIX 原生组件
-自制胶囊（`PillNavItem` + 手写 Row/背景/圆角）已删除。现有实现：
+> **已被 §36.1 取代**：`FloatingNavigationBar` 不是 OS4 玻璃材质，底栏现用 `miuix-glass` 的 `GlassNavigationBar`。本节以下内容仅作历史记录。
+
+自制胶囊（`PillNavItem` + 手写 Row/背景/圆角）已删除。当时实现：
 
 ```kotlin
 FloatingNavigationBar {
@@ -926,6 +928,8 @@ Miuix 与 MD3E 两套都按这个语义实现。
 ## 35. 转场方向、下拉弹层与主题预览（2026-12-06 第四轮）
 
 ### 35.1 返回转场方向写反了
+> **转场几何已被 §36.5 取代**：现在只让一页动，旧页不再左移 1/4 屏，也不再 alpha 0.9。本节保留历史修正记录。
+
 之前 pop 写成「父页从 -1 屏滑入 + 上层页只走 1/4」，看起来像父页从左边撞进来。
 按 `NavTransitions.MiuixDefault` 修正为：
 
@@ -957,3 +961,144 @@ Miuix 的卡片靠**行内边距**分隔，不画 `HorizontalDivider`（Basic Co
 ### 35.6 主题明暗改成预览卡
 「主题外观」不再是下拉：两张 112dp 高的缩略页面卡（浅色/深色）+「跟随系统」开关。
 选中项 2dp 主色描边 + 文字主色；跟随系统打开时两张卡置灰（alpha 0.55）且不可点。
+
+## 36. OS4 玻璃底栏、Miuix 原生 preference 与「只有一页在动」的转场（2026-12-06 第五轮）
+
+用户提供的实机截图/录屏暴露四类问题：①设置页整页纯白、控件之间没有灰底分隔，滑块/下拉叠在一起；②路径列表的操作按钮是透明 TextButton，实机上只剩文字且「重命名」折行；③MD3E 编辑页的绿色「确定」被 Surface 撑到 3/4 屏，直接盖住路线标题；④转场时旧页左移 1/4 屏被裁掉标题，两页各露一半，出现接缝和重影。
+
+### 36.1 底栏必须是 miuix-glass 的 `GlassNavigationBar`
+`FloatingNavigationBar` 只是悬浮胶囊，不是 OS4 玻璃材质。改用：
+
+```kotlin
+val backdrop = rememberLayerBackdrop()
+Scaffold(bottomBar = {
+    GlassNavigationBar(
+        items = listOf(GlassNavigationItem(icon, label), …),
+        selectedIndex = selectedPage,
+        onSelect = { selectTopTab(it) },
+        backdrop = backdrop,
+        visible = !hideBottomBar,
+    )
+}) {
+    Box(Modifier.fillMaxSize().layerBackdrop(backdrop).background(MiuixTheme.colorScheme.surface)) { … }
+}
+```
+
+- `backdrop` 的 `layerBackdrop` 必须加在页面内容 Box 上、且放在 `background(...)` **之前**，玻璃才能采样到「页面底色 + 内容」；不要把底栏自己录进去。
+- 收起/展开交给 `visible`，它自带 OS4 的缩放/淡出/模糊动画；不要再手写 `translationY` 进度。
+- `defaultWindowInsetsPadding = true` 已含手势条安全区，外面不要再加 `navigationBarsPadding`。
+- `miuix-blur` AAR 声明 minSdk 33，本应用 minSdk 31：`AndroidManifest.xml` 必须保留 `<uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />`，33 以下自动退化为不透明材质。
+
+### 36.2 页面底色用 `surface`，卡片用 `surfaceContainer`
+Miuix 的 token：`background` = 纯白、`surface` = `#F7F7F7`、`surfaceContainer` = 纯白（深色反之）。之前整页用 `background`，白页 + 白卡 = 控件糊成一片。
+现在 `Scaffold(containerColor = surface)`、每页 `TopAppBar(color = surface)`、页面转场容器 `.background(surface)`；`Card` 默认就是 `surfaceContainer`，不再逐页改卡片颜色。
+
+### 36.3 设置行一律用 `miuix-preference` 官方组件
+- `SliderPreference` 取代「`BasicComponent` + `bottomAction { Slider }`」手写组合；
+- `SwitchPreference` 取代「`BasicComponent` + `Switch`」；
+- `OverlayDropdownPreference` 取代 `MiuixDropdownRow`（`OverlayListPopup` + `ListPopupColumn` 手写弹层）。
+官方组件会自己算行高、内边距、浮层背景/圆角/阴影和上下翻转，不会再出现「下拉选项透明地盖在下一行滑块上」。
+
+### 36.4 路径卡操作按钮：2×2 OS4 玻璃按钮
+4 个等宽透明 `TextButton` 在 360dp 屏上每格只有约 70dp，减掉内边距后放不下「重命名」。
+改成两行两列、每个 `Modifier.weight(1f)` 的 `GlassDialogButton`（包在 `MiuixOs4Button` 里）：主操作（编辑）用 `Primary` 主色实心，其余用 `Normal` 的 tonal 半透明灰底，删除用 `Destructive`。每个按钮都有可见容器，标签 `maxLines = 1`。不再用 basic `Button` 的 `buttonColorsPrimary()` / `buttonColors()` 实心蓝灰块。
+
+### 36.5 转场：只让一页动，旧页原地不动
+旧实现前进时把旧页左移 `width/4` + `alpha 0.9`，返回时让父页从 `-width/4` 回位 —— 旧页标题被裁掉、两页各露一半，且 alpha 0.9 会透出下层内容。
+
+| 场景 | 进入页 | 退出页 |
+|---|---|---|
+| 进二级页 / 设置子页 | `+width -> 0` | 不动（`ExitTransition.None`） |
+| 返回 | 不动（`EnterTransition.None`，已在下面） | `0 -> +width` |
+| 一级页切 Tab | `±width/8 -> 0` | 不动 |
+
+- 任何转场都禁止 `fadeIn/fadeOut` 和 `targetAlpha < 1`（§28）。
+- 预测返回：目标页**原地、原色**铺在下面，不再压 `0.45 * (1-p)` 黑遮罩（白底会被压成灰幕）；当前页 `p * width` 右移 + `28dp * p` 圆角裁剪 + `1 - 0.04p` 轻缩放 + `16dp * p` 阴影，和 OS4 的卡片式返回一致。目标页不做 `-width/4` 位移，避免标题被裁。
+- 提交时 `skipNextTransition = true` 直接落位；取消时 `folmeSpring` 回弹。
+
+### 36.6 MD3E 编辑页「确定」必须显式限宽
+`Material3 Surface` 在 Row 里会被最大宽度撑开。调用处必须 `Modifier.width(88.dp)`，标题 `maxLines = 1 + Ellipsis`；否则「确定」会盖住路线名。
+
+### 36.7 代码位置
+`MainScreen.kt`：`GlassNavigationBar`、`rememberLayerBackdrop`、`LocalMiuixBackdrop`、`routeTransition`；`MiuixOs4.kt`：`MiuixOs4Button` / `MiuixOs4DialogActions` / `MiuixOs4DialogActionStack`；`MiuixSettingsScreen.kt`：`SettingsPickerRow`（`GlassDropdownPreference`）/ `SettingsSwitchRow` / `SettingsSliderItem`；`MiuixRouteScreens.kt`：`RowActionButton`；`RouteFlowScreens.kt`：MD3E 编辑页页头。
+
+### 36.8 MD3E 编辑页整体沉浸，按钮悬浮贴底
+MD3E 的 `RouteEditorScreen` 不再把两排操作按钮当作 `Column` 的独立行（那样会把地图压短、按钮落在页面白底上）。现在整页是 `Box`：地图从状态栏后面铺满，页头与底部操作条都用 `zIndex` 叠在 `AMapTrackView` 上。
+
+- 页头：`M3eMainScreen` 对 `path == 1` 不再统一加 `statusBarsPadding`，由编辑页页头自己加；标题用 `surface.copy(alpha = 0.86f)` 的胶囊，避免文字直接压在地图注记上；「确定」保持 `88.dp` 限宽。
+- 底部：操作条 `align(BottomCenter)`，左右/底部 12dp、两行间距 8dp，按钮用 `M3ePillButton`，次操作 `surface.copy(alpha = 0.92f)` 半透明白底、主操作「已闭环」保持主色；`processingNote` 的 `Card` 放在同一浮层按钮上方。
+- 这样 MD3E 编辑页和 Miuix 编辑页一样是地图沉浸式，顶部不再有空白色页头带，底部按钮悬浮附着在画面下方。
+
+## 37. Miuix 主题控件全面 OS4 化（2026-12-06 第六轮）
+
+用户实机截图指出：路径页 2×2 蓝/灰块、模拟前检查弹窗底部的纯文字「返回调整 / 仍要启动」、重命名弹窗的「取消 / 确定」都不是 Miuix 样式；预测返回时目标页被压成灰色也不对。本轮把 Miuix 主题的控件层统一到 `miuix-glass`。
+
+### 37.1 按钮只用 Miuix 官方组件
+- 白色卡片和弹窗内部的动作按钮统一走 `MiuixOs4Button` → `GlassDialogButton`：`Normal` 用 tonal 半透明灰底，`Primary` 用主题色实心，`Destructive` 用错误色文字。路径卡、模拟页、录制页、权限引导都覆盖。
+- 压在地图上的编辑页底部操作条改成一个 Miuix `Card`：撤销/清空用 `IconButton` + Miuix `Undo`/`Delete` 图标，闭环/示例用 `TextButton`，路线处理用 `CleanMiuixTabRow`（`TabRow`）单选；不再用 `GlassCard` 伪造的整排大胶囊按钮。
+- 地图底图切换用 Miuix `Button`（`ButtonDefaults.buttonColors()`），不再用可点击 `Card` 伪装按钮。
+- 不再直接使用 basic `Button` / `TextButton` 的实心蓝灰块或纯文字按钮。
+
+### 37.2 弹窗只用 `GlassDialog`
+- `MiuixConfirmDialog`、`MiuixInputDialog`、模拟前检查、保存录制、退出录制全部改为 `GlassDialog`。
+- 底部动作改为横向两个 `GlassDialogButton`（取消 tonal + 确认主色/删除色），或三个以上动作时竖排 `GlassDialogButton`；不再用 `HorizontalDivider` + `TextButton` + `VerticalDivider` 拼「MIUI 旧版文字按钮条」。
+- 输入框用 `GlassTextField`，跟随弹窗的半透明材质，不再用 basic `TextField`。
+- `GlassDialog` / `GlassIconButton` / `GlassDropdownPreference` 在页面内部统一传 `backdrop = null`：它们本身就在 `MainScreen` 的 `layerBackdrop` 采样范围内，再采样同一份内容会形成自采样递归，RenderThread 在 `MiBackgroundBlurBlend` 里直接 SIGSEGV 栈溢出。`LocalMiuixBackdrop` 只给页面外的 `GlassNavigationBar` 用。
+
+### 37.3 其他控件
+- 设置页单选行改用 `GlassDropdownPreference`，弹层是根 Scaffold 托管的 OS4 玻璃浮层；`SwitchPreference` / `SliderPreference` 继续用 `miuix-preference` 官方实现（库内没有对应的 Glass 版本）。
+- 悬浮在地图上的返回键改用 `GlassIconButton`，不再手写 `Box + CircleShape + background`。
+- 顶栏内的普通 `IconButton` 保留 Miuix 原生实现：OS4 顶栏图标是裸图标 + 按压反馈，不套玻璃圆底。
+
+### 37.4 关于页对齐 Miuix 官方 `AboutPage`
+对照官方参考 App（`top.yukonga.miuix.uitest`）的 `AboutPage.kt` 后，关于页从「44dp Info 图标 + 普通 Card + 自绘设置行」改成官方形态：
+
+- 顶部居中 88dp 白色圆角 App 图标（官方同款无阴影白底，内部 64dp 主题色图标），下方 35sp 粗体应用名，再下方 `v版本名 (versionCode)`；图标和文字随页面滚动，不单独压成一张卡片。
+- 内容分三张 `GlassCard`，行统一用 `miuix-preference` 的 `ArrowPreference`，由库自带右侧 chevron，不再自绘 `SettingsCategoryRow` 的 ChevronRight：
+  - 项目源码 / 问题反馈（`github.com/chuncui24/ghostrun`）；
+  - 权限引导 / 应用信息（应用信息跳系统 `ACTION_APPLICATION_DETAILS_SETTINGS`）；
+  - 开源许可（GPL-3.0）/ LSPosed 框架。
+- 右侧说明文字用 `MiuixTheme.colorScheme.onSurfaceVariantActions`、`body2` 字号；所有外部链接走 `LocalUriHandler`。
+- 关于页仍停在设置 `stage = 6` 子页内，顶部「关于」小标题与返回栈不变；不另起一套 Scaffold 路由。
+
+### 37.5 App 图标与关于页共用同一个「跑步」图形
+- 新增 `res/drawable/ic_directions_run.xml`（24dp 矢量，Material Icons `DirectionsRun` 跑步人形路径），关于页 88dp 白色圆角容器内用 `painterResource` 画 64dp 版本，tint 跟随 `MiuixTheme.colorScheme.primary`（浅色默认 `#3482FF`）。
+- 启动器图标不再用系统 `ic_menu_mylocation`：`res/drawable/ic_launcher_foreground.xml` 复用同一跑步 path，按 adaptive icon 108dp 画布 `group scale 0.62` 居中；`mipmap-anydpi-v26/ic_launcher.xml` 为白底 + 该前景，`mipmap-anydpi-v33/ic_launcher.xml` 再加 `monochrome` 版本供 Android 13 主题图标。
+- `AndroidManifest.xml` 的 `android:icon` / `android:roundIcon` 都指向 `@mipmap/ic_launcher`。改图标时只改 `ic_directions_run.xml` 与 `ic_launcher_foreground.xml` 的 path，不再维护两套图形。
+
+### 37.6 编辑页 / 模拟页底部控件统一（2026-12-06 第七轮）
+用户截图指出编辑页底部 8 个整排大按钮「不是 Miuix」、模拟页参数区又是另一套 4 个 tab，两页不统一。现在统一成同一套 Miuix 组件语言：
+
+- **撤销 / 清空**：`IconButton` + `MiuixIcons.Symbol.Undo` / `Delete`，不再用文字大胶囊。图标库使用官方 `miuix-icons-symbol-android`，与 Miuix 0.9.5-rc04 同版本。
+- **闭环 / 示例**：Miuix `TextButton`；闭环激活时用 `ButtonDefaults.textButtonColorsPrimary()`。
+- **路线处理**：加密 / 圆角 / 平滑 / 简化合并为一个 `CleanMiuixTabRow`（底层是 Miuix `TabRow`），和模拟页的速度 / 步频 / 步幅 / 联动使用同一个封装、同一套 42dp 高度 / 12dp 圆角 / 9dp 间距。
+- **容器**：编辑页底部操作条包在一个 Miuix `Card` 内；模拟页参数卡也使用 `Card`，两页视觉层级一致。不再出现「一排 4 个整宽大按钮」。
+- **主操作**：编辑页「保存」与模拟页「开始模拟 / 继续模拟」都用 `MiuixOs4Button` 的 `Primary`，尺寸语义一致。
+- **地图底图切换**：`MapLayerTogglePill` 改用 Miuix `Button`，编辑页 / 模拟页 / 录制页共用同一个组件，不再用 clickable `Card`。
+- **玻璃控件 backdrop**：页面内部的撤销/清空等只使用普通 Miuix 按钮，不套玻璃；页面内玻璃返回键 / 弹窗仍 `backdrop = null`，避免自采样递归崩溃。
+
+### 37.7 编辑 / 模拟 / 录制顶栏 A3、玻璃面板与地图缩放（2026-12-06 第八轮）
+用户先选参考方案 A，随后决定把返回键「合并起来」——最终采用 A3：返回键、标题摘要、保存/搜索/底图全部收进同一张玻璃面板。参考图见 `docs/layout/refs/topbar-a3-merged.png`。
+
+- **统一 A3 顶栏**：三个地图页共用同一套结构——`MiuixCircularBackButton` 在面板第一行最左侧，18sp 粗标题 + 11sp 路线/状态摘要；面板左右各留 12dp，圆角 23dp。编辑页第一行右侧放 36dp `MiuixOs4Button`「保存」，第二行是搜索框 + `MapLayerTogglePill`；模拟页第一行右侧放底图切换；录制页第二行放底图 + 跟随。
+- **玻璃面板**：新增 `MiuixOs4.kt` 的 `MiuixGlassPanel`，内部仍是官方 `GlassCard`。`GlassCard` 默认只画极淡的 translucent fill，直接铺在 AMap 上几乎不可见，因此外层补主题色半透明渐变（92% → 78% surface）、1dp 高光边和 10dp 阴影；`GlassCard` 自身 fill 设透明，避免叠两层。页面内不复用 `LocalMiuixBackdrop`，不会触发 `MiBackgroundBlurBlend` 自采样递归。
+- **编辑页底部**：撤销 / 清空、闭环 / 示例、处理 TabRow 全部收进同一张 `MiuixGlassPanel`，不再是一排散落的实心大胶囊。撤销/清空不再写 `processingNote`，左下角不会出现「已撤销上一步 / 路线已清空」提示。
+- **录制页底部合并**：里程/用时/点数/精度 + 提示文案 + 1dp 分隔线 + 开始/暂停/继续/重录/保存按钮全部收进同一张 `MiuixGlassPanel`；按钮不再悬浮在卡片外。
+- **模拟页**：顶栏改成 A3 单行面板（返回 + 路线模拟 + 路线名/状态 + 底图）；底部实时数据卡与参数卡都换成 `MiuixGlassPanel`。
+- **地图缩放**：高德自带白色方形缩放键通过 `uiSettings.isZoomControlsEnabled = false` 隐藏；`MiuixMapZoomControl` 是右侧垂直居中的 46dp 宽玻璃胶囊，23dp 圆角、上下两个 46dp `IconButton`、中间 1dp 分隔线。放大用 `MiuixIcons.Symbol.Add`，缩小用 `Text("−")`：Miuix Symbol 里的 `Remove1` 是「退出」、`Remove2` 是圈减、`ZoomOut` 是斜向缩放箭头，都不符合「−」语义，因此不再硬套图标。
+- **实机验收**：已在 Xiaomi 15 Pro（Android 17）上逐页截图确认：
+  - 编辑页：面板深色半透明、地图透出；返回键/标题/保存同一基线；搜索框、底图、玻璃底栏和缩放胶囊均可见。
+  - 模拟页：顶栏单行 A3，底部两张玻璃卡，缩放胶囊无遮挡。
+  - 录制页：顶栏两行（返回 + 状态 / 底图 + 跟随），底部数据和控制合并为一张玻璃卡，开始录制按钮在卡内。
+- 待观察：玻璃面板用的是「半透明渐变 + 边框 + 阴影」，不是真正的 backdrop blur；因为页面内不能复用页面采样源。若后续要真模糊，需要给 AMap 单独准备一份不包含 Compose 覆盖层的 Backdrop。
+
+### 37.8 远端同步、Miuix rc05、首页精简与 MD3E 路由合并（2026-12-06 第九轮）
+
+- **远端同步**：`chuncui24/ghostrun` 的 `main` 从 `c11aa36` 前进到 `283de35`，内容集中在 Editor 去 JavaFX 化、通用 Launcher + jpackage、CI actions v5 与文档；`app/` 下 UI 代码没有变化。用 PortableGit 执行 `fetch` + `pull --rebase --autostash`，本地未提交改动完整保留，当前 HEAD 为 `283de35`。
+- **Miuix 版本**：`miuix-ui-android`、`miuix-preference-android`、`miuix-glass-android`、`miuix-icons-symbol-android` 从 `0.9.5-rc04` 升到 `0.9.5-rc05`。rc05 带来 Monet 动态取色、`BottomSheet` / `GlassDialog` 配色与动效、`GlassBottomSheet` 标题模糊；破坏性变更移除 `AddWithCircleBottom` 和 `GlassBottomSheetDefaults.ProgressiveBlurRampDistance`，项目未使用。升级后编译通过，Miuix 首页真机可用。
+- **首页精简（两套主题同步）**：移除「显示诊断信息」开关、重复的「重新检测」行、hero 里的设备型号 / Android 版本、诊断详情卡。Miuix 首页把刷新入口放到顶栏右上角 `Refresh` 图标按钮；MD3E 首页放在标题右侧圆形刷新按钮。首页只保留状态结论、版本、自检列表和权限引导。`SettingsStore.showHomeDiagnostics` 与主壳对应参数已删除。
+- **MD3E 路径编辑 / 模拟**：`RouteFlowScreens.kt` 重写为全屏 `AMapTrackView` + 单顶栏 `Surface` + 单底栏 `Surface`。编辑页顶部一张面板放返回、标题、路线摘要、保存、地点/坐标搜索、底图、加点提示；底部一张面板放撤销 / 清空、闭环 / 示例、加密 / 圆角 / 平滑 / 简化。搜索使用 `LocationSearchHelper`，结果直接移动地图相机。模拟页补上地图、实时 `currentLocation`、卫星图切换、暂停 / 继续 / 停止；顶部一张面板，底部一张面板放实时数据、参数 Tab、滑条和授权提示。
+- **MD3E 状态栏沉浸**：主壳 `statusBarsPadding` 条件从仅 `path == 1` 扩展到 `path == 1 || path == 2`，编辑和模拟页自己用 `statusBarsPadding` 处理状态栏。
+- **MD3E 停止模拟**：模拟页停止动作改为同时复位 `running` / `paused`，不再残留「已停止但仍显示运行中」的状态。
+- **实机验收**：Xiaomi 15 Pro（Android 17）上确认 MD3E 首页、编辑页地图 / 单顶栏 / 单底栏、模拟页地图 / 当前位置蓝点 / 里程步数心率更新 / 停止后进程存活；Miuix rc05 首页右上刷新与精简自检正常。
+- **待办**：设置页「诊断开关位于首页」的文案修改晚于当前安装包，最终 release 需在文案修改后重建；Miuix 路由编辑 / 模拟在 rc05 下尚未重新实机验收。
