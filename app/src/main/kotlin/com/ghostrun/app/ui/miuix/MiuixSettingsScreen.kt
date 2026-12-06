@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Wifi
@@ -157,6 +158,7 @@ internal fun MiuixSettingsScreen(
 
         else -> SettingsHome(
             onOpenCategory = onStageChange,
+            onOpenOobe = actions.onOpenOobe,
             scrollConnection = scrollConnection,
             scrollState = homeScrollState,
             bottomPadding = bottomPadding,
@@ -173,6 +175,7 @@ internal fun MiuixSettingsScreen(
 @Composable
 private fun SettingsHome(
     onOpenCategory: (Int) -> Unit,
+    onOpenOobe: () -> Unit = {},
     scrollConnection: NestedScrollConnection? = null,
     scrollState: ScrollState = rememberScrollState(),
     bottomPadding: Dp = 24.dp,
@@ -229,6 +232,15 @@ private fun SettingsHome(
                 title = "关于",
                 subtitle = "应用名称、版本信息与相关入口",
                 onClick = { onOpenCategory(6) },
+            )
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            SettingsCategoryRow(
+                icon = Icons.Filled.RocketLaunch,
+                title = "首次启动引导",
+                subtitle = "重新查看权限、作用域与定位残留说明",
+                onClick = onOpenOobe,
             )
         }
     }
@@ -697,14 +709,22 @@ private fun AppearanceSection(
                 selectedLabel = when (uiTheme) {
                     AppUiTheme.MIUIX -> "Miuix"
                     AppUiTheme.MD3E -> "MD3E"
+                    AppUiTheme.COUI -> "COUI"
                 },
                 subtitle = "切换后立即生效，偏好会保留到下次启动",
                 options = listOf(
                     "Miuix" to "完整 Miuix 界面（默认）",
                     "MD3E" to "Material 3 简版界面",
+                    "COUI" to "ColorOS 17 风格界面（COUI-Kit）",
                 ),
                 onSelect = { idx ->
-                    onUiThemeChange(if (idx == 0) AppUiTheme.MIUIX else AppUiTheme.MD3E)
+                    onUiThemeChange(
+                        when (idx) {
+                            0 -> AppUiTheme.MIUIX
+                            1 -> AppUiTheme.MD3E
+                            else -> AppUiTheme.COUI
+                        },
+                    )
                 },
             )
 

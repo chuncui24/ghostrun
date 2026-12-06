@@ -51,6 +51,9 @@ enum class AppThemeMode {
 enum class AppUiTheme {
     MIUIX,
     MD3E,
+
+    /** ColorOS 17 风格（COUI-Kit）：与 MD3E 共用页面结构，换成 COUI 的组件与色板。 */
+    COUI,
 }
 
 /**
@@ -274,6 +277,17 @@ class SettingsStore(context: Context) {
         }
 
     /**
+     * 首次启动引导（OOBE）是否已完成（issue #30）。
+     *
+     * 只控制「是否主动弹出引导」；设置页始终可以重新进入，重入不会复位任何配置。
+     */
+    var oobeCompleted: Boolean
+        get() = prefs.getBoolean(KEY_OOBE_COMPLETED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_OOBE_COMPLETED, value).apply()
+        }
+
+    /**
      * 组装一份 [SimulationConfig]，与 [com.ghostrun.app.service.MockLocationService] 共用同一份持久化字段。
      */
     fun toSimulationConfig(): SimulationConfig {
@@ -338,6 +352,7 @@ class SettingsStore(context: Context) {
         const val KEY_TRACK_JSON = "track_json"
         const val KEY_TRACKS_JSON = "tracks_json"
         const val KEY_ACTIVE_TRACK_ID = "active_track_id"
+        const val KEY_OOBE_COMPLETED = "oobe_completed"
         const val KEY_DISTANCE = "distance"
         const val KEY_STEPS = "steps"
         const val KEY_RUNNING = "running"

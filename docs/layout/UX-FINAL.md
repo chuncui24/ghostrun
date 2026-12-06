@@ -1279,3 +1279,60 @@ miuix 全家桶统一 `0.9.5-rc05`：`miuix-ui-android`、`miuix-preference-andr
 2. 省电策略设为无限制后，首页「省电策略」是否从待确认变绿；
 3. 实况通知是否在状态栏胶囊 / 锁屏出现，暂停 / 停止按钮是否生效；
 4. 若 HyperOS 4 未开放 AOSP 实况通知，确认普通通知仍正常（降级路径）。
+
+## 42. 首次启动引导（OOBE，issue #30）（2026-12-07 第十四轮）
+
+首次安装后按顺序完成权限 / 作用域配置，完成一次后不再主动弹出；**设置页始终可以重新进入**（「设置 → 首次启动引导」）。
+
+### 42.1 产品取舍（回答 issue #30 的「待确认」）
+
+| 问题 | 结论 |
+|---|---|
+| 一次性还是可重入 | 一次性（`SettingsStore.oobeCompleted` 落盘）+ 设置页可重入；重入只重放引导，不复位任何配置 |
+| 是否强制完成 root / LSPosed | **不强制**。两项标为「增强能力」，必需项只有模拟位置 / 定位 / 通知；必需项未完成也允许进入主界面，完成页如实提示「还有 N 项必需配置未完成」 |
+| 两套主题 | 两套都实现，共用同一份步骤模型与检查结果，只在 Miuix / MD3E 的 content 层换皮 |
+
+### 42.2 页面结构
+
+固定 10 步，顺序 = 依赖顺序（先 root/框架，再系统授权，最后说明与汇总）：
+
+```
+欢迎 → Root → LSPosed+作用域 → 模拟位置* → 定位* → 前台服务/通知* → 身体活动 → WRITE_SECURE_SETTINGS → 定位残留说明 → 完成汇总
+```
+
+（* = 必需项）
+
+每页统一版式：
+
+- 顶部：`首次启动引导` + 右侧「跳过引导」（退出整条引导并落盘完成标记）；
+- 进度：`第 N / 10 步`（必需项追加 `· 必需项`）+ 10 段进度条；
+- 正文：56dp 圆角图标 → 26sp 标题 → 14sp 说明 → **状态卡**（状态图标 + 结论 + 一句可操作的原因 + 本步动作按钮）→ 要点卡（最多 3 条）→ 次动作（如「打开 LSPosed 管理器」）；
+- 底部：`上一步`（首步隐藏）+ `下一步`（末步为「进入 GhostRun」）。
+
+规则：
+
+- **下一步永远可用**：没达成也允许继续，但会把该步记入「已跳过」，完成页不伪装成功；
+- 状态检查复用 `EnvironmentChecker`（与首页自检同一口径），另补通知权限 / `ACTIVITY_RECOGNITION` / `WRITE_SECURE_SETTINGS`；
+- 从系统设置或权限弹窗返回时自动重新检测（`LifecycleEventEffect(ON_RESUME)`），不需要手动刷新；
+- WRITE_SECURE_SETTINGS 提供「复制 adb 命令」与「用 Root 授权」两条路，命令用等宽字体展示。
+
+### 42.3 与 #26 / #29 的关系
+
+- **#26（残留清理）**：引导只做「告知」（第 9 步），不重复实现清理；文案与 `LocationLeakGuard` 的实际判定一致（服务存活则不清、已退出才清）。
+- **#29（作用域预设 + 自定义）**：`OobeChecks.lsposedCheck()` 目前用 `listOf(GhostRunModule.TARGET_YUNZHI)` 单目标判定，注释已标出 #29 落地后只需把 targets 换成 `effectiveScopeTargets`，判定逻辑不变。
+
+### 42.4 代码位置（#24 重构后的接入点）
+
+- 步骤模型与文案（唯一真源）：`ui/oobe/OobeModel.kt`
+- 实时检查：`ui/oobe/OobeChecks.kt`
+- 流程宿主（状态机 / 权限请求 / root / 作用域 / 剪贴板）：`ui/oobe/OobeScreen.kt`
+- 两套 UI：`ui/oobe/MiuixOobeContent.kt` / `ui/oobe/M3eOobeContent.kt`
+- 首启判定：`MainViewModel` 初始化时 `showOobe = !settings.oobeCompleted`，`MainUiState.showOobe` 驱动；
+- 整屏切换：`ui/GhostRunRoot.kt` 在 `GhostRunTheme` 内用 `if (state.showOobe)` 替换主壳；
+- 设置重入：`SettingsActions.onOpenOobe`（两套设置页共用），Miuix / M3e 设置主页各一行「首次启动引导」。
+
+### 42.5 硬规则
+
+- **引导页是独立整屏**，不进主壳 `NavDisplay` / `AnimatedContent`，所以不触发 §28 的跨页 alpha 限制；
+- 两套主题只允许在 content 层分叉，**步骤顺序、文案、检查口径必须在 `OobeModel` / `OobeChecks` 里保持唯一**，禁止在 UI 文件里各写一份；
+- 新增步骤只改 `OobeSteps.all`，进度条与完成页汇总会自动跟着变。

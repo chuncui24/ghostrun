@@ -63,6 +63,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
             monetEnabled = settings.monetEnabled,
             useSatelliteMap = settings.useSatelliteMap,
             wifiBlockMode = settings.wifiBlockMode,
+            // 首次启动（或升级到本版本后第一次启动）主动弹一次引导，完成即落盘（issue #30）。
+            showOobe = !settings.oobeCompleted,
         ),
     )
     val uiState = _uiState.asStateFlow()
@@ -163,6 +165,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     }
 
     // ---------- 权限 ----------
+
+    /**
+     * 处理冷启动 / onNewIntent 收到的入口意图。
+     *
+     * 目前只有「点实况通知回到模拟页」：通知本身只带 extra，真正的页面切换
+     * 交给主壳消费 [MainUiState.openSimulateTick]，ViewModel 不碰 UI 导航。
+     */
+    fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(MainActivity.EXTRA_OPEN_SIMULATE, false)) {
+            // 同一个 Intent 会被 Activity 复用，消费后清掉，旋转重建不重复触发。
+            intent.removeExtra(MainActivity.EXTRA_OPEN_SIMULATE)
+            // 通知可能在服务刚起、进度还没同步时点进来：先补一次，主壳才能判断有无路线。
+            syncProgressFromPrefs()
+            _uiState.update { it.copy(openSimulateTick = it.openSimulateTick + 1) }
+        }
+    }
 
     /** Activity 回到前台时调用：系统设置里改了权限，界面要跟上。 */
     fun refreshPermissions() {
@@ -605,6 +624,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     override fun onUseSatelliteMapChange(enabled: Boolean) {
         _uiState.update { it.copy(useSatelliteMap = enabled) }
         settings.useSatelliteMap = enabled
+    }
+
+    override fun onOpenOobe() {
+        _uiState.update { it.copy(showOobe = true) }
+    }
+
+    override fun onFinishOobe() {
+        settings.oobeCompleted = true
+        _uiState.update { it.copy(showOobe = false) }
     }
 
     companion object {

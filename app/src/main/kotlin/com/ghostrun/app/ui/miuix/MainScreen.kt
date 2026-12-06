@@ -230,6 +230,10 @@ fun MainScreen(
     onStopRecording: () -> Unit = {},
     onSaveRecordedTrack: (Track) -> Unit = {},
     onRequestMockPermission: () -> Unit,
+    /** 设置页「首次启动引导」重入入口（issue #30）。 */
+    onOpenOobe: () -> Unit = {},
+    /** 通知点进来时 +1：主壳切到「路径 → 模拟」。 */
+    openSimulateTick: Int = 0,
 ) {
     val context = LocalContext.current
     var environmentChecks by remember { mutableStateOf(listOf<EnvCheck>()) }
@@ -254,6 +258,7 @@ fun MainScreen(
         onMonetChange = onMonetChange,
         onUseSatelliteMapChange = onUseSatelliteMapChange,
         onWifiBlockModeChange = onWifiBlockModeChange,
+        onOpenOobe = onOpenOobe,
     )
 
     fun refreshChecks() {
@@ -335,6 +340,20 @@ fun MainScreen(
             pendingPush = null
             pushRoute(key)
         }
+    }
+
+    // 实况通知 / 常驻通知点进来：回到「路径」一级页，下一帧再 push 模拟页
+    // （同帧 pop + push 会被 NavDisplay 判成 replace → 没有转场）。
+    // 路线库为空（服务已停、路线被删）时只落到路径列表，不硬进空模拟页。
+    LaunchedEffect(openSimulateTick) {
+        if (openSimulateTick <= 0) return@LaunchedEffect
+        if (backStack.lastOrNull() == MiuixRoute.Simulate) return@LaunchedEffect
+        nav.popUntil { it is MiuixRoute.TopTab }
+        if (backStack.lastOrNull() != MiuixRoute.TopTab(1)) {
+            nav.replace(MiuixRoute.TopTab(1))
+            tabSwitchTick++
+        }
+        if (tracks.isNotEmpty()) pendingPush = MiuixRoute.Simulate
     }
 
     fun startNewRoute() {
