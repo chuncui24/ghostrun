@@ -340,7 +340,7 @@ internal fun MiuixPermissionGuideScreen(
                     title = "自启动",
                     detail = "允许开机或进程被清理后由系统拉起，模拟中断后可自动恢复。",
                     status = null,
-                    statusText = "需手动确认",
+                    statusText = "手动确认",
                     actionText = "去开启",
                     onAction = { HyperOsSettings.open(context, HyperOsEntry.AUTOSTART) },
                 )
@@ -349,7 +349,7 @@ internal fun MiuixPermissionGuideScreen(
                     title = "后台弹出页面",
                     detail = "HyperOS 的「后台弹出界面」开关，后台拉起界面时需要；按系统实际文案为准。",
                     status = null,
-                    statusText = "需手动确认",
+                    statusText = "手动确认",
                     actionText = "去开启",
                     onAction = { HyperOsSettings.open(context, HyperOsEntry.BACKGROUND_POPUP) },
                 )

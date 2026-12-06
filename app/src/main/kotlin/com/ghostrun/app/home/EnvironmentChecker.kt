@@ -44,22 +44,22 @@ class EnvironmentChecker(private val context: Context) {
         add(locationPermissionCheck())
         add(foregroundServiceCheck())
         // HyperOS 的省电策略只对小米系设备有意义，其他品牌不生成这一项，
-        // 免得首页状态卡被一个永远「待确认」的检查项拖黄。
+        // 免得首页状态卡被一个永远「手动确认」的检查项拖黄。
         if (HyperOsSettings.isHyperOs()) add(batteryPolicyCheck())
     }
 
     /**
      * HyperOS 省电策略：唯一可编程读取的是系统电池优化白名单。
      *
-     * 「省电策略 → 无限制」会同步到该白名单；读不到时显示「待确认」并给出路径，
-     * 不谎报「已无限制」。
+     * 「省电策略 → 无限制」会同步到该白名单；读不到时诚实显示「手动确认」并给出路径，
+     * 不谎报「已无限制」，也不再写成含糊的「待确认」。
      */
     private fun batteryPolicyCheck(): EnvCheck {
         val unrestricted = HyperOsSettings.isBatteryUnrestricted(context)
         return EnvCheck(
             id = ID_BATTERY_UNRESTRICTED,
             label = "省电策略",
-            value = if (unrestricted) "无限制" else "待确认",
+            value = if (unrestricted) "无限制" else "手动确认",
             status = if (unrestricted) EnvStatus.OK else EnvStatus.PENDING,
             detail = if (unrestricted) {
                 "已加入电池优化白名单"

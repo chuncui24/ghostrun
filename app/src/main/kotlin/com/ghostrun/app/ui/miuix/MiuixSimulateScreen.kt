@@ -384,6 +384,7 @@ internal fun MiuixSimulateScreen(
                     text = "模拟位置未授权 · 去授权",
                     onClick = onRequestMockPermission,
                     modifier = Modifier.fillMaxWidth(),
+                    onMap = true,
                 )
             }
 
@@ -393,6 +394,7 @@ internal fun MiuixSimulateScreen(
                         text = "暂停模拟",
                         onClick = onPause,
                         modifier = Modifier.fillMaxWidth(),
+                        onMap = true,
                     )
                 }
                 paused -> {
@@ -402,6 +404,7 @@ internal fun MiuixSimulateScreen(
                         enabled = mockPermission,
                         modifier = Modifier.fillMaxWidth(),
                         role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
+                        onMap = true,
                     )
                 }
                 else -> {
@@ -411,6 +414,7 @@ internal fun MiuixSimulateScreen(
                         enabled = mockPermission,
                         modifier = Modifier.fillMaxWidth(),
                         role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
+                        onMap = true,
                     )
                 }
             }

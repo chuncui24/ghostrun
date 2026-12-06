@@ -14,6 +14,10 @@ targetSdk = "37"
 composeBom = "2026.11.01"
 material3 = "1.5.0"
 
+# COUI-Kit 17：ColorOS 17 风格的 Compose 组件库（第三套界面皮肤）。
+# minSdk 31 / compileSdk 37.1 / AGP 9.1 基线，与本项目一致。
+coui = "17.0.0"
+
 androidxCore = "1.19.1"
 androidxActivity = "1.13.0"
 androidxLifecycle = "2.11.1"
@@ -39,6 +43,9 @@ compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
 compose-material3 = { group = "androidx.compose.material3", name = "material3", version.ref = "material3" }
 compose-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
+
+# COUI-Kit：ColorOS 风格组件（Scaffold / 顶栏 / 底栏 / Group / Item / Button / Switch / Slider）。
+coui = { group = "io.github.itoseo", name = "coui", version.ref = "coui" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 kotlin-test-junit = { group = "org.jetbrains.kotlin", name = "kotlin-test-junit", version.ref = "kotlin" }

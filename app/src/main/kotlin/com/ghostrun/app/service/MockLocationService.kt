@@ -794,10 +794,22 @@ class MockLocationService : Service() {
         }
     }
 
+    /**
+     * 点通知回到「路径 → 模拟」。
+     *
+     * 之前只带一个裸 Intent，Activity 已有任务时会被拉到首页（默认 tab），
+     * 用户以为「通知点进去没反应 / 回错页」。现在：
+     * 1. 带 [MainActivity.EXTRA_OPEN_SIMULATE]，由 ViewModel 发一次打开模拟页事件；
+     * 2. SINGLE_TOP + CLEAR_TOP，复用栈里的 MainActivity 并走 onNewIntent，不叠新实例；
+     * 3. 固定 requestCode，避免每次 updateNotification 都新建 PendingIntent。
+     */
     private fun contentIntent(): PendingIntent {
-        val intent = Intent(this, MainActivity::class.java)
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(MainActivity.EXTRA_OPEN_SIMULATE, true)
+        }
         return PendingIntent.getActivity(
-            this, 0, intent,
+            this, REQ_OPEN_SIMULATE, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
@@ -830,16 +842,28 @@ class MockLocationService : Service() {
 
         // setRequestPromotedOngoing 是 API 36.1 才有的方法：36.0 只有普通进度样式。
         if (live && Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
+            // 实况通知的排版只依赖 ProgressStyle 的三件事：进度值、分段、跟点图标。
+            // 之前只给 progress、没有 segments，系统按「空分段」画轨道，进度条和跟点图标
+            // 会挤在一起（实机反馈排版错乱）；这里补一个整段 + 关掉 styledByProgress，
+            // 让系统按标准实况卡片排版，不再拿进度去改整张卡片的配色。
             val style = Notification.ProgressStyle()
+                .setStyledByProgress(false)
+                .setProgressIndeterminate(false)
                 .setProgress(progress)
+                .setProgressSegments(
+                    listOf(Notification.ProgressStyle.Segment(PROGRESS_MAX)),
+                )
                 .setProgressTrackerIcon(Icon.createWithResource(this, R.drawable.ic_stat_run))
             val builder = Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("GhostRun 模拟定位")
+                // 标题只留应用名，状态放正文：之前「GhostRun 模拟定位」+「模拟中 · …」
+                // 在实况卡片里两行都在说「模拟」，换行后很难读。
+                .setContentTitle("GhostRun")
                 .setContentText(text)
                 .setSmallIcon(R.drawable.ic_stat_run)
                 .setContentIntent(contentIntent())
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+                .setShowWhen(false)
                 .setStyle(style)
                 .setRequestPromotedOngoing(true)
                 .setShortCriticalText(LiveUpdate.shortText(shortCriticalText()))
@@ -848,12 +872,13 @@ class MockLocationService : Service() {
         }
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("GhostRun 模拟定位")
+            .setContentTitle("GhostRun")
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_stat_run)
             .setContentIntent(contentIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setShowWhen(false)
         if (promote) {
             builder.addAction(
                 NotificationCompat.Action(
@@ -977,6 +1002,8 @@ class MockLocationService : Service() {
         /** 通知操作按钮的 PendingIntent requestCode。 */
         private const val REQ_TOGGLE = 11
         private const val REQ_STOP = 12
+        /** 点通知正文回到模拟页。 */
+        private const val REQ_OPEN_SIMULATE = 13
 
         /** 进度落盘间隔：2s 足够，1Hz 只会白白增加磁盘写。 */
         private const val SAVE_INTERVAL_MS = 2_000L

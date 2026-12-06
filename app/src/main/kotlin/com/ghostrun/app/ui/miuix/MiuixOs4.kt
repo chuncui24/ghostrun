@@ -54,12 +54,28 @@ internal fun MiuixOs4Button(
     enabled: Boolean = true,
     role: GlassDialogButtonRole = GlassDialogButtonRole.Normal,
     minHeight: Dp = 44.dp,
+    onMap: Boolean = false,
 ) {
+    // 地图上的按钮：GlassDialogButton 本体只有很淡的半透明填充，直接叠在浅色地图上
+    // 几乎看不见（实机反馈「底下按钮变透明」）。这里补一层不透明 surface 胶囊 + 细边 + 阴影，
+    // 玻璃层仍保留按压/材质，只是底下有实色兜底。
+    val shape = RoundedCornerShape(26.dp)
+    val surfaced = if (onMap) {
+        modifier
+            .shadow(8.dp, shape, clip = false)
+            .background(MiuixTheme.colorScheme.surface, shape)
+            .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f), shape)
+    } else {
+        modifier
+    }
     GlassDialogButton(
         onClick = onClick,
-        modifier = modifier,
+        modifier = surfaced,
         enabled = enabled,
         role = role,
+        // 组件默认圆角是 16dp（GlassDialogButtonDefaults 的 getter 是 internal，读不到）；
+        // 地图上的按钮用 26dp 与表面层对齐。
+        cornerRadius = if (onMap) 26.dp else 16.dp,
         minHeight = minHeight,
         insideMargin = PaddingValues(horizontal = 10.dp),
     ) {
