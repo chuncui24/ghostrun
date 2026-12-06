@@ -1,6 +1,7 @@
 package com.ghostrun.app.ui.miuix
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -44,6 +46,7 @@ import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackRecorderState
 import com.ghostrun.core.sim.SimulationConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -259,7 +262,31 @@ fun MainScreen(
 
     /** 进二级页：push 前判重，重复的 contentKey 会被 NavDisplay 拒绝。 */
     fun pushRoute(key: MiuixRoute) {
-        if (key !in backStack) nav.push(key)
+        if (key !in backStack) {
+            nav.push(key)
+        } else {
+            // 已在栈里：回到已有实例（popUntil 恒保留根），不要静默吞掉点击。
+            nav.popUntil { it == key }
+        }
+    }
+
+    /**
+     * 分两帧执行的 push。
+     *
+     * 同一帧里 pop + push 会让 `backStack.lastIndex` 保持不变，`NavDisplay` 的
+     * `animateTopTo`（`LaunchedEffect(target)`）不会重启、离开条目又因为
+     * `index < currentSize` 被 `renderEntries` 直接过滤掉 —— 结果是**完全没有转场**的瞬切。
+     * 所以先让 pop 落地一帧（离开条目开始退场），下一帧再 push（lastIndex 变化 → 真正触发进入转场）。
+     */
+    var pendingPush by remember { mutableStateOf<MiuixRoute?>(null) }
+
+    LaunchedEffect(pendingPush) {
+        val key = pendingPush ?: return@LaunchedEffect
+        withFrameNanos { }
+        if (pendingPush == key) {
+            pendingPush = null
+            pushRoute(key)
+        }
     }
 
     fun startNewRoute() {
@@ -341,7 +368,10 @@ fun MainScreen(
             return
         }
         if (backStack.lastOrNull() is MiuixRoute.SettingsPage) {
-            nav.replace(key)
+            // 设置 stage 之间：不能同帧 pop + push（会被 NavDisplay 判成 replace → 瞬切），
+            // 分两帧执行才能保住原来的滑动转场。
+            nav.pop()
+            pendingPush = key
         } else {
             nav.push(key)
         }
@@ -555,22 +585,25 @@ fun MainScreen(
                 onResetRecording = onResetRecording,
                 onSaveTrack = { recordedTrack, goToEditor ->
                     onSaveRecordedTrack(recordedTrack)
-                    // 退出录制页；选择「去编辑」时再进编辑页（同一帧 pop+push，NavDisplay 按替换处理）。
+                    // 退出录制页；选择「去编辑」时下一帧再进编辑页。
+                    // 同帧 pop + push 会被 NavDisplay 判成替换（lastIndex 不变 → 无转场），分两帧才真正触发转场。
                     nav.pop()
-                    if (goToEditor) pushRoute(MiuixRoute.RouteEditor)
+                    if (goToEditor) pendingPush = MiuixRoute.RouteEditor
                 },
                 onDiscardAndBack = ::exitRecording,
             )
         }
     }
 
-    // 两处无缝（Expansion）过渡共用的预设；containerColor 必须是目标页背景色。
-    val expansionContainerColor = MiuixTheme.colorScheme.surface
-    val expansionTransition = remember(expansionContainerColor) {
-        NavTransitions.expansion(containerColor = expansionContainerColor)
-    }
-
     MiuixTheme(controller = controller) {
+        // 两处无缝（Expansion）过渡共用的预设；containerColor 必须是目标页背景色。
+        // 必须在 MiuixTheme {} 内部读：LocalColors 是 staticCompositionLocalOf，
+        // 在主题外读到的是库默认浅色 surface，与 app 的深色 / Monet 无关。
+        val expansionContainerColor = MiuixTheme.colorScheme.surface
+        val expansionTransition = remember(expansionContainerColor) {
+            NavTransitions.expansion(containerColor = expansionContainerColor)
+        }
+
         // OS4 玻璃底栏的采样源：必须是「页面内容本身」，不能把底栏自己也录进去。
         val backdrop = rememberLayerBackdrop()
         CompositionLocalProvider(LocalMiuixBackdrop provides backdrop) {
@@ -668,9 +701,14 @@ fun MainScreen(
                     currentRoute == MiuixRoute.RouteRecord && hasUnsavedRecording
                 val backToHomeTab =
                     backStack.size == 1 && currentRoute is MiuixRoute.TopTab && currentRoute.index != 0
-                BackHandler(enabled = blockBackForRecord || backToHomeTab) {
-                    if (blockBackForRecord) recordExitPromptTick++ else selectTopTab(0)
+                // 录制页拦截返回：消费掉整个手势（NavDisplay 收不到 progress，页面不会跟手，
+                // 也就不存在「卡在跟手位置」），只有 commit 才弹确认框，cancel 什么都不做。
+                // 行为变化：录制页有未保存轨迹时，返回手势不再有跟手动画 + 弹性回位。
+                PredictiveBackHandler(enabled = blockBackForRecord) { progress ->
+                    progress.collect { }
+                    recordExitPromptTick++
                 }
+                BackHandler(enabled = backToHomeTab) { selectTopTab(0) }
             }
         }
         }
@@ -686,7 +724,12 @@ fun MainScreen(
 @Composable
 private fun MiuixPageFrame(content: @Composable () -> Unit) {
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            // 每页自带不透明底：NavDisplay 只有一层全局 backdropColor（静止时被不透明的栈顶页盖住），
+            // NavEntryHost 的 entryModifier / contentModifier 都不带背景，dimAmount = 0f 也没有遮罩；
+            // opaqueDepth = 1f 保留的被覆盖页会从上层页的透明区透出来（§28「控件堆叠」）。
+            .background(MiuixTheme.colorScheme.surface),
         contentAlignment = Alignment.TopCenter,
     ) {
         Box(
@@ -715,7 +758,12 @@ private fun MiuixTabPage(
     content: @Composable (NestedScrollConnection) -> Unit,
 ) {
     val scrollBehavior = MiuixScrollBehavior()
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            // 页内根也不透明：与 MiuixPageFrame 的外层底色一致，避免转场时透出被覆盖页。
+            .background(MiuixTheme.colorScheme.surface),
+    ) {
         if (large) {
             TopAppBar(
                 title = title,
