@@ -92,6 +92,8 @@ internal fun MiuixRouteListScreen(
     scrollConnection: NestedScrollConnection? = null,
     scrollState: ScrollState = rememberScrollState(),
     bottomPadding: Dp = 24.dp,
+    /** 路线卡片的附加 modifier（miuix-nav 的 navTransitionSource 无缝过渡源）。 */
+    trackCardModifier: Modifier = Modifier,
 ) {
     var renameTarget by remember { mutableStateOf<Track?>(null) }
     var deleteTarget by remember { mutableStateOf<Track?>(null) }
@@ -124,7 +126,7 @@ internal fun MiuixRouteListScreen(
 
         for (track in tracks) {
             val selected = track.id == activeTrackId
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().then(trackCardModifier)) {
                 BasicComponent(
                     title = track.name.ifBlank { "未命名路线" },
                     summary = buildString {
