@@ -286,7 +286,6 @@ fun MainScreen(
         selectedPage == 2 && settingsStage > 0 -> MiuixRoute.SettingsPage(settingsStage)
         else -> MiuixRoute.TopTab(selectedPage)
     }
-    val hideBottomBar = currentRoute.isDetail
     val backTarget = currentRoute.parentRoute()
 
     fun exitSimulation() {
@@ -338,11 +337,20 @@ fun MainScreen(
     // 这样拖动时只走绘制阶段，不会每帧重组整棵树。
     val gestureActive by remember { derivedStateOf { backProgress.value > 0.001f } }
     var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    // 跟手位移只作用于「发起手势的那一页」。不能再用 isTop：
+    // performBack() 切换路由后目标页会变成 current，若它继承 p≈1 就会被推出屏幕闪黑。
+    var backSourceRoute by remember { mutableStateOf<MiuixRoute?>(null) }
     // 手势提交后不再播常规转场：当前页已经在屏幕外、目标页也已经画在下面，直接落位最自然。
     var skipNextTransition by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentRoute) {
         skipNextTransition = false
+        if (backSourceRoute != null && backSourceRoute != currentRoute) {
+            backSourceRoute = null
+            if (backProgress.value > 0.001f) {
+                backProgress.snapTo(0f)
+            }
+        }
         if (backProgress.value > 0.001f) {
             backProgress.animateTo(
                 targetValue = 0f,
@@ -355,6 +363,7 @@ fun MainScreen(
         try {
             progress.collect { backEvent ->
                 backSwipeEdge = backEvent.swipeEdge
+                if (backSourceRoute == null) backSourceRoute = currentRoute
                 backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
             }
             // 只有「返回确实会切页」时才跳过常规转场：
@@ -363,14 +372,28 @@ fun MainScreen(
                 currentRoute == MiuixRoute.RouteRecord &&
                     (recordingState.phase != RecordingPhase.IDLE || recordingState.points.isNotEmpty())
                 )
-            skipNextTransition = backChangesRoute
-            performBack()
-            backProgress.snapTo(0f)
+            if (backChangesRoute) {
+                skipNextTransition = true
+                performBack()
+                // 旧页仍带着 p≈1 但在屏幕外；路由切到目标页后它不再命中 backSourceRoute，
+                // 目标页从 p=0 开始绘制，不会出现「先闪回原页再切页」。
+                backProgress.snapTo(0f)
+                backSourceRoute = null
+            } else {
+                skipNextTransition = false
+                performBack()
+                backProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = folmeSpring(damping = 0.85f, response = 0.35f),
+                )
+                backSourceRoute = null
+            }
         } catch (_: CancellationException) {
             backProgress.animateTo(
                 targetValue = 0f,
                 animationSpec = folmeSpring(damping = 0.85f, response = 0.35f),
             )
+            backSourceRoute = null
         }
     }
 
@@ -591,7 +614,12 @@ fun MainScreen(
                     selectedIndex = selectedPage,
                     onSelect = { selectTopTab(it) },
                     backdrop = backdrop,
-                    visible = !hideBottomBar,
+                    visible = !(
+                        // 跟手返回时按目标页决定底栏：从二级页回一级页，底栏应随目标页
+                        // 一起在下面出现，不能等松手后突然弹出来。
+                        backTarget?.takeIf { gestureActive }?.isDetail
+                            ?: currentRoute.isDetail
+                        ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp),
@@ -624,14 +652,13 @@ fun MainScreen(
                     },
                     label = "miuix_page_transition",
                 ) { route ->
-                    val isTop = route == currentRoute
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             // 页面自己必须不透明（转场时两页共存），且只做位移、不改 alpha。
-                            // 跟手进度在 graphicsLayer 里读，拖动时只重绘不重组。
+                            // 跟手位移只认「发起手势的旧页」，目标页永远从 p=0 起画。
                             .graphicsLayer {
-                                val p = if (isTop) backProgress.value else 0f
+                                val p = if (backSourceRoute == route) backProgress.value else 0f
                                 translationX = p * size.width
                                 // 轻微缩小 + 左上角 28dp 圆角 + 阴影，模拟 OS4 的「卡片式返回」。
                                 // 目标页保持原色，不再压黑遮罩。

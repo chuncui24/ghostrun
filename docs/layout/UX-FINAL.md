@@ -1109,5 +1109,7 @@ MD3E 的 `RouteEditorScreen` 不再把两排操作按钮当作 `Column` 的独�
 
 - **Miuix**：前进/切 Tab 时，旧页改为 `slideOutHorizontally(spec) { 1 }`，只做 1px 位移，既让退出动画真正运行到目标页盖满，又在视觉上保持原地；返回时目标页改为 `slideInHorizontally(spec) { 1 }`，保证起始帧就绘制在旧页下方。这样三处转场都始终至少有一张不透明页面在屏幕上。
 - **关键坑**：把退出偏移写成 `0` 时，Compose 会把这个 `slideOut` 当成“已经完成”，旧页在目标页滑入前就被移除，转场开头会露出一帧黑底；必须留 1px 的非零位移。
+- **预测返回手势**：跟手位移只能作用于 `backSourceRoute`（发起手势的旧页），不能再用 `route == currentRoute`。`performBack()` 后目标页会成为 current，如果继承 `p≈1` 的 `translationX`，第一帧会被推出屏幕；提交时也不能先 `snapTo(0)` 再切路由，否则旧页会先闪回全屏。正确顺序是 `performBack()` → `backProgress.snapTo(0f)` → 清空 `backSourceRoute`；取消手势则弹性回位。
+- **手势返回的底栏**：`visible` 在跟手期间按 `backTarget.isDetail` 判断，从二级页回一级页时底栏随目标页一起出现，不等到松手后突然弹一下。
 - **MD3E**：同一套几何同步修改。
 - **验收**：`build.cmd check` 通过；重点回归 Miuix 设置主页 ↔ 外观、设置 ↔ 首页，以及 MD3E 路径编辑 ↔ 模拟。
