@@ -1,0 +1,41 @@
+package com.ghostrun.app.ui.settings
+
+import com.ghostrun.app.data.AppThemeMode
+import com.ghostrun.app.data.AppUiTheme
+import com.ghostrun.app.data.HeartRateStrategy
+import com.ghostrun.app.data.WifiBlockMode
+import com.ghostrun.core.sim.SimulationConfig
+
+/**
+ * 设置页的共享数据模型。
+ *
+ * 两套 UI（Miuix / MD3E）之前各有一份 14 参数的入口签名，业务值 + 回调全部平铺，
+ * 新增一个设置项要同时改两个签名和两个调用点。这里把「业务值」收进一个不可变模型，
+ * 「业务动作」收进 [SettingsActions]，UI 只负责渲染与转发。
+ */
+data class SettingsState(
+    val config: SimulationConfig,
+    val heartRateStrategy: HeartRateStrategy,
+    val lastEnabledMaxSpeedMps: Float,
+    val themeMode: AppThemeMode,
+    val uiTheme: AppUiTheme,
+    val monetEnabled: Boolean,
+    val useSatelliteMap: Boolean,
+    val wifiBlockMode: WifiBlockMode,
+)
+
+/**
+ * 设置页可触发的业务动作。
+ *
+ * 用「一组 lambda」而不是接口：两套 UI 都只是转发，不需要多态实现，
+ * 传值也比匿名 object 更轻。新增设置项时只有这里和两个控件需要加。
+ */
+class SettingsActions(
+    val onConfigChange: (SimulationConfig) -> Unit,
+    val onHeartRateStrategyChange: (HeartRateStrategy) -> Unit,
+    val onThemeModeChange: (AppThemeMode) -> Unit,
+    val onUiThemeChange: (AppUiTheme) -> Unit,
+    val onMonetChange: (Boolean) -> Unit,
+    val onUseSatelliteMapChange: (Boolean) -> Unit,
+    val onWifiBlockModeChange: (WifiBlockMode) -> Unit,
+)

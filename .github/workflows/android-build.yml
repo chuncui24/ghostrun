@@ -141,7 +141,7 @@ jobs:
           find app/build/outputs/apk -name '*.apk' -exec ls -la {} \;
 
       - name: Upload debug APK (arm64-v8a)
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: ghostrun-debug-arm64
           path: app/build/outputs/apk/debug/*arm64-v8a*.apk
@@ -191,7 +191,7 @@ jobs:
           Get-Item "editor/build/jpackage/GhostRunEditor-windows.zip" | Format-List Name,Length
 
       - name: Upload desktop editor artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: ghostrun-editor-windows
           path: editor/build/jpackage/GhostRunEditor-windows.zip

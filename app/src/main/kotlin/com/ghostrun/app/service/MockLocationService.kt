@@ -1,5 +1,6 @@
 package com.ghostrun.app.service
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,6 +10,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
@@ -20,6 +22,7 @@ import android.os.Process
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.ghostrun.app.MainActivity
+import com.ghostrun.app.R
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.util.WifiRootController
 import com.ghostrun.core.geo.GeoPoint
@@ -28,6 +31,7 @@ import androidx.core.content.ContextCompat
 import com.ghostrun.core.sim.PathJitterSide
 import com.ghostrun.core.sim.SimulationConfig
 import java.util.Locale
+import kotlin.math.roundToInt
 import com.ghostrun.core.sim.SimFrame
 import com.ghostrun.core.sim.TrackSimulator
 
@@ -80,6 +84,10 @@ class MockLocationService : Service() {
     private var lastTickAt = 0L
     /** Settings.Global 跨进程串的写入节流。 */
     private var lastGlobalWriteAt = 0L
+    /** Android 16+ 实况通知（Live Updates）是否可用：系统支持且用户没关。 */
+    private var liveUpdateSupported = false
+    /** 实况通知进度刷新节流，避免 1Hz 通知刷新把 SystemUI 打满。 */
+    private var lastNotificationUpdateAt = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -112,6 +120,7 @@ class MockLocationService : Service() {
         }
 
         createNotificationChannel()
+        liveUpdateSupported = LiveUpdate.isSupported(this)
         startForeground(NOTIFICATION_ID, buildNotification("准备中"))
 
         acquireWakeLock()
@@ -450,7 +459,8 @@ class MockLocationService : Service() {
         running = true
         paused = false
         lastTickAt = 0L
-        updateNotification("模拟中")
+        lastNotificationUpdateAt = 0L
+        updateNotification(runningText())
         handler.post(tickRunnable)
         publishProgress()
     }
@@ -467,7 +477,7 @@ class MockLocationService : Service() {
             .putBoolean(KEY_RUNNING, false)
             .putBoolean(KEY_PAUSED, true)
             .apply()
-        updateNotification("已暂停")
+        updateNotification(pausedText())
         publishProgress()
         broadcastState()
     }
@@ -594,6 +604,12 @@ class MockLocationService : Service() {
             injectLocation(frame)
             _currentLocation.value = frame.point
             publishProgress()
+
+            // 实况通知的进度、里程每 3s 刷一次：太低像卡住，1Hz 会白白唤醒 SystemUI。
+            if (liveUpdateSupported && now - lastNotificationUpdateAt >= LIVE_UPDATE_INTERVAL_MS) {
+                lastNotificationUpdateAt = now
+                updateNotification(runningText())
+            }
 
             // 联动/速度遥测：每 ~2s 一条，便于 logfox 验证速度步频是否随强度变化
             val telemetryNow = SystemClock.elapsedRealtime()
@@ -772,30 +788,146 @@ class MockLocationService : Service() {
                 "模拟定位",
                 NotificationManager.IMPORTANCE_LOW,
             )
+            channel.description = "模拟定位运行状态与进度（Android 16+ 以实况通知展示）"
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(channel)
         }
     }
 
-    private fun buildNotification(text: String): Notification {
+    private fun contentIntent(): PendingIntent {
         val intent = Intent(this, MainActivity::class.java)
-        val pending = PendingIntent.getActivity(
+        return PendingIntent.getActivity(
             this, 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+    }
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+    private fun serviceAction(action: String, requestCode: Int): PendingIntent =
+        PendingIntent.getService(
+            this,
+            requestCode,
+            Intent(this, MockLocationService::class.java).setAction(action),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    /**
+     * 前台通知。
+     *
+     * Android 16+ 且系统允许时，运行/暂停态用 [Notification.ProgressStyle] 申请实况通知：
+     * 锁屏与状态栏可以看到当前圈进度、里程，以及暂停/继续、停止两个操作。
+     * 系统不支持（或用户在设置里关了）时完全退回 NotificationCompat，行为与旧版一致。
+     *
+     * `setRequestPromotedOngoing` 是 API 36.1 才有的方法，调用前由
+     * [LiveUpdate.isSupported] 同时校验 SDK_INT_FULL，这里抑制 lint 的 36.0 误报。
+     */
+    @SuppressLint("NewApi")
+    private fun buildNotification(text: String, promote: Boolean = false): Notification {
+        val sim = simulator
+        val live = promote && liveUpdateSupported && sim != null
+        val progress = sim?.let {
+            (it.progressInLoop * PROGRESS_MAX).roundToInt().coerceIn(0, PROGRESS_MAX)
+        } ?: 0
+
+        // setRequestPromotedOngoing 是 API 36.1 才有的方法：36.0 只有普通进度样式。
+        if (live && Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
+            val style = Notification.ProgressStyle()
+                .setProgress(progress)
+                .setProgressTrackerIcon(Icon.createWithResource(this, R.drawable.ic_stat_run))
+            val builder = Notification.Builder(this, CHANNEL_ID)
+                .setContentTitle("GhostRun 模拟定位")
+                .setContentText(text)
+                .setSmallIcon(R.drawable.ic_stat_run)
+                .setContentIntent(contentIntent())
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setStyle(style)
+                .setRequestPromotedOngoing(true)
+                .setShortCriticalText(LiveUpdate.shortText(shortCriticalText()))
+            addActions(builder)
+            return builder.build()
+        }
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("GhostRun 模拟定位")
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentIntent(pending)
+            .setSmallIcon(R.drawable.ic_stat_run)
+            .setContentIntent(contentIntent())
             .setOngoing(true)
-            .build()
+            .setOnlyAlertOnce(true)
+        if (promote) {
+            builder.addAction(
+                NotificationCompat.Action(
+                    if (paused) R.drawable.ic_stat_play else R.drawable.ic_stat_pause,
+                    if (paused) "继续" else "暂停",
+                    serviceAction(if (paused) ACTION_RESUME else ACTION_PAUSE, REQ_TOGGLE),
+                ),
+            )
+            builder.addAction(
+                NotificationCompat.Action(
+                    R.drawable.ic_stat_stop,
+                    "停止",
+                    serviceAction(ACTION_STOP, REQ_STOP),
+                ),
+            )
+        }
+        return builder.build()
+    }
+
+    /** Android 16 实况通知的操作区：暂停/继续 + 停止。 */
+    private fun addActions(builder: Notification.Builder) {
+        builder.addAction(
+            Notification.Action.Builder(
+                Icon.createWithResource(
+                    this,
+                    if (paused) R.drawable.ic_stat_play else R.drawable.ic_stat_pause,
+                ),
+                if (paused) "继续" else "暂停",
+                serviceAction(if (paused) ACTION_RESUME else ACTION_PAUSE, REQ_TOGGLE),
+            ).build(),
+        )
+        builder.addAction(
+            Notification.Action.Builder(
+                Icon.createWithResource(this, R.drawable.ic_stat_stop),
+                "停止",
+                serviceAction(ACTION_STOP, REQ_STOP),
+            ).build(),
+        )
+    }
+
+    private fun runningText(): String {
+        val sim = simulator ?: return "模拟中"
+        return String.format(
+            Locale.US,
+            "模拟中 · %.2f km · %d 步/分",
+            sim.currentTotalDistance / 1000.0,
+            sim.currentCadence.roundToInt(),
+        )
+    }
+
+    private fun pausedText(): String {
+        val sim = simulator ?: return "已暂停"
+        return String.format(
+            Locale.US,
+            "已暂停 · %.2f km",
+            sim.currentTotalDistance / 1000.0,
+        )
+    }
+
+    /** 状态栏胶囊最多显示 7 个字符，这里只放最有辨识度的里程。 */
+    private fun shortCriticalText(): String {
+        if (paused) return "已暂停"
+        val sim = simulator ?: return "模拟中"
+        val meters = sim.currentTotalDistance
+        return if (meters < 1000.0) {
+            "${meters.roundToInt()}m"
+        } else {
+            String.format(Locale.US, "%.1fkm", meters / 1000.0)
+        }
     }
 
     private fun updateNotification(text: String) {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIFICATION_ID, buildNotification(text))
+        nm.notify(NOTIFICATION_ID, buildNotification(text, promote = running || paused))
     }
 
     // ---------- 电源 ----------
@@ -836,6 +968,15 @@ class MockLocationService : Service() {
         private const val CHANNEL_ID = "ghostrun_mock"
         private const val NOTIFICATION_ID = 1
         private const val PREFS_NAME = "ghostrun_mock"
+
+        /** Android 16（API 36）起支持进度型实况通知。 */
+        /** 实况通知进度刷新间隔。 */
+        private const val LIVE_UPDATE_INTERVAL_MS = 3_000L
+        /** ProgressStyle 的进度满值（系统固定 0..1000）。 */
+        private const val PROGRESS_MAX = 1000
+        /** 通知操作按钮的 PendingIntent requestCode。 */
+        private const val REQ_TOGGLE = 11
+        private const val REQ_STOP = 12
 
         /** 进度落盘间隔：2s 足够，1Hz 只会白白增加磁盘写。 */
         private const val SAVE_INTERVAL_MS = 2_000L

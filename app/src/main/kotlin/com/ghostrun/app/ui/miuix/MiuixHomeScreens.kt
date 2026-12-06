@@ -1,8 +1,5 @@
 package com.ghostrun.app.ui.miuix
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,14 +15,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WarningAmber
@@ -44,6 +43,8 @@ import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.home.EnvCheck
 import com.ghostrun.app.home.EnvStatus
 import com.ghostrun.app.home.EnvironmentChecker
+import com.ghostrun.app.home.HyperOsEntry
+import com.ghostrun.app.home.HyperOsSettings
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -61,7 +62,6 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.unit.Dp
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 
 /**
@@ -185,7 +185,8 @@ internal fun MiuixHomeScreen(
                     Modifier
                 },
             )
-            .verticalScroll(scrollState)
+            .miuixScrollEndHaptic()
+            .miuixPageVerticalScroll(scrollState)
             .padding(horizontal = 16.dp)
             .padding(top = 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -272,56 +273,29 @@ internal fun MiuixChevron() {
 /**
  * 二级页面：权限引导。
  *
- * 信息层级：页头 → 核心权限 → 系统入口 → 增强能力（可选）。
+ * 信息层级：页头 → 核心权限 → HyperOS 系统设置（仅小米系设备）→ 增强能力（可选）。
  * 状态提示统一为「图标在文字前」+ 状态色，不再用裸文本或右侧大图标。
+ *
+ * 「应用信息 / 开发者选项」这类纯跳转入口不放这里（属于系统设置页的职责），
+ * 但 HyperOS 的省电策略 / 自启动 / 后台弹出界面是系统级保活开关，
+ * 不跳过去手动打开，模拟服务会被系统清掉，所以单列一组。
  */
 @Composable
 internal fun MiuixPermissionGuideScreen(
     checks: List<EnvCheck>,
-    onBack: () -> Unit,
     onRequestLocation: () -> Unit,
     onRequestMock: () -> Unit,
 ) {
     val context = LocalContext.current
-
-    fun openAppInfo() {
-        val intent = Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.parse("package:" + context.packageName),
-        )
-        context.startActivity(intent)
-    }
-
-    fun openDeveloperOptions() {
-        try {
-            context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-        } catch (_: Throwable) {
-            openAppInfo()
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding()
             .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
+            .miuixScrollEndHaptic()
+            .miuixPageVerticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MiuixCircularBackButton(onClick = onBack)
-            Text(
-                text = "权限引导",
-                color = MiuixTheme.colorScheme.onBackground,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
         Text(
             text = "按顺序完成下列授权，GhostRun 才能正常使用定位模拟与注入能力。",
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -350,25 +324,36 @@ internal fun MiuixPermissionGuideScreen(
             )
         }
 
-        GuideSection(title = "系统入口") {
-            GuideCard(
-                icon = Icons.Filled.Info,
-                title = "应用信息",
-                detail = "查看本应用的权限、通知与存储占用。",
-                status = null,
-                statusText = "入口",
-                actionText = "打开",
-                onAction = { openAppInfo() },
-            )
-            GuideCard(
-                icon = Icons.Filled.Settings,
-                title = "开发者选项",
-                detail = "模拟位置应用、USB 调试等系统开关。",
-                status = null,
-                statusText = "入口",
-                actionText = "打开",
-                onAction = { openDeveloperOptions() },
-            )
+        if (HyperOsSettings.isHyperOs()) {
+            GuideSection(title = "HyperOS 4 系统设置") {
+                GuideCard(
+                    icon = Icons.Filled.BatterySaver,
+                    title = "省电策略",
+                    detail = "设为「无限制」，避免息屏后模拟服务被系统清理。路径：应用信息 → 省电策略。",
+                    status = statusOf(checks, EnvironmentChecker.ID_BATTERY_UNRESTRICTED),
+                    statusText = statusText(checks, EnvironmentChecker.ID_BATTERY_UNRESTRICTED),
+                    actionText = "去设置",
+                    onAction = { HyperOsSettings.open(context, HyperOsEntry.BATTERY_SAVER) },
+                )
+                GuideCard(
+                    icon = Icons.Filled.Autorenew,
+                    title = "自启动",
+                    detail = "允许开机或进程被清理后由系统拉起，模拟中断后可自动恢复。",
+                    status = null,
+                    statusText = "需手动确认",
+                    actionText = "去开启",
+                    onAction = { HyperOsSettings.open(context, HyperOsEntry.AUTOSTART) },
+                )
+                GuideCard(
+                    icon = Icons.Filled.PictureInPictureAlt,
+                    title = "后台弹出页面",
+                    detail = "HyperOS 的「后台弹出界面」开关，后台拉起界面时需要；按系统实际文案为准。",
+                    status = null,
+                    statusText = "需手动确认",
+                    actionText = "去开启",
+                    onAction = { HyperOsSettings.open(context, HyperOsEntry.BACKGROUND_POPUP) },
+                )
+            }
         }
 
         GuideSection(title = "增强能力（可选）") {

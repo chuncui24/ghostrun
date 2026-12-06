@@ -170,6 +170,7 @@ internal fun MiuixSimulateScreen(
                 // 底部面板在小屏/横屏下会占掉大半屏，限制高度并允许内部滚动，
                 // 至少保证地图还留得下一条可视区域、操作按钮不会被挤出屏幕。
                 .heightIn(max = 360.dp)
+                .miuixScrollEndHaptic()
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -602,6 +603,7 @@ private fun PrecheckDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 280.dp)
+                    .miuixScrollEndHaptic()
                     .verticalScroll(rememberScrollState()),
             ) {
                 report.issues.forEach { issue ->

@@ -1,8 +1,10 @@
 package com.ghostrun.app.ui.miuix
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,6 +28,7 @@ import top.yukonga.miuix.kmp.glass.GlassCardDefaults
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 /**
  * 当前页面内容的 OS4 玻璃采样源，只给页面外的 `GlassNavigationBar` 使用。
@@ -164,4 +167,32 @@ internal fun MiuixGlassPanel(
         content = content,
     )
 }
+
+/**
+ * 页面交互开关，对齐 Miuix Gallery「Appearance & Interaction」的默认值。
+ *
+ * Gallery 把它们做成开发者开关；GhostRun 统一按规范常开，先以 CompositionLocal 留出挂点：
+ * 之后要做设置项时，只在根节点换 provide 值，不用改所有页面调用方。
+ */
+internal val LocalMiuixPageUserScroll = staticCompositionLocalOf { true }
+internal val LocalMiuixScrollEndHaptic = staticCompositionLocalOf { true }
+
+/**
+ * 页面滚动容器统一的「滚动末端触感」。
+ *
+ * 对应 Miuix 的 `Modifier.scrollEndHaptic()`：列表惯性甩到顶/底边界时给一次系统触感，
+ * 是 HyperOS 列表的标准反馈；开关关闭时退化成普通 Modifier。
+ */
+@Composable
+internal fun Modifier.miuixScrollEndHaptic(): Modifier =
+    if (LocalMiuixScrollEndHaptic.current) this.scrollEndHaptic() else this
+
+/**
+ * 页面纵向滚动容器：是否允许用户手指拖动由 [LocalMiuixPageUserScroll] 统一控制。
+ *
+ * 单独抽出来是为了让「页面用户滚动」不散落在每个页面里各写一份 `verticalScroll`。
+ */
+@Composable
+internal fun Modifier.miuixPageVerticalScroll(state: ScrollState): Modifier =
+    this.verticalScroll(state, enabled = LocalMiuixPageUserScroll.current)
 

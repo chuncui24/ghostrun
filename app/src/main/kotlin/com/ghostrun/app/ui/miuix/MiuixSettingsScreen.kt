@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -49,9 +50,12 @@ import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.WifiBlockMode
+import com.ghostrun.app.ui.settings.SettingsActions
+import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.core.sim.HeartRateProfile
 import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.PathJitterSide
+import com.ghostrun.core.sim.SettingsMath
 import com.ghostrun.core.sim.SimulationConfig
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -63,7 +67,10 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeController
 import java.util.Locale
 import kotlin.math.roundToInt
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -74,7 +81,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.width
-import androidx.compose.ui.graphics.Color
 
 /**
  * Miuix 设置页：主页只列分类卡片，点击分类进入全屏子页（非 Tab、非折叠）。
@@ -89,32 +95,28 @@ import androidx.compose.ui.graphics.Color
  */
 @Composable
 internal fun MiuixSettingsScreen(
-    config: SimulationConfig,
-    heartRateStrategy: HeartRateStrategy,
-    lastEnabledMaxSpeedMps: Float,
-    themeMode: AppThemeMode,
-    uiTheme: AppUiTheme,
-    monetEnabled: Boolean,
-    wifiBlockMode: WifiBlockMode,
+    state: SettingsState,
+    actions: SettingsActions,
     stage: Int,
     onStageChange: (Int) -> Unit,
-    onOpenPermissionGuide: () -> Unit,
     scrollConnection: NestedScrollConnection? = null,
     homeScrollState: ScrollState = rememberScrollState(),
     bottomPadding: Dp = 24.dp,
-    onConfigChange: (SimulationConfig) -> Unit,
-    onHeartRateStrategyChange: (HeartRateStrategy) -> Unit,
-    onThemeModeChange: (AppThemeMode) -> Unit,
-    onUiThemeChange: (AppUiTheme) -> Unit,
-    onMonetChange: (Boolean) -> Unit,
-    onWifiBlockModeChange: (WifiBlockMode) -> Unit,
 ) {
+    val config = state.config
+    val heartRateStrategy = state.heartRateStrategy
+    val lastEnabledMaxSpeedMps = state.lastEnabledMaxSpeedMps
+    val themeMode = state.themeMode
+    val uiTheme = state.uiTheme
+    val monetEnabled = state.monetEnabled
+    val wifiBlockMode = state.wifiBlockMode
+
     when (stage) {
         1 -> SettingsSubPage {
             PacingSection(
                 config = config,
                 lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
-                onConfigChange = onConfigChange,
+                onConfigChange = actions.onConfigChange,
             )
         }
 
@@ -122,19 +124,19 @@ internal fun MiuixSettingsScreen(
             HeartRateSection(
                 config = config,
                 heartRateStrategy = heartRateStrategy,
-                onConfigChange = onConfigChange,
-                onHeartRateStrategyChange = onHeartRateStrategyChange,
+                onConfigChange = actions.onConfigChange,
+                onHeartRateStrategyChange = actions.onHeartRateStrategyChange,
             )
         }
 
         3 -> SettingsSubPage {
-            GnssSection(config = config, onConfigChange = onConfigChange)
+            GnssSection(config = config, onConfigChange = actions.onConfigChange)
         }
 
         4 -> SettingsSubPage {
             WifiSection(
                 wifiBlockMode = wifiBlockMode,
-                onWifiBlockModeChange = onWifiBlockModeChange,
+                onWifiBlockModeChange = actions.onWifiBlockModeChange,
             )
         }
 
@@ -143,14 +145,14 @@ internal fun MiuixSettingsScreen(
                 themeMode = themeMode,
                 uiTheme = uiTheme,
                 monetEnabled = monetEnabled,
-                onThemeModeChange = onThemeModeChange,
-                onUiThemeChange = onUiThemeChange,
-                onMonetChange = onMonetChange,
+                onThemeModeChange = actions.onThemeModeChange,
+                onUiThemeChange = actions.onUiThemeChange,
+                onMonetChange = actions.onMonetChange,
             )
         }
 
         6 -> SettingsSubPage {
-            AboutScreen(onOpenPermissionGuide = onOpenPermissionGuide)
+            AboutScreen()
         }
 
         else -> SettingsHome(
@@ -185,7 +187,8 @@ private fun SettingsHome(
                     Modifier
                 },
             )
-            .verticalScroll(scrollState)
+            .miuixScrollEndHaptic()
+            .miuixPageVerticalScroll(scrollState)
             .padding(horizontal = 16.dp)
             .padding(top = 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -238,7 +241,7 @@ private fun SettingsHome(
  * 下面是 GlassCard + ArrowPreference 分组，而不是设置主页那种「图标 + 副标题 + 自绘 chevron」。
  */
 @Composable
-private fun AboutScreen(onOpenPermissionGuide: () -> Unit) {
+private fun AboutScreen() {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
@@ -299,11 +302,6 @@ private fun AboutScreen(onOpenPermissionGuide: () -> Unit) {
 
     GlassCard(modifier = Modifier.fillMaxWidth()) {
         ArrowPreference(
-            title = "权限引导",
-            summary = "查看并申请运行所需的系统权限",
-            onClick = onOpenPermissionGuide,
-        )
-        ArrowPreference(
             title = "应用信息",
             summary = "在系统设置中查看权限与存储占用",
             onClick = { openAppInfo() },
@@ -348,7 +346,8 @@ private fun SettingsSubPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .miuixScrollEndHaptic()
+            .miuixPageVerticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -399,7 +398,7 @@ private fun PacingSection(
     onConfigChange: (SimulationConfig) -> Unit,
 ) {
     val speedLimitEnabled = config.hasMaxSpeed()
-    val isInfiniteLoop = config.loopCount >= INFINITE_LOOP_THRESHOLD
+    val isInfiniteLoop = SettingsMath.isInfiniteLoop(config.loopCount)
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -414,8 +413,9 @@ private fun PacingSection(
                 },
                 checked = speedLimitEnabled,
                 onCheckedChange = { enabled ->
-                    val nextMax = if (enabled) lastEnabledMaxSpeedMps.toDouble().coerceIn(MIN_MAX_SPEED, MAX_MAX_SPEED) else 0.0
-                    onConfigChange(config.copy(maxSpeedMps = nextMax))
+                    onConfigChange(
+                        config.copy(maxSpeedMps = SettingsMath.maxSpeedForSwitch(enabled, lastEnabledMaxSpeedMps.toDouble())),
+                    )
                 },
             )
 
@@ -423,11 +423,9 @@ private fun PacingSection(
                 SettingsSliderItem(
                     label = "速度上限",
                     valueText = "${fmt(config.maxSpeedMps, 1, " m/s")} (${fmt(config.maxSpeedMps * 3.6, 1, " km/h")})",
-                    fraction = ((config.maxSpeedMps - MIN_MAX_SPEED) / (MAX_MAX_SPEED - MIN_MAX_SPEED)).coerceIn(0.0, 1.0),
+                    fraction = SettingsMath.maxSpeedFraction(config.maxSpeedMps),
                     onFractionChange = { f ->
-                        val raw = MIN_MAX_SPEED + (MAX_MAX_SPEED - MIN_MAX_SPEED) * f
-                        val stepped = ((raw * 10.0).roundToInt() / 10.0).coerceIn(MIN_MAX_SPEED, MAX_MAX_SPEED)
-                        onConfigChange(config.copy(maxSpeedMps = stepped))
+                        onConfigChange(config.copy(maxSpeedMps = SettingsMath.maxSpeedFromFraction(f)))
                     },
                 )
             }
@@ -451,10 +449,9 @@ private fun PacingSection(
             SettingsSliderItem(
                 label = "基准步频",
                 valueText = "${config.baseCadenceSpm.roundToInt()} 步/分",
-                fraction = ((config.baseCadenceSpm - MIN_CADENCE) / (MAX_CADENCE - MIN_CADENCE)).coerceIn(0.0, 1.0),
+                fraction = SettingsMath.cadenceFraction(config.baseCadenceSpm),
                 onFractionChange = { f ->
-                    val cadence = (MIN_CADENCE + (MAX_CADENCE - MIN_CADENCE) * f).roundToInt().toDouble()
-                    onConfigChange(config.copy(baseCadenceSpm = cadence))
+                    onConfigChange(config.copy(baseCadenceSpm = SettingsMath.cadenceFromFraction(f)))
                 },
             )
 
@@ -462,11 +459,9 @@ private fun PacingSection(
             SettingsSliderItem(
                 label = "默认步幅",
                 valueText = fmt(config.strideMeters, 2, " m"),
-                fraction = ((config.strideMeters - MIN_STRIDE) / (MAX_STRIDE - MIN_STRIDE)).coerceIn(0.0, 1.0),
+                fraction = SettingsMath.strideFraction(config.strideMeters),
                 onFractionChange = { f ->
-                    val raw = MIN_STRIDE + (MAX_STRIDE - MIN_STRIDE) * f
-                    val stepped = ((raw * 100.0).roundToInt() / 100.0).coerceIn(MIN_STRIDE, MAX_STRIDE)
-                    onConfigChange(config.copy(strideMeters = stepped))
+                    onConfigChange(config.copy(strideMeters = SettingsMath.strideFromFraction(f)))
                 },
             )
 
@@ -476,8 +471,7 @@ private fun PacingSection(
                 subtitle = "跑完当前路线后自动从起点继续，直到手动停止",
                 checked = isInfiniteLoop,
                 onCheckedChange = { infinite ->
-                    val loops = if (infinite) Int.MAX_VALUE else 1
-                    onConfigChange(config.copy(loopCount = loops))
+                    onConfigChange(config.copy(loopCount = SettingsMath.loopCountForSwitch(infinite)))
                 },
             )
 
@@ -485,10 +479,9 @@ private fun PacingSection(
                 SettingsSliderItem(
                     label = "默认圈数",
                     valueText = "${config.loopCount} 圈",
-                    fraction = ((config.loopCount - 1).toDouble() / (MAX_LOOPS - 1)).coerceIn(0.0, 1.0),
+                    fraction = SettingsMath.loopFraction(config.loopCount),
                     onFractionChange = { f ->
-                        val loops = (1 + (f * (MAX_LOOPS - 1)).roundToInt()).coerceIn(1, MAX_LOOPS)
-                        onConfigChange(config.copy(loopCount = loops))
+                        onConfigChange(config.copy(loopCount = SettingsMath.loopFromFraction(f)))
                     },
                 )
             }
@@ -560,11 +553,12 @@ private fun HeartRateSection(
             SettingsSliderItem(
                 label = "生理微扰强度",
                 valueText = if (config.heartRateJitterScale <= 0.01) "关闭 (0.0x)" else fmt(config.heartRateJitterScale, 2, "x"),
-                fraction = (config.heartRateJitterScale / 2.0).coerceIn(0.0, 1.0),
+                fraction = SettingsMath.heartRateJitterFraction(config.heartRateJitterScale),
                 hint = "控制 RSA 呼吸窦性波动与高斯微扰幅度（0 = 平滑输出，1.0 = 默认）",
                 onFractionChange = { f ->
-                    val scaled = ((f * 20.0).roundToInt() / 10.0).coerceIn(0.0, 2.0)
-                    onConfigChange(config.copy(heartRateJitterScale = scaled))
+                    onConfigChange(
+                        config.copy(heartRateJitterScale = SettingsMath.heartRateJitterFromFraction(f)),
+                    )
                 },
             )
         }
@@ -587,20 +581,20 @@ private fun GnssSection(
             SettingsSliderItem(
                 label = "卫星数抖动",
                 valueText = "${(config.gnssSatelliteJitterRatio * 100).roundToInt()}%",
-                fraction = config.gnssSatelliteJitterRatio.coerceIn(0.0, 1.0),
+                fraction = SettingsMath.satelliteJitterFraction(config.gnssSatelliteJitterRatio),
                 onFractionChange = { f ->
-                    val stepped = ((f * 100.0).roundToInt() / 100.0).coerceIn(0.0, 1.0)
-                    onConfigChange(config.copy(gnssSatelliteJitterRatio = stepped))
+                    onConfigChange(
+                        config.copy(gnssSatelliteJitterRatio = SettingsMath.satelliteJitterFromFraction(f)),
+                    )
                 },
             )
 
             SettingsSliderItem(
                 label = "轨迹横向抖动",
                 valueText = fmt(config.pathJitterMeters, 1, " m"),
-                fraction = (config.pathJitterMeters / MAX_PATH_JITTER).coerceIn(0.0, 1.0),
+                fraction = SettingsMath.pathJitterFraction(config.pathJitterMeters),
                 onFractionChange = { f ->
-                    val stepped = ((f * MAX_PATH_JITTER * 10.0).roundToInt() / 10.0).coerceIn(0.0, MAX_PATH_JITTER)
-                    onConfigChange(config.copy(pathJitterMeters = stepped))
+                    onConfigChange(config.copy(pathJitterMeters = SettingsMath.pathJitterFromFraction(f)))
                 },
             )
 
@@ -630,10 +624,11 @@ private fun GnssSection(
             SettingsSliderItem(
                 label = "海拔抖动",
                 valueText = fmt(config.altitudeJitterMeters, 1, " m"),
-                fraction = (config.altitudeJitterMeters / MAX_ALT_JITTER).coerceIn(0.0, 1.0),
+                fraction = SettingsMath.altitudeJitterFraction(config.altitudeJitterMeters),
                 onFractionChange = { f ->
-                    val stepped = ((f * MAX_ALT_JITTER * 10.0).roundToInt() / 10.0).coerceIn(0.0, MAX_ALT_JITTER)
-                    onConfigChange(config.copy(altitudeJitterMeters = stepped))
+                    onConfigChange(
+                        config.copy(altitudeJitterMeters = SettingsMath.altitudeJitterFromFraction(f)),
+                    )
                 },
             )
         }
@@ -716,6 +711,7 @@ private fun AppearanceSection(
 
             ThemeModeSection(
                 themeMode = themeMode,
+                monetEnabled = monetEnabled,
                 onThemeModeChange = onThemeModeChange,
             )
 
@@ -743,10 +739,18 @@ private fun AppearanceSection(
 @Composable
 private fun ThemeModeSection(
     themeMode: AppThemeMode,
+    monetEnabled: Boolean,
     onThemeModeChange: (AppThemeMode) -> Unit,
 ) {
     val followSystem = themeMode == AppThemeMode.SYSTEM
     val manualMode = if (themeMode == AppThemeMode.DARK) AppThemeMode.DARK else AppThemeMode.LIGHT
+
+    // 预览必须用「Miuix 里面那套」真配色：非 Monet 时是 Miuix 官方 Light / Dark；
+    // 开了 Monet 就换成跟随壁纸的 MonetLight / MonetDark，和实际选中后的页面一致。
+    val lightMode = if (monetEnabled) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
+    val darkMode = if (monetEnabled) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
+    val lightColors = remember(lightMode) { ThemeController(lightMode) }.currentColors()
+    val darkColors = remember(darkMode) { ThemeController(darkMode) }.currentColors()
 
     Row(
         modifier = Modifier
@@ -756,7 +760,7 @@ private fun ThemeModeSection(
     ) {
         ThemePreviewCard(
             label = "浅色",
-            dark = false,
+            colors = lightColors,
             selected = !followSystem && manualMode == AppThemeMode.LIGHT,
             enabled = !followSystem,
             modifier = Modifier.weight(1f),
@@ -764,7 +768,7 @@ private fun ThemeModeSection(
         )
         ThemePreviewCard(
             label = "深色",
-            dark = true,
+            colors = darkColors,
             selected = !followSystem && manualMode == AppThemeMode.DARK,
             enabled = !followSystem,
             modifier = Modifier.weight(1f),
@@ -793,16 +797,17 @@ private fun ThemeModeSection(
 @Composable
 private fun ThemePreviewCard(
     label: String,
-    dark: Boolean,
+    colors: Colors,
     selected: Boolean,
     enabled: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(18.dp)
-    val pageBg = if (dark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
-    val blockBg = if (dark) Color(0xFF2C2C2E) else Color(0xFFF2F2F7)
-    val lineColor = if (dark) Color(0xFF3A3A3C) else Color(0xFFE5E5EA)
+    // 直接用对应 Miuix 配色的层级色，浅色 / 深色预览不再写死 iOS 灰。
+    val pageBg = colors.background
+    val blockBg = colors.surfaceContainer
+    val lineColor = colors.surfaceContainerHigh
     val accent = MiuixTheme.colorScheme.primary
 
     Column(
@@ -837,7 +842,7 @@ private fun ThemePreviewCard(
                         .width(44.dp)
                         .height(8.dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(if (dark) Color(0xFFE5E5EA) else Color(0xFF1C1C1E)),
+                        .background(colors.onSurface.copy(alpha = 0.82f)),
                 )
                 Box(
                     modifier = Modifier
@@ -938,14 +943,3 @@ private fun SettingsSliderItem(
 
 private fun fmt(value: Double, decimals: Int, suffix: String): String =
     String.format(Locale.US, "%.${decimals}f%s", value, suffix)
-
-private const val MIN_MAX_SPEED = 1.0
-private const val MAX_MAX_SPEED = 12.0
-private const val MIN_CADENCE = 60.0
-private const val MAX_CADENCE = 200.0
-private const val MIN_STRIDE = 0.5
-private const val MAX_STRIDE = 1.5
-private const val MAX_LOOPS = 20
-private const val MAX_PATH_JITTER = 3.0
-private const val MAX_ALT_JITTER = 2.0
-private const val INFINITE_LOOP_THRESHOLD = Int.MAX_VALUE / 2

@@ -1,0 +1,114 @@
+package com.ghostrun.app
+
+import com.ghostrun.app.data.AppThemeMode
+import com.ghostrun.app.data.AppUiTheme
+import com.ghostrun.app.data.HeartRateStrategy
+import com.ghostrun.app.data.SettingsStore
+import com.ghostrun.app.data.WifiBlockMode
+import com.ghostrun.app.ui.settings.SettingsState
+import com.ghostrun.core.geo.GeoPoint
+import com.ghostrun.core.route.Track
+import com.ghostrun.core.route.TrackPoint
+import com.ghostrun.core.route.TrackRecorderState
+import com.ghostrun.core.sim.SimulationConfig
+
+/**
+ * 主界面的完整 UI 状态。
+ *
+ * 之前这 19 个字段是 `MainActivity` 上的 `by mutableStateOf` 实例字段，旋转屏幕/
+ * 切深色/系统回收重建时会走一遍「先空态、再读 SharedPreferences」的闪帧。
+ * 收进 ViewModel 的 StateFlow 后，配置变更直接复用同一份状态。
+ *
+ * 说明：
+ * - [activeTrack] 与 [effectiveLocation] 是派生值，放在构造期算好，避免每次读取都新建对象；
+ * - [recordingState] / [speedHistory] 等原本在 composition 里 collect，现由 ViewModel 统一持有。
+ */
+data class MainUiState(
+    val permissionGranted: Boolean = false,
+    val mockPermission: Boolean = false,
+    val tracks: List<Track> = emptyList(),
+    val activeTrackId: String? = null,
+    val config: SimulationConfig = SimulationConfig(),
+    val running: Boolean = false,
+    val paused: Boolean = false,
+    val distanceMeters: Double = 0.0,
+    val stepCount: Long = 0L,
+    val cadenceSpm: Double = 0.0,
+    val loopIndex: Int = 0,
+    val heartRateBpm: Int = 0,
+    val heartRateStrategy: HeartRateStrategy = HeartRateStrategy.SMART_PROTECT,
+    val lastEnabledMaxSpeedMps: Float = SettingsStore.DEFAULT_MAX_SPEED_MPS,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val uiTheme: AppUiTheme = AppUiTheme.MIUIX,
+    val monetEnabled: Boolean = true,
+    val useSatelliteMap: Boolean = false,
+    val wifiBlockMode: WifiBlockMode = WifiBlockMode.OFF,
+    val recordingState: TrackRecorderState = TrackRecorderState(),
+    val gpsProviderEnabled: Boolean = true,
+    val simPoint: GeoPoint? = null,
+    val speedHistory: List<Double> = emptyList(),
+) {
+    /** 当前选中路线；id 失效回退首条；空库给一个安全的空路线。 */
+    val activeTrack: Track = tracks.firstOrNull { it.id == activeTrackId }
+        ?: tracks.firstOrNull()
+        ?: Track("", "未命名路线", emptyList(), false, 0L)
+
+    /**
+     * 地图上的当前位置。
+     *
+     * 模拟服务有实时点就用实时点；否则只要「运行中 / 暂停 / 已有里程」就按里程在路线上插值，
+     * 这样从后台回到前台、服务刚重启的瞬间也不会把定位图标甩回原点。
+     */
+    val effectiveLocation: GeoPoint? = simPoint ?: if (running || paused || distanceMeters > 0.0) {
+        activeTrack.pointAtDistance(distanceMeters)
+    } else {
+        null
+    }
+
+    /** 传给设置页的共享模型（issue #23）。 */
+    fun settingsState(): SettingsState = SettingsState(
+        config = config,
+        heartRateStrategy = heartRateStrategy,
+        lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
+        themeMode = themeMode,
+        uiTheme = uiTheme,
+        monetEnabled = monetEnabled,
+        useSatelliteMap = useSatelliteMap,
+        wifiBlockMode = wifiBlockMode,
+    )
+}
+
+/** 主界面可触发的业务动作；由 [MainViewModel] 实现，Activity 只做转发。 */
+interface MainUiActions {
+    fun onTrackPointAdd(point: GeoPoint)
+    fun onTrackClear()
+    fun onTrackToggleLoop(loop: Boolean)
+    fun onTrackLoadSample(center: GeoPoint)
+    fun onTrackReplace(track: Track)
+    fun onTrackPointDelete(index: Int)
+    fun onSelectTrack(id: String)
+    fun onRenameTrack(id: String, name: String)
+    fun onDeleteTrack(id: String)
+    fun onCreateTrack()
+    fun onSaveRecordedTrack(track: Track)
+
+    fun onConfigChange(config: SimulationConfig)
+    fun onHeartRateStrategyChange(strategy: HeartRateStrategy)
+    fun onThemeModeChange(mode: AppThemeMode)
+    fun onUiThemeChange(theme: AppUiTheme)
+    fun onMonetChange(enabled: Boolean)
+    fun onUseSatelliteMapChange(enabled: Boolean)
+    fun onWifiBlockModeChange(mode: WifiBlockMode)
+
+    fun onStart()
+    fun onPause()
+    fun onResume()
+    fun onStop()
+
+    fun onPrepareRecording()
+    fun onStartRecording()
+    fun onPauseRecording()
+    fun onResumeRecording()
+    fun onResetRecording()
+    fun onStopRecording()
+}

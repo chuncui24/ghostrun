@@ -2,6 +2,9 @@ package com.ghostrun.app.ui.miuix
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.LayoutDirection
@@ -38,6 +42,9 @@ import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.SettingsStore
+import com.ghostrun.app.data.WifiBlockMode
+import com.ghostrun.app.ui.settings.SettingsActions
+import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.app.home.EnvCheck
 import com.ghostrun.app.home.EnvironmentChecker
 import com.ghostrun.core.geo.GeoPoint
@@ -53,15 +60,16 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.nav.core.NavController
 import top.yukonga.miuix.kmp.nav.core.NavCornerClipMode
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
@@ -227,6 +235,27 @@ fun MainScreen(
     var environmentChecks by remember { mutableStateOf(listOf<EnvCheck>()) }
     val scope = rememberCoroutineScope()
 
+    // 设置页共享模型（issue #23）：业务值与动作不再平铺成 14 个参数。
+    val settingsState = SettingsState(
+        config = config,
+        heartRateStrategy = heartRateStrategy,
+        lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
+        themeMode = themeMode,
+        uiTheme = uiTheme,
+        monetEnabled = monetEnabled,
+        useSatelliteMap = useSatelliteMap,
+        wifiBlockMode = wifiBlockMode,
+    )
+    val settingsActions = SettingsActions(
+        onConfigChange = onConfigChange,
+        onHeartRateStrategyChange = onHeartRateStrategyChange,
+        onThemeModeChange = onThemeModeChange,
+        onUiThemeChange = onUiThemeChange,
+        onMonetChange = onMonetChange,
+        onUseSatelliteMapChange = onUseSatelliteMapChange,
+        onWifiBlockModeChange = onWifiBlockModeChange,
+    )
+
     fun refreshChecks() {
         scope.launch {
             val checks = withContext(Dispatchers.IO) {
@@ -279,6 +308,25 @@ fun MainScreen(
      * 所以先让 pop 落地一帧（离开条目开始退场），下一帧再 push（lastIndex 变化 → 真正触发进入转场）。
      */
     var pendingPush by remember { mutableStateOf<MiuixRoute?>(null) }
+
+    /**
+     * tab 切换是 NavDisplay 里唯一「没有转场」的场景：
+     * `replace` 不改变 `backStack.lastIndex`，库内的 `animateTopTo` 不会重启（与同帧 pop+push 同理）。
+     *
+     * 库没有提供 replace 转场，这里在 NavDisplay 容器上补一层 fade-through：
+     * 新页从 0.35 透明度 + 0.97 缩放淡入，220ms；只在 tab 点击时触发，返回/二级页不受影响。
+     */
+    val tabFade = remember { Animatable(1f) }
+    val tabScale = remember { Animatable(1f) }
+    var tabSwitchTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(tabSwitchTick) {
+        if (tabSwitchTick == 0) return@LaunchedEffect
+        tabFade.snapTo(0.35f)
+        tabScale.snapTo(0.97f)
+        launch { tabFade.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
+        launch { tabScale.animateTo(1f, tween(260, easing = FastOutSlowInEasing)) }
+    }
 
     LaunchedEffect(pendingPush) {
         val key = pendingPush ?: return@LaunchedEffect
@@ -353,6 +401,7 @@ fun MainScreen(
         nav.popUntil { it is MiuixRoute.TopTab }
         if (backStack.lastOrNull() != MiuixRoute.TopTab(index)) {
             nav.replace(MiuixRoute.TopTab(index))
+            tabSwitchTick++
         }
     }
 
@@ -406,19 +455,25 @@ fun MainScreen(
     @Composable
     fun RouteHost(route: MiuixRoute) {
         when (route) {
-            MiuixRoute.PermissionGuide -> MiuixPermissionGuideScreen(
-                checks = environmentChecks,
+            MiuixRoute.PermissionGuide -> MiuixTabPage(
+                title = "权限引导",
+                subtitle = "定位、模拟位置与注入能力",
+                large = false,
                 onBack = { nav.pop() },
-                onRequestLocation = onRequestPermission,
-                onRequestMock = onRequestMockPermission,
-            )
+            ) {
+                MiuixPermissionGuideScreen(
+                    checks = environmentChecks,
+                    onRequestLocation = onRequestPermission,
+                    onRequestMock = onRequestMockPermission,
+                )
+            }
 
             is MiuixRoute.TopTab -> when (route.index) {
                 0 -> MiuixTabPage(
                     title = "GhostRun",
                     subtitle = "运行环境",
                     actions = {
-                        IconButton(onClick = { refreshChecks() }) {
+                        GlassIconButton(onClick = { refreshChecks() }) {
                             Icon(
                                 imageVector = MiuixIcons.Symbol.Refresh.toImageVector(),
                                 contentDescription = "重新检测",
@@ -442,7 +497,7 @@ fun MainScreen(
                     title = "路径",
                     subtitle = if (tracks.isEmpty()) "还没有路线" else "共 " + tracks.size + " 条路线",
                     actions = {
-                        IconButton(onClick = {
+                        GlassIconButton(onClick = {
                             if (running || paused) onStop()
                             pushRoute(MiuixRoute.RouteRecord)
                         }) {
@@ -451,7 +506,7 @@ fun MainScreen(
                                 contentDescription = "录制轨迹",
                             )
                         }
-                        IconButton(onClick = ::startNewRoute) {
+                        GlassIconButton(onClick = ::startNewRoute) {
                             Icon(imageVector = Icons.Filled.Add, contentDescription = "新建路线")
                         }
                     },
@@ -485,22 +540,10 @@ fun MainScreen(
 
                 else -> MiuixTabPage(title = "设置", subtitle = "配速、心率、外观与关于") { conn ->
                     MiuixSettingsScreen(
-                        config = config,
-                        heartRateStrategy = heartRateStrategy,
-                        lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
-                        themeMode = themeMode,
-                        uiTheme = uiTheme,
-                        monetEnabled = monetEnabled,
-                        wifiBlockMode = wifiBlockMode,
+                        state = settingsState,
+                        actions = settingsActions,
                         stage = 0,
                         onStageChange = { openSettingsStage(it) },
-                        onOpenPermissionGuide = { pushRoute(MiuixRoute.PermissionGuide) },
-                        onConfigChange = onConfigChange,
-                        onHeartRateStrategyChange = onHeartRateStrategyChange,
-                        onThemeModeChange = onThemeModeChange,
-                        onUiThemeChange = onUiThemeChange,
-                        onMonetChange = onMonetChange,
-                        onWifiBlockModeChange = onWifiBlockModeChange,
                         scrollConnection = conn,
                         homeScrollState = settingsScrollState,
                         bottomPadding = 120.dp,
@@ -514,22 +557,10 @@ fun MainScreen(
                 onBack = { nav.popUntil { it is MiuixRoute.TopTab } },
             ) {
                 MiuixSettingsScreen(
-                    config = config,
-                    heartRateStrategy = heartRateStrategy,
-                    lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
-                    themeMode = themeMode,
-                    uiTheme = uiTheme,
-                    monetEnabled = monetEnabled,
-                    wifiBlockMode = wifiBlockMode,
+                    state = settingsState,
+                    actions = settingsActions,
                     stage = route.stage,
                     onStageChange = { openSettingsStage(it) },
-                    onOpenPermissionGuide = { pushRoute(MiuixRoute.PermissionGuide) },
-                    onConfigChange = onConfigChange,
-                    onHeartRateStrategyChange = onHeartRateStrategyChange,
-                    onThemeModeChange = onThemeModeChange,
-                    onUiThemeChange = onUiThemeChange,
-                    onMonetChange = onMonetChange,
-                    onWifiBlockModeChange = onWifiBlockModeChange,
                     bottomPadding = 24.dp,
                 )
             }
@@ -605,8 +636,16 @@ fun MainScreen(
         }
 
         // OS4 玻璃底栏的采样源：必须是「页面内容本身」，不能把底栏自己也录进去。
-        val backdrop = rememberLayerBackdrop()
-        CompositionLocalProvider(LocalMiuixBackdrop provides backdrop) {
+        // 背景色必须传入：滚动到边界时被采样区域的空白要落到页面底色，而不是黑。
+        val backdrop = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
+        // 运行时着色器不可用（极老 GPU / 软件渲染）时关闭全部玻璃采样，避免退化成半透明糊层。
+        val glassSupported = isRuntimeShaderSupported()
+        CompositionLocalProvider(
+            LocalMiuixBackdrop provides if (glassSupported) backdrop else null,
+            // Squircle：Miuix 的 Card / Button 等在 shader 可用时走超椭圆轮廓；
+            // 和 Gallery 的「Enable Squircle Shapes」同一条路径。
+            LocalSquircleEnabled provides true,
+        ) {
             Scaffold(
             containerColor = MiuixTheme.colorScheme.surface,
             bottomBar = {
@@ -635,7 +674,7 @@ fun MainScreen(
                         ),
                         selectedIndex = selectedTabIndex,
                         onSelect = { selectTopTab(it) },
-                        backdrop = backdrop,
+                        backdrop = if (glassSupported) backdrop else null,
                         // 用栈顶路由判定：二级页隐藏，返回一级页后恢复。
                         visible = currentRoute.isDetail.not(),
                         modifier = Modifier
@@ -659,7 +698,13 @@ fun MainScreen(
                     backStack = backStack,
                     modifier = Modifier
                         .fillMaxSize()
-                        .layerBackdrop(backdrop),
+                        .layerBackdrop(backdrop)
+                        // tab 切换的 fade-through（NavDisplay 的 replace 没有转场）。
+                        .graphicsLayer {
+                            alpha = tabFade.value
+                            scaleX = tabScale.value
+                            scaleY = tabScale.value
+                        },
                     onBack = { performBack() },
                     transition = ghostRunSlide,
                     effects = NavDisplayEffects(
@@ -745,8 +790,13 @@ private fun MiuixPageFrame(content: @Composable () -> Unit) {
 /**
  * 顶部栏 + 内容。
  *
- * 一级页用 [TopAppBar]（大标题随滚动折叠），二级页用带返回键的 [SmallTopAppBar]。
- * 标题栏在页面内部，所以转场时它会跟着页面一起滑。
+ * 按 Miuix Gallery 的 `TopAppBar Style = Glass` 规范：使用 [GlassTopAppBar]，
+ * 大标题随滚动折叠、按钮是玻璃胶囊（[GlassIconButton] 继承栏材质）。
+ *
+ * 关键约束：玻璃栏不能复用页面外层 `LocalMiuixBackdrop`——它自身的采样层里包含这条栏，
+ * 会形成自采样递归（RenderThread 在 `MiBackgroundBlurBlend` 栈溢出）。所以这里单独建一份
+ * `barBackdrop`，只录「标题栏以下的内容」，玻璃只采样它；`progressiveBlur` 让栏底出现
+ * Miuix 的渐进模糊带。
  */
 @Composable
 private fun MiuixTabPage(
@@ -758,40 +808,47 @@ private fun MiuixTabPage(
     content: @Composable (NestedScrollConnection) -> Unit,
 ) {
     val scrollBehavior = MiuixScrollBehavior()
+    val glassSupported = isRuntimeShaderSupported()
+    val surface = MiuixTheme.colorScheme.surface
+    val barBackdrop = if (glassSupported) {
+        rememberLayerBackdrop(backgroundColor = surface)
+    } else {
+        null
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
             // 页内根也不透明：与 MiuixPageFrame 的外层底色一致，避免转场时透出被覆盖页。
-            .background(MiuixTheme.colorScheme.surface),
+            .background(surface),
     ) {
-        if (large) {
-            TopAppBar(
-                title = title,
-                largeTitle = title,
-                subtitle = subtitle.orEmpty(),
-                color = MiuixTheme.colorScheme.surface,
-                scrollBehavior = scrollBehavior,
-                actions = { actions?.invoke(this) },
-            )
-        } else {
-            SmallTopAppBar(
-                title = title,
-                subtitle = subtitle.orEmpty(),
-                color = MiuixTheme.colorScheme.surface,
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "返回",
-                            )
-                        }
+        GlassTopAppBar(
+            title = title,
+            largeTitle = title,
+            subtitle = subtitle.orEmpty(),
+            expandable = large,
+            scrollBehavior = scrollBehavior,
+            backdrop = barBackdrop,
+            progressiveBlur = barBackdrop != null,
+            navigationIcon = {
+                if (onBack != null) {
+                    GlassIconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回",
+                        )
                     }
-                },
-                actions = { actions?.invoke(this) },
-            )
+                }
+            },
+            actions = { actions?.invoke(this) },
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .then(if (barBackdrop != null) Modifier.layerBackdrop(barBackdrop) else Modifier),
+        ) {
+            content(scrollBehavior.nestedScrollConnection)
         }
-        content(scrollBehavior.nestedScrollConnection)
     }
 }
 

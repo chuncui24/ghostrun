@@ -22,7 +22,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -108,7 +107,8 @@ internal fun MiuixRouteListScreen(
                     Modifier
                 },
             )
-            .verticalScroll(scrollState)
+            .miuixScrollEndHaptic()
+            .miuixPageVerticalScroll(scrollState)
             .padding(horizontal = 16.dp)
             .padding(top = 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -283,10 +283,10 @@ internal fun MiuixRouteEditorScreen(
 ) {
     val context = LocalContext.current
     var undoStack by remember { mutableStateOf(listOf<Track>()) }
-    // 初始提示：路线处理是「点选即执行」，进页面时 TabRow 的第 0 项看起来是选中态但其实没执行过，
-    // 不给提示用户会以为路线已经被加密过。
-    var processingNote by remember { mutableStateOf<String?>("点选下方一种处理方式即可应用，可撤销") }
-    var selectedProcessing by remember { mutableIntStateOf(0) }
+    // 初始没有任何处理方式被选中，路线就是「原始」状态，提示语要配合这一点：
+    // 之前 TabRow 的 0 号位天生带选中态，看着像「加密已执行」，所以它才靠这句提示解释。
+    var processingNote by remember { mutableStateOf<String?>("点选处理方式后按「应用」生效，可撤销") }
+    var pendingProcess by remember { mutableIntStateOf(-1) }
     var searchQuery by remember { mutableStateOf("") }
     var cameraTarget by remember { mutableStateOf<GeoPoint?>(null) }
 
@@ -307,18 +307,44 @@ internal fun MiuixRouteEditorScreen(
         }
     }
 
-    val processingTabs = listOf("加密", "圆角", "平滑", "简化")
-    fun applyProcessing(index: Int) {
-        rememberCurrent()
-        val before = track.points.size
-        val processed = when (index) {
-            0 -> TrackGeometry.densify(track, 20.0, keepOriginal = true)
-            1 -> TrackGeometry.roundCorners(track, 10.0, 45.0)
-            2 -> TrackGeometry.smooth(track, 12.0, 6.0)
-            else -> track.simplified(8.0)
+    // 路线处理改成两段式：点按钮只算「预览」，点「应用」才真正改路线。
+    //
+    // 原来用 Miuix TabRow 做单选 + 点选即执行，两个问题叠在一起：
+    //   1. 点选即执行，手滑就削掉路线尖角，只能靠撤销找回；
+    //   2. TabRow 的选中索引不允许「无选中」，而库内部是把 index 原样丢给
+    //      LazyListState.scrollToItem / animateScrollToItem，没有任何钳制
+    //      （TabRowConfig.scrollToSelected 的字节码已核实），传 -1 是否安全取决于
+    //      Compose 内部实现，不赌它。
+    // 所以改用四个可反选的 TextButton 承载「选中/未选」语义，索引恒不越界。
+    val processingModes = listOf("加密", "圆角", "平滑", "简化")
+
+    fun processWith(src: Track, index: Int): Track = when (index) {
+        0 -> TrackGeometry.densify(src, 20.0, keepOriginal = true)
+        1 -> TrackGeometry.roundCorners(src, 10.0, 45.0)
+        2 -> TrackGeometry.smooth(src, 12.0, 6.0)
+        else -> src.simplified(8.0)
+    }
+
+    // 预览按 (track, 选中项) 缓存：只有路线或选择变化才重算几何。
+    val previewTrack = remember(track, pendingProcess) {
+        if (pendingProcess < 0 || track.points.size < 2) {
+            null
+        } else {
+            processWith(track, pendingProcess)
         }
+    }
+    val previewText = previewTrack?.let { after ->
+        processingModes[pendingProcess] + "：" + track.points.size + " → " + after.points.size + " 点"
+    }
+
+    fun applyPending() {
+        val index = pendingProcess
+        val processed = previewTrack ?: return
+        rememberCurrent()
         onTrackReplace(processed)
-        processingNote = processingTabs[index] + " " + before + " -> " + processed.points.size + " 点"
+        processingNote = processingModes[index] + " " + track.points.size + " -> " + processed.points.size + " 点，可撤销"
+        // 应用完回到「未选」，避免选中态继续声称「当前就是简化/圆角」。
+        pendingProcess = -1
     }
 
     Box(
@@ -558,15 +584,48 @@ internal fun MiuixRouteEditorScreen(
                             },
                         )
                     }
-                    // 路线处理是一个 Miuix TabRow 单选控件，和模拟页的参数 Tab 同一套交互。
-                    CleanMiuixTabRow(
-                        tabs = processingTabs,
-                        selectedTabIndex = selectedProcessing,
-                        onTabSelected = { index ->
-                            selectedProcessing = index
-                            applyProcessing(index)
-                        },
-                    )
+                    // 路线处理：四个可反选按钮 + 预览 + 「应用」。选中只预览，不立刻改路线。
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        processingModes.forEachIndexed { index, label ->
+                            TextButton(
+                                text = label,
+                                onClick = {
+                                    // 再点一次同一个 = 取消选择，回到「原始」。
+                                    pendingProcess = if (pendingProcess == index) -1 else index
+                                },
+                                modifier = Modifier.weight(1f),
+                                minWidth = 0.dp,
+                                minHeight = 34.dp,
+                                insideMargin = PaddingValues(horizontal = 0.dp),
+                                colors = if (pendingProcess == index) {
+                                    ButtonDefaults.textButtonColorsPrimary()
+                                } else {
+                                    ButtonDefaults.textButtonColors()
+                                },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = previewText ?: "选一种处理方式，点「应用」生效",
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontSize = 11.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            text = "应用",
+                            onClick = { applyPending() },
+                            enabled = previewTrack != null,
+                            minHeight = 34.dp,
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                        )
+                    }
                 }
             }
         }

@@ -1224,3 +1224,58 @@ miuix 全家桶统一 `0.9.5-rc05`：`miuix-ui-android`、`miuix-preference-andr
 - `ui/m3e/M3eHomeScreen.m3eStatusColor` 的 OK/ERROR 用 `colorScheme.primary` / `colorScheme.error`，而 `ui/m3e/M3ePermissionGuideScreen` 的同名函数用 `M3eStatus.success` / `M3eStatus.error` —— 同一状态在两页语义色不一致。
 - `M3eSettingsScreen` 的 `Slider` 重载弃用告警（既有，非本轮引入）。
 
+
+---
+
+## 40. 关于页重做与权限引导收敛（2026-12-07）
+
+### 40.1 权限引导只留「核心 + 增强」
+
+- MD3E 与 Miuix 两套权限引导页都删掉「系统入口（应用信息 / 开发者选项）」分组，信息层级收敛为 **核心权限 → 增强能力（可选）**。理由：这两个入口属于系统设置页的职责，列在引导页里会稀释主线优先级。
+- 权限引导的唯一入口保留在首页状态卡：Miuix `MiuixHomeScreen` 状态卡、MD3E `M3eHomeScreen` 状态卡。关于页不再放权限引导入口。
+
+### 40.2 MD3E 关于页（形态对齐 SukiSU Nova）
+
+- 顶部整宽 hero 卡：`M3eRadius.hero` 圆角 + `colorScheme.primaryContainer` 底色，左上白色圆角图标块（启动器前景 `ic_launcher_foreground`，与桌面图标一致），底部 34sp 应用名（`M3eType.hero`）+ 版本号（`M3eType.body`）。中间留 56dp 呼吸区，名字沉在色块下部。
+- 下方两组卡片：`应用`（应用信息 / 开源许可 / LSPosed 框架，带图标行）、`链接`（在 GitHub 查看源码 / 提交问题反馈，纯文字行）。
+- 页脚保留应用简介与构建时间（`caption`），不再重复版本号卡片。
+- Miuix 关于页同步删除「权限引导」行，两套主题的关于页信息层级一致。
+
+### 40.3 转场现状（「无缝动画在各个领域」的边界）
+
+- **已统一**：MD3E 全站页面级切换走同一个 `AnimatedContent`（`ui/m3e/MainScreen.kt:275-312`，260ms 单页位移 + 退出 1px 保活），覆盖首页 / 路线 / 设置 / 六个设置子页 / 编辑 / 模拟 / 录制；返回手势由 `PredictiveBackHandler` 驱动 4% 缩放 + 28dp 圆角。
+- **未覆盖**：① 共享元素（首页状态卡 → 模拟页、路线卡 → 编辑页）未接 `SharedTransitionLayout`；② 平级 tab 切换复用同一套水平位移，未按 Material 规范改 fade-through；③ 对话框沿用 Material 默认动效，未统一曲线。这三项属于独立改造，不在本轮范围。
+
+---
+
+## 41. HyperOS 4 适配：系统设置入口、权限收敛与实况通知（2026-12-07）
+
+### 41.1 权限引导新增「HyperOS 4 系统设置」
+
+- 仅小米系设备（`Build.MANUFACTURER` / `BRAND` = Xiaomi / Redmi / POCO）展示，其他品牌不出现，避免无意义入口。
+- 三张卡：**省电策略 → 无限制**、**自启动**、**后台弹出页面**；位置在「核心权限」之后、「增强能力」之前。§40 收敛后的层级不变，只是为 HyperOS 补一层保活开关。
+- 跳转三级回退：官方 action → 具体组件（`com.miui.powerkeeper/.ui.HiddenAppsConfigActivity`、`com.miui.securitycenter/.permcenter.autostart.AutoStartManagementActivity`、`.permcenter.permissions.PermissionsEditorActivity`）→ 应用信息页。全部包在 try/catch，ROM 精简安全中心时也不会「点了没反应」。
+- 状态：省电策略用 `PowerManager.isIgnoringBatteryOptimizations()` 真实检测（HyperOS「无限制」会同步到电池优化白名单），并作为 `EnvironmentChecker.ID_BATTERY_UNRESTRICTED` 进入首页状态卡（仅小米设备）；自启动 / 后台弹出界面没有公开读取 API，统一显示「需手动确认」，不谎报已开启。
+- Manifest 增加 `com.miui.securitycenter` / `com.miui.powerkeeper` 的 `<queries>`（Android 11+ 包可见性），这不是权限。
+- 代码：`home/HyperOsSettings.kt`；两套 UI 改动分别在 `MiuixHomeScreens.kt` 与 `M3ePermissionGuideScreen.kt`。
+
+### 41.2 权限收敛（Manifest）
+
+- 删 `CHANGE_WIFI_STATE`：代码从未调用；SYSTEM_OFF 走 su/svc，读 WiFi 状态只需要 `ACCESS_WIFI_STATE`。
+- 保留（均有实际调用）：`ACCESS_FINE/COARSE_LOCATION`（定位）、`ACTIVITY_RECOGNITION`（LINKED 计步）、`FOREGROUND_SERVICE(_LOCATION)`、`POST_NOTIFICATIONS`、`WAKE_LOCK`、`ACCESS_MOCK_LOCATION`、`WRITE_SECURE_SETTINGS`、`INTERNET` / `ACCESS_NETWORK_STATE` / `ACCESS_WIFI_STATE`（地图与网络状态）。
+- 新增 `POST_PROMOTED_NOTIFICATIONS`（API 36.1，普通权限；不声明系统不会提升实况通知）。
+
+### 41.3 实况通知（Android 16 QPR2+ / API 36.1）
+
+- 能力判断：`LiveUpdate.isSupported()` = `SDK_INT >= 36` && `SDK_INT_FULL >= VERSION_CODES_FULL.BAKLAVA_1` && `NotificationManager.canPostPromotedNotifications()`。低于 36.1 或用户关闭时完全退回 `NotificationCompat`。
+- `MockLocationService`（模拟定位）：运行/暂停态使用 `Notification.ProgressStyle`（进度 = 当前圈 `progressInLoop`，0..1000）+ `setRequestPromotedOngoing(true)` + `setShortCriticalText`（如 `1.2km`，≤7 字符）；文案带总里程与步频，每 3s 刷一次；操作区「暂停/继续」「停止」（PendingIntent 回服务）。
+- `RouteRecordingService`（真实路径录制）：录制/暂停态用不确定进度 `setProgressIndeterminate(true)`，短文本「录制中」，操作区同上。
+- 通知小图标换成自绘单色矢量：`ic_stat_run` / `ic_stat_record`；动作图标 `ic_stat_pause` / `ic_stat_play` / `ic_stat_stop`。
+- 不接小米私有「焦点通知 / 超级岛」：那需要小米审批 + `miui.focus.param` 私有字段；AOSP 实况通知在 HyperOS 4 上是否上岛由系统决定，代码不依赖厂商接口。
+
+### 41.4 待人工实机验收
+
+1. HyperOS 4 上三个入口能否直达对应开关（组件名可能又改）；
+2. 省电策略设为无限制后，首页「省电策略」是否从待确认变绿；
+3. 实况通知是否在状态栏胶囊 / 锁屏出现，暂停 / 停止按钮是否生效；
+4. 若 HyperOS 4 未开放 AOSP 实况通知，确认普通通知仍正常（降级路径）。

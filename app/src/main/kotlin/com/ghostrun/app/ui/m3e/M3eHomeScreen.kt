@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -152,6 +154,24 @@ internal fun M3eHomeScreen(
             }
         }
 
+        // 权限引导的显式入口：Miuix 首页一直有这张卡，MD3E 之前只在状态卡里放按钮，
+        // 用户反馈「首页找不到权限引导」，这里补一张与 Miuix 同文案的行卡。
+        M3eCard {
+            M3eRow(
+                title = "权限引导",
+                subtitle = "按顺序完成定位、模拟位置与框架授权",
+                icon = Icons.Filled.Security,
+                onClick = onOpenPermissionGuide,
+                trailing = {
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+        }
+
         // 首页只保留结论、自检和权限入口；诊断细节、设备信息收进设置/关于页，
         // 避免首屏堆成状态报表。
         Spacer(modifier = Modifier.height(M3eSpace.d96))
@@ -161,7 +181,9 @@ internal fun M3eHomeScreen(
 /** 语义状态色：与 Miuix 那套保持同一套色相，避免两套 UI 的语义色不一致。 */
 @Composable
 internal fun m3eStatusColor(status: EnvStatus): Color = when (status) {
-    EnvStatus.OK -> MaterialTheme.colorScheme.primary
-    EnvStatus.ERROR -> MaterialTheme.colorScheme.error
+    // 不能用 colorScheme.primary / error：开了 Monet 之后它们会跟着壁纸变成蓝/紫，
+    // 而权限引导页的同一状态用的是固定的语义绿 / 红，同一状态两页两种颜色（§39.6）。
+    EnvStatus.OK -> M3eStatus.success
+    EnvStatus.ERROR -> M3eStatus.error
     EnvStatus.WARN, EnvStatus.PENDING -> M3eStatus.warning
 }
