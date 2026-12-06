@@ -2,6 +2,9 @@ package com.ghostrun.app.ui.miuix
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.LayoutDirection
@@ -280,6 +284,25 @@ fun MainScreen(
      */
     var pendingPush by remember { mutableStateOf<MiuixRoute?>(null) }
 
+    /**
+     * tab 切换是 NavDisplay 里唯一「没有转场」的场景：
+     * `replace` 不改变 `backStack.lastIndex`，库内的 `animateTopTo` 不会重启（与同帧 pop+push 同理）。
+     *
+     * 库没有提供 replace 转场，这里在 NavDisplay 容器上补一层 fade-through：
+     * 新页从 0.35 透明度 + 0.97 缩放淡入，220ms；只在 tab 点击时触发，返回/二级页不受影响。
+     */
+    val tabFade = remember { Animatable(1f) }
+    val tabScale = remember { Animatable(1f) }
+    var tabSwitchTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(tabSwitchTick) {
+        if (tabSwitchTick == 0) return@LaunchedEffect
+        tabFade.snapTo(0.35f)
+        tabScale.snapTo(0.97f)
+        launch { tabFade.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
+        launch { tabScale.animateTo(1f, tween(260, easing = FastOutSlowInEasing)) }
+    }
+
     LaunchedEffect(pendingPush) {
         val key = pendingPush ?: return@LaunchedEffect
         withFrameNanos { }
@@ -353,6 +376,7 @@ fun MainScreen(
         nav.popUntil { it is MiuixRoute.TopTab }
         if (backStack.lastOrNull() != MiuixRoute.TopTab(index)) {
             nav.replace(MiuixRoute.TopTab(index))
+            tabSwitchTick++
         }
     }
 
@@ -657,7 +681,13 @@ fun MainScreen(
                     backStack = backStack,
                     modifier = Modifier
                         .fillMaxSize()
-                        .layerBackdrop(backdrop),
+                        .layerBackdrop(backdrop)
+                        // tab 切换的 fade-through（NavDisplay 的 replace 没有转场）。
+                        .graphicsLayer {
+                            alpha = tabFade.value
+                            scaleX = tabScale.value
+                            scaleY = tabScale.value
+                        },
                     onBack = { performBack() },
                     transition = ghostRunSlide,
                     effects = NavDisplayEffects(

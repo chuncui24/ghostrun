@@ -3,6 +3,12 @@ package com.ghostrun.app.ui.m3e
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -50,6 +56,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -697,19 +706,63 @@ private fun M3eAboutSection() {
 }
 
 /**
- * 关于页的 hero 卡：大色块（primaryContainer）+ 应用图标 + 大号应用名 + 版本号。
+ * 关于页的 hero 卡：流动渐变（HyperOS 3 风格）+ 应用图标 + 大号应用名 + 版本号。
  *
- * 形态对齐用户给的 SukiSU Nova 关于页：先一个整宽大色块立住品牌，
- * 下面再用普通卡片列入口，而不是把「应用名 / 版本」塞进一张普通设置卡。
- * 图标用启动器前景（蓝色跑步小人）放在白色圆角块里，与桌面图标一致。
+ * 形态对齐用户给的 SukiSU Nova 关于页，但底色不是纯色块，而是
+ * primaryContainer / tertiaryContainer / secondaryContainer 的多色线性渐变 + 一层柔光，
+ * 两个互质周期的慢速往复让色带一直在「流动」，不做突然的循环跳变（RepeatMode.Reverse）。
  */
 @Composable
 private fun M3eAboutHero() {
+    val scheme = MaterialTheme.colorScheme
+    val flow = rememberInfiniteTransition(label = "aboutHeroFlow")
+    val drift by flow.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(16_000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "aboutHeroDrift",
+    )
+    val breathe by flow.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(11_000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "aboutHeroBreathe",
+    )
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(M3eRadius.hero))
-            .background(MaterialTheme.colorScheme.primaryContainer)
+            .drawBehind {
+                val w = size.width
+                val h = size.height
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            scheme.primaryContainer,
+                            scheme.tertiaryContainer,
+                            scheme.secondaryContainer,
+                            scheme.primaryContainer,
+                        ),
+                        start = Offset(w * (0.05f + 0.50f * drift), -h * 0.45f + h * 0.25f * breathe),
+                        end = Offset(w * (0.95f - 0.50f * drift), h * 1.35f - h * 0.10f * breathe),
+                    ),
+                )
+                // 柔光：跟着另一个周期在色块里游走，制造「有厚度」的流动感。
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            scheme.onPrimaryContainer.copy(alpha = 0.10f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(
+                            w * (0.15f + 0.70f * breathe),
+                            h * (0.05f + 0.45f * drift),
+                        ),
+                        radius = w * 0.80f,
+                    ),
+                )
+            }
             .padding(M3eSpace.d22),
     ) {
         Box(
