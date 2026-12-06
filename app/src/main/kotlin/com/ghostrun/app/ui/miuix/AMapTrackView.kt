@@ -7,15 +7,34 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.SystemClock
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.maps.TextureMapView
@@ -59,6 +78,8 @@ internal fun AMapTrackView(
         TextureMapView(context).apply {
             onCreate(Bundle())
             map.uiSettings.zoomPosition = com.amap.api.maps.AMapOptions.ZOOM_POSITION_RIGHT_CENTER
+            // 高德自带的白色方形缩放按钮不符合 Miuix OS4；隐藏后由下方 MiuixMapZoomControl 接管。
+            map.uiSettings.isZoomControlsEnabled = false
         }
     }
     // 记住上次重置镜头的路线 ID，避免每次刷新重置视角
@@ -108,30 +129,89 @@ internal fun AMapTrackView(
         }
     }
 
-    AndroidView(
-        factory = { mapView },
-        modifier = modifier,
-        update = { view ->
-            val aMap = view.map
-            val targetMapType = if (satelliteMap) AMap.MAP_TYPE_SATELLITE else AMap.MAP_TYPE_NORMAL
-            if (aMap.mapType != targetMapType) {
-                aMap.mapType = targetMapType
+    Box(modifier = modifier) {
+        AndroidView(
+            factory = { mapView },
+            modifier = Modifier.fillMaxSize(),
+            update = { view ->
+                val aMap = view.map
+                val targetMapType = if (satelliteMap) AMap.MAP_TYPE_SATELLITE else AMap.MAP_TYPE_NORMAL
+                if (aMap.mapType != targetMapType) {
+                    aMap.mapType = targetMapType
+                }
+                // 用户主动拖动地图即暂停自动跟随（避免和用户抢镜头）
+                aMap.setOnMapTouchListener { _ -> onUserInteract?.invoke() }
+                renderTrack(
+                    context = context,
+                    aMap = aMap,
+                    track = track,
+                    currentLocation = currentLocation,
+                    currentLocationTitle = currentLocationTitle,
+                    currentLocationSnippet = currentLocationSnippet,
+                    cameraState = cameraState,
+                    renderState = renderState,
+                    onMapClick = onMapClick,
+                )
+            },
+        )
+
+        MiuixMapZoomControl(
+            onZoomIn = { mapView.map.animateCamera(CameraUpdateFactory.zoomIn()) },
+            onZoomOut = { mapView.map.animateCamera(CameraUpdateFactory.zoomOut()) },
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 12.dp),
+        )
+    }
+}
+
+/**
+ * 地图缩放：Miuix OS4 竖向胶囊。
+ *
+ * 不用高德自带的白色方形按钮，避免地图上出现一套和 Miuix 无关的控件。
+ * 放在右侧垂直居中，不挡底部操作条；上下两个 [IconButton] 中间用 1dp 分隔线。
+ */
+@Composable
+private fun MiuixMapZoomControl(
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    MiuixGlassPanel(
+        modifier = modifier.width(46.dp),
+        cornerRadius = 23.dp,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            IconButton(
+                onClick = onZoomIn,
+                modifier = Modifier.size(46.dp),
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.Add.toImageVector(),
+                    contentDescription = "放大地图",
+                    tint = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(18.dp),
+                )
             }
-            // 用户主动拖动地图即暂停自动跟随（避免和用户抢镜头）
-            aMap.setOnMapTouchListener { _ -> onUserInteract?.invoke() }
-            renderTrack(
-                context = context,
-                aMap = aMap,
-                track = track,
-                currentLocation = currentLocation,
-                currentLocationTitle = currentLocationTitle,
-                currentLocationSnippet = currentLocationSnippet,
-                cameraState = cameraState,
-                renderState = renderState,
-                onMapClick = onMapClick,
+            Box(
+                modifier = Modifier
+                    .width(18.dp)
+                    .height(1.dp)
+                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
             )
-        },
-    )
+            IconButton(
+                onClick = onZoomOut,
+                modifier = Modifier.size(46.dp),
+            ) {
+                Text(
+                    text = "−",
+                    color = MiuixTheme.colorScheme.onSurface,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+    }
 }
 
 private class CameraCenteringState {

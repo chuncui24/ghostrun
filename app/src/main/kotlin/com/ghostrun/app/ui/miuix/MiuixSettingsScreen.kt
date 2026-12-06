@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
@@ -39,11 +38,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.ghostrun.app.BuildConfig
+import com.ghostrun.app.R
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
@@ -53,11 +54,15 @@ import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.PathJitterSide
 import com.ghostrun.core.sim.SimulationConfig
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.preference.SliderPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -222,10 +227,16 @@ private fun SettingsHome(
     }
 }
 
-/** 关于页：应用名称、版本、简要说明与相关入口。沿用设置主页的 Card / 列表行，风格一致。 */
+/**
+ * 关于页：对齐 Miuix 官方示例 AboutPage 的 HyperOS 形态。
+ *
+ * 顶部是白底圆角 App 图标 + 应用名 + 版本号（随页面滚动，不压成一张普通设置卡）；
+ * 下面是 GlassCard + ArrowPreference 分组，而不是设置主页那种「图标 + 副标题 + 自绘 chevron」。
+ */
 @Composable
 private fun AboutScreen(onOpenPermissionGuide: () -> Unit) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
 
     fun openAppInfo() {
         context.startActivity(
@@ -237,65 +248,87 @@ private fun AboutScreen(onOpenPermissionGuide: () -> Unit) {
     }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 40.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Info,
-                        contentDescription = null,
-                        tint = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-                Text(
-                    text = "GhostRun",
-                    color = MiuixTheme.colorScheme.onBackground,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "版本 ${BuildConfig.VERSION_NAME}",
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    fontSize = 13.sp,
-                )
-                HorizontalDivider(color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.08f))
-                Text(
-                    text = "GhostRun 是基于 LSPosed 注入与高德地图能力的运行环境辅助工具，提供路径编辑、轨迹模拟、设备自检与权限引导。",
-                    color = MiuixTheme.colorScheme.onBackground,
-                    fontSize = 13.sp,
-                )
-            }
+        Box(
+            modifier = Modifier
+                .size(88.dp)
+                .background(Color.White, RoundedCornerShape(24.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_directions_run),
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.size(64.dp),
+            )
         }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                SettingsCategoryRow(
-                    icon = Icons.Filled.Info,
-                    title = "权限引导",
-                    subtitle = "查看并申请运行所需的系统权限",
-                    onClick = onOpenPermissionGuide,
-                )
-                SettingsCategoryRow(
-                    icon = Icons.Filled.Settings,
-                    title = "应用信息",
-                    subtitle = "在系统设置中查看权限与存储占用",
-                    onClick = { openAppInfo() },
-                )
-            }
-        }
+        Text(
+            text = "GhostRun",
+            color = MiuixTheme.colorScheme.onBackground,
+            fontSize = 35.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 12.dp, bottom = 5.dp),
+        )
+        Text(
+            text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            fontSize = 14.sp,
+        )
     }
+
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        ArrowPreference(
+            title = "项目源码",
+            summary = "查看 GitHub 仓库、提交记录与更新",
+            endActions = { AboutEndText("GitHub") },
+            onClick = { uriHandler.openUri("https://github.com/chuncui24/ghostrun") },
+        )
+        ArrowPreference(
+            title = "问题反馈",
+            summary = "提交 Issue 或查看已知问题",
+            endActions = { AboutEndText("Issues") },
+            onClick = { uriHandler.openUri("https://github.com/chuncui24/ghostrun/issues") },
+        )
+    }
+
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        ArrowPreference(
+            title = "权限引导",
+            summary = "查看并申请运行所需的系统权限",
+            onClick = onOpenPermissionGuide,
+        )
+        ArrowPreference(
+            title = "应用信息",
+            summary = "在系统设置中查看权限与存储占用",
+            onClick = { openAppInfo() },
+        )
+    }
+
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        ArrowPreference(
+            title = "开源许可",
+            summary = "GhostRun 以 GPL-3.0 许可发布",
+            endActions = { AboutEndText("GPL-3.0") },
+            onClick = { uriHandler.openUri("https://www.gnu.org/licenses/gpl-3.0.html") },
+        )
+        ArrowPreference(
+            title = "LSPosed 框架",
+            summary = "运行环境注入所依赖的开源框架",
+            endActions = { AboutEndText("GitHub") },
+            onClick = { uriHandler.openUri("https://github.com/LSPosed/LSPosed") },
+        )
+    }
+}
+
+@Composable
+private fun AboutEndText(text: String) {
+    Text(
+        text = text,
+        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+        fontSize = MiuixTheme.textStyles.body2.fontSize,
+    )
 }
 
 /**
@@ -682,7 +715,7 @@ private fun AppearanceSection(
 
             BasicComponent(
                 title = "日志 WebDAV 上传（规划中）",
-                summary = "后续将支持模拟日志归档与 WebDAV 同步；当前环境诊断开关位于「首页」。",
+                summary = "后续将支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
             )
         }
     }
@@ -832,12 +865,8 @@ private fun ThemePreviewCard(
 // ---------------------------------------------------------------------------
 
 /**
- * 单选选择器行：左侧标题 + 副说明，右侧当前值 + 下拉箭头；点击在该行下方弹出选项列表。
- *
- * 用 [MiuixDropdownRow]（行内下拉），不是居中弹窗 —— 与 MIUI 设置页、以及参考视频里的
- * 「TopAppBar Style」选择交互一致。
- *
- * @param options 每项为 (显示文案, 可选副说明)。
+ * 单选选择器行：使用 `miuix-glass` 的 [GlassDropdownPreference]，
+ * 弹层由根 Scaffold 以 OS4 玻璃浮层渲染，和底栏 / 弹窗共用同一份 backdrop。
  */
 @Composable
 private fun SettingsPickerRow(
@@ -847,13 +876,18 @@ private fun SettingsPickerRow(
     options: List<Pair<String, String?>>,
     onSelect: (Int) -> Unit,
 ) {
+    val items = options.map { it.first }
+    if (items.isEmpty()) return
     val selectedIndex = options.indexOfFirst { it.first == selectedLabel }
-    MiuixDropdownRow(
-        title = title,
-        subtitle = subtitle,
-        options = options.map { MiuixDialogOption(title = it.first, summary = it.second) },
+        .let { if (it in items.indices) it else 0 }
+    GlassDropdownPreference(
+        items = items,
         selectedIndex = selectedIndex,
-        onSelect = onSelect,
+        title = title,
+        summary = subtitle,
+        // 下拉浮层位于页面 layerBackdrop 内，采样同一内容会递归；由玻璃材质自己绘制。
+        backdrop = null,
+        onSelectedIndexChange = onSelect,
     )
 }
 
@@ -864,13 +898,11 @@ private fun SettingsSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    BasicComponent(
+    SwitchPreference(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
         title = title,
         summary = subtitle,
-        onClick = { onCheckedChange(!checked) },
-        endActions = {
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
-        },
     )
 }
 
@@ -882,23 +914,12 @@ private fun SettingsSliderItem(
     hint: String? = null,
     onFractionChange: (Double) -> Unit,
 ) {
-    BasicComponent(
+    SliderPreference(
+        value = fraction.toFloat().coerceIn(0f, 1f),
+        onValueChange = { onFractionChange(it.toDouble()) },
         title = label,
         summary = hint,
-        endActions = {
-            Text(
-                text = valueText,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                fontSize = MiuixTheme.textStyles.body1.fontSize,
-            )
-        },
-        bottomAction = {
-            Slider(
-                value = fraction.toFloat().coerceIn(0f, 1f),
-                onValueChange = { onFractionChange(it.toDouble()) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
+        valueText = valueText,
     )
 }
 

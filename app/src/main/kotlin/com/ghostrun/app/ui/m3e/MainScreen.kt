@@ -2,6 +2,9 @@ package com.ghostrun.app.ui.m3e
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -94,7 +97,6 @@ fun MainScreen(
     lastEnabledMaxSpeedMps: Float = SettingsStore.DEFAULT_MAX_SPEED_MPS,
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     uiTheme: AppUiTheme = AppUiTheme.MD3E,
-    showHomeDiagnostics: Boolean = true,
     useSatelliteMap: Boolean = false,
     wifiBlockMode: com.ghostrun.app.data.WifiBlockMode = com.ghostrun.app.data.WifiBlockMode.OFF,
     recordingState: TrackRecorderState = TrackRecorderState(),
@@ -115,7 +117,6 @@ fun MainScreen(
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit = {},
     onThemeModeChange: (AppThemeMode) -> Unit = {},
     onUiThemeChange: (AppUiTheme) -> Unit = {},
-    onShowHomeDiagnosticsChange: (Boolean) -> Unit = {},
     onUseSatelliteMapChange: (Boolean) -> Unit = {},
     onWifiBlockModeChange: (com.ghostrun.app.data.WifiBlockMode) -> Unit = {},
     onStart: () -> Unit,
@@ -212,18 +213,25 @@ fun MainScreen(
             AnimatedContent(
                 targetState = Triple(currentPage, pathStage, settingsStage),
                 transitionSpec = {
-                    // 与 Miuix 侧同一套几何：新页整幅推入，旧页 1/4 屏视差；
-                    // 两页都不透明，只做位移不做 alpha 交叉。
-                    // rank 把 tab / 子页 / 设置 stage 都算进去，返回时才会真的反向播。
+                    // 与 Miuix 侧同一套「只有一页在动」几何：旧页原地不动，避免被裁掉标题、
+                    // 也避免两页各露一半的接缝。两页都不透明，不做 alpha 交叉。
                     fun rank(t: Triple<Int, Int, Int>) = t.first * 100 + t.second * 10 + t.third
                     val forward = rank(targetState) >= rank(initialState)
                     val spec = tween<androidx.compose.ui.unit.IntOffset>(260)
                     if (forward) {
-                        slideInHorizontally(spec) { it } togetherWith
-                            slideOutHorizontally(spec) { -(it / 4) }
+                        ContentTransform(
+                            targetContentEnter = slideInHorizontally(spec) { it },
+                            initialContentExit = ExitTransition.None,
+                            targetContentZIndex = 1f,
+                            sizeTransform = null,
+                        )
                     } else {
-                        slideInHorizontally(spec) { -(it / 4) } togetherWith
-                            slideOutHorizontally(spec) { it }
+                        ContentTransform(
+                            targetContentEnter = EnterTransition.None,
+                            initialContentExit = slideOutHorizontally(spec) { it },
+                            targetContentZIndex = -1f,
+                            sizeTransform = null,
+                        )
                     }
                 },
                 label = "m3e_page",
@@ -232,7 +240,9 @@ fun MainScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background)
-                        .statusBarsPadding()
+                        // 编辑页要沉浸：地图铺到状态栏后面，页头自己加 statusBarsPadding；
+                        // 其他页面仍从这里统一让出状态栏。
+                        .then(if (path == 1 || path == 2) Modifier else Modifier.statusBarsPadding())
                         // 一级页只让出系统导航栏：内容可以滑到悬浮胶囊底下（和 Miuix 侧一致），
                         // 页面自己在滚动内容末尾补 96dp 空白，避免最后一项被胶囊压住。
                         .padding(bottom = navBarSpace),
@@ -240,6 +250,8 @@ fun MainScreen(
                     when {
                         path == 1 -> RouteEditorScreen(
                             track = track,
+                            satelliteMap = useSatelliteMap,
+                            onToggleSatelliteMap = { onUseSatelliteMapChange(!useSatelliteMap) },
                             onBack = ::cancelNewRoute,
                             onConfirm = ::confirmNewRoute,
                             onTrackPointAdd = onTrackPointAdd,
@@ -253,22 +265,27 @@ fun MainScreen(
                             track = track,
                             config = config,
                             running = running,
+                            paused = paused,
                             distanceMeters = distanceMeters,
                             stepCount = stepCount,
                             cadenceSpm = cadenceSpm,
                             loopIndex = loopIndex,
+                            heartRateBpm = heartRateBpm,
+                            satelliteMap = useSatelliteMap,
+                            currentLocation = currentLocation,
                             mockPermission = mockPermission,
                             onBack = { pathStage = 0 },
+                            onToggleSatelliteMap = { onUseSatelliteMapChange(!useSatelliteMap) },
                             onConfigChange = onConfigChange,
                             onStart = onStart,
+                            onPause = onPause,
+                            onResume = onResume,
                             onStop = onStop,
                             onRequestMockPermission = onRequestMockPermission,
                         )
 
                         page == 0 -> M3eHomeScreen(
                             checks = environmentChecks,
-                            showDiagnostics = showHomeDiagnostics,
-                            onShowDiagnosticsChange = onShowHomeDiagnosticsChange,
                             onRecheck = {
                                 environmentChecks = EnvironmentChecker(context).checkAll()
                             },

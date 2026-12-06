@@ -7,9 +7,7 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -30,6 +28,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,6 +38,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.platform.LocalContext
@@ -60,10 +60,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.anim.SinOutEasing
 import top.yukonga.miuix.kmp.anim.folmeSpring
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
@@ -166,7 +171,6 @@ fun MainScreen(
     lastEnabledMaxSpeedMps: Float = SettingsStore.DEFAULT_MAX_SPEED_MPS,
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     uiTheme: AppUiTheme = AppUiTheme.MIUIX,
-    showHomeDiagnostics: Boolean = true,
     useSatelliteMap: Boolean = false,
     wifiBlockMode: com.ghostrun.app.data.WifiBlockMode = com.ghostrun.app.data.WifiBlockMode.OFF,
     recordingState: TrackRecorderState = TrackRecorderState(),
@@ -187,7 +191,6 @@ fun MainScreen(
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit = {},
     onThemeModeChange: (AppThemeMode) -> Unit = {},
     onUiThemeChange: (AppUiTheme) -> Unit = {},
-    onShowHomeDiagnosticsChange: (Boolean) -> Unit = {},
     onUseSatelliteMapChange: (Boolean) -> Unit = {},
     onWifiBlockModeChange: (com.ghostrun.app.data.WifiBlockMode) -> Unit = {},
     onStart: () -> Unit,
@@ -371,15 +374,8 @@ fun MainScreen(
         }
     }
 
-    // 底栏收起进度：只驱动「绘制」的位移，不参与布局（§29）。
-    val bottomBarProgress by animateFloatAsState(
-        targetValue = if (hideBottomBar) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (hideBottomBar) 180 else 220,
-            easing = SinOutEasing,
-        ),
-        label = "bottom_bar_progress",
-    )
+    // OS4 底栏：GlassNavigationBar 自己处理「收起/展开」的玻璃动画（visible 参数），
+    // 不参与上层布局动画，页面也不会因为底栏高度变化而重排（§29）。
 
     /**
      * 渲染一个路由对应的页面（含它自己的标题栏）。
@@ -398,16 +394,25 @@ fun MainScreen(
             )
 
             is MiuixRoute.TopTab -> when (route.index) {
-                0 -> MiuixTabPage(title = "GhostRun", subtitle = "运行环境") { conn ->
+                0 -> MiuixTabPage(
+                    title = "GhostRun",
+                    subtitle = "运行环境",
+                    actions = {
+                        IconButton(onClick = { refreshChecks() }) {
+                            Icon(
+                                imageVector = MiuixIcons.Symbol.Refresh.toImageVector(),
+                                contentDescription = "重新检测",
+                                tint = MiuixTheme.colorScheme.onBackground,
+                            )
+                        }
+                    },
+                ) { conn ->
                     MiuixHomeScreen(
                         checks = environmentChecks,
-                        showDiagnostics = showHomeDiagnostics,
-                        onShowDiagnosticsChange = onShowHomeDiagnosticsChange,
-                        onRecheck = { refreshChecks() },
                         onOpenPermissionGuide = { showPermissionGuide = true },
                         scrollConnection = conn,
                         scrollState = homeScrollState,
-                        bottomPadding = 104.dp,
+                        bottomPadding = 120.dp,
                     )
                 }
 
@@ -450,7 +455,7 @@ fun MainScreen(
                         onDeleteTrack = onDeleteTrack,
                         scrollConnection = conn,
                         scrollState = routeScrollState,
-                        bottomPadding = 104.dp,
+                        bottomPadding = 120.dp,
                     )
                 }
 
@@ -472,7 +477,7 @@ fun MainScreen(
                         onWifiBlockModeChange = onWifiBlockModeChange,
                         scrollConnection = conn,
                         homeScrollState = settingsScrollState,
-                        bottomPadding = 104.dp,
+                        bottomPadding = 120.dp,
                     )
                 }
             }
@@ -560,63 +565,52 @@ fun MainScreen(
     }
 
     MiuixTheme(controller = controller) {
-        Scaffold(
-            containerColor = MiuixTheme.colorScheme.background,
+        // OS4 玻璃底栏的采样源：必须是「页面内容本身」，不能把底栏自己也录进去。
+        val backdrop = rememberLayerBackdrop()
+        CompositionLocalProvider(LocalMiuixBackdrop provides backdrop) {
+            Scaffold(
+            containerColor = MiuixTheme.colorScheme.surface,
             bottomBar = {
-                // 高度恒定、隐藏只靠 translationY（§29）。不要在外面再包
-                // windowInsetsPadding(navigationBars)：FloatingNavigationBar 自带底部安全区。
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            translationY = size.height * bottomBarProgress
-                        },
-                ) {
-                    FloatingNavigationBar {
-                        FloatingNavigationBarItem(
-                            selected = selectedPage == 0,
-                            onClick = { selectTopTab(0) },
+                // 使用 Miuix 自带的 OS4 玻璃底栏；高度恒定，隐藏由 visible 自己完成动画。
+                // 不要在外面再包 navigationBarsPadding：GlassNavigationBar 自带底部安全区。
+                GlassNavigationBar(
+                    items = listOf(
+                        GlassNavigationItem(
                             icon = Icons.Filled.Home,
                             label = "首页",
-                        )
-                        FloatingNavigationBarItem(
-                            selected = selectedPage == 1,
-                            onClick = { selectTopTab(1) },
+                        ),
+                        GlassNavigationItem(
                             icon = Icons.Filled.Map,
                             label = "路径",
-                        )
-                        FloatingNavigationBarItem(
-                            selected = selectedPage == 2,
-                            onClick = { selectTopTab(2) },
+                        ),
+                        GlassNavigationItem(
                             icon = Icons.Filled.Settings,
                             label = "设置",
-                        )
-                    }
-                }
+                        ),
+                    ),
+                    selectedIndex = selectedPage,
+                    onSelect = { selectTopTab(it) },
+                    backdrop = backdrop,
+                    visible = !hideBottomBar,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                )
             },
         ) {
             // 不使用 Scaffold 的 padding：顶部由每个页面自己的标题栏处理，
             // 底部让内容穿透到悬浮底栏下面（页面自己给滚动内容加底部留白）。
-            Box(modifier = Modifier.fillMaxSize().background(MiuixTheme.colorScheme.background)) {
-                // 预测返回手势中：先把「返回目标页」画在下面，再压一层暗色遮罩。
+            // layerBackdrop 要在 background 之前，玻璃才能采样到页面底色 + 内容。
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .layerBackdrop(backdrop)
+                    .background(MiuixTheme.colorScheme.surface),
+            ) {
+                // 预测返回手势中：目标页保持原色、完整地铺在下面，不再压 45% 黑遮罩
+                //（那会把白底压成灰幕，看起来像坏了）。两页之间用当前页的圆角 + 阴影分层。
                 if (gestureActive && backTarget != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val p = backProgress.value
-                                translationX = -0.25f * (1f - p) * size.width
-                                alpha = 1f - 0.1f * (1f - p)
-                            },
-                    ) {
-                        RouteHost(route = backTarget)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = 0.55f * (1f - backProgress.value) }
-                            .background(Color.Black),
-                    )
+                    RouteHost(route = backTarget)
                 }
 
                 AnimatedContent(
@@ -639,19 +633,27 @@ fun MainScreen(
                             .graphicsLayer {
                                 val p = if (isTop) backProgress.value else 0f
                                 translationX = p * size.width
+                                // 轻微缩小 + 左上角 28dp 圆角 + 阴影，模拟 OS4 的「卡片式返回」。
+                                // 目标页保持原色，不再压黑遮罩。
+                                val scale = 1f - 0.04f * p
+                                scaleX = scale
+                                scaleY = scale
+                                transformOrigin = TransformOrigin(0f, 0.5f)
                                 shape = if (p > 0.001f) {
                                     RoundedCornerShape((28f * p).dp)
                                 } else {
                                     androidx.compose.ui.graphics.RectangleShape
                                 }
                                 clip = p > 0.001f
+                                shadowElevation = 16.dp.toPx() * p
                             }
-                            .background(MiuixTheme.colorScheme.background),
+                            .background(MiuixTheme.colorScheme.surface),
                     ) {
                         RouteHost(route = route)
                     }
                 }
             }
+        }
         }
     }
 }
@@ -678,7 +680,7 @@ private fun MiuixTabPage(
                 title = title,
                 largeTitle = title,
                 subtitle = subtitle.orEmpty(),
-                color = MiuixTheme.colorScheme.background,
+                color = MiuixTheme.colorScheme.surface,
                 scrollBehavior = scrollBehavior,
                 actions = { actions?.invoke(this) },
             )
@@ -686,7 +688,7 @@ private fun MiuixTabPage(
             SmallTopAppBar(
                 title = title,
                 subtitle = subtitle.orEmpty(),
-                color = MiuixTheme.colorScheme.background,
+                color = MiuixTheme.colorScheme.surface,
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack) {
@@ -705,32 +707,43 @@ private fun MiuixTabPage(
 }
 
 /**
- * 页面转场（对齐 Miuix `NavTransitions.MiuixDefault`）：
- * - 进入：整幅从右侧滑入（translationX: +width -> 0）；
- * - 被覆盖页：向左侧视差 1/4 屏 + alpha 0.9；
- * - 返回时方向相反。
- * 全程只有位移和 0.9 的轻微压暗，没有跨页 alpha 交叉。
+ * 页面转场：OS4 的「整页盖上来」语义，不做两页并排的视差。
+ *
+ * - 前进 / 进二级页：新页从右侧整幅滑入，旧页原地不动、不淡出；
+ * - 返回：上层页整幅向右滑走，下层页原地逐像素露出，不预先左移；
+ * - 一级页切 Tab：只做一个 1/8 屏的短滑，旧页同样不动。
+ *
+ * 三处都是「只有一页在动」，避免旧页被裁掉标题、也不会出现两页各露一半的接缝。
+ * 旧页必须保持 alpha = 1，否则会透出下层页面（§28 的跨页 alpha 禁止）。
  */
 private fun routeTransition(initial: MiuixRoute, target: MiuixRoute): ContentTransform {
     val forward = target.rank >= initial.rank
+    val bothTopTabs = initial is MiuixRoute.TopTab && target is MiuixRoute.TopTab
     val pushLike = target.isDetail || initial.isDetail
-    val duration = if (pushLike) 300 else 220
-    val spec = tween<androidx.compose.ui.unit.IntOffset>(duration, easing = SinOutEasing)
+    val spec = tween<androidx.compose.ui.unit.IntOffset>(
+        durationMillis = if (pushLike) 300 else 220,
+        easing = SinOutEasing,
+    )
 
-    return if (forward) {
-        // 前进：新页整幅从右侧推入；被覆盖的旧页只做 1/4 屏视差 + alpha 0.9。
-        ContentTransform(
-            targetContentEnter = slideInHorizontally(spec) { it },
-            initialContentExit = slideOutHorizontally(spec) { -(it / 4) } +
-                fadeOut(tween(duration), targetAlpha = 0.9f),
+    return when {
+        bothTopTabs -> ContentTransform(
+            targetContentEnter = slideInHorizontally(
+                animationSpec = tween(220, easing = SinOutEasing),
+            ) { fullWidth -> if (forward) fullWidth / 8 else -fullWidth / 8 },
+            initialContentExit = ExitTransition.None,
             targetContentZIndex = 1f,
             sizeTransform = null,
         )
-    } else {
-        // 返回：上层页整幅向右滑走；下层页从 -1/4 屏回位。
-        // 之前写反了（上层只走 1/4、下层从整幅进来），看起来像「父页从左边撞进来」。
-        ContentTransform(
-            targetContentEnter = slideInHorizontally(spec) { -(it / 4) },
+
+        forward -> ContentTransform(
+            targetContentEnter = slideInHorizontally(spec) { it },
+            initialContentExit = ExitTransition.None,
+            targetContentZIndex = 1f,
+            sizeTransform = null,
+        )
+
+        else -> ContentTransform(
+            targetContentEnter = EnterTransition.None,
             initialContentExit = slideOutHorizontally(spec) { it },
             targetContentZIndex = -1f,
             sizeTransform = null,

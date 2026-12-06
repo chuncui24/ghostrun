@@ -27,13 +27,10 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.RadioButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.VerticalDivider
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.material.icons.Icons
@@ -47,97 +44,49 @@ import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 /**
  * Miuix 规范弹窗集合。
  *
- * 为什么统一走 [OverlayDialog] 而不是 `androidx.compose.ui.window.Dialog`：
+ * 为什么统一走 [GlassDialog] 而不是 `androidx.compose.ui.window.Dialog`：
  * - `Dialog` 是系统窗口，遮罩是 Compose 默认的黑色半透明平铺，圆角/边距/进出动画全部要自己拼，
  *   拼出来就是「原生安卓弹窗」的样子（用户实测反馈过）；
- * - [OverlayDialog] 是 Miuix 自己的实现：`windowDimming` 遮罩、跟随屏幕圆角的 squircle 面板、
- *   MIUI 的进出场缩放 + 位移、`DialogDefaults` 的 12/24dp 内外边距，全部与系统弹窗一致。
+ * - [GlassDialog] 是 Miuix OS4 玻璃弹窗：`windowDimming` 遮罩、跟随屏幕圆角的 squircle 面板、
+ *   HyperOS 的玻璃进出场 + 预测返回，`DialogDefaults` 的 12/24dp 内外边距全部与系统一致。
  *
- * 结构也照 MIUI：标题居中在上，内容在下，底部一行按钮（取消在左、确认在右，中间一条细竖线）。
+ * 结构也照 OS4：标题居中在上，内容在下，底部是横向玻璃按钮（取消 tonal / 确认主色），
+ * 不再用旧版的「文字按钮 + 竖分隔线」。
  */
 internal data class MiuixDialogOption(
     val title: String,
     val summary: String? = null,
 )
 
-/** 弹窗底部按钮行：左取消、右确认，中间细竖线。 */
+/** 弹窗底部按钮行：OS4 玻璃按钮，左取消、右确认。 */
 @Composable
 internal fun MiuixDialogActions(
     dismissText: String? = "取消",
     confirmText: String = "确定",
     confirmEnabled: Boolean = true,
+    destructive: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    HorizontalDivider(
-        modifier = Modifier.padding(top = 16.dp),
-        color = MiuixTheme.colorScheme.dividerLine,
+    MiuixOs4DialogActions(
+        dismissText = dismissText,
+        confirmText = confirmText,
+        confirmEnabled = confirmEnabled,
+        destructive = destructive,
+        onDismiss = onDismiss,
+        onConfirm = onConfirm,
     )
-    Row(
-        modifier = Modifier.fillMaxWidth().height(48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (dismissText != null) {
-            TextButton(
-                text = dismissText,
-                onClick = onDismiss,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                colors = ButtonDefaults.textButtonColors(
-                    color = Color.Transparent,
-                    textColor = MiuixTheme.colorScheme.onSurface,
-                ),
-            )
-            VerticalDivider(
-                modifier = Modifier.height(24.dp),
-                color = MiuixTheme.colorScheme.dividerLine,
-            )
-        }
-        TextButton(
-            text = confirmText,
-            onClick = onConfirm,
-            enabled = confirmEnabled,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            colors = ButtonDefaults.textButtonColors(
-                color = Color.Transparent,
-                textColor = MiuixTheme.colorScheme.primary,
-            ),
-        )
-    }
 }
 
 /**
- * 弹窗底部「竖排按钮组」：动作多于两个时用（MIUI 里三个以上动作一律竖排，横排会挤成小字）。
- * 第一个动作是主操作，用主色；其余用普通文字色。
+ * 弹窗底部「竖排按钮组」：动作多于两个时用，全部使用 OS4 玻璃按钮。
  */
 @Composable
 internal fun MiuixDialogActionStack(
     actions: List<Pair<String, () -> Unit>>,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        HorizontalDivider(
-            modifier = Modifier.padding(top = 16.dp),
-            color = MiuixTheme.colorScheme.dividerLine,
-        )
-        actions.forEachIndexed { index, (label, action) ->
-            if (index > 0) {
-                HorizontalDivider(color = MiuixTheme.colorScheme.dividerLine)
-            }
-            TextButton(
-                text = label,
-                onClick = action,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                colors = ButtonDefaults.textButtonColors(
-                    color = Color.Transparent,
-                    textColor = if (index == 0) {
-                        MiuixTheme.colorScheme.primary
-                    } else {
-                        MiuixTheme.colorScheme.onSurface
-                    },
-                ),
-            )
-        }
-    }
+    MiuixOs4DialogActionStack(actions = actions, modifier = modifier)
 }
 
 /**
@@ -230,9 +179,11 @@ internal fun MiuixConfirmDialog(
     onDismissRequest: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    OverlayDialog(
+    GlassDialog(
         show = show,
         title = title,
+        // 弹窗在页面 layerBackdrop 的采样范围内，不能再采样同一份内容，否则自采样递归。
+        backdrop = null,
         onDismissRequest = onDismissRequest,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -246,6 +197,7 @@ internal fun MiuixConfirmDialog(
             MiuixDialogActions(
                 dismissText = dismissText,
                 confirmText = confirmText,
+                destructive = destructive,
                 onDismiss = onDismissRequest,
                 onConfirm = onConfirm,
             )
@@ -269,13 +221,15 @@ internal fun MiuixInputDialog(
     LaunchedEffect(show) {
         if (show) textState.setTextAndPlaceCursorAtEnd(initialValue)
     }
-    OverlayDialog(
+    GlassDialog(
         show = show,
         title = title,
+        // 弹窗在页面 layerBackdrop 的采样范围内，不能再采样同一份内容，否则自采样递归。
+        backdrop = null,
         onDismissRequest = onDismissRequest,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            TextField(
+            GlassTextField(
                 state = textState,
                 label = label,
                 useLabelAsPlaceholder = true,

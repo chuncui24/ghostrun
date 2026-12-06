@@ -1,22 +1,38 @@
 package com.ghostrun.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Tab
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,85 +42,37 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ghostrun.app.ui.m3e.M3eIconButton
+import com.ghostrun.app.ui.m3e.M3ePillButton
+import com.ghostrun.app.ui.miuix.AMapTrackView
+import com.ghostrun.app.ui.miuix.LocationSearchHelper
 import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackGeometry
+import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.SimulationConfig
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.background
+import java.util.Locale
 
-@Composable
-fun RouteListScreen(
-    track: Track,
-    onCreateRoute: () -> Unit,
-    onOpenEditor: () -> Unit,
-    onOpenSimulate: () -> Unit,
-    onClearRoute: () -> Unit,
-) {
-    var expanded by remember { mutableStateOf(true) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(text = "路径", style = MaterialTheme.typography.headlineMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onCreateRoute) { Text("新建") }
-                OutlinedButton(onClick = {}, enabled = false) { Text("导入/导出") }
-            }
-        }
-
-        Card(
-            onClick = { expanded = !expanded },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(text = track.name.ifBlank { "未命名路线" }, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = String.format("%.1f m", track.lengthMeters()),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(
-                    text = track.points.size.toString() + " 点 · " + if (track.loop) "闭环" else "开环",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (expanded) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onOpenEditor) { Text("路线编辑") }
-                        OutlinedButton(onClick = onOpenSimulate, enabled = track.isUsable()) { Text("开始模拟") }
-                        OutlinedButton(onClick = onClearRoute) { Text("清空") }
-                    }
-                }
-            }
-        }
-
-        Text(
-            text = "选择一条路径后再进入编辑或模拟。模拟页不会显示点位列表，启动开关始终固定在页面底部。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
+/**
+ * MD3E 路径编辑页。
+ *
+ * 地图铺满整页；顶部只留一张圆角面板（返回 + 标题/摘要 + 保存 + 搜索/底图切换），
+ * 底部只留一张圆角面板（撤销/清空/闭环/示例 + 四种轨迹处理）。
+ * 不再把页头、说明气泡、两排按钮拆成五六块浮层。
+ */
 @Composable
 fun RouteEditorScreen(
     track: Track,
+    satelliteMap: Boolean = false,
+    onToggleSatelliteMap: () -> Unit = {},
     onBack: () -> Unit,
     onTrackPointAdd: (GeoPoint) -> Unit,
     onTrackClear: () -> Unit,
@@ -115,272 +83,657 @@ fun RouteEditorScreen(
 ) {
     var undoStack by remember { mutableStateOf(listOf<Track>()) }
     var processingNote by remember { mutableStateOf<String?>(null) }
+    var selectedProcess by remember { mutableIntStateOf(-1) }
+    var searchQuery by remember { mutableStateOf("") }
+    var cameraTarget by remember { mutableStateOf<GeoPoint?>(null) }
+    val context = LocalContext.current
 
     fun rememberCurrent() {
         undoStack = (undoStack + track).takeLast(20)
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
+    fun doSearch() {
+        if (searchQuery.isNotBlank()) {
+            LocationSearchHelper.search(context, searchQuery) { point, note ->
+                if (point != null) {
+                    cameraTarget = point
+                    processingNote = "已定位: $note"
+                } else {
+                    processingNote = note ?: "未找到目标地点"
+                }
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AMapTrackView(
+            track = track,
+            satelliteMap = satelliteMap,
+            modifier = Modifier.fillMaxSize(),
+            cameraTarget = cameraTarget,
+            onMapClick = { clicked ->
+                val first = track.points.firstOrNull()
+                val nearFirst = first != null && track.points.size >= 3 &&
+                    Geo.distanceMeters(clicked, first.toGeo()) < 20.0
+                if (nearFirst) {
+                    onTrackToggleLoop(!track.loop)
+                } else {
+                    rememberCurrent()
+                    onTrackPointAdd(clicked)
+                }
+            },
+        )
+
+        M3eMapPanel(
             modifier = Modifier
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .statusBarsPadding()
+                .padding(12.dp),
         ) {
-            com.ghostrun.app.ui.m3e.M3eIconButton(
-                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "返回",
-                onClick = onBack,
-            )
-            Text(
-                text = track.name.ifBlank { "未命名路线" },
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-            )
-            if (onConfirm != null) {
-                com.ghostrun.app.ui.m3e.M3ePillButton(
-                    text = "确定",
-                    onClick = onConfirm,
-                    primary = true,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                M3eIconButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    onClick = onBack,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "路线编辑",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = buildString {
+                            append(track.name.ifBlank { "未命名路线" })
+                            append(" · ")
+                            append(track.points.size)
+                            append(" 点 · ")
+                            append(String.format(Locale.US, "%.1f m", track.lengthMeters()))
+                            if (track.loop) append(" · 闭环")
+                        },
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (onConfirm != null) {
+                    M3ePillButton(
+                        text = "保存",
+                        onClick = onConfirm,
+                        primary = true,
+                        modifier = Modifier.width(88.dp),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                M3eSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    onSearch = { doSearch() },
+                    modifier = Modifier.weight(1f),
+                )
+                M3eMapLayerChip(
+                    satelliteMap = satelliteMap,
+                    onToggle = onToggleSatelliteMap,
                 )
             }
         }
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            // 和 Miuix 侧共用同一套高德地图视图：MD3E 的编辑页也必须能看到真实地图，
-            // 之前用的是自绘 RouteCanvas（只有一条线，没有底图）。
-            com.ghostrun.app.ui.miuix.AMapTrackView(
-                track = track,
-                modifier = Modifier.fillMaxSize(),
-                onMapClick = { clicked ->
-                    val first = track.points.firstOrNull()
-                    val nearFirst = first != null && track.points.size >= 3 &&
-                        Geo.distanceMeters(clicked, first.toGeo()) < 20.0
-                    if (nearFirst) {
-                        onTrackToggleLoop(!track.loop)
-                    } else {
+        M3eMapPanel(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(12.dp),
+        ) {
+            processingNote?.let { note ->
+                Text(
+                    text = note,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                M3eIconButton(
+                    icon = Icons.AutoMirrored.Filled.Undo,
+                    contentDescription = "撤销上一步",
+                    enabled = undoStack.isNotEmpty(),
+                    onClick = {
+                        if (undoStack.isNotEmpty()) {
+                            onTrackReplace(undoStack.last())
+                            undoStack = undoStack.dropLast(1)
+                        }
+                    },
+                )
+                M3eIconButton(
+                    icon = Icons.Filled.Delete,
+                    contentDescription = "清空路线",
+                    onClick = onTrackClear,
+                )
+                M3ePillButton(
+                    text = if (track.loop) "已闭环" else "闭环",
+                    onClick = {
                         rememberCurrent()
-                        onTrackPointAdd(clicked)
-                    }
-                },
-            )
-            Text(
-                text = if (track.points.size >= 3) "点首点可切换闭合" else "点击地图加点",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(12.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        onTrackToggleLoop(!track.loop)
+                    },
+                    primary = track.loop,
+                    modifier = Modifier.weight(1f),
+                )
+                M3ePillButton(
+                    text = "示例",
+                    onClick = {
+                        rememberCurrent()
+                        onTrackLoadSample(currentEditorCenter(track))
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val processTabs = listOf("加密", "圆角", "平滑", "简化")
+                processTabs.forEachIndexed { index, label ->
+                    FilterChip(
+                        selected = selectedProcess == index,
+                        onClick = {
+                            selectedProcess = index
+                            rememberCurrent()
+                            val processed = when (index) {
+                                0 -> TrackGeometry.densify(track, 20.0, keepOriginal = true)
+                                1 -> TrackGeometry.roundCorners(track, 10.0, 45.0)
+                                2 -> TrackGeometry.smooth(track, 12.0, 6.0)
+                                else -> track.simplified(8.0)
+                            }
+                            onTrackReplace(processed)
+                            processingNote = label + " " + track.points.size + " -> " + processed.points.size + " 点"
+                        },
+                        label = {
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ),
                     )
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedButton(
-                onClick = {
-                    if (undoStack.isNotEmpty()) {
-                        onTrackReplace(undoStack.last())
-                        undoStack = undoStack.dropLast(1)
-                    }
-                },
-                enabled = undoStack.isNotEmpty(),
-            ) { Text("撤销") }
-            OutlinedButton(onClick = onTrackClear) { Text("清空") }
-            OutlinedButton(onClick = { rememberCurrent(); onTrackLoadSample(currentEditorCenter(track)) }) { Text("示例") }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ProcessAction("加密") {
-                rememberCurrent()
-                val processed = TrackGeometry.densify(track, 20.0, keepOriginal = true)
-                onTrackReplace(processed)
-                processingNote = "加密 " + track.points.size + " -> " + processed.points.size + " 点"
+                }
             }
-            ProcessAction("圆角") {
-                rememberCurrent()
-                val processed = TrackGeometry.roundCorners(track, 10.0, 45.0)
-                onTrackReplace(processed)
-                processingNote = "圆角 " + track.points.size + " -> " + processed.points.size + " 点"
-            }
-            ProcessAction("平滑") {
-                rememberCurrent()
-                val processed = TrackGeometry.smooth(track, 12.0, 6.0)
-                onTrackReplace(processed)
-                processingNote = "平滑 " + track.points.size + " -> " + processed.points.size + " 点"
-            }
-            ProcessAction("简化") {
-                rememberCurrent()
-                val processed = track.simplified(8.0)
-                onTrackReplace(processed)
-                processingNote = "简化 " + track.points.size + " -> " + processed.points.size + " 点"
-            }
-        }
-
-        processingNote?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
         }
     }
 }
 
+/**
+ * MD3E 路径模拟页。
+ *
+ * 与编辑页共用同一套地图视图和同一张「顶部面板 + 底部面板」结构：
+ * - 顶部：返回 + 路线模拟 + 路线名/状态 + 底图切换；
+ * - 底部：5 项实时状态 + 参数选项 + 滑条 + 授权提示 + 启动/暂停/继续/停止。
+ * 地图不再缺席，实时模拟位置通过 [AMapTrackView] 的 currentLocation 绘制。
+ */
 @Composable
 fun RouteSimulateScreen(
     track: Track,
     config: SimulationConfig,
     running: Boolean,
+    paused: Boolean = false,
     distanceMeters: Double,
     stepCount: Long,
     cadenceSpm: Double,
     loopIndex: Int,
+    heartRateBpm: Int = 0,
+    satelliteMap: Boolean = false,
+    currentLocation: GeoPoint? = null,
     mockPermission: Boolean,
     onBack: () -> Unit,
+    onToggleSatelliteMap: () -> Unit = {},
     onConfigChange: (SimulationConfig) -> Unit,
     onStart: () -> Unit,
+    onPause: () -> Unit = {},
+    onResume: () -> Unit = {},
     onStop: () -> Unit,
     onRequestMockPermission: () -> Unit,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("速度", "步频", "步幅", "联动")
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedButton(onClick = onBack) { Text("← 返回") }
-            Text(
-                text = track.name.ifBlank { "未命名路线" },
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 12.dp),
-            )
-        }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+    ) {
+        AMapTrackView(
+            track = track,
+            currentLocation = currentLocation,
+            satelliteMap = satelliteMap,
+            modifier = Modifier.fillMaxSize(),
+        )
 
-        Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = if (running) "运行中" else "已停止",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    StatusCell("里程", String.format("%.1f m", distanceMeters))
-                    StatusCell("步数", stepCount.toString())
-                    StatusCell("步频", String.format("%.0f", cadenceSpm))
-                    StatusCell("用时/圈", loopIndex.toString())
-                }
-            }
-        }
-
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
-            tabs.forEachIndexed { index, label ->
-                Tab(selected = selectedTab == index, onClick = { selectedTab = index }, text = { Text(label) })
-            }
-        }
-
-        Card(
+        M3eMapPanel(
             modifier = Modifier
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-                .weight(1f, fill = false),
+                .padding(12.dp),
         ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                when (selectedTab) {
-                    0 -> BigParamSlider(
-                        title = "速度",
-                        valueText = String.format("%.2f m/s", config.targetSpeedMps),
-                        fraction = config.sliderFromSpeed(config.targetSpeedMps),
-                    ) { fraction ->
-                        onConfigChange(config.copy(targetSpeedMps = config.speedFromSlider(fraction)))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                M3eIconButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    onClick = onBack,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "路线模拟",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    val statusText = when {
+                        running -> "运行中"
+                        paused -> "已暂停"
+                        else -> "未启动"
                     }
-                    1 -> BigParamSlider(
-                        title = "步频",
-                        valueText = String.format("%.0f 步/分", config.baseCadenceSpm),
-                        fraction = ((config.baseCadenceSpm - 120.0) / 80.0).coerceIn(0.0, 1.0),
-                    ) { fraction ->
-                        onConfigChange(config.copy(baseCadenceSpm = 120.0 + 80.0 * fraction))
-                    }
-                    2 -> BigParamSlider(
-                        title = "步幅",
-                        valueText = String.format("%.2f m", config.strideMeters),
-                        fraction = ((config.strideMeters - 0.5) / 1.0).coerceIn(0.0, 1.0),
-                    ) { fraction ->
-                        onConfigChange(config.copy(strideMeters = 0.5 + 1.0 * fraction))
-                    }
-                    else -> Text(
-                        text = "真实跑步联动占位：下一步接入传感器、联动比例和降级策略。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Text(
+                        text = track.name.ifBlank { "未命名路线" } + " · " + statusText,
+                        fontSize = 12.sp,
+                        color = when {
+                            running -> MaterialTheme.colorScheme.primary
+                            paused -> MaterialTheme.colorScheme.tertiary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                M3eMapLayerChip(
+                    satelliteMap = satelliteMap,
+                    onToggle = onToggleSatelliteMap,
+                )
+            }
+        }
+
+        M3eMapPanel(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val distText = if (distanceMeters >= 1000.0) {
+                    String.format(Locale.US, "%.2f km", distanceMeters / 1000.0)
+                } else {
+                    String.format(Locale.US, "%.0f m", distanceMeters)
+                }
+                val cadenceText = if ((running || paused) && cadenceSpm > 0.0) {
+                    String.format(Locale.US, "%.0f", cadenceSpm)
+                } else {
+                    "--"
+                }
+                val hrText = if (running && heartRateBpm > 0) heartRateBpm.toString() else "--"
+                val loopText = if (config.loopCount >= Int.MAX_VALUE / 2) {
+                    "$loopIndex/∞"
+                } else {
+                    "$loopIndex/${config.loopCount}"
+                }
+                M3eStat("里程", distText, Modifier.weight(1f))
+                M3eStat("步数", stepCount.toString(), Modifier.weight(1f))
+                M3eStat("步频", cadenceText, Modifier.weight(1f))
+                M3eStat("心率", hrText, Modifier.weight(1f))
+                M3eStat("圈数", loopText, Modifier.weight(1f))
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                tabs.forEachIndexed { index, label ->
+                    FilterChip(
+                        selected = selectedTab == index,
+                        onClick = { selectedTab = index },
+                        label = {
+                            Text(text = label, fontSize = 12.sp, maxLines = 1)
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ),
                     )
                 }
             }
-        }
 
-        if (!mockPermission) {
-            Text(
-                text = "未授权模拟位置。需要在开发者选项里选择 GhostRun。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 12.dp),
+            when (selectedTab) {
+                0 -> M3eParamSlider(
+                    title = "速度",
+                    valueText = String.format(Locale.US, "%.2f m/s", config.targetSpeedMps),
+                    fraction = config.sliderFromSpeed(config.targetSpeedMps),
+                ) { fraction ->
+                    val newSpeed = config.speedFromSlider(fraction)
+                    val newCadence = config.cadenceForSpeed(newSpeed)
+                    onConfigChange(
+                        config.copy(
+                            pacingMode = PacingMode.SPEED,
+                            targetSpeedMps = newSpeed,
+                            baseCadenceSpm = newCadence,
+                        ),
+                    )
+                }
+                1 -> M3eParamSlider(
+                    title = "步频",
+                    valueText = String.format(Locale.US, "%.0f 步/分", config.baseCadenceSpm),
+                    fraction = ((config.baseCadenceSpm - 120.0) / 80.0).coerceIn(0.0, 1.0),
+                ) { fraction ->
+                    val newCadence = 120.0 + 80.0 * fraction
+                    val newSpeed = config.speedForCadence(newCadence)
+                    onConfigChange(
+                        config.copy(
+                            pacingMode = PacingMode.CADENCE,
+                            baseCadenceSpm = newCadence,
+                            targetSpeedMps = newSpeed,
+                        ),
+                    )
+                }
+                2 -> M3eParamSlider(
+                    title = "步幅",
+                    valueText = String.format(Locale.US, "%.2f m", config.strideMeters),
+                    fraction = ((config.strideMeters - 0.5) / 1.0).coerceIn(0.0, 1.0),
+                ) { fraction ->
+                    val newStride = 0.5 + 1.0 * fraction
+                    val newSpeed = config.baseCadenceSpm / 60.0 * newStride
+                    onConfigChange(
+                        config.copy(
+                            strideMeters = newStride,
+                            targetSpeedMps = newSpeed,
+                        ),
+                    )
+                }
+                else -> Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "真实跑步联动",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "按手机真实步频驱动虚拟跑步；需授予「身体活动」权限。",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = config.pacingMode == PacingMode.LINKED,
+                        onCheckedChange = { on ->
+                            onConfigChange(
+                                config.copy(
+                                    pacingMode = if (on) PacingMode.LINKED else PacingMode.CADENCE,
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+
+            if (!mockPermission) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "模拟位置未授权",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f),
+                    )
+                    M3ePillButton(
+                        text = "去授权",
+                        onClick = onRequestMockPermission,
+                        horizontalPadding = 16.dp,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val primaryText = when {
+                    running -> "暂停模拟"
+                    paused -> "继续模拟"
+                    else -> "开始模拟"
+                }
+                val primaryEnabled = when {
+                    running -> true
+                    paused -> mockPermission
+                    else -> track.isUsable() && mockPermission
+                }
+                M3ePillButton(
+                    text = primaryText,
+                    onClick = {
+                        when {
+                            running -> onPause()
+                            paused -> onResume()
+                            else -> onStart()
+                        }
+                    },
+                    primary = true,
+                    enabled = primaryEnabled,
+                    modifier = Modifier.weight(1f),
+                )
+                M3ePillButton(
+                    text = "停止",
+                    onClick = onStop,
+                    enabled = running || paused,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun M3eMapPanel(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        tonalElevation = 3.dp,
+        shadowElevation = 8.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun M3eSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .height(42.dp)
+            .background(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(14.dp),
             )
-            OutlinedButton(
-                onClick = onRequestMockPermission,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            ) { Text("去授权") }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Button(
-                onClick = onStart,
-                enabled = track.isUsable() && mockPermission,
-                modifier = Modifier.weight(1f),
-            ) { Text(if (running) "重启模拟" else "启动模拟") }
-            OutlinedButton(onClick = onStop, enabled = running, modifier = Modifier.weight(1f)) { Text("停止") }
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Search,
+            contentDescription = "搜索",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .size(18.dp)
+                .clickable { onSearch() },
+        )
+        BasicTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+            textStyle = TextStyle(
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 13.sp,
+            ),
+            decorationBox = { innerTextField ->
+                if (query.isEmpty()) {
+                    Text(
+                        text = "搜地点 / 坐标…",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                    )
+                }
+                innerTextField()
+            },
+        )
+        if (query.isNotEmpty()) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = "清除",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(16.dp)
+                    .clickable { onQueryChange("") },
+            )
         }
     }
 }
 
 @Composable
-private fun ProcessAction(label: String, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick) { Text(label) }
+private fun M3eMapLayerChip(
+    satelliteMap: Boolean,
+    onToggle: () -> Unit,
+) {
+    FilterChip(
+        selected = satelliteMap,
+        onClick = onToggle,
+        label = {
+            Text(
+                text = if (satelliteMap) "卫星图" else "标准图",
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Filled.Layers,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+        },
+        shape = RoundedCornerShape(12.dp),
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
+    )
 }
 
 @Composable
-private fun StatusCell(label: String, value: String) {
-    Column {
-        Text(text = value, style = MaterialTheme.typography.titleSmall)
-        Text(text = label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun M3eStat(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
 @Composable
-private fun BigParamSlider(
+private fun M3eParamSlider(
     title: String,
     valueText: String,
     fraction: Double,
     onFractionChange: (Double) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text = title, style = MaterialTheme.typography.titleMedium)
-        Text(text = valueText, style = MaterialTheme.typography.headlineSmall)
-        Slider(value = fraction.toFloat(), onValueChange = { onFractionChange(it.toDouble()) })
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = valueText,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Slider(
+            value = fraction.toFloat().coerceIn(0f, 1f),
+            onValueChange = { onFractionChange(it.toDouble()) },
+        )
     }
 }
 

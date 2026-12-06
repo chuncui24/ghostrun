@@ -122,7 +122,13 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     // 两套 UI 同包共存：Miuix 与 Compose Material3 必须同时进入编译/运行 classpath。
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc04")
+    // preference 提供官方 SliderPreference / SwitchPreference / OverlayDropdownPreference；
+    // glass 提供 OS4 玻璃材质组件（底栏用 GlassNavigationBar）。
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc05")
+    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc05")
+    implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc05")
+    // Miuix 官方 Symbol 图标（Undo / Delete 等），与 Miuix 组件同版本。
+    implementation("top.yukonga.miuix.kmp:miuix-icons-symbol-android:0.9.5-rc05")
 
     // AndroidX
     implementation(libs.androidx.core.ktx)
