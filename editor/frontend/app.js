@@ -242,7 +242,8 @@
     marker.setDraggable(true);
     marker.on('dragend', async () => {
       const c = marker.getCenter();
-      const p = { lat: c.getLat(), lng: c.getLng(), alt: 0 };
+      const orig = (state.current && state.current.points[index]) || {};
+      const p = { lat: c.getLat(), lng: c.getLng(), alt: orig.alt != null ? orig.alt : 0 };
       try {
         const t = await api('PUT', '/tracks/' + state.current.id + '/points/' + index, p);
         state.current = t;
@@ -288,6 +289,56 @@
     } catch (e) { msg('删除失败：' + e.message, 'err'); }
   }
 
+  // 把面板输入的经纬度应用到选中点
+  async function applyPointCoords() {
+    if (!state.current) { msg('先选中一条路线', 'err'); return; }
+    const i = state.selected;
+    if (i < 0) { msg('先在图上选中一个点', 'err'); return; }
+    const lat = parseFloat($('pLat').value);
+    const lng = parseFloat($('pLng').value);
+    if (!isFinite(lat) || !isFinite(lng)) { msg('经纬度格式不对', 'err'); return; }
+    if (Math.abs(lat) > 85 || Math.abs(lng) > 180) { msg('经纬度超出范围', 'err'); return; }
+    try {
+      const orig = state.current.points[i] || { alt: 0 };
+      const t = await api('PUT', '/tracks/' + state.current.id + '/points/' + i,
+                          { lat, lng, alt: orig.alt != null ? orig.alt : 0 });
+      state.current = t;
+      state.selected = i;
+      drawTrack();
+      msg('已更新第 ' + (i + 1) + ' 个点坐标');
+    } catch (e) { msg('更新失败：' + e.message, 'err'); }
+  }
+
+  // 在选中点之后插入一个新点（初值取选中点与下一点的中点，末端则略作偏移）
+  async function insertPointAfter() {
+    if (!state.current) { msg('先选中一条路线', 'err'); return; }
+    const i = state.selected;
+    if (i < 0) { msg('先在图上选中一个点', 'err'); return; }
+    const pts = state.current.points;
+    const a = pts[i];
+    let lat, lng, alt;
+    if (i + 1 < pts.length) {
+      const b = pts[i + 1];
+      lat = (a.lat + b.lat) / 2;
+      lng = (a.lng + b.lng) / 2;
+      alt = ((a.alt || 0) + (b.alt || 0)) / 2;
+    } else {
+      // 末尾：沿最后一段方向外推一点，方便直接拖动
+      const prev = i > 0 ? pts[i - 1] : a;
+      lat = a.lat + (a.lat - prev.lat);
+      lng = a.lng + (a.lng - prev.lng);
+      alt = a.alt || 0;
+    }
+    try {
+      const t = await api('POST', '/tracks/' + state.current.id + '/points/' + (i + 1),
+                          { lat, lng, alt });
+      state.current = t;
+      state.selected = i + 1;
+      drawTrack();
+      msg('已在第 ' + (i + 1) + ' 个点后插入新点');
+    } catch (e) { msg('插入失败：' + e.message, 'err'); }
+  }
+
   // ---------- 顶栏操作 ----------
   async function newTrack() {
     try {
@@ -306,6 +357,28 @@
       refreshTracks();
       msg('已保存 ' + state.current.name);
     } catch (e) { msg('保存失败：' + e.message, 'err'); }
+  }
+
+  // ---------- 导出 GhostRun JSON ----------
+  function downloadUrl(url, fallbackName) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fallbackName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  function exportAllJson() {
+    downloadUrl(API + '/tracks/export', 'ghostrun-tracks.json');
+    msg('已导出全部路线（GhostRun JSON）');
+  }
+
+  function exportOneJson() {
+    if (!state.current) { msg('没有可导出的路线', 'err'); return; }
+    downloadUrl(API + '/tracks/' + encodeURIComponent(state.current.id) + '/export',
+                'ghostrun-' + state.current.id + '.json');
+    msg('已导出当前路线（GhostRun JSON）');
   }
 
   async function fitView() {
@@ -426,6 +499,16 @@
     $('btnDelPoint').addEventListener('click', () => {
       if (state.selected >= 0) deletePoint(state.selected);
     });
+
+    $('btnApplyPoint').addEventListener('click', applyPointCoords);
+    $('btnInsertPoint').addEventListener('click', insertPointAfter);
+    // 坐标框回车直接应用
+    $('pLat').addEventListener('keydown', (e) => { if (e.key === 'Enter') applyPointCoords(); });
+    $('pLng').addEventListener('keydown', (e) => { if (e.key === 'Enter') applyPointCoords(); });
+
+    // 导出 JSON
+    $('btnExportAll').addEventListener('click', exportAllJson);
+    $('btnExportOne').addEventListener('click', exportOneJson);
 
     // ---- 地址搜索 ----
     const searchInput = $('searchInput');

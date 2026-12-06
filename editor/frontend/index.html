@@ -233,6 +233,8 @@
   <button id="btnOpen" title="从文件导入">导入</button>
   <button id="btnSave" class="primary" title="保存当前路线">保存</button>
   <button id="btnSaveAs" title="另存为">另存为</button>
+  <button id="btnExportAll" title="导出全部路线为 GhostRun JSON（可与 App 互通）">导出全部</button>
+  <button id="btnExportOne" title="导出当前路线为 GhostRun JSON">导出当前</button>
   <div class="sep"></div>
   <button id="btnFit" title="把轨迹装进视野">适应窗口</button>
   <button id="btnLoop" class="on" title="闭合/开放路线">闭环</button>
@@ -336,8 +338,14 @@
     </div>
 
     <h3>选中点</h3>
-    <div class="row"><label>纬度</label><input type="text" id="pLat" readonly></div>
-    <div class="row"><label>经度</label><input type="text" id="pLng" readonly></div>
+    <div class="row"><label>纬度</label><input type="text" id="pLat" placeholder="如 36.667662" title="输入后按 Enter 应用"></div>
+    <div class="row"><label>经度</label><input type="text" id="pLng" placeholder="如 117.027707" title="输入后按 Enter 应用"></div>
+    <div class="row">
+      <button id="btnApplyPoint" style="flex:1" title="把输入的经纬度应用到选中点">应用坐标</button>
+    </div>
+    <div class="row">
+      <button id="btnInsertPoint" style="flex:1" title="在选中点之后插入一个新点（取相邻两点中点）">在其后插点</button>
+    </div>
     <div class="row">
       <button id="btnDelPoint" style="flex:1">删除此点</button>
       <button id="btnClear" style="flex:1">清空路线</button>
