@@ -18,6 +18,15 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        // miuix 依赖只从 Maven Central 解析。
+        // 阿里云/腾讯镜像对刚发布的 rc 版本常处在"半同步"状态：POM/module 已到、AAR 还没到；
+        // Gradle 一旦在某个仓库拿到模块元数据，就不会再去别的仓库取 aar，直接报
+        // "Could not find miuix-icons-symbol.aar"（见 issue #16，CI assembleDebug 红）。
+        // 用 exclusiveContent 把这一组钉死在 Central，镜像继续服务其它依赖。
+        exclusiveContent {
+            forRepository { mavenCentral() }
+            filter { includeGroupByRegex("top\\.yukonga\\.miuix.*") }
+        }
         maven { url = uri("https://maven.aliyun.com/repository/public") }
         maven { url = uri("https://maven.aliyun.com/repository/google") }
         maven { url = uri("https://mirrors.cloud.tencent.com/nexus/repository/maven-public") }
