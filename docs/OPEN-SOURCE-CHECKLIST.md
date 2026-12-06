@@ -101,7 +101,23 @@ keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
     （此时应改成「无 secret 时跳过 assemble」）。
 - 开源分发时，**由每个 fork 者自备 keystore 与高德 Key**（见 `local.properties.example` 与 `CREDENTIALS.md`）。
 
-## 6. 最后核对
+## 6. 开启主分支保护（转 public 后才会强制执行）
+
+> 背景：**私有仓库 + Free 账号**下，GitHub **不会强制执行** ruleset / 分支保护；网页可以创建，
+> 但会提示「won't be enforced on this private repository until you move to GitHub Team」；
+> 用 API 直接建甚至会 403。因此**现在建只是占位**，转 public 当天规则才真正生效——届时务必回头核对配置。
+
+- 已创建 ruleset（如 `Basic_Check`），target = `main`。
+- 转 public 后**立刻**确认它生效，建议勾选：
+  - ✅ **Require a pull request before merging**（核心：改 main 必须走 PR，防直接 push / 误 force-push）
+  - ✅（可选）**Block force pushes**（防止再次有人强推改写历史）
+  - ❌ **先不要勾 Require status checks** —— 否则纯文档 PR 因 `paths-ignore` 不触发 CI，
+    会永远卡在 "Expected — Waiting for status to be reported" 合不了。
+    若确要强制 CI，需先让 workflow 在文档改动时上报一个 skip-success 的 check。
+- 记住：**生效前（私有+Free 过渡期）这套规则拦不住人**，仍须遵守 AGENTS.md §2
+  （不直接 push main、不 force-push、改动走 PR）。
+
+## 7. 最后核对
 
 - [ ] `git log --all --oneline` 里任何 commit 的 `git ls-tree -r <commit> | grep keystore` 都为空
 - [ ] `git log --all --full-history -- keystore/ghostrun.jks` 无输出
@@ -110,4 +126,6 @@ keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
 - [ ] 已生成新 keystore、更新高德 Key 的 SHA1 绑定、删除旧高德 Key
 - [ ] `local.properties` / `keystore/` / `*.jks` 重新回到 `.gitignore` 红线
 - [ ] workflow 已改造（无 keystore 时只跑 test，或改为 secret 注入）
+- [ ] 主分支保护 ruleset 已核对生效（Require PR；勿勾 status checks，除非已加 skip-success）
+- [ ] 纯文档改动不触发编译（workflow 已配 paths-ignore .md/docs/study，确认仍生效）
 - [ ] README / AGENTS.md §1 已恢复「keystore 绝不入库」的措辞
