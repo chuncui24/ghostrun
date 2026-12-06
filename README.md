@@ -16,7 +16,7 @@ Android 虚拟定位 / 路线模拟工具，Kotlin 重写版。目标：**可用
 |---|---|---|---|
 | `core` | 纯 JVM Kotlin | 几何、WGS-84/GCJ-02 坐标转换、路线（含 `TrackLibrary` 多路线）、GNSS 模拟引擎、心率模型、JSON 编解码 | JUnit 191（13 个测试类） |
 | `editor` | JVM + JavaFX | Windows 路线编辑器：Canvas 绘图 + 高德 WebView 底图，也能以 HTTP 模式在浏览器里跑 | JUnit 9 |
-| `app` | Android | Miuix/Compose UI + 高德 Android SDK + 前台模拟定位服务 + LSPosed 模块（Health Connect 心率拦截、StepProvider 步频） | 0（依赖真机/Robolectric） |
+| `app` | Android | Miuix + Material3 双主题 UI + 高德 Android SDK + 前台模拟定位服务 + LSPosed 模块（Health Connect 心率拦截、StepProvider 步频） | 0（依赖真机/Robolectric） |
 
 UI 规格以 [docs/layout/UX-FINAL.md](./docs/layout/UX-FINAL.md) 为唯一真源；构建与踩坑记录见 [docs/build-and-config.md](./docs/build-and-config.md)；**协作者与 agent 开工前先读 [AGENTS.md](./AGENTS.md)**。
 
@@ -45,11 +45,18 @@ build.cmd              # = gradlew check（core + editor 全部单测）
 常用命令：
 
 ```bash
-build.cmd apk          # 出 armeabi-v7a 与 arm64-v8a 两个 APK
-build.cmd apk-v8a      # 只出 arm64-v8a
+build.cmd              # = gradlew check（core + editor 全部单测）
+build.cmd apk          # Debug：armeabi-v7a + arm64-v8a 两个 APK
+build.cmd apk-v8a      # Debug：只出 arm64-v8a
+build.cmd release      # Release（R8 + 资源裁剪）：两个 ABI
+build.cmd release-v8a  # Release：只出 arm64-v8a（推荐真机验证用）
 build.cmd runEditor    # 启动 Windows 路线编辑器
-build.cmd miuixDebug   # 主构建变体（Miuix UI），等效 gradlew assembleMiuixDebug
 ```
+
+> Miuix 与 MD3E 是**同一 App 内的两套可切换主题**，默认 Miuix；已移除 `m3e` / `miuix`
+> productFlavors，包名始终为 `com.ghostrun.app`。切换入口在「设置 → 外观 → 界面风格」；
+> MD3E 主题的「设置」页顶部也有同一开关，切过去后仍能切回。
+> 源码分别位于 `app/src/main/kotlin/com/ghostrun/app/ui/miuix/` 与 `ui/m3e/`。
 
 签名：默认使用 `keystore/ghostrun.jks`（debug/release 共用），口令从 `local.properties` 的 `KEYSTORE_PASSWORD` / `KEY_ALIAS` 读。
 **keystore 不进版本库**，clone 下来要自己生成一个放回 `keystore/ghostrun.jks`，或者改 `app/build.gradle.kts` 里的路径；换签名后高德 Key 绑定的 SHA1 也要跟着换。

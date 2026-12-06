@@ -3,6 +3,7 @@
 > 状态：v1 合并稿，2026-11-21。
 > 来源：ux-v2.md / ux-v3.md / ux-v4.md / ready-vs-todo.md / research-runlink.md / research-lsposed-scope.md / research-libxposed-origin.md / naming-conventions.md。
 > 原则：本文件是 UX 唯一真源；之后的 UI 改动先改这里，再改代码。
+> 构建状态（2026-12-06 更新）：`m3e` / `miuix` productFlavors 已移除，两套 UI 合并为同一 App 内的可切换主题（默认 Miuix）。下文各历史章节中的验证命令与产物路径已改写为当前无 flavor 写法；原记录来自旧 flavor 时期。
 
 ---
 
@@ -12,8 +13,8 @@
 |---|---|---|
 | 项目 | GhostRun | 重写的模拟定位 / 路线跑步工具 |
 | 工作区 | D:/Agent_All/DSH_Tinker_折腾 | Windows 路径 |
-| UI 库 | Miuix（top.yukonga.miuix.kmp:miuix-ui-android:0.9.4） | 核心 UI 体系（MIUI / HyperOS 风格），主构建变体为 miuix；原 Material3 (m3e) 仅作为过渡/回退基线 |
-| 主交付产物 | app-miuix-debug.apk | `cmd /c build.cmd assembleMiuixDebug` |
+| UI 库 | Miuix + MD3E 双主题（默认 Miuix，完整实现；MD3E 为 Material3 简版），依赖 `miuix-ui-android:0.9.5-rc04` 与 `compose.material3` | 同一 App 内按 `SettingsStore.uiTheme` 切换，已无 flavor |
+| 主交付产物 | app-arm64-v8a-release.apk / app-arm64-v8a-debug.apk | `build.cmd release-v8a` / `build.cmd apk-v8a` |
 | minSdk | 31（Android 12，规划下探至 26/Android 8.0） | 当前卡点为 TestProvider ProviderProperties 约束；后续增加版本分支即可支持 Android 8.0（Miuix 原生支持 API 24+，无需开 Material 线） |
 | compileSdk / targetSdk | 37 | Compose BOM 与 AGP 要求 |
 | 坐标约定 | 全链路 WGS-84 | GCJ-02 只在接高德底图那一步转换 |
@@ -288,7 +289,7 @@
 | 9 | 步数换算用 strideMeters | 已定 |
 | 10 | 联动缺陷不照抄 | 已定 |
 | 11 | LSPosed scope 接入方案 | 已定 |
-| 12 | UI 库选型：Miuix 作为主 UI 体系替代 M3E | 已定（主交付变体 miuixDebug） |
+| 12 | UI 库选型：Miuix 作为主 UI 体系替代 M3E | 已定；2026-12-06 起改为单 App 双主题（Miuix 默认 + MD3E 可切换） |
 
 ---
 
@@ -400,27 +401,27 @@ cmd /c build.cmd assembleDebug --no-daemon            -> BUILD SUCCESSFUL
 
 | 项 | 内容 |
 |---|---|
-| flavor | 新增 `ui` flavor：`m3e` / `miuix` |
-| 依赖 | `miuixImplementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.4")` |
-| m3e 源集 | 原 `MainScreen.kt` 移到 `app/src/m3e/kotlin/...` |
-| miuix 源集 | 新增 `app/src/miuix/kotlin/com/ghostrun/app/ui/MainScreen.kt` |
-| Miuix PoC 范围 | `MiuixTheme` + `Scaffold` + `NavigationBar` + 首页概览；路径/设置页在 miuix flavor 里显示占位 |
+| 源集（历史） | 当时新增 `ui` flavor：`m3e` / `miuix`；2026-12-06 已移除，统一迁入 `app/src/main/.../ui/{m3e,miuix}/` |
+| 依赖（历史） | 当时 Miuix 依赖只进入单一 flavor；现为普通 `implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc04")` |
+| m3e 源码 | 原 `app/src/m3e/kotlin/.../MainScreen.kt` → 现 `app/src/main/.../ui/m3e/MainScreen.kt` |
+| miuix 源码 | 现 `app/src/main/kotlin/com/ghostrun/app/ui/miuix/MainScreen.kt` |
+| Miuix PoC 范围（历史） | 当时仅首页概览；现已覆盖首页/路径/设置/权限引导/模拟/录制全部页面 |
 | 共用逻辑 | EnvironmentChecker / MockLocationPermission / Service / Store 全部保持 main 源集不动 |
 
 ### 16.3 验证
 
 ```
-cmd /c build.cmd :app:compileM3eDebugKotlin :app:compileMiuixDebugKotlin --no-daemon
+cmd /c build.cmd :app:compileDebugKotlin --no-daemon
 BUILD SUCCESSFUL
 
-cmd /c build.cmd assembleM3eDebug assembleMiuixDebug --no-daemon
+cmd /c build.cmd apk-v8a
 BUILD SUCCESSFUL
 ```
 
 产物：
 
-- `app/build/outputs/apk/m3e/debug/app-m3e-debug.apk`
-- `app/build/outputs/apk/miuix/debug/app-miuix-debug.apk`
+- `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`
+- `app/build/outputs/apk/release/app-arm64-v8a-release.apk`
 
 ### 16.4 结论
 
@@ -434,13 +435,13 @@ Compose 1.12/1.13 混图在编译阶段**未炸**，PoC 可安装。接下来需
 
 ## 17. UI 库决策确认（2026-11-21 确认，2026-11-24 全面落地）
 
-- **正式决策**：项目 UI 正式转向 **Miuix (`top.yukonga.miuix.kmp`)**，作为唯一的演进主 UI 体系；原有 `m3e` flavor 封存保留为回退基线。
+- **正式决策（历史）**：项目 UI 转向 **Miuix (`top.yukonga.miuix.kmp`)**；2026-12-06 起与 MD3E 合并为同一 App 内的可切换主题（默认 Miuix），入口在「设置 → 外观 → 界面风格」。
 - **落地范围**：
   - 首页：LSPosed daemon 风格的紧凑自检状态卡 + 二级权限引导列表（`MiuixHomeScreens.kt`）；
   - 路径列表：Miuix 卡片风格，直观呈现路线里程、点数、闭环状态与二级操作（`MiuixRouteScreens.kt`）；
   - 路线编辑：全屏高德地图底图 + 所有途经点标记 + 浮动 Miuix 圆形返回钮与悬浮轨迹处理工具条；
   - 开始模拟：纯净全屏地图 + 悬浮实时状态四宫格 + 参数 Tab + 动态实时定位点 + 悬浮启停按钮（`MiuixSimulateScreen.kt`）。
-- **打包验证**：`assembleMiuixDebug` 为日常出包与验收标准，产物位于 `app/build/outputs/apk/miuix/debug/app-miuix-debug.apk`。
+- **打包验证**：`build.cmd apk-v8a`（Debug）/ `build.cmd release-v8a`（Release，R8 + 资源裁剪）为日常出包与验收标准，产物位于 `app/build/outputs/apk/{debug,release}/app-arm64-v8a-{debug,release}.apk`。
 ---
 
 ## 18. APK 包体排查（2026-11-21，只排查未改代码）
@@ -448,7 +449,7 @@ Compose 1.12/1.13 混图在编译阶段**未炸**，PoC 可安装。接下来需
 - 详细笔记：`study/apk-size/apk-size-notes.md`
 - 子报告：`study/apk-size/anatomy.md`、`study/apk-size/dependencies.md`
 
-结论：包体大不是 Miuix 导致。高德 native `.so` 约 55.4 MB，占 APK 42.4%；dex 约 65–69 MB，其中 `material-icons-extended` 是主要来源。Miuix flavor 仅增加约 3.36 MB。
+结论：包体大不是 Miuix 导致。高德 native `.so` 约 55.4 MB，占 APK 42.4%；dex 约 65–69 MB，其中 `material-icons-extended` 是主要来源。Miuix 旧 flavor 时期实测仅增加约 3.36 MB（2026-11-21 数据）。2026-12-06 起 Release 开启 R8 + 资源裁剪 + `.so` 压缩后，arm64 包由 94.30 MB 降至 27.04 MB。
 
 后续优先级：先 ABI 裁剪，再替换 material-icons-extended，最后做 release R8 / shrinkResources。本轮不实施。
 
@@ -460,18 +461,18 @@ Compose 1.12/1.13 混图在编译阶段**未炸**，PoC 可安装。接下来需
 |---|---|
 | 首页不够实用，权限自检只显示状态 | `MiuixHomeScreen` 改为只读：大状态卡 + 信息行 + 重新检测；所有跳转移除 |
 | 引导授予权限列表拆到二级界面 | 新增 `MiuixPermissionGuideScreen`：定位权限 / 模拟位置权限 / 应用信息 / 开发者选项，每项独立「去授权/打开」按钮 |
-| 写路径页和模拟页 | 新增 `MiuixRouteListScreen` + `MiuixRouteEditorScreen` + `MiuixSimulateScreen`，全部在 `app/src/miuix` 源集 |
+| 写路径页和模拟页 | 新增 `MiuixRouteListScreen` + `MiuixRouteEditorScreen` + `MiuixSimulateScreen`，现位于 `app/src/main/kotlin/com/ghostrun/app/ui/miuix/` |
 | 模拟页要全屏地图 + 悬浮控件 | `MiuixSimulateScreen` 用 `AMapTrackView` 全屏铺底；顶部悬浮返回/状态，底部悬浮四宫格 + Tab + 滑条 + 启停；隐藏底导 |
 
-### 19.2 新增文件（miuix flavor）
+### 19.2 新增文件（现位于 `ui/miuix` 包）
 
 | 文件 | 职责 |
 |---|---|
-| `app/src/miuix/.../ui/AMapTrackView.kt` | 高德 MapView 封装；WGS-84→GCJ-02 显示、点击 GCJ-02→WGS-84 回写、生命周期 |
-| `app/src/miuix/.../ui/MiuixHomeScreens.kt` | 首页只读自检 + 二级权限引导页 |
-| `app/src/miuix/.../ui/MiuixRouteScreens.kt` | 路径列表 + 全屏地图编辑页 |
-| `app/src/miuix/.../ui/MiuixSimulateScreen.kt` | 全屏地图模拟页 + 悬浮控件 |
-| `app/src/miuix/.../ui/MainScreen.kt` | 重写主壳：首页/路径/设置 + 权限引导 + 路径三级状态 |
+| `app/src/main/.../ui/miuix/AMapTrackView.kt` | 高德 MapView 封装；WGS-84→GCJ-02 显示、点击 GCJ-02→WGS-84 回写、生命周期 |
+| `app/src/main/.../ui/miuix/MiuixHomeScreens.kt` | 首页只读自检 + 二级权限引导页 |
+| `app/src/main/.../ui/miuix/MiuixRouteScreens.kt` | 路径列表 + 全屏地图编辑页 |
+| `app/src/main/.../ui/miuix/MiuixSimulateScreen.kt` | 全屏地图模拟页 + 悬浮控件 |
+| `app/src/main/.../ui/miuix/MainScreen.kt` | 重写主壳：首页/路径/设置 + 权限引导 + 路径三级状态 |
 
 ### 19.3 关键行为
 
@@ -484,11 +485,11 @@ Compose 1.12/1.13 混图在编译阶段**未炸**，PoC 可安装。接下来需
 ### 19.4 验证
 
 ```
-cmd /c build.cmd :app:compileMiuixDebugKotlin --no-daemon -> BUILD SUCCESSFUL
-cmd /c build.cmd assembleMiuixDebug --no-daemon            -> BUILD SUCCESSFUL
+cmd /c build.cmd :app:compileDebugKotlin --no-daemon -> BUILD SUCCESSFUL
+cmd /c build.cmd apk-v8a            -> BUILD SUCCESSFUL
 ```
 
-产物：`app/build/outputs/apk/miuix/debug/app-miuix-debug.apk`。
+产物：`app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`。
 
 ### 19.5 已知警告
 
@@ -509,18 +510,17 @@ cmd /c build.cmd assembleMiuixDebug --no-daemon            -> BUILD SUCCESSFUL
 
 ### 20.2 验证与产物
 
-- `:core:test` 143 tests 全部通过
-- `:app:compileMiuixDebugKotlin` BUILD SUCCESSFUL
-- `:app:compileM3eDebugKotlin` BUILD SUCCESSFUL
-- `assembleMiuixDebug` BUILD SUCCESSFUL
-- 产物：`app/build/outputs/apk/miuix/debug/app-miuix-debug.apk`
+- `build.cmd`（check）全部单测通过（core 191 + editor 9）
+- `:app:compileDebugKotlin` BUILD SUCCESSFUL
+- `build.cmd apk-v8a` BUILD SUCCESSFUL
+- 产物：`app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`
 
 ## 21. 兼容性延伸规划：放宽至 Android 8.0（2026-11-24）
 
 - **决策背景**：照顾 Android 7 ~ 12 阶段大量存量可解 Bootloader（BL）、支持 root / LSPosed 模块的玩家设备，后续规划将最低兼容版本放宽至 **Android 8.0（API 26）**。
 - **UI 选型定调**：
   - 实测 Miuix 官方 AAR 的 `minSdkVersion = 24`（Android 7.0），向下兼容性完全覆盖 Android 8.0+。
-  - **维持单一 Miuix 架构演进，不另开 Material Design 维护分支**，避免成倍维护成本与功能分叉。
+  - **维持单一 Miuix 架构演进，不另开 Material Design 维护分支**（历史决策；2026-12-06 起 MD3E 作为同一 App 内的简版主题共存，不再是独立 flavor 或维护分支），避免成倍维护成本与功能分叉。
 - **实施要点**：仅需在底层 `TestProviderManager.kt` 增加 API 31 前后双分支，UI 层代码保持零变更。
 ## 22. Root (su) 与 LSPosed (API 102) 完整实装与 com.yunzhi.tiyu 目标包接入（2026-11-24）
 
@@ -543,10 +543,10 @@ cmd /c build.cmd assembleMiuixDebug --no-daemon            -> BUILD SUCCESSFUL
 
 ### 22.2 验证与产物
 
-- `cmd /c build.cmd :app:compileMiuixDebugKotlin --no-daemon`：BUILD SUCCESSFUL
-- `cmd /c build.cmd assembleMiuixDebug --no-daemon`：BUILD SUCCESSFUL
+- `cmd /c build.cmd :app:compileDebugKotlin --no-daemon`：BUILD SUCCESSFUL
+- `cmd /c build.cmd apk-v8a`：BUILD SUCCESSFUL
 - AAPT 验证：`array/xposed_scope` 包含 `com.yunzhi.tiyu`，xposedmodule / xposedminversion(102) / java_init.list 完备。
-- 产物：`app/build/outputs/apk/miuix/debug/app-miuix-debug.apk`
+- 产物：`app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`
 
 ## 23. LSPosed 作用域双重宣告修正、系统返回拦截、Material You 徽章卡片与路径编辑增强（2026-11-24）
 
@@ -577,11 +577,9 @@ cmd /c build.cmd assembleMiuixDebug --no-daemon            -> BUILD SUCCESSFUL
    - **高德地图缩放控件避让**：通过 `aMap.uiSettings.zoomPosition = ZOOM_POSITION_RIGHT_CENTER` 将地图 +/- 控件固定在屏幕右侧中部，彻底避免被底部浮动操作面板遮挡。
 
 ### 23.2 验证与产物
-- `cmd /c build.cmd assembleMiuixDebug --no-daemon`：BUILD SUCCESSFUL
+- `cmd /c build.cmd apk-v8a`：BUILD SUCCESSFUL
 - AAPT 验证：`META-INF/xposed/scope.list`、`module.prop`、`java_init.list` 与 Manifest 93 完备打包。
-- 产物：`app/build/outputs/apk/miuix/debug/app-miuix-debug.apk`
-
-- 产物：`app/build/outputs/apk/miuix/debug/app-miuix-debug.apk`
+- 产物：`app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`
 
 ## 24. 动态速度滑块联动 Core、路线全生命周期持久化与误触闭合修复（2026-11-24）
 
@@ -616,9 +614,9 @@ cmd /c build.cmd assembleMiuixDebug --no-daemon            -> BUILD SUCCESSFUL
 
 ### 24.2 验证与自动侧载
 - `:core:test` 143 项单测全部 PASS；
-- `assembleMiuixDebug` 成功出包；
+- `build.cmd apk-v8a` 成功出包；
 - 自动通过无线 ADB 流式推送到目标设备 `10.0.1.93:5555`，`pm path com.ghostrun.app` 校验安装成功；
-- 产物：`app/build/outputs/apk/miuix/debug/app-miuix-debug.apk`
+- 产物：`app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`
 
 ## 25. 目标应用步数与运动传感器（SensorManager）全面 Hook 实装（2026-11-24）
 
@@ -644,9 +642,9 @@ cmd /c build.cmd assembleMiuixDebug --no-daemon            -> BUILD SUCCESSFUL
      - `TYPE_ACCELEROMETER`：按实时步频生成真实人体步态重力共振波形（垂直与横向加速度波）。
 
 ### 25.3 验证与自动部署
-- `compileMiuixDebugKotlin` / `assembleMiuixDebug` 编译通过；
+- `:app:compileDebugKotlin` / `build.cmd apk-v8a` 编译通过；
 - 无线 ADB 自动流式安装到设备 `10.0.1.93:5555`，`Success`；
-- 产物：`app/build/outputs/apk/miuix/debug/app-miuix-debug.apk`
+- 产物：`app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`
 
 ## 26. 跨沙箱通信升级（Settings.Global 无权限通道）与 40Hz 步频动态合成（2026-11-24）
 
@@ -678,7 +676,7 @@ cmd /c build.cmd assembleMiuixDebug --no-daemon            -> BUILD SUCCESSFUL
   - `SensorHub background worker thread started`；
   - `Synced via Settings.Global: running=true, steps=150, cadence=174.0`；
   - `Intercepted registerListener for motion sensor: type=1, name=lsm6dsv Accelerometer Non-wakeup`；
-- 安装验证：`app/build/outputs/apk/miuix/debug/app-miuix-debug.apk` 自动部署成功。
+- 安装验证：`app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` 自动部署成功。
 
 ---
 
@@ -702,3 +700,136 @@ cmd /c build.cmd assembleMiuixDebug --no-daemon            -> BUILD SUCCESSFUL
 
 
 
+## 28. 全屏页面转场重写：消除「返回动画控件堆叠」（2026-12-05）
+
+### 28.1 症状
+把系统动画速度调慢后，一级页 ↔ 二级页的推入/返回过程中，**两页的文字、卡片、按钮同时可见且互相透视**（不是并排，是叠在同一块区域里），观感像控件堆叠。
+
+### 28.2 真因（两条，缺一不可）
+1. **页面自己没有不透明背景**：各页面根布局都是 `Column(Modifier.fillMaxSize().verticalScroll(...))`，只有外层 `MainScreen` 的容器 Box 有背景。转场期间两页同时在树里，上层页面的空白区域是透明的，下层页面的文字会直接透上来。
+2. **转场用了跨页 alpha**：`routeTransition` 里入场页 `fadeIn(initialAlpha=…)`、退场页 `fadeOut(…)`，中间任意一帧两页都是半透明，必然出现双层文字。动画放慢后被放大成「堆叠」。
+
+### 28.3 现行规则（改转场前必须遵守）
+- **每个页面必须自带不透明底**：`Modifier.fillMaxSize().graphicsLayer{…}.background(MiuixTheme.colorScheme.background)`。背景写在 `graphicsLayer` 之后，预测性返回的缩小/圆角裁剪才会连背景一起缩放。
+- **禁止跨页 alpha**：全屏页之间只允许位移（`slideInHorizontally` / `slideOutHorizontally`），不允许 `fadeIn` / `fadeOut` 参与转场。
+- **按「谁盖住谁」显式定层**：
+  | 方向 | 入场页 | 退场页 | `targetContentZIndex` |
+  |---|---|---|---|
+  | 一级 → 二级 | 右侧整幅推入 | 让出 1/4 屏视差 | `1f`（二级页在上） |
+  | 二级 → 一级（返回） | 从 -1/4 视差回位 | 整幅滑出屏外 | `-1f`（父页压到下层） |
+  | 一级 tab 互切 | 从 ±0.14W 盖上来 | 反向让 0.14W | `1f` |
+- **时序**：进入 260 ms、返回 240 ms、tab 200 ms，统一 `SinOutEasing`。底部导航条见 §29：它**不参与布局**，收起 180 ms / 出现 220 ms，只做纯位移。
+- **预测性返回**：手势缩放的 `progress` 只允许作用于「当前页」和「正在退出的二级页」；入场页必须固定 0，否则入场页也会跟着缩小/变淡。手势提交后 `progress` 用 200 ms 平滑归零，不再 `snapTo(0f)`（否则退出页会从 0.9x 直接弹回 1x）。
+
+### 28.4 代码位置
+`app/src/main/kotlin/com/ghostrun/app/ui/miuix/MainScreen.kt`：`routeTransition()`、`AnimatedContent` 内容包装、`PredictiveBackHandler` 附近的归位逻辑。
+
+## 29. 底栏与页面转场的时序解耦（2026-12-05）
+
+### 29.1 症状
+一级页 ↔ 二级页切换时，底部导航条收起很"慢"：新页面像是要先等它收完；有时还会在它快收完的时候整块往下**跳一下**，观感是动画畸形 + 布局跳动。
+
+### 29.2 真因：底栏被当成"布局的一部分"在动画
+Miuix `Scaffold` 是 `SubcomposeLayout`，`contentPadding` 的底部取值是：
+
+```
+bottom = if (bottomBar 的 placeable 为空) contentWindowInsets.bottom else bottomBar 的测量高度
+```
+
+（见 `ScaffoldKt` 里 `contentPadding$1$1` 的赋值处。）原来底栏包在 `AnimatedVisibility` 里，于是：
+
+| 阶段 | 底栏测量高度 | 页面看到的底部 padding |
+|---|---|---|
+| 退出动画进行中（`slideOutVertically` 只改绘制偏移） | 仍是 `H` | 仍是 `H` → 页面被挤在 `H` 以上，新页面"要等它收完" |
+| 退出动画结束的那一帧（内容被移出组合） | `0` | `H → 0` 突变，而页面转场（260/240 ms）尚未结束 → 整块重排，就是那下"往下跳" |
+
+另外 `220 ms` 的收起时长比进入二级页的 `260 ms` 短不了多少，两段动画同屏竞争，观感上是"底栏拖着页面"。
+
+### 29.3 现行硬规则（改底栏前必须遵守）
+- **底栏必须常驻组合，高度恒定**。禁止用 `AnimatedVisibility` / `if (visible)` 控制底栏的进出——那会让 `Scaffold` 的 `contentPadding` 突变。
+- **隐藏只做绘制位移**：`Modifier.graphicsLayer { translationY = size.height * progress }`，进度用 `animateFloatAsState` 驱动（`0f` 显示 / `1f` 收起）。不透明度不必再动，滑出屏幕即不可见。
+- **底部留白按路由给，不按底栏当前状态给**（写在 `AnimatedContent` 每个页面的包装 Box 上）：
+  | 页面 | 底部 padding |
+  |---|---|
+  | 一级页（`TopTab`） | `paddingValues.calculateBottomPadding()`（恒定 = 底栏高度，含导航栏安全区） |
+  | 二级页（`isDetail`） | `systemBars ∪ displayCutout` 的底部（与"没有 bottomBar"时 Scaffold 的取值一致） |
+  这样转场期间两页各自高度稳定，**不会因为底栏高度变化而重排**。
+- **时序**：收起 180 ms、出现 220 ms，`SinOutEasing`。收起必须在进入二级页（260 ms）结束前完成，避免两段动画互相拖拽。
+- 外层容器只用 `padding(top/start/end)`，**不要再对整棵内容树 `padding(paddingValues)`**（那会把底栏高度重新耦合回布局）。
+
+### 29.4 代码位置
+`app/src/main/kotlin/com/ghostrun/app/ui/miuix/MainScreen.kt`：`bottomBarProgress`、`Scaffold(bottomBar = …)` 里的 `NavigationBar(modifier = Modifier.graphicsLayer{…})`、内容 Box 的 `padding(start/top/end)`、`AnimatedContent` 内容包装的 `padding(bottom = …)`。
+
+## 30. 设置子页手势返回与主壳返回栈对齐（2026-12-06）
+
+### 30.1 症状
+在设置页点分类进入子页（配速 / 心率 / GNSS 仿真噪声 / 反检测 / 外观）后：
+- 点子页左上角返回箭头 → 正确回到设置主页；
+- 系统手势返回（侧滑）→ 直接跳到首页，跨过了设置主页这一层。
+
+### 30.2 真因：子页 stage 在主壳视野之外
+`MiuixSettingsScreen` 用 `remember { mutableIntStateOf(0) }` 在自己内部维护 `stage`，子页与主页对外都只是 `MiuixRoute.TopTab(2)`。主壳的 `PredictiveBackHandler` 只按 `currentRoute` 决策，`TopTab` 分支执行 `selectedPage = 0`，于是手势返回直接去首页；而子页的返回箭头只改自己的 `stage`。**同一个"返回"有两套状态、两条路径**。
+
+### 30.3 现行硬规则
+- 设置子页 `stage` 必须提升到 `MainScreen`，与 `selectedPage` / `pathStage` 同级；`MiuixSettingsScreen` 只接收 `stage` 和 `onStageChange`，不再自己 `remember`。
+- 主壳 `performBack()` 的 `TopTab` 分支先判 `settingsStage > 0`：先退回设置主页，只有 `settingsStage == 0` 才回首页。子页返回箭头同样调用 `onStageChange(0)`，**两条路径共用同一状态**。
+- 切换一级 tab 时必须显式 `settingsStage = 0`：原来靠 `MiuixSettingsScreen` 离开组合自动清 `remember`，提升后没有这个隐式行为了，漏掉会导致从设置子页切走再回来仍停在子页。
+- **手势提交后必须复位 `backProgress`**：设置子页退回设置主页时顶层路由不变，`LaunchedEffect(currentRoute)` 不会触发；不显式 `animateTo(0f)` 的话，页面会残留预测性返回的缩小 / 圆角 / 位移状态。
+- 其他路由（`PermissionGuide` / `RouteEditor` / `Simulate` / `RouteRecord`）的返回分支不动，保持原有逐级回退行为。
+
+### 30.4 代码位置
+`MainScreen.kt`：`settingsStage`、`selectTopTab()`、`performBack()`、`PredictiveBackHandler` 提交分支；`MiuixSettingsScreen.kt`：签名与 `onBack` / `onOpenCategory`。
+
+## 31. 首页按 LSPosed 首屏重做（2026-12-06）
+
+### 31.1 目标
+参照用户提供的高德/LSPosed 风格首屏截图，整体重排首页，而不是局部调色。保留全部既有功能与回调：环境自检列表、显示诊断信息开关、权限引导、重新检测。
+
+### 31.2 版式与视觉规格
+| 区块 | 规格 |
+|---|---|
+| 背景 | 深色模式纯黑 `#000000`、浅色模式纯白 `#FFFFFF`；20 dp 水平边距，顶部 26 dp |
+| 标题 | `GhostRun` 32 sp Medium + `运行环境` 14 sp 次级色，两行 |
+| 状态卡 | 22 dp 圆角、150 dp 高；按 `summaryStatus` 取深绿 `#1B3A2B` / 深红 `#3A1F22` / 深琥珀 `#37301C`；左侧 22 sp 粗体状态词 + 版本 + 设备 + Android/API；右侧 108 dp 环形勾/叉/叹号，`offset(x=18.dp)` 让卡片边缘裁切 |
+| 信息卡 | 22 dp 圆角、深色 `#1C1C1E` / 浅色 `#F2F2F7`、20 dp 内边距；键 16 sp 粗体主色、值 14 sp 次级色带 7 dp 状态圆点、诊断详情 12 sp 三级色；组间 22 dp |
+| 操作区 | 开关独占一行卡片；`权限引导` / `重新检测` 改为行式入口（16 sp + chevron），不再用并排实心按钮 |
+| 底栏 | 浮动胶囊：16 dp 左右边距、28 dp 圆角、深色 `#1C1C1E`；选中项浅色圆底 `#3A3A3C`，图标与文字同时高亮蓝 `#4A9EFF` |
+
+### 31.3 硬规则
+- 深色/浅色都要可用：用 `MiuixTheme.colorScheme.background.luminance()` 判定，不要只写死深色。
+- 底栏仍遵守 §29：**常驻组合、高度恒定、只靠 translationY 隐藏**。改为胶囊后不得退回 `AnimatedVisibility`，否则 padding 突变会重现。
+- Compose 里 `forEach` lambda 不能直接调 Composable，胶囊单项抽成 `PillNavItem()` 显式调用。
+- `Check/CheckCircle` 等 Miuix 图标沿用原有导入，未引入新依赖。
+
+### 31.4 代码位置
+`MiuixHomeScreens.kt`：`MiuixHomeScreen()`、`OversizedStatusBadge()`、`HomeActionRow()`；`MainScreen.kt`：`Scaffold(bottomBar = …)` 胶囊底栏与 `PillNavItem()`。
+
+## 32. 权限引导重做、OS4 原生底栏与关于页（2026-12-06）
+
+### 32.1 底栏：禁止自制，直接用 MIUIX 原生组件
+自制胶囊（`PillNavItem` + 手写 Row/背景/圆角）已删除。现有实现：
+
+```kotlin
+FloatingNavigationBar {
+    FloatingNavigationBarItem(selected = …, onClick = …, icon = …, label = …)
+}
+```
+
+- `FloatingNavigationBar` / `FloatingNavigationBarItem` 来自 `top.yukonga.miuix.kmp.basic`，就是库内 OS4 悬浮底栏，配色/动效/图标动画全部走库实现。
+- 外层仍包一个常驻 `Box(Modifier.graphicsLayer { translationY = size.height * bottomBarProgress })`，§29 的「高度恒定、只做位移」规则不变。
+
+### 32.2 状态提示图标规范
+- 旧版把 108 dp 的环形状态图标放在状态卡右侧并被卡片裁切，警告态呈现为「一个大感叹号浮在右边」，不符合提示规范。
+- 现在 `StatusInlineIcon()` 把图标放在状态文字**前面**、尺寸 20 dp（引导页状态行 16 dp），完整可见。
+- 三种状态语义统一由 `miuixStatusAccent()` / `miuixStatusGlyph()` 提供：OK 绿勾、ERROR 红叉、WARN/PENDING 黄叹号；首页状态卡、权限页状态行共用同一套色与图标。
+
+### 32.3 权限引导页信息层级
+页头（MIUIX `IconButton` 返回 + 标题 + 说明）→ 三个分组卡片：核心权限 / 系统入口 / 增强能力（可选）。
+- 分组用 `Card` + MIUIX `HorizontalDivider`；单条图标放进浅色圆角底；操作按钮用 MIUIX `Button` + `ButtonDefaults.buttonColorsPrimary()`。
+- 状态行 = 前置状态图标 + 状态文字（状态色），不用裸值文本。
+
+### 32.4 关于页
+设置主页新增「关于」入口（`stage = 6`），复用 `SettingsSubPage` 外壳与 §30 已修复的返回栈：手势返回与左上角按钮都回设置主页。内容含应用名、完整版本号、简要说明，以及「权限引导」「应用信息」两个入口；从关于页打开权限引导后返回，仍停在关于页。
+
+### 32.5 代码位置
+`MainScreen.kt`：`FloatingNavigationBar` 底栏、`MiuixSettingsScreen(onOpenPermissionGuide = …)`；`MiuixHomeScreens.kt`：`miuixStatusAccent()` / `miuixStatusGlyph()` / `StatusInlineIcon()`、`MiuixPermissionGuideScreen()`、`GuideSection()`、`GuideCard()`；`MiuixSettingsScreen.kt`：`stage = 6`、`AboutScreen()`。

@@ -16,9 +16,12 @@ status: active
 ```powershell
 cd D:\Agent_All\DSH_Tinker_折腾
 
-.\build.cmd check          # 编译 + 全部测试（121 个）
+.\build.cmd check          # 编译 + 全部测试（core 191 + editor 9）
 .\build.cmd runEditor      # 启动 Windows 路线编辑器
-.\build.cmd assembleDebug  # 打 APK
+.\build.cmd apk            # Debug APK（armeabi-v7a + arm64-v8a）
+.\build.cmd apk-v8a        # Debug APK，仅 arm64-v8a
+.\build.cmd release        # Release APK（R8 + 资源裁剪），两个 ABI
+.\build.cmd release-v8a    # Release APK，仅 arm64-v8a
 ```
 
 **不要直接用 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9.3.1 的启动器不支持，会报 `25.0.4.1` 错误。`build.cmd` 会把 `JAVA_HOME` 钉到 `D:\AndroidToolchain\jdk21`。
@@ -72,12 +75,27 @@ cd D:\Agent_All\DSH_Tinker_折腾
 |---|---|---|---|
 | `core` | 纯 JVM Kotlin | 几何、坐标转换、路线（`Track` / `TrackLibrary` / 录制 / 校验）、模拟引擎（含 LINKED 真实步频联动）、心率模型、JSON 编解码 | **191**（13 个测试类） |
 | `editor` | JVM + JavaFX | Windows 路线编辑器（Canvas + 高德 WebView 底图） | 9 |
-| `app` | Android | Miuix UI（`app/src/miuix`，主变体）+ Compose + 高德 SDK + 模拟定位 / 录制前台服务 + LSPosed 模块 | 0（依赖真机/Robolectric） |
+| `app` | Android | Miuix + MD3E 双主题（`app/src/main/.../ui/{miuix,m3e}`）+ Compose + 高德 SDK + 模拟定位 / 录制前台服务 + LSPosed 模块 | 0（依赖真机/Robolectric） |
 
 `core` 是两端共享的：Android 和桌面用同一套轨迹/坐标/模拟逻辑，避免格式漂移。
 
 > 测试数量以源码为准：`grep -c "@Test"` 统计 `core/src/test` 为 191、`editor/src/test` 为 9；
 > 历史交接文档里出现过的 112 / 121 / 143 / 170 / 186 都是各轮次当时的数字，已过时。
+
+## UI 主题与构建变体（2026-12-06 起）
+
+- **不再有 flavor**：`flavorDimensions("ui")` 与 `productFlavors { m3e, miuix }` 已移除。
+  两套 UI 同在 `app/src/main`，分别位于 `com.ghostrun.app.ui.miuix` / `com.ghostrun.app.ui.m3e`。
+- **包名不变**：`com.ghostrun.app`，高德 Key 绑定与 LSPosed scope 都不受影响。
+- **默认主题 Miuix**：偏好 `ui_theme` 存在 `ghostrun_mock` SharedPreferences
+  （`SettingsStore.uiTheme`，枚举 `AppUiTheme { MIUIX, MD3E }`）。
+- **切换入口**：Miuix 主题 →「设置 → 外观 → 界面风格」；MD3E 主题 →「设置」页顶部。
+  切换立即重建主壳，冷启动后保留。
+- **依赖**：`miuix-ui-android` 由 `miuixImplementation` 改为普通 `implementation`，
+  与 `compose.material3` 共存。`material-icons-extended` 暂保留（实际引用约 22 种图标，
+  多数不在 core 中），交由 release 的 R8 摇树裁剪。
+- **构建命令**：`assembleDebug` / `assembleRelease`，产物在
+  `app/build/outputs/apk/{debug,release}/app-{abi}-{buildType}.apk`，不再有 `miuix` 中间目录。
 
 ## 坐标系约定（重要）
 

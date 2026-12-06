@@ -94,9 +94,10 @@ build.cmd              :: 编译 + 全部测试（唯一入口）
 build.cmd check        :: 同上
 build.cmd :core:manualTest    :: 只跑 core 测试
 build.cmd :editor:manualTest  :: 只跑 editor 测试
-build.cmd assembleMiuixDebug  :: 主构建变体（Miuix UI）APK
-build.cmd apk          :: 两个 ABI 的 APK
-build.cmd runEditor    :: 启动桌面路线编辑器
+build.cmd apk-v8a       :: 构建并显示 arm64-v8a Debug APK
+build.cmd release-v8a   :: 构建并显示 arm64-v8a Release APK（R8 + 资源裁剪）
+build.cmd apk           :: 两个 ABI 的 Debug APK
+build.cmd runEditor     :: 启动桌面路线编辑器
 ```
 
 ### 4.2 构建失败排查顺序（别乱试）
@@ -157,7 +158,15 @@ build.cmd runEditor    :: 启动桌面路线编辑器
 - 步频需要 `WRITE_SECURE_SETTINGS`（`adb shell pm grant com.ghostrun.app android.permission.WRITE_SECURE_SETTINGS`）。`SensorHub` 现在以实时 `StepProvider` 优先、`Settings.Global` 仅作回退。
 - 真实跑步联动需要 `ACTIVITY_RECOGNITION` 权限，未授予会回退固定配速（日志 `start refused: ACTIVITY_RECOGNITION not granted`）。
 - `Service` 里 `stopSelf()` 之后要 `return START_NOT_STICKY`。
-- M3E flavor 已废弃：只保证 `compileM3eDebugKotlin` 通过，实际 UI 全在 `app/src/miuix/...`。
+- Miuix / MD3E 已合并为同一 App 内的两套可切换主题，不再有 flavor：源码在 `app/src/main/kotlin/com/ghostrun/app/ui/{miuix,m3e}/`。偏好 `SettingsStore.uiTheme`（key `ui_theme`，默认 Miuix）；切换入口：Miuix「设置 → 外观 → 界面风格」，MD3E「设置」页顶部。
+
+### Compose / 转场动画（`ui/miuix/MainScreen.kt`）
+
+- **全屏页面转场禁止跨页 alpha**：两个 `fillMaxSize` 页面之间只要出现一帧半透明（`fadeIn`/`fadeOut`），上下两页的文字就会同时可见、互相透视，被用户描述成"控件堆叠"。改任何转场都先读 `docs/layout/UX-FINAL.md` §28。
+- **每个页面必须自带不透明底**：页面根布局原来是透明 `Column`，只有外层容器有背景，所以转场时下层页面文字会透上来。`MainScreen` 里已在 `AnimatedContent` 内容外加 `.graphicsLayer{…}.background(MiuixTheme.colorScheme.background)`，**新页面不要再自己套一层透明根**。
+- **层序要显式**：`targetContentZIndex` 必须按"谁盖住谁"写（进入二级页 `1f`、返回 `-1f`），两页都留 0 时绘制顺序不确定，返回动画会逐帧抖。
+- **预测性返回的 `progress` 只能喂给当前页和正在退出的二级页**，喂给入场页会让入场页跟着缩小变淡（又变成双层）。
+- **底栏绝不能参与布局动画**：`Scaffold` 的 `contentPadding` 底部 = `bottomBar` 的测量高度，用 `AnimatedVisibility` 控制底栏会在退出动画结束时把 padding 从 `H` 突变成 `0`，正在跑的页面转场会整块重排（现象：底栏快收完时页面"往下跳一下"、新页面"要等底栏收完"）。正确做法：底栏常驻组合、只做 `graphicsLayer{ translationY }` 位移；底部留白按路由给（一级页 = 底栏高度，二级页 = 系统导航栏安全区）。详见 `docs/layout/UX-FINAL.md` §29。
 
 ### 本机环境（DSH / 网络）
 
