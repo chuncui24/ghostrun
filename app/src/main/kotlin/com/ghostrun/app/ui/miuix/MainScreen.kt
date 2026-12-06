@@ -56,6 +56,7 @@ import com.ghostrun.core.route.TrackRecorderState
 import com.ghostrun.core.sim.SimulationConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.anim.SinOutEasing
@@ -337,26 +338,25 @@ fun MainScreen(
     // 这样拖动时只走绘制阶段，不会每帧重组整棵树。
     val gestureActive by remember { derivedStateOf { backProgress.value > 0.001f } }
     var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
-    // 跟手位移只作用于「发起手势的那一页」。不能再用 isTop：
-    // performBack() 切换路由后目标页会变成 current，若它继承 p≈1 就会被推出屏幕闪黑。
+    // 跟手位移只作用于「发起手势的那一页」。不能用 route == currentRoute：
+    // performBack() 切换路由后目标页会变成 current，继承 p≈1 就会被推出屏幕。
     var backSourceRoute by remember { mutableStateOf<MiuixRoute?>(null) }
-    // 手势提交后不再播常规转场：当前页已经在屏幕外、目标页也已经画在下面，直接落位最自然。
+    // 手势提交后旧页必须保持「不可见」，直到确认 AnimatedContent 已经把它移出合成。
+    // 否则换页那一帧它会被画回原位盖住目标页 —— 这就是手势返回时看到的那一下闪屏。
+    var hiddenRoute by remember { mutableStateOf<MiuixRoute?>(null) }
+    // 手势提交后不再播常规转场：当前页已经滑出屏幕、目标页也已经画在下面，直接落位最自然。
     var skipNextTransition by remember { mutableStateOf(false) }
+
+    LaunchedEffect(hiddenRoute) {
+        if (hiddenRoute != null) {
+            // 给 AnimatedContent 留足时间移除旧内容，之后才允许这一页重新可见。
+            delay(320)
+            hiddenRoute = null
+        }
+    }
 
     LaunchedEffect(currentRoute) {
         skipNextTransition = false
-        if (backSourceRoute != null && backSourceRoute != currentRoute) {
-            backSourceRoute = null
-            if (backProgress.value > 0.001f) {
-                backProgress.snapTo(0f)
-            }
-        }
-        if (backProgress.value > 0.001f) {
-            backProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(200, easing = SinOutEasing),
-            )
-        }
     }
 
     PredictiveBackHandler(enabled = canGoBack) { progress ->
@@ -373,12 +373,18 @@ fun MainScreen(
                     (recordingState.phase != RecordingPhase.IDLE || recordingState.points.isNotEmpty())
                 )
             if (backChangesRoute) {
+                // 先把当前页滑到完全出屏，再切路由：换页那一帧旧页已经在屏幕外，
+                // 就算 AnimatedContent 还把它留在合成里一帧，也不会盖住目标页。
+                backProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(160, easing = SinOutEasing),
+                )
+                hiddenRoute = backSourceRoute ?: currentRoute
                 skipNextTransition = true
                 performBack()
-                // 旧页仍带着 p≈1 但在屏幕外；路由切到目标页后它不再命中 backSourceRoute，
-                // 目标页从 p=0 开始绘制，不会出现「先闪回原页再切页」。
-                backProgress.snapTo(0f)
+                // 旧页已被 hiddenRoute 隐藏，这里复位进度不会让它重新出现在原位。
                 backSourceRoute = null
+                backProgress.snapTo(0f)
             } else {
                 skipNextTransition = false
                 performBack()
@@ -617,7 +623,7 @@ fun MainScreen(
                     visible = !(
                         // 跟手返回时按目标页决定底栏：从二级页回一级页，底栏应随目标页
                         // 一起在下面出现，不能等松手后突然弹出来。
-                        backTarget?.takeIf { gestureActive }?.isDetail
+                        backTarget?.takeIf { gestureActive && backSourceRoute == currentRoute }?.isDetail
                             ?: currentRoute.isDetail
                         ),
                     modifier = Modifier
@@ -637,7 +643,9 @@ fun MainScreen(
             ) {
                 // 预测返回手势中：目标页保持原色、完整地铺在下面，不再压 45% 黑遮罩
                 //（那会把白底压成灰幕，看起来像坏了）。两页之间用当前页的圆角 + 阴影分层。
-                if (gestureActive && backTarget != null) {
+                // 只在「手势源页仍是当前页」时铺底：提交后源页已不是 currentRoute，
+                // 预览页与 AnimatedContent 的新内容是同一页，交给 AnimatedContent 即可。
+                if (gestureActive && backTarget != null && backSourceRoute == currentRoute) {
                     RouteHost(route = backTarget)
                 }
 
@@ -673,6 +681,8 @@ fun MainScreen(
                                 }
                                 clip = p > 0.001f
                                 shadowElevation = 16.dp.toPx() * p
+                                // 手势提交后旧页保持不可见，直到确认它已被移出合成。
+                                alpha = if (hiddenRoute == route) 0f else 1f
                             }
                             .background(MiuixTheme.colorScheme.surface),
                     ) {

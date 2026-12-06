@@ -1113,3 +1113,15 @@ MD3E 的 `RouteEditorScreen` 不再把两排操作按钮当作 `Column` 的独�
 - **手势返回的底栏**：`visible` 在跟手期间按 `backTarget.isDetail` 判断，从二级页回一级页时底栏随目标页一起出现，不等到松手后突然弹一下。
 - **MD3E**：同一套几何同步修改。
 - **验收**：`build.cmd check` 通过；重点回归 Miuix 设置主页 ↔ 外观、设置 ↔ 首页，以及 MD3E 路径编辑 ↔ 模拟。
+
+### 37.10 手势返回松手闪屏修复（2026-12-06 第十一轮）
+
+只有**手势（预测性）返回**会闪，按钮返回和普通点击转场正常。实机 121fps 录屏逐帧看：手势提交那一帧，旧页（外观）被画回原位整屏铺满 1 帧，随后才切到目标页 —— 不是黑帧，是「旧页弹回」。
+
+- **根因**：旧页在提交瞬间还有两层绘制来源 —— `AnimatedContent` 的退出内容，以及 `graphicsLayer` 里由 `backProgress` 决定的位移。只要在换页完成前把进度归零（或清掉 `backSourceRoute`），旧页那一帧就会回到 `translationX = 0` 并盖住目标页。
+- **修复**：
+  1. 提交时先 `backProgress.animateTo(1f)`，把当前页滑到完全出屏，再切路由；这样换页那一帧旧页已经在屏幕外。
+  2. 新增 `hiddenRoute`：提交前记下旧页，命中它的内容整层 `alpha = 0f`，直到 `delay(320)` 后才放开。即使 `AnimatedContent` 还把旧内容留在合成里一帧、或者进度被复位，也不会盖住目标页。
+  3. 预览铺底页（`RouteHost(backTarget)`）与底栏 `visible` 都加上 `backSourceRoute == currentRoute` 条件：提交后源页已不是 current，预览页直接交给 `AnimatedContent` 的新内容，不再多画一份。
+- **关键坑**：不能只靠「先 `performBack()` 再 `snapTo(0f)`」—— 同一协程里没有挂起，但 `AnimatedContent` 换页那一帧仍会画出旧内容；必须让旧页在换页前就已经不可见。
+- **验收**：`build.cmd check` 通过；release `0.6.0-build.20261206-2036` 实机手势返回（外观 → 设置、设置 → 首页）无闪帧，用户确认已修复。
