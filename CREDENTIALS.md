@@ -27,7 +27,12 @@ API Key 留空时项目照样能编译、单测照样能跑，只是地图相关
 ## 3. 签名与 SHA1
 
 默认签名文件路径 `keystore/ghostrun.jks`（debug 与 release 共用），由 `app/build.gradle.kts` 里名为 `ghost` 的 `signingConfig` 引用。
-keystore 不入库，clone 后需要：
+
+> ⚠️ **私有阶段临时约定**：本仓库目前为私有库，`keystore/ghostrun.jks` 与 `keystore/ghostrun.properties`
+> **已随仓库带**（见 `.gitignore` 白名单），所以 clone 后**无需自己生成**就能构建。开源前必须删除并重写历史，
+> 见 [docs/OPEN-SOURCE-CHECKLIST.md](./docs/OPEN-SOURCE-CHECKLIST.md)。
+
+若不是用仓库自带的 keystore，自己生成一个放回 `keystore/ghostrun.jks`：
 
 ```bash
 keytool -genkeypair -v -keystore keystore/ghostrun.jks -alias ghostrun \
@@ -44,8 +49,16 @@ keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
 - 每个人的 `local.properties` 各自填写，**不要**提交任何人的 Key。
 - 如果需要免 Key 直接跑的安装包，另外单独发 APK（不要放进仓库：APK 里会烧进构建者的高德 Key）。
 
-## 5. 如果 Key 泄漏了
+## 5. 如果 Key / keystore 泄漏了
 
-1. 立刻去高德控制台**删除**该 Key 并新建一个；
-2. 更新本机 `local.properties`；
-3. 如果泄漏来自仓库历史，需要用 `git filter-repo` 重写历史后再强推（注意通知所有协作者重新 clone）。
+> 关键认知：**git 里删文件 ≠ 抹掉**。文件只要进过一次 commit，历史快照里就还在，
+> GitHub 上按老 commit 哈希仍能下载。所以「重写历史」只是减少扩散，**真正的底线是换 key**。
+
+1. 如果是高德 Key：立刻去控制台**删除**该 Key 并新建；更新本机 `local.properties`。
+2. 如果是签名 **keystore**（私钥）：重新生成一把新 keystore，更新高德 Key 的 SHA1 绑定，删旧 Key。
+3. **从 git 历史里抹掉**（二选一，详见 [docs/OPEN-SOURCE-CHECKLIST.md](./docs/OPEN-SOURCE-CHECKLIST.md)）：
+   - 孤儿分支重建：`git checkout --orphan clean && git rm -r --cached keystore/ && git commit && git push --force-with-lease`
+   - 精确重写：`git filter-repo --path keystore/ghostrun.jks --invert-paths` 后强推
+4. **让 GitHub 清缓存**：force-push 后旧 commit 对象不会立即消失，需向
+   <https://support.github.com/contact> 申请清除未引用对象 / 缓存。
+5. 通知所有协作者**重新 clone**（历史哈希变了）。
