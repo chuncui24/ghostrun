@@ -172,6 +172,7 @@ fun MainScreen(
     lastEnabledMaxSpeedMps: Float = SettingsStore.DEFAULT_MAX_SPEED_MPS,
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     uiTheme: AppUiTheme = AppUiTheme.MIUIX,
+    monetEnabled: Boolean,
     useSatelliteMap: Boolean = false,
     wifiBlockMode: com.ghostrun.app.data.WifiBlockMode = com.ghostrun.app.data.WifiBlockMode.OFF,
     recordingState: TrackRecorderState = TrackRecorderState(),
@@ -192,6 +193,7 @@ fun MainScreen(
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit = {},
     onThemeModeChange: (AppThemeMode) -> Unit = {},
     onUiThemeChange: (AppUiTheme) -> Unit = {},
+    onMonetChange: (Boolean) -> Unit,
     onUseSatelliteMapChange: (Boolean) -> Unit = {},
     onWifiBlockModeChange: (com.ghostrun.app.data.WifiBlockMode) -> Unit = {},
     onStart: () -> Unit,
@@ -273,9 +275,9 @@ fun MainScreen(
     val settingsScrollState = rememberScrollState()
 
     val colorSchemeMode = when (themeMode) {
-        AppThemeMode.SYSTEM -> ColorSchemeMode.System
-        AppThemeMode.LIGHT -> ColorSchemeMode.Light
-        AppThemeMode.DARK -> ColorSchemeMode.Dark
+        AppThemeMode.SYSTEM -> if (monetEnabled) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
+        AppThemeMode.LIGHT  -> if (monetEnabled) ColorSchemeMode.MonetLight  else ColorSchemeMode.Light
+        AppThemeMode.DARK   -> if (monetEnabled) ColorSchemeMode.MonetDark   else ColorSchemeMode.Dark
     }
     val controller = remember(colorSchemeMode) { ThemeController(colorSchemeMode) }
 
@@ -500,6 +502,7 @@ fun MainScreen(
                         lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
                         themeMode = themeMode,
                         uiTheme = uiTheme,
+                        monetEnabled = monetEnabled,
                         wifiBlockMode = wifiBlockMode,
                         stage = 0,
                         onStageChange = { settingsStage = it },
@@ -508,6 +511,7 @@ fun MainScreen(
                         onHeartRateStrategyChange = onHeartRateStrategyChange,
                         onThemeModeChange = onThemeModeChange,
                         onUiThemeChange = onUiThemeChange,
+                        onMonetChange = onMonetChange,
                         onWifiBlockModeChange = onWifiBlockModeChange,
                         scrollConnection = conn,
                         homeScrollState = settingsScrollState,
@@ -527,6 +531,7 @@ fun MainScreen(
                     lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
                     themeMode = themeMode,
                     uiTheme = uiTheme,
+                    monetEnabled = monetEnabled,
                     wifiBlockMode = wifiBlockMode,
                     stage = route.stage,
                     onStageChange = { settingsStage = it },
@@ -535,6 +540,7 @@ fun MainScreen(
                     onHeartRateStrategyChange = onHeartRateStrategyChange,
                     onThemeModeChange = onThemeModeChange,
                     onUiThemeChange = onUiThemeChange,
+                    onMonetChange = onMonetChange,
                     onWifiBlockModeChange = onWifiBlockModeChange,
                     bottomPadding = 24.dp,
                 )

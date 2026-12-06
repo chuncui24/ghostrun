@@ -80,6 +80,7 @@ internal fun M3eSettingsScreen(
     lastEnabledMaxSpeedMps: Float,
     themeMode: AppThemeMode,
     uiTheme: AppUiTheme,
+    monetEnabled: Boolean,
     wifiBlockMode: WifiBlockMode,
     stage: Int,
     onStageChange: (Int) -> Unit,
@@ -88,6 +89,7 @@ internal fun M3eSettingsScreen(
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onUiThemeChange: (AppUiTheme) -> Unit,
+    onMonetChange: (Boolean) -> Unit,
     onWifiBlockModeChange: (WifiBlockMode) -> Unit,
 ) {
     when (stage) {
@@ -108,7 +110,14 @@ internal fun M3eSettingsScreen(
         }
 
         5 -> M3eSubPage(title = "外观", onBack = { onStageChange(0) }) {
-            M3eAppearanceSection(themeMode, uiTheme, onThemeModeChange, onUiThemeChange)
+            M3eAppearanceSection(
+                themeMode = themeMode,
+                uiTheme = uiTheme,
+                monetEnabled = monetEnabled,
+                onThemeModeChange = onThemeModeChange,
+                onUiThemeChange = onUiThemeChange,
+                onMonetChange = onMonetChange,
+            )
         }
 
         6 -> M3eSubPage(title = "关于", onBack = { onStageChange(0) }) {
@@ -545,8 +554,10 @@ private fun M3eWifiSection(
 private fun M3eAppearanceSection(
     themeMode: AppThemeMode,
     uiTheme: AppUiTheme,
+    monetEnabled: Boolean,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onUiThemeChange: (AppUiTheme) -> Unit,
+    onMonetChange: (Boolean) -> Unit,
 ) {
     M3eCard {
         M3ePickerRow(
@@ -587,6 +598,13 @@ private fun M3eAppearanceSection(
                     },
                 )
             },
+        )
+        M3eDivider()
+        M3eSwitchRow(
+            title = "动态取色（Monet）",
+            subtitle = "跟随系统壁纸颜色",
+            checked = monetEnabled,
+            onCheckedChange = onMonetChange,
         )
         M3eDivider()
         M3eRow(

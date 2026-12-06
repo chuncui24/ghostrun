@@ -244,6 +244,11 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_SATELLITE_MAP, value).apply()
         }
 
+    /** 是否启用 Monet 动态取色（跟随系统壁纸颜色）；默认启用。 */
+    var monetEnabled: Boolean
+        get() = prefs.getBoolean(KEY_MONET_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_MONET_ENABLED, value).apply()
+
     /** 当前保存的路线 JSON，用于持久化（MockLocationService 模拟进度恢复用，保留兼容）。 */
     var trackJson: String?
         get() = prefs.getString(KEY_TRACK_JSON, null)
@@ -345,6 +350,7 @@ class SettingsStore(context: Context) {
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_UI_THEME = "ui_theme"
         const val KEY_SATELLITE_MAP = "use_satellite_map"
+        private const val KEY_MONET_ENABLED = "monet_enabled"
         const val KEY_PATH_JITTER_SIDE = "path_jitter_side"
         const val KEY_WIFI_BLOCK_MODE = "wifi_block_mode"
         const val KEY_LINK_RATIO = "link_ratio"

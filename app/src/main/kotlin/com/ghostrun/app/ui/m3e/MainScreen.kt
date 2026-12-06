@@ -95,6 +95,7 @@ fun MainScreen(
     lastEnabledMaxSpeedMps: Float = SettingsStore.DEFAULT_MAX_SPEED_MPS,
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     uiTheme: AppUiTheme = AppUiTheme.MD3E,
+    monetEnabled: Boolean,
     useSatelliteMap: Boolean = false,
     wifiBlockMode: com.ghostrun.app.data.WifiBlockMode = com.ghostrun.app.data.WifiBlockMode.OFF,
     recordingState: TrackRecorderState = TrackRecorderState(),
@@ -115,6 +116,7 @@ fun MainScreen(
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit = {},
     onThemeModeChange: (AppThemeMode) -> Unit = {},
     onUiThemeChange: (AppUiTheme) -> Unit = {},
+    onMonetChange: (Boolean) -> Unit,
     onUseSatelliteMapChange: (Boolean) -> Unit = {},
     onWifiBlockModeChange: (com.ghostrun.app.data.WifiBlockMode) -> Unit = {},
     onStart: () -> Unit,
@@ -204,7 +206,7 @@ fun MainScreen(
         }
     }
 
-    M3eTheme(dark = dark) {
+    M3eTheme(dark = dark, monet = monetEnabled) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -325,6 +327,7 @@ fun MainScreen(
                             lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
                             themeMode = themeMode,
                             uiTheme = uiTheme,
+                            monetEnabled = monetEnabled,
                             wifiBlockMode = wifiBlockMode,
                             // 必须用 AnimatedContent 解构出来的 stage：
                             // 用外层的 settingsStage 会让「正在退出的那一页」也渲染成新页面，
@@ -336,6 +339,7 @@ fun MainScreen(
                             onHeartRateStrategyChange = onHeartRateStrategyChange,
                             onThemeModeChange = onThemeModeChange,
                             onUiThemeChange = onUiThemeChange,
+                            onMonetChange = onMonetChange,
                             onWifiBlockModeChange = onWifiBlockModeChange,
                         )
                     }
