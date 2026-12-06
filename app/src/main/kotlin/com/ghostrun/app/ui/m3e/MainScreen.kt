@@ -3,8 +3,6 @@ package com.ghostrun.app.ui.m3e
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -221,13 +219,13 @@ fun MainScreen(
                     if (forward) {
                         ContentTransform(
                             targetContentEnter = slideInHorizontally(spec) { it },
-                            initialContentExit = ExitTransition.None,
+                            initialContentExit = slideOutHorizontally(spec) { 0 },
                             targetContentZIndex = 1f,
                             sizeTransform = null,
                         )
                     } else {
                         ContentTransform(
-                            targetContentEnter = EnterTransition.None,
+                            targetContentEnter = slideInHorizontally(spec) { 0 },
                             initialContentExit = slideOutHorizontally(spec) { it },
                             targetContentZIndex = -1f,
                             sizeTransform = null,

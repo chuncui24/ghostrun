@@ -730,20 +730,20 @@ private fun routeTransition(initial: MiuixRoute, target: MiuixRoute): ContentTra
             targetContentEnter = slideInHorizontally(
                 animationSpec = tween(220, easing = SinOutEasing),
             ) { fullWidth -> if (forward) fullWidth / 8 else -fullWidth / 8 },
-            initialContentExit = ExitTransition.None,
+            initialContentExit = slideOutHorizontally(spec) { 0 },
             targetContentZIndex = 1f,
             sizeTransform = null,
         )
 
         forward -> ContentTransform(
             targetContentEnter = slideInHorizontally(spec) { it },
-            initialContentExit = ExitTransition.None,
+            initialContentExit = slideOutHorizontally(spec) { 0 },
             targetContentZIndex = 1f,
             sizeTransform = null,
         )
 
         else -> ContentTransform(
-            targetContentEnter = EnterTransition.None,
+            targetContentEnter = slideInHorizontally(spec) { 0 },
             initialContentExit = slideOutHorizontally(spec) { it },
             targetContentZIndex = -1f,
             sizeTransform = null,
