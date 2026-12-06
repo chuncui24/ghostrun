@@ -49,14 +49,29 @@
 -keep class com.aps.** { *; }
 
 # ---------------------------------------------------------------------------
-# 本项目：JSON 编解码 / 序列化 / 跨进程状态协议
+# 本项目：core / data —— 不需要任何 keep（2026-12-06 移除）
 # ---------------------------------------------------------------------------
-# TrackJsonCodec 手写 JSON，依赖 data class 的字段名与全参构造函数。
--keep class com.ghostrun.core.io.** { *; }
--keep class com.ghostrun.core.route.** { *; }
--keep class com.ghostrun.core.sim.** { *; }
--keep class com.ghostrun.core.geo.** { *; }
--keep class com.ghostrun.app.data.** { *; }
+# 这里原本有 5 条整包 keep：
+#   -keep class com.ghostrun.core.io.** { *; }
+#   -keep class com.ghostrun.core.route.** { *; }
+#   -keep class com.ghostrun.core.sim.** { *; }
+#   -keep class com.ghostrun.core.geo.** { *; }
+#   -keep class com.ghostrun.app.data.** { *; }
+# 理由写的是「TrackJsonCodec 手写 JSON，依赖 data class 的字段名与全参构造函数」，
+# 但这个理由是反的：TrackJsonCodec 是显式 put("wgsLat", p.lat) / optDouble("wgsLat")
+# 手写 key 名，不走反射，恰恰**不**依赖字段名与构造函数签名。
+#
+# 已核实（grep core/ 与 app/ 全部源码）：
+#   - core 模块零反射调用（无 reflect / ::class / Class.forName / getDeclared*）；
+#   - app 侧对 com.ghostrun.core.* 全是直接 import 调用，唯一的反射都在
+#     Android 框架类与 Health Connect 类上（SensorManager / WifiManager /
+#     SensorEvent / ReadRecordsResponse 等），与本项目类无关；
+#   - SettingsStore / MockLocationService 用的 enum.valueOf(name) 已被文件顶部的
+#     通用 enum 规则覆盖（-keepclassmembers enum * { values(); valueOf(String); }）。
+#
+# 所以这 5 条是纯粹的浪费，删掉后 R8 可以正常摇树。
+# 注意：**不要**因此去动上面 com.amap.** / com.autonavi.** 那几条——
+# 高德 SDK 内部按类名反射 + JNI 回调 + assets 资源索引，收窄会导致地图白屏。
 
 # StepProvider 通过 ContentProvider.call(methodName, ...) 暴露跨进程状态。
 -keep class com.ghostrun.app.provider.StepProvider { *; }
