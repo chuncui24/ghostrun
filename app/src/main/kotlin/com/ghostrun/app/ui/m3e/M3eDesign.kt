@@ -22,6 +22,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
@@ -31,15 +32,14 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /**
  * MD3E（Material 3 Expressive）设计套件。
@@ -138,11 +138,16 @@ internal fun M3eTheme(
         dark -> dynamicDarkColorScheme(context)
         else -> dynamicLightColorScheme(context)
     }
-    MaterialTheme(
-        colorScheme = colorScheme,
-        shapes = M3eShapes,
-        content = content,
-    )
+    // 状态色 token 要按「用户实际选的明暗」取值，而不是系统深色模式：
+    // 用户手动锁定浅色时系统可能正好是深色，跟着 isSystemInDarkTheme() 会取错一套色。
+    CompositionLocalProvider(LocalM3eDark provides dark) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            shapes = M3eShapes,
+            typography = M3eTypography,
+            content = content,
+        )
+    }
 }
 
 /** 分区标签：卡片组的标题，小号 + 次级色 + 略宽字距。 */
@@ -150,11 +155,9 @@ internal fun M3eTheme(
 internal fun M3eSectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
-        modifier = modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
+        modifier = modifier.padding(start = M3eSpace.d4, top = M3eSpace.d8, bottom = M3eSpace.d2),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 0.6.sp,
+        style = LocalTextStyle.current.merge(M3eType.label),
     )
 }
 
@@ -166,7 +169,7 @@ internal fun M3eCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(M3eRadius.card)
     if (onClick == null) {
         Card(
             modifier = modifier.fillMaxWidth(),
@@ -206,11 +209,11 @@ internal fun M3eRow(
         .fillMaxWidth()
         .then(if (onClick != null) Modifier.clickableRow(onClick) else Modifier)
         .heightIn(min = 56.dp)
-        .padding(horizontal = 18.dp, vertical = 14.dp)
+        .padding(horizontal = M3eSpace.d18, vertical = M3eSpace.d14)
     Row(
         modifier = base,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(M3eSpace.d14),
     ) {
         if (icon != null) {
             Box(
@@ -232,27 +235,25 @@ internal fun M3eRow(
         }
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(M3eSpace.d3),
         ) {
             Text(
                 text = title,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
+                style = LocalTextStyle.current.merge(M3eType.rowTitle),
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
+                    style = LocalTextStyle.current.merge(M3eType.rowSubtitle),
                 )
             }
         }
         if (trailing != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(M3eSpace.d6),
                 content = trailing,
             )
         }
@@ -266,7 +267,7 @@ private fun Modifier.clickableRow(onClick: () -> Unit): Modifier = clickable(onC
 @Composable
 internal fun M3eDivider() {
     HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 18.dp),
+        modifier = Modifier.padding(horizontal = M3eSpace.d18),
         thickness = 1.dp,
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
     )
@@ -281,7 +282,7 @@ internal fun M3ePillButton(
     primary: Boolean = false,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    horizontalPadding: Dp = 20.dp,
+    horizontalPadding: Dp = M3eSpace.d20,
     containerColor: Color? = null,
     contentColor: Color? = null,
 ) {
@@ -320,8 +321,7 @@ internal fun M3ePillButton(
             Text(
                 text = text,
                 color = contentTint,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = LocalTextStyle.current.merge(M3eType.button),
             )
         }
     }
@@ -344,34 +344,30 @@ internal fun M3eLargeHeader(
                 Text(
                     text = title,
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 36.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-1).sp,
+                    style = LocalTextStyle.current.merge(M3eType.display),
                 )
                 if (accent != null) {
                     Text(
                         text = accent,
                         color = MaterialTheme.colorScheme.primary,
-                        fontSize = 36.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-1).sp,
+                        style = LocalTextStyle.current.merge(M3eType.display),
                     )
                 }
             }
             if (trailing != null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(M3eSpace.d8),
                     content = trailing,
                 )
             }
         }
         if (!subtitle.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(M3eSpace.d4))
             Text(
                 text = subtitle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 14.sp,
+                style = LocalTextStyle.current.merge(M3eType.body),
             )
         }
     }

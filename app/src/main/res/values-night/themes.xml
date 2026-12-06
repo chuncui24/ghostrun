@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      暗色下的窗口主题：只为了让系统窗口（启动窗口、状态栏/导航栏所在的 decor）不闪白。
+      values/themes.xml 的 parent 是 android:Theme.Material.Light.NoActionBar，
+      若暗色模式沿用它，Activity 重建 / 冷启动时会先画一帧浅色窗口再被 Compose 覆盖，
+      表现为暗色模式下「闪一下白」。这里换成深色系的 NoActionBar 即可。
+      注意：App 内的真实配色完全由 Compose 的 M3eTheme / MiuixTheme 决定，
+      这里不要加任何颜色覆盖项，否则会和 Compose 层的配色打架。
+    -->
+    <style name="Theme.GhostRun" parent="android:Theme.Material.NoActionBar" />
+</resources>

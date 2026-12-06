@@ -3,11 +3,11 @@ package com.ghostrun.app.ui.m3e
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -18,7 +18,6 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import com.ghostrun.app.home.EnvCheck
 import com.ghostrun.app.home.EnvStatus
 import com.ghostrun.app.home.EnvironmentChecker
@@ -39,6 +38,7 @@ internal fun M3ePermissionGuideScreen(
     onBack: () -> Unit,
     onRequestLocation: () -> Unit,
     onRequestMock: () -> Unit,
+    scrollState: ScrollState,
 ) {
     val context = LocalContext.current
 
@@ -62,9 +62,9 @@ internal fun M3ePermissionGuideScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .verticalScroll(scrollState)
+            .padding(horizontal = M3eSpace.d20, vertical = M3eSpace.d12),
+        verticalArrangement = Arrangement.spacedBy(M3eSpace.d12),
     ) {
         M3eRow(
             title = "权限引导",
@@ -160,19 +160,20 @@ private fun M3eGuideRow(
                     text = actionText,
                     onClick = onAction,
                     primary = true,
-                    horizontalPadding = 14.dp,
-                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalPadding = M3eSpace.d14,
+                    modifier = Modifier.padding(top = M3eSpace.d6),
                 )
             }
         },
     )
 }
 
+@Composable
 private fun m3eStatusColor(status: EnvStatus?): androidx.compose.ui.graphics.Color = when (status) {
-    EnvStatus.OK -> androidx.compose.ui.graphics.Color(0xFF34C759)
-    EnvStatus.WARN, EnvStatus.PENDING -> androidx.compose.ui.graphics.Color(0xFFFFB020)
-    EnvStatus.ERROR -> androidx.compose.ui.graphics.Color(0xFFFF453A)
-    null -> androidx.compose.ui.graphics.Color(0xFF8E8E93)
+    EnvStatus.OK -> M3eStatus.success
+    EnvStatus.WARN, EnvStatus.PENDING -> M3eStatus.warning
+    EnvStatus.ERROR -> M3eStatus.error
+    null -> M3eStatus.neutral
 }
 
 private fun statusOf(checks: List<EnvCheck>, id: String): EnvStatus =
