@@ -122,6 +122,7 @@
             android:name=".service.MockLocationService"
             android:enabled="true"
             android:exported="false"
+            android:stopWithTask="true"
             android:foregroundServiceType="location" />
 
         <!-- 真实路径录制前台服务 -->

@@ -42,6 +42,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // #26：清理上次被划卡/强杀后残留的 TestProvider。
+        // 判定在后台线程里做：只有 MockLocationService 确实不在运行时才清，
+        // 墓碑重建 / 模拟运行中切回都不会误伤（见 LocationLeakGuard 的说明）。
+        com.ghostrun.app.location.LocationLeakGuard.clearStaleIfServiceDead(this)
+
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
 

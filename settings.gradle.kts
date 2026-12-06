@@ -18,14 +18,26 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        // miuix 依赖只从 Maven Central 解析。
-        // 阿里云/腾讯镜像对刚发布的 rc 版本常处在"半同步"状态：POM/module 已到、AAR 还没到；
-        // Gradle 一旦在某个仓库拿到模块元数据，就不会再去别的仓库取 aar，直接报
-        // "Could not find miuix-icons-symbol.aar"（见 issue #16，CI assembleDebug 红）。
-        // 用 exclusiveContent 把这一组钉死在 Central，镜像继续服务其它依赖。
-        exclusiveContent {
-            forRepository { mavenCentral() }
-            filter { includeGroupByRegex("top\\.yukonga\\.miuix.*") }
+        // miuix 组仓库顺序按环境切换，避免 Gradle 吊死在不可达的单一源：
+        //   - 本地默认（镜像优先）：阿里云 → 腾讯镜像 → Maven Central 兜底。
+        //     国内网络访问不了 Maven Central（实测 Connection reset），镜像优先才跑得通。
+        //   - CI 传 -Pghostrun.repos=central（Central 优先）：Central → 阿里 → 腾讯兜底。
+        //     runner 可访问 Central，可规避国内镜像对新 rc 版本的"半同步"（issue #16）。
+        // 只用普通 maven{} + content{}，不用 exclusiveContent（后者独占、无法兜底）。
+        val preferCentral = (providers.gradleProperty("ghostrun.repos").orNull ?: "mirror").equals("central", ignoreCase = true)
+        val aliyunMiuix = "https://maven.aliyun.com/repository/public"
+        val tencentMiuix = "https://mirrors.cloud.tencent.com/nexus/repository/maven-public"
+        val centralMiuix = "https://repo1.maven.org/maven2"
+        val miuixRepos = if (preferCentral) {
+            listOf(centralMiuix, aliyunMiuix, tencentMiuix)
+        } else {
+            listOf(aliyunMiuix, tencentMiuix, centralMiuix)
+        }
+        miuixRepos.forEach { u ->
+            maven {
+                url = uri(u)
+                content { includeGroupByRegex("top\\.yukonga\\.miuix.*") }
+            }
         }
         // AndroidX / AGP / Google 依赖只在 google() 解析：这几个 group 在阿里云/腾讯镜像上
         // 经常是「POM 到了 AAR 没到」的半同步状态，Gradle 一旦在某个仓库拿到模块元数据
