@@ -184,6 +184,9 @@ build.cmd runEditor     :: 启动桌面路线编辑器
 ## 6. 改动的验收标准（提交前自查）
 
 - [ ] `build.cmd` 绿（core + editor 单测全过）
+- [ ] 文档里引用的测试数量与源码一致（"测试数量唯一真源 = 源码"，别抄旧交接文档）：
+      `grep -rc "@Test" core/src/test editor/src/test | awk -F: '{s+=$2} END {print s}'`
+      （本文档不写死数字，因为每轮都会变）
 - [ ] 没碰 §1 红线里的文件；`git status` 里没有 `local.properties`、`keystore/`、`build/`
 - [ ] 新增测试类已登记到 `manualTest` 的 `args(...)`
 - [ ] 坐标没混用（存储/注入 WGS-84，展示 GCJ-02）
