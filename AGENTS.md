@@ -290,7 +290,9 @@ build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0
 | `docs/HANDOFF-*.md` | 历轮交接记录（历史快照，**以本文为准**） |
 | `study/apk-size/` | APK 体积拆解 |
 
-Obsidian vault（`<你的 Obsidian 库路径>`，不随仓库分发）里 `00-Inbox/` 有更完整的历史交接：`HANDOFF-notes.md`、`HANDOFF-prompt-round3.md`、`HANDOFF-录制与多路线-2026-11-27.md`。
+**本机维护者的** Obsidian vault（不随仓库分发）里 `00-Inbox/` 有更完整的历史交接：`HANDOFF-notes.md`、`HANDOFF-prompt-round3.md`、`HANDOFF-录制与多路线-2026-11-27.md`。
+
+> 新协作者拿不到这个 vault —— 接手所需的完整信息都已同步进仓库的 `docs/HANDOFF-*.md`，以本文与 `docs/` 为准。本机维护者另外用 `$env:GHOSTRUN_VAULT` 或自定路径定位自己的 vault。
 
 ---
 
