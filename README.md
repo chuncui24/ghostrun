@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/ghostrun-icon.png" width="120" alt="GhostRun">
+
 # GhostRun
 
 **Android 虚拟定位 / 路线模拟**
