@@ -2,6 +2,7 @@ package com.ghostrun.app.ui.miuix
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -84,11 +87,15 @@ import top.yukonga.miuix.kmp.nav.core.navBackStackOf
 import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
 import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import top.yukonga.miuix.kmp.nav.transition.NavTransitionCorners
+import top.yukonga.miuix.kmp.nav.transition.NavMotion
+import top.yukonga.miuix.kmp.nav.transition.NavSettleSpec
 import top.yukonga.miuix.kmp.nav.transition.navGraphicsTransition
 import top.yukonga.miuix.kmp.nav.transition.navTransitionSource
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeColorSpec
 import top.yukonga.miuix.kmp.theme.ThemeController
+import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
 import kotlin.math.roundToInt
 
@@ -172,12 +179,43 @@ private val ghostRunSlide = navGraphicsTransition(opaqueDepth = 1f) { scope ->
     }
 }
 
-private fun miuixSettingsStageTitle(stage: Int): String = when (stage) {
+/**
+ * 无缝（Expansion）唯一的动效令牌：所有二级页共用同一时长 + 同一曲线。
+ *
+ * 之前每处 Expansion 吃的是库默认 `NavMotion`（500ms tween + 库内 easing），
+ * 再叠加「部分入口没挂源 → 退化成 ghostRunSlide 的滑动」，实机上看起来就是
+ * 「每个页面的速率 / 曲率都不一样」。这里把时长、缓动、手势释放的弹簧参数全部收成常量，
+ * 任何入口都不允许单独调时间；新增二级页只挂 [expansionTransition] 即可。
+ */
+private val ghostRunNavMotion = NavMotion(
+    // 轻甩返回 / 取消：临界阻尼，不回弹。刚度按 340ms 反推（t ≈ -ln(0.0025)/√k ≈ 0.34s），
+    // 与 programmatic 的 340ms tween 对齐：顶栏返回按钮、系统返回键、边缘返回手势三者同速。
+    // 之前用 146（≈500ms），实机表现为「点按钮返回快、用手势/系统返回慢」。
+    commit = NavSettleSpec.Spring(dampingRatio = 1f, stiffness = 360f, clampOvershoot = true),
+    cancel = NavSettleSpec.Spring(dampingRatio = 1f, stiffness = 360f, clampOvershoot = true),
+    // 点击 push / pop：固定时长，与源矩形大小无关。
+    programmatic = NavSettleSpec.Tween(
+        durationMillis = 460,
+        easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f),
+    ),
+)
+
+/**
+ * 无缝（Expansion）唯一的圆角令牌：所有源都声明同一组圆角，容器也按同一半径收敛。
+ *
+ * 之前源有 0dp（卡片中段分类行）/ 16dp（胶囊按钮）/ 20dp（玻璃卡）三套半径，
+ * 展开第一段（源 → movingRadius）的曲率因此各不相同。统一成控制件圆角 16dp：
+ * 源第一帧的贴合误差最多 4dp（同色底，肉眼不可见），但每一处 Expansion 的曲率变化完全一致。
+ */
+private val ghostRunExpansionCorners = NavTransitionCorners(GhostShapes.control)
+private val ghostRunExpansionRadius = GhostShapes.control
+
+// ---------------------------------------------------------------------------private fun miuixSettingsStageTitle(stage: Int): String = when (stage) {
     1 -> "配速"
     2 -> "心率"
     3 -> "GNSS 仿真噪声"
     4 -> "反检测（WiFi）"
-    5 -> "外观"
+    5 -> "主题设置"
     6 -> "关于"
     7 -> "注入作用域"
     8 -> "隐身"
@@ -218,6 +256,10 @@ fun MainScreen(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     uiTheme: AppUiTheme = AppUiTheme.MIUIX,
     monetEnabled: Boolean,
+    /** 主题色 ARGB；0 = 官方默认 / 跟随壁纸。 */
+    themeKeyColor: Int = 0,
+    themePaletteStyle: String = "TonalSpot",
+    themeColorSpec: String = "SPEC_2025",
     useSatelliteMap: Boolean = false,
     wifiBlockMode: com.ghostrun.app.data.WifiBlockMode = com.ghostrun.app.data.WifiBlockMode.OFF,
     /** 隐身：最近任务里是否隐藏本应用。 */
@@ -241,6 +283,9 @@ fun MainScreen(
     onThemeModeChange: (AppThemeMode) -> Unit = {},
     onUiThemeChange: (AppUiTheme) -> Unit = {},
     onMonetChange: (Boolean) -> Unit,
+    onThemeKeyColorChange: (Int) -> Unit = {},
+    onThemePaletteStyleChange: (String) -> Unit = {},
+    onThemeColorSpecChange: (String) -> Unit = {},
     onUseSatelliteMapChange: (Boolean) -> Unit = {},
     onWifiBlockModeChange: (com.ghostrun.app.data.WifiBlockMode) -> Unit = {},
     onHideInRecentsChange: (Boolean) -> Unit = {},
@@ -273,6 +318,9 @@ fun MainScreen(
         themeMode = themeMode,
         uiTheme = uiTheme,
         monetEnabled = monetEnabled,
+        themeKeyColor = themeKeyColor,
+        themePaletteStyle = themePaletteStyle,
+        themeColorSpec = themeColorSpec,
         useSatelliteMap = useSatelliteMap,
         wifiBlockMode = wifiBlockMode,
         hideInRecents = hideInRecents,
@@ -283,6 +331,9 @@ fun MainScreen(
         onThemeModeChange = onThemeModeChange,
         onUiThemeChange = onUiThemeChange,
         onMonetChange = onMonetChange,
+        onThemeKeyColorChange = onThemeKeyColorChange,
+        onThemePaletteStyleChange = onThemePaletteStyleChange,
+        onThemeColorSpecChange = onThemeColorSpecChange,
         onUseSatelliteMapChange = onUseSatelliteMapChange,
         onWifiBlockModeChange = onWifiBlockModeChange,
         onHideInRecentsChange = onHideInRecentsChange,
@@ -415,12 +466,32 @@ fun MainScreen(
     val routeScrollState = rememberScrollState()
     val settingsScrollState = rememberScrollState()
 
+    // Miuix 只认 MonetSystem / MonetLight / MonetDark 三种取色模式；
+    // 选了主题色时也要走 Monet，否则 ThemeController 会忽略 keyColor。
+    val paletteActive = monetEnabled || themeKeyColor != 0
     val colorSchemeMode = when (themeMode) {
-        AppThemeMode.SYSTEM -> if (monetEnabled) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
-        AppThemeMode.LIGHT  -> if (monetEnabled) ColorSchemeMode.MonetLight  else ColorSchemeMode.Light
-        AppThemeMode.DARK   -> if (monetEnabled) ColorSchemeMode.MonetDark   else ColorSchemeMode.Dark
+        AppThemeMode.SYSTEM -> if (paletteActive) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
+        AppThemeMode.LIGHT  -> if (paletteActive) ColorSchemeMode.MonetLight  else ColorSchemeMode.Light
+        // AMOLED 在 Miuix 侧退化为深色：MIUIX 没有纯黑配色，保持官方 Dark 色板。
+        AppThemeMode.DARK,
+        AppThemeMode.AMOLED -> if (paletteActive) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
     }
-    val controller = remember(colorSchemeMode) { ThemeController(colorSchemeMode) }
+    val miuixPaletteStyle = remember(themePaletteStyle) {
+        runCatching { ThemePaletteStyle.valueOf(themePaletteStyle) }
+            .getOrDefault(ThemePaletteStyle.TonalSpot)
+    }
+    val miuixColorSpec = remember(themeColorSpec) {
+        if (themeColorSpec.endsWith("2021")) ThemeColorSpec.Spec2021 else ThemeColorSpec.Spec2025
+    }
+    val miuixKeyColor = if (themeKeyColor != 0) Color(themeKeyColor) else null
+    val controller = remember(colorSchemeMode, miuixKeyColor, miuixPaletteStyle, miuixColorSpec) {
+        ThemeController(
+            colorSchemeMode = colorSchemeMode,
+            keyColor = miuixKeyColor,
+            paletteStyle = miuixPaletteStyle,
+            colorSpec = miuixColorSpec,
+        )
+    }
 
     val currentRoute: MiuixRoute = backStack.lastOrNull() as? MiuixRoute ?: MiuixRoute.Tabs
     // 底栏选中项：由一级页容器自己持有（tab 切换不再 replace，栈里永远只有一条 Tabs）。
@@ -556,13 +627,14 @@ fun MainScreen(
                         scrollState = homeScrollState,
                         topPadding = topPadding,
                         bottomPadding = 120.dp,
-                        // 无缝（Expansion）入口之二：首页状态卡 → 模拟页。
-                        statusCardModifier = Modifier.navTransitionSource(MiuixRoute.Simulate),
-                        // 权限引导行 → 权限页（同 Card 内最后一行，底角圆角）。
+                        // 首页状态卡本身没有 onClick（不导航），不挂 Expansion 源；
+                        // 挂了也永远不会成为 pressed source，只会误导后来的人。
+                        // 权限引导行 → 权限页（同 Card 内最后一行）。
                         permissionRowModifier = Modifier.navTransitionSource(
                             MiuixRoute.PermissionGuide,
+                            cornerRadius = ghostRunExpansionRadius,
                             containerColor = MiuixTheme.colorScheme.surfaceContainer,
-                            corners = NavTransitionCorners(0.dp, 0.dp, 16.dp, 16.dp),
+                            corners = ghostRunExpansionCorners,
                             sourceKey = "homePermissionGuide",
                         ),
                     )
@@ -576,10 +648,20 @@ fun MainScreen(
                     actions = {
                         // 与首页右上角「重新检测」同一个 GlassIconButton：玻璃圆底 + 图标。
                         // 之前两个玻璃胶囊贴太近，是间距问题不是组件问题——第二个补 10dp start padding。
-                        GlassIconButton(onClick = {
-                            if (running || paused) onStop()
-                            pushRoute(MiuixRoute.RouteRecord)
-                        }) {
+                        // 两个按钮都要挂 Expansion 源：不挂的话 RouteRecord / RouteEditor 只能在库内
+                        // 退化成 ghostRunSlide（整幅横滑），和无缝动画的速率、曲率都对不上。
+                        GlassIconButton(
+                            onClick = {
+                                if (running || paused) onStop()
+                                pushRoute(MiuixRoute.RouteRecord)
+                            },
+                            modifier = Modifier.navTransitionSource(
+                                MiuixRoute.RouteRecord,
+                                cornerRadius = ghostRunExpansionRadius,
+                                corners = ghostRunExpansionCorners,
+                                sourceKey = "routeRecord",
+                            ),
+                        ) {
                             Icon(
                                 imageVector = MiuixIcons.Symbol.Recording.toImageVector(),
                                 contentDescription = "录制轨迹",
@@ -587,7 +669,14 @@ fun MainScreen(
                         }
                         GlassIconButton(
                             onClick = ::startNewRoute,
-                            modifier = Modifier.padding(start = 10.dp),
+                            modifier = Modifier
+                                .padding(start = 10.dp)
+                                .navTransitionSource(
+                                    MiuixRoute.RouteEditor,
+                                    cornerRadius = ghostRunExpansionRadius,
+                                    corners = ghostRunExpansionCorners,
+                                    sourceKey = "routeCreate",
+                                ),
                         ) {
                             Icon(
                                 imageVector = MiuixIcons.Symbol.Add.toImageVector(),
@@ -624,16 +713,26 @@ fun MainScreen(
                         // 整卡源覆盖按钮的触控区，动画就会从整张卡扩开，和「模拟」不一致。
                         editButtonModifier = Modifier.navTransitionSource(
                             MiuixRoute.RouteEditor,
+                            cornerRadius = ghostRunExpansionRadius,
                             containerColor = MiuixTheme.colorScheme.surfaceContainer,
-                            corners = NavTransitionCorners(16.dp, 16.dp, 16.dp, 16.dp),
+                            corners = ghostRunExpansionCorners,
                             sourceKey = "routeEdit",
                         ),
                         // 卡片内的「模拟」按钮 → 模拟页：从按钮的胶囊扩展开场。
                         simulateButtonModifier = Modifier.navTransitionSource(
                             MiuixRoute.Simulate,
+                            cornerRadius = ghostRunExpansionRadius,
                             containerColor = MiuixTheme.colorScheme.surfaceContainer,
-                            corners = NavTransitionCorners(16.dp, 16.dp, 16.dp, 16.dp),
+                            corners = ghostRunExpansionCorners,
                             sourceKey = "routeSimulate",
+                        ),
+                        // 空态「还没有路线」整行 → 编辑页，同样从行本身扩开。
+                        createRouteModifier = Modifier.navTransitionSource(
+                            MiuixRoute.RouteEditor,
+                            cornerRadius = ghostRunExpansionRadius,
+                            containerColor = MiuixTheme.colorScheme.surfaceContainer,
+                            corners = ghostRunExpansionCorners,
+                            sourceKey = "routeCreateEmpty",
                         ),
                     )
                 }
@@ -658,24 +757,23 @@ fun MainScreen(
                         topPadding = topPadding,
                         bottomPadding = 120.dp,
                         // 七个分类行 → 各自子页的无缝（Expansion）源。
-                        // 同一张 Card 内：首行上圆角、末行下圆角，中间直角。
+                        // 圆角全部走 ghostRunExpansionCorners：不再按「首行 / 末行 / 中段」各给一套，
+                        // 否则同一张卡里点不同行，展开的曲率会各不相同（实机反馈）。
+                        // 行本身仍由 Card 负责裁圆角，源只描述展开起点。
                         categoryRowModifier = { stage ->
-                            val corners = when (stage) {
-                                1 -> NavTransitionCorners(16.dp, 16.dp, 0.dp, 0.dp)
-                                5 -> NavTransitionCorners(0.dp, 0.dp, 16.dp, 16.dp)
-                                else -> NavTransitionCorners(0.dp, 0.dp, 0.dp, 0.dp)
-                            }
                             Modifier.navTransitionSource(
                                 MiuixRoute.SettingsPage(stage),
+                                cornerRadius = ghostRunExpansionRadius,
                                 containerColor = categoryContainerColor,
-                                corners = corners,
+                                corners = ghostRunExpansionCorners,
                                 sourceKey = "settingsCategory$stage",
                             )
                         },
                         aboutRowModifier = Modifier.navTransitionSource(
                             MiuixRoute.About,
+                            cornerRadius = ghostRunExpansionRadius,
                             containerColor = MiuixTheme.colorScheme.surfaceContainer,
-                            corners = NavTransitionCorners(0.dp, 0.dp, 16.dp, 16.dp),
+                            corners = ghostRunExpansionCorners,
                             sourceKey = "settingsAbout",
                         ),
                     )
@@ -761,13 +859,19 @@ fun MainScreen(
         }
     }
 
-    MiuixTheme(controller = controller) {
-        // 两处无缝（Expansion）过渡共用的预设；containerColor 必须是目标页背景色。
+    MiuixTheme(controller = controller, textStyles = GhostMiuixTextStyles) {
+        // 所有二级页共用的无缝（Expansion）转场；containerColor 必须是目标页背景色。
         // 必须在 MiuixTheme {} 内部读：LocalColors 是 staticCompositionLocalOf，
         // 在主题外读到的是库默认浅色 surface，与 app 的深色 / Monet 无关。
+        // 时长 / 曲线 / 圆角全部来自 ghostRunNavMotion 与 ghostRunExpansionRadius，
+        // 不要在这里或某个 entry 上单独调，否则各处无缝动画又会各走各的。
         val expansionContainerColor = MiuixTheme.colorScheme.surface
         val expansionTransition = remember(expansionContainerColor) {
-            NavTransitions.expansion(containerColor = expansionContainerColor)
+            NavTransitions.expansion(
+                containerColor = expansionContainerColor,
+                cornerRadius = ghostRunExpansionRadius,
+                motion = ghostRunNavMotion,
+            )
         }
 
         // OS4 玻璃底栏的采样源：必须是「页面内容本身」，不能把底栏自己也录进去。
@@ -1008,6 +1112,3 @@ private fun MiuixTabPage(
         )
     }
 }
-
-
-

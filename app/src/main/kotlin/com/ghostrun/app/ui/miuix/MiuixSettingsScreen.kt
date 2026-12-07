@@ -68,6 +68,9 @@ import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
+import com.ghostrun.app.ui.theme.ghostColorSpecs
+import com.ghostrun.app.ui.theme.ghostKeyColorOptions
+import com.ghostrun.app.ui.theme.ghostPaletteStyles
 import com.ghostrun.app.ui.scope.MiuixScopeSelector
 import com.ghostrun.app.ui.scope.rememberScopeEditorState
 import com.ghostrun.core.sim.HeartRateProfile
@@ -88,7 +91,9 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeColorSpec
 import top.yukonga.miuix.kmp.theme.ThemeController
+import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.symbol.toImageVector
@@ -172,9 +177,15 @@ internal fun MiuixSettingsScreen(
                 themeMode = themeMode,
                 uiTheme = uiTheme,
                 monetEnabled = monetEnabled,
+                keyColor = state.themeKeyColor,
+                paletteStyle = state.themePaletteStyle,
+                colorSpec = state.themeColorSpec,
                 onThemeModeChange = actions.onThemeModeChange,
                 onUiThemeChange = actions.onUiThemeChange,
                 onMonetChange = actions.onMonetChange,
+                onKeyColorChange = actions.onThemeKeyColorChange,
+                onPaletteStyleChange = actions.onThemePaletteStyleChange,
+                onColorSpecChange = actions.onThemeColorSpecChange,
             )
         }
 
@@ -290,8 +301,8 @@ private fun SettingsHome(
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.Palette,
-                title = "外观",
-                subtitle = "界面风格、主题明暗配色",
+                title = "主题设置",
+                subtitle = "界面风格、主题色、配色风格与色彩标准",
                 modifier = categoryRowModifier(5),
                 onClick = { onOpenCategory(5) },
             )
@@ -936,9 +947,15 @@ private fun AppearanceSection(
     themeMode: AppThemeMode,
     uiTheme: AppUiTheme,
     monetEnabled: Boolean,
+    keyColor: Int,
+    paletteStyle: String,
+    colorSpec: String,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onUiThemeChange: (AppUiTheme) -> Unit,
     onMonetChange: (Boolean) -> Unit,
+    onKeyColorChange: (Int) -> Unit,
+    onPaletteStyleChange: (String) -> Unit,
+    onColorSpecChange: (String) -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -954,7 +971,7 @@ private fun AppearanceSection(
                 subtitle = "切换后立即生效，偏好会保留到下次启动",
                 options = listOf(
                     "Miuix" to "完整 Miuix 界面（默认）",
-                    "MD3E" to "Material 3 简版界面",
+                    "MD3E" to "Material 3 表达性界面",
                     "COUI" to "ColorOS 17 风格界面（COUI-Kit）",
                 ),
                 onSelect = { idx ->
@@ -972,14 +989,50 @@ private fun AppearanceSection(
             ThemeModeSection(
                 themeMode = themeMode,
                 monetEnabled = monetEnabled,
+                keyColor = keyColor,
+                paletteStyle = paletteStyle,
+                colorSpec = colorSpec,
                 onThemeModeChange = onThemeModeChange,
             )
 
             SettingsSwitchRow(
                 title = "动态取色（Monet）",
-                subtitle = "跟随系统壁纸颜色",
+                subtitle = "跟随系统壁纸颜色；关闭且未选主题色时使用 Miuix 官方色板",
                 checked = monetEnabled,
                 onCheckedChange = onMonetChange,
+            )
+
+            SettingsPickerRow(
+                title = "主题色",
+                selectedLabel = keyColorOptionLabel(keyColor),
+                subtitle = "跟随壁纸，或指定一个种子色",
+                options = keyColorOptions(),
+                onSelect = { idx ->
+                    onKeyColorChange(if (idx == 0) 0 else keyColorArgbAt(idx - 1))
+                },
+            )
+
+            SettingsPickerRow(
+                title = "配色风格",
+                selectedLabel = paletteStyle,
+                subtitle = "调色算法；SPEC_2025 只支持前四种",
+                options = ghostPaletteStyles.map { it.name to paletteStyleSummary(it) },
+                onSelect = { idx -> onPaletteStyleChange(ghostPaletteStyles[idx].name) },
+            )
+
+            SettingsPickerRow(
+                title = "色彩标准",
+                selectedLabel = colorSpec,
+                subtitle = "Material 3 取色规范；2025 更细腻",
+                options = ghostColorSpecs.map { spec ->
+                    spec.name to if (spec.name.endsWith("2021")) "2021 规范：经典 Material 3 取色" else "2025 规范：更细腻的色调映射"
+                },
+                onSelect = { idx -> onColorSpecChange(ghostColorSpecs[idx].name) },
+            )
+
+            BasicComponent(
+                title = "AMOLED 纯黑",
+                summary = "Miuix 跟随官方 Dark 色板，不提供纯黑；需要纯黑请切到 MD3E 主题。",
             )
 
             BasicComponent(
@@ -1000,17 +1053,48 @@ private fun AppearanceSection(
 private fun ThemeModeSection(
     themeMode: AppThemeMode,
     monetEnabled: Boolean,
+    keyColor: Int,
+    paletteStyle: String,
+    colorSpec: String,
     onThemeModeChange: (AppThemeMode) -> Unit,
 ) {
     val followSystem = themeMode == AppThemeMode.SYSTEM
-    val manualMode = if (themeMode == AppThemeMode.DARK) AppThemeMode.DARK else AppThemeMode.LIGHT
+    // Miuix 页面没有 AMOLED 预览卡：AMOLED 归到深色，实际仍用官方 Dark 色板。
+    val manualMode = if (themeMode == AppThemeMode.DARK || themeMode == AppThemeMode.AMOLED) {
+        AppThemeMode.DARK
+    } else {
+        AppThemeMode.LIGHT
+    }
 
-    // 预览必须用「Miuix 里面那套」真配色：非 Monet 时是 Miuix 官方 Light / Dark；
-    // 开了 Monet 就换成跟随壁纸的 MonetLight / MonetDark，和实际选中后的页面一致。
-    val lightMode = if (monetEnabled) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
-    val darkMode = if (monetEnabled) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
-    val lightColors = remember(lightMode) { ThemeController(lightMode) }.currentColors()
-    val darkColors = remember(darkMode) { ThemeController(darkMode) }.currentColors()
+    // 预览必须用「Miuix 里面那套」真配色：没开取色时是 Miuix 官方 Light / Dark；
+    // 开了 Monet 或选了主题色就换成 MonetLight / MonetDark，和实际选中后的页面一致。
+    val paletteActive = monetEnabled || keyColor != 0
+    val previewStyle = remember(paletteStyle) {
+        runCatching { ThemePaletteStyle.valueOf(paletteStyle) }
+            .getOrDefault(ThemePaletteStyle.TonalSpot)
+    }
+    val previewSpec = remember(colorSpec) {
+        if (colorSpec.endsWith("2021")) ThemeColorSpec.Spec2021 else ThemeColorSpec.Spec2025
+    }
+    val lightMode = if (paletteActive) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
+    val darkMode = if (paletteActive) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
+    val previewKeyColor = if (keyColor != 0) Color(keyColor) else null
+    val lightColors = remember(lightMode, previewKeyColor, previewStyle, previewSpec) {
+        ThemeController(
+            colorSchemeMode = lightMode,
+            keyColor = previewKeyColor,
+            paletteStyle = previewStyle,
+            colorSpec = previewSpec,
+        )
+    }.currentColors()
+    val darkColors = remember(darkMode, previewKeyColor, previewStyle, previewSpec) {
+        ThemeController(
+            colorSchemeMode = darkMode,
+            keyColor = previewKeyColor,
+            paletteStyle = previewStyle,
+            colorSpec = previewSpec,
+        )
+    }.currentColors()
 
     Row(
         modifier = Modifier
@@ -1199,6 +1283,29 @@ private fun SettingsSliderItem(
         summary = hint,
         valueText = valueText,
     )
+}
+
+// 主题设置的小工具：主题色下拉与配色风格说明。
+private fun keyColorOptions(): List<Pair<String, String?>> =
+    listOf("自动" to "跟随壁纸或使用官方默认色板") +
+        ghostKeyColorOptions.map { it.label to "以这个颜色为种子重新生成整套色板" }
+
+private fun keyColorOptionLabel(argb: Int): String =
+    ghostKeyColorOptions.firstOrNull { it.argb == argb }?.label ?: "自动"
+
+private fun keyColorArgbAt(index: Int): Int = ghostKeyColorOptions[index].argb
+
+private fun paletteStyleSummary(style: com.ghostrun.app.ui.theme.GhostPaletteStyle): String = when (style) {
+    com.ghostrun.app.ui.theme.GhostPaletteStyle.TonalSpot -> "默认：平静、低饱和的色调"
+    com.ghostrun.app.ui.theme.GhostPaletteStyle.Neutral -> "近乎黑白灰，只保留一点色相"
+    com.ghostrun.app.ui.theme.GhostPaletteStyle.Vibrant -> "强调色最鲜艳，高对比"
+    com.ghostrun.app.ui.theme.GhostPaletteStyle.Expressive -> "跳跃的玩色方案，源色相不会直接出现"
+    com.ghostrun.app.ui.theme.GhostPaletteStyle.Rainbow -> "彩虹式多彩，多种色相同时出现"
+    com.ghostrun.app.ui.theme.GhostPaletteStyle.FruitSalad -> "相邻色相组合的水果沙拉"
+    com.ghostrun.app.ui.theme.GhostPaletteStyle.Monochrome -> "纯黑白灰"
+    com.ghostrun.app.ui.theme.GhostPaletteStyle.Fidelity -> "把源色放进 primaryContainer"
+    com.ghostrun.app.ui.theme.GhostPaletteStyle.Content -> "按内容图片取色（无图片时退回源色）"
+    else -> "Material You 扩展配色"
 }
 
 private fun fmt(value: Double, decimals: Int, suffix: String): String =

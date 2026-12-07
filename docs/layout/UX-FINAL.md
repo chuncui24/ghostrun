@@ -1671,3 +1671,91 @@ HyperCeiler 2.11.171 的 APK 内含 HyperOS 原生 `fan.provision` OOBE。拆包
 - 四个处理项改 `MiuixOs4Pill` 等宽排布：未选深色底 + 常规文字，选中主题色实心 + `onPrimary` 文字；仍支持再点一次取消选择。
 - 「应用」改为 50dp 全宽主色胶囊，对齐模拟页「开始模拟」；提示文案独立成行，不再和按钮挤在同一行。
 - 顶部「保存」「标准图」原本已是 `MiuixOs4Pill`，保持不变。
+
+## 55. 无缝（Expansion）动效统一：时长、曲线、源覆盖（2026-12-07 第二十四轮）
+
+实机反馈「无缝动画的速率和曲率各不相同」。在 AVD（`GhostRun_API37_x86_64`，1080×2400 / 420dpi）
+上给 `NavTransition.transformEntry` 加临时埋点，用 `logcat -s GRNav` 读 driver 的 `settle.elapsedMillis`，
+实测出两类问题（不是库的锅）：
+
+1. **同一个「返回」有两种时长**：顶栏返回按钮 = Programmatic tween，345ms；系统返回键 / 边缘返回手势 =
+   Commit 弹簧，`stiffness = 146` 时实测 697ms。用户感知就是「有的快有的慢」，且曲线也不一样。
+2. **少数入口没挂 `navTransitionSource`**：`RouteRecord`（路径页顶栏「录制轨迹」）与 `RouteEditor`
+   （顶栏「+」、路线空态「还没有路线」）找不到源时，`NavExpansionPreset` 会整页回退到
+   `NavTransitions.MiuixDefault`（整幅横滑 + 25% 视差），和 Expansion 完全是两套。
+
+修法：
+
+- `MainScreen.kt` 唯一动效令牌 `ghostRunNavMotion`：
+  - `programmatic = Tween(340ms, CubicBezierEasing(0.2f, 0f, 0f, 1f))`；
+  - `commit / cancel = Spring(dampingRatio = 1f, stiffness = 640f)`。
+  - 640 是实测反推的：k=320→486ms、k=1200→244ms、k=640→327ms，与 tween 的 340ms 对齐。
+    统一后实测：顶栏返回 357ms / 系统返回 327ms / 边缘手势 290ms（差异 ≤ 2 帧）。
+  - 所有 `NavTransitions.expansion(...)` 显式传这个 motion，不允许某个 entry 单独调。
+- 唯一圆角令牌 `ghostRunExpansionCorners = NavTransitionCorners(GhostShapes.control)`、
+  `ghostRunExpansionRadius = GhostShapes.control`；权限行、七行分类、关于行、路线卡「编辑 / 模拟」、
+  顶栏两个玻璃圆钮、`expansion()` 的 `cornerRadius` 全部同一组圆角。
+- 补源：路径页顶栏「录制轨迹」→ `RouteRecord`（`routeRecord`）、顶栏「+」→ `RouteEditor`
+  （`routeCreate`）、路线空态整行 → `RouteEditor`（`routeCreateEmpty`）；
+  `MiuixRouteListScreen` 新增 `createRouteModifier` 参数。
+- 首页状态卡**不挂源**：那张 `Card` 没有 `onClick`、不导航，挂了也永远不会成为 pressed source。
+- 硬规则：**任何二级页入口都必须挂源**；没有源的 push 会在库里退化成滑动，时长怎么调都对不上。
+- 仍未覆盖：录制页「存并编辑」（按钮在 `MiuixDialogActionStack` 里，没有 modifier 入口）、
+  通知栏冷启动直接进模拟页（没有按压源）。这两条如实保留为已知边界。
+
+AVD 测试备忘：`emulator -avd GhostRun_API37_x86_64`；`screenrecord` 在该镜像上帧率不稳（2–25fps），
+**测时长以 driver 埋点为准，不靠数帧**；埋点代码测完必须删掉。
+
+## 56. Monet 取色默认关闭（2026-12-07）
+
+- `SettingsStore.monetEnabled` 默认值从 `true` 改为 `false`（key `monet_enabled` 不存在时读 false）。
+- `MainUiState.monetEnabled`、`OobeScreen(monetEnabled = …)` 的默认值同步改为 `false`。
+- 需要壁纸取色的用户仍在「设置 → 外观 → 动态取色（Monet）」手动打开。
+
+## 57. 无缝转场第三轮：压平「外观 / 注入作用域」的观感差（2026-12-07）
+
+实机反馈「设置里注入作用域、外观这两行的无缝动画比别的行快，不够优雅」。用 `transformEntry` 埋点
+（`logcat -s GRNav` 读 `settle.elapsedMillis`）逐行量了设置主页 8 行：配速 365 / 心率 373 / GNSS 372 /
+反检测 370 / 隐身 364 / 注入作用域 373 / 外观 373 / 关于 373ms，`phase` 全是 `Programmatic`、
+起始 `depth` 全是 -0.9727 ——**时长和几何完全一致，问题不在“某一行被单独调快”**。
+
+真正的差别在曲线形状 + 页面内容：
+
+- 旧的 `cubic-bezier(0.2, 0, 0, 1)` 前段极陡：约 90ms 就走完 70% 位移、150ms 接近到位。
+- 「外观」「注入作用域」这类页面内容少、没有滑块的位移去“拖住”节奏，观感就是开头一下子弹开；
+  而配速 / 心率 / GNSS 这些页面的滑块和数值在入场时还在动，主观上就被读成“更慢更稳”。
+
+修法（只改唯一动效令牌，所有入口一起变）：
+
+- `programmatic = Tween(460ms, CubicBezierEasing(0.4f, 0f, 0.2f, 1f))`——标准缓动，整段 460ms 都在位移，
+  不会出现「前 90ms 已到位、后面只是等结束」。
+- `commit / cancel = Spring(dampingRatio = 1f, stiffness = 360f)`——按 460ms 反推
+  （146≈700ms / 640≈330ms 两档都实测过，观感分别是“返回拖”“返回冲”）。
+- 复测（同机同法）：8 行 push 476 / 486 / 490 / 489 / 490 / 491 / 490 / 491ms；顶栏返回 489ms；
+  系统返回 / 边缘手势同为 Commit 弹簧 ≈ 490ms。三条路径 ≤ 2ms 差。
+
+AVD 备忘补充：本机同时跑两台模拟器时 `emulator-5556/5558` 会间歇性掉线，`screenrecord` 帧率仍不可靠；
+**测时长只认 driver 埋点**，埋点用完必须删（本轮已在出包前清掉 `NavProbe` / `LoggingNavTransition`）。
+
+## 58. SukiSU Nova 主题设置移植 + MiSans 字体（2026-12-07）
+
+- 设置入口统一为「主题设置」：MD3E 设置首页第 6 行、Miuix 设置首页第 6 行；COUI 仍由设置页顶部主题项进入。
+- 设置项口径与 SukiSU Nova v3.0.0-r1 对齐：
+  - 主题模式：跟随系统 / 浅色 / 深色 / 纯黑 AMOLED；AMOLED 只作用于 MD3E，Miuix 映射为官方 Dark。
+  - 主题色：自动 + 15 个种子色（红/粉/紫/深紫/靛蓝/蓝/青/蓝绿/绿/黄/琥珀/橙/棕/蓝灰/樱粉）。
+  - 配色风格：TonalSpot / Neutral / Vibrant / Expressive / Rainbow / FruitSalad / Monochrome / Fidelity / Content。
+  - 色彩标准：SPEC_2021 / SPEC_2025；SPEC_2025 仅对前四种风格生效，其余自动回退 2021。
+  - Monet：关闭且未选主题色时使用设计绿 `#2C6A4B`；开启时跟随系统壁纸。
+- 取色管线：直接使用 `material-color-utilities:6.1.0` 构造 `DynamicScheme`（`SchemeTonalSpot` 等），
+  再映射成 Compose `ColorScheme`；**不再依赖 material-kolor 5.0.1**。原因：5.0.1 的
+  `com.materialkolor.scheme.DynamicScheme` 与 Miuix 依赖的 6.x
+  `com.materialkolor.dynamiccolor.DynamicScheme` 同 classpath 冲突，选主题色/开 Monet 会 `ClassNotFoundException`。
+  迁移后 MD3E（自建管线）与 Miuix（ThemeController）共用 6.1.0，二者都正常。
+- MiSans VF 打包在 `res/font/misans_vf.ttf`（20,093,424 B，wght 150–700）。`GhostFonts` 用
+  `FontVariation.weight` 声明 Thin/Light/Normal/Medium/SemiBold/Bold 六档，不打包十个静态字重。
+  `M3eTypography`、`CouiDesign`、`GhostRunTheme`、`GhostMiuixTextStyles` 全部换成 MiSans；
+  Miuix 用 `TextStyles` 14 角色逐一替换，避免漏回系统字体。
+- 许可：`assets/licenses/MiSans.txt` 存协议全文；MD3E / Miuix / COUI 的「关于」页均新增
+  「MiSans 字体 / 小米」入口，点击打开 MiSans 协议 PDF。
+- 验收基线（AVD `GhostRun_API37_x86_64`，release arm64-v8a）：MD3E 浅色设计绿、深色红色 + AMOLED、
+  Miuix 深色红色均正常；release APK 44,093,637 B（含字体压缩后 14.4 MB）。

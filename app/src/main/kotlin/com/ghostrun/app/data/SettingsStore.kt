@@ -40,6 +40,9 @@ enum class AppThemeMode {
     SYSTEM,
     LIGHT,
     DARK,
+
+    /** 纯黑：强制深色，并把背景 / 卡片表面压成纯黑（对齐 SukiSU Nova 的 AMOLED 模式）。 */
+    AMOLED,
 }
 
 /**
@@ -287,10 +290,32 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_HIDE_IN_RECENTS, value).apply()
         }
 
-    /** 是否启用 Monet 动态取色（跟随系统壁纸颜色）；默认启用。 */
+    /** 是否启用 Monet 动态取色（跟随系统壁纸颜色）；默认关闭，走设计好的固定配色。 */
     var monetEnabled: Boolean
-        get() = prefs.getBoolean(KEY_MONET_ENABLED, true)
+        get() = prefs.getBoolean(KEY_MONET_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_MONET_ENABLED, value).apply()
+
+    /**
+     * 主题色 ARGB。0 = 不指定：MD3E 走设计默认绿 / 开了 Monet 则跟随壁纸，
+     * Miuix 走官方 Light/Dark 或 Monet 壁纸色。
+     *
+     * 对齐 SukiSU Nova 的 keyColor：选了主题色后，配色优先由这个种子生成。
+     */
+    var themeKeyColor: Int
+        get() = prefs.getInt(KEY_THEME_KEY_COLOR, 0)
+        set(value) = prefs.edit().putInt(KEY_THEME_KEY_COLOR, value).apply()
+
+    /** 配色风格（materialkolor PaletteStyle 的 name）：TonalSpot / Vibrant / Expressive … */
+    var themePaletteStyle: String
+        get() = prefs.getString(KEY_THEME_PALETTE_STYLE, DEFAULT_THEME_PALETTE_STYLE)
+            ?: DEFAULT_THEME_PALETTE_STYLE
+        set(value) = prefs.edit().putString(KEY_THEME_PALETTE_STYLE, value).apply()
+
+    /** 配色标准（materialkolor ColorSpec.SpecVersion 的 name）：SPEC_2021 / SPEC_2025。 */
+    var themeColorSpec: String
+        get() = prefs.getString(KEY_THEME_COLOR_SPEC, DEFAULT_THEME_COLOR_SPEC)
+            ?: DEFAULT_THEME_COLOR_SPEC
+        set(value) = prefs.edit().putString(KEY_THEME_COLOR_SPEC, value).apply()
 
     /** 当前保存的路线 JSON，用于持久化（MockLocationService 模拟进度恢复用，保留兼容）。 */
     var trackJson: String?
@@ -407,9 +432,14 @@ class SettingsStore(context: Context) {
         const val KEY_LAST_MAX_SPEED = "last_max_speed"
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_UI_THEME = "ui_theme"
+        const val KEY_THEME_KEY_COLOR = "theme_key_color"
+        const val KEY_THEME_PALETTE_STYLE = "theme_palette_style"
+        const val KEY_THEME_COLOR_SPEC = "theme_color_spec"
         const val KEY_SATELLITE_MAP = "use_satellite_map"
         const val KEY_HIDE_IN_RECENTS = "hide_in_recents"
         private const val KEY_MONET_ENABLED = "monet_enabled"
+        const val DEFAULT_THEME_PALETTE_STYLE = "TonalSpot"
+        const val DEFAULT_THEME_COLOR_SPEC = "SPEC_2025"
         const val KEY_PATH_JITTER_SIDE = "path_jitter_side"
         const val KEY_WIFI_BLOCK_MODE = "wifi_block_mode"
         const val KEY_LINK_RATIO = "link_ratio"

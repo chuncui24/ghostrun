@@ -161,6 +161,13 @@ internal fun MiuixAboutScreen(onBack: () -> Unit) {
                             onClick = { uriHandler.openUri("https://www.gnu.org/licenses/gpl-3.0.html") },
                         )
                         AboutRow(
+                            title = "MiSans 字体",
+                            value = "小米",
+                            onClick = {
+                                uriHandler.openUri("https://hyperos.mi.com/font-download/MiSans%E5%AD%97%E4%BD%93%E7%9F%A5%E8%AF%86%E4%BA%A7%E6%9D%83%E8%AE%B8%E5%8F%AF%E5%8D%8F%E8%AE%AE.pdf")
+                            },
+                        )
+                        AboutRow(
                             title = "第三方许可",
                             value = null,
                             onClick = { showLicenses = true },

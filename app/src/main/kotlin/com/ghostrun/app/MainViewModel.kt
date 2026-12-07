@@ -61,6 +61,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
             themeMode = settings.themeMode,
             uiTheme = settings.uiTheme,
             monetEnabled = settings.monetEnabled,
+            themeKeyColor = settings.themeKeyColor,
+            themePaletteStyle = settings.themePaletteStyle,
+            themeColorSpec = settings.themeColorSpec,
             useSatelliteMap = settings.useSatelliteMap,
             wifiBlockMode = settings.wifiBlockMode,
             hideInRecents = settings.hideInRecents,
@@ -622,6 +625,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     override fun onMonetChange(enabled: Boolean) {
         _uiState.update { it.copy(monetEnabled = enabled) }
         settings.monetEnabled = enabled
+    }
+
+    override fun onThemeKeyColorChange(color: Int) {
+        _uiState.update { it.copy(themeKeyColor = color) }
+        settings.themeKeyColor = color
+    }
+
+    override fun onThemePaletteStyleChange(style: String) {
+        _uiState.update { it.copy(themePaletteStyle = style) }
+        settings.themePaletteStyle = style
+    }
+
+    override fun onThemeColorSpecChange(spec: String) {
+        _uiState.update { it.copy(themeColorSpec = spec) }
+        settings.themeColorSpec = spec
     }
 
     override fun onUseSatelliteMapChange(enabled: Boolean) {
