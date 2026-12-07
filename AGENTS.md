@@ -38,13 +38,43 @@ git pull --rebase             # 开工前同步，减少冲突
 
 ```bash
 git pull --rebase                 # 1. 开工前同步
-git checkout -b feat/xxx          # 2. 单独开分支，别直接改 main
+git checkout -b docs/branch-naming_26_12_07_11_58   # 2. 单独开分支，别直接改 main（命名见 §2.1）
 # ...改代码...
 build.cmd                         # 3. 必须绿
 git add <只加你改的文件>            # 不要 git add -A 盲加
 git commit -m "feat(xxx): ..."
-git push -u origin feat/xxx       # 4. 推分支
+git push -u origin docs/branch-naming_26_12_07_11_58   # 4. 推分支
 ```
+
+### 2.1 分支命名规范（issue #35）
+
+```text
+<大类>/<标题>_<yy>_<MM>_<dd>_<HH>_<mm>
+```
+
+| 段 | 取值 | 说明 |
+|---|---|---|
+| 大类 | `feat` / `fix` / `docs` / `ci` / `chore` / `refactor` | 六选一，和提交信息的类型前缀对齐（§6 最后一条） |
+| 标题 | 小写英文或拼音，词间用 `-` | 简短、能看出这次改什么；**不能有空格**（Git 分支名不允许）、不能有中文，也不能用 `~` `^` `:` `?` `*` `[` |
+| yy | 年份后两位 | 2026 → `26` |
+| MM | 月份，两位 | 12 月 → `12`，3 月 → `03` |
+| dd | 日期，两位 | 7 日 → `07` |
+| HH | 小时，24 小时制，两位 | 9 点 → `09`，11 点 → `11` |
+| mm | 分钟，两位 | 5 分 → `05`，48 分 → `48` |
+
+- **时间戳全部补零**：月 / 日 / 时 / 分都是两位，这是 issue #35 明确的最终口径。
+- 时间戳取**开分支那一刻**的时间。
+- 时区默认 **UTC+8（Asia/Shanghai）**；用别的时间区时在 PR 正文里注明，分支名格式不变。
+
+正例（issue #35 提于 2026-12-07 11:48，UTC+8 → 时间戳 `26_12_07_11_48`）：
+
+- `feat/oobe-guide_26_12_07_11_48`
+- `fix/lock-file-daemon_26_03_07_09_05`
+- `docs/branch-naming_26_12_07_11_58`
+
+反例（历史上真实出现过，别再这么开）：`feat/xxx`（没有时间戳）、`ci-amap-secrets` / `docs-issue-format`（用 `-` 代替大类分隔符 `/`）。
+
+**生效范围**：本约定对**此后新开的 PR** 生效。**历史分支不回头重命名** —— 重命名要重推、可能牵出 force-push，会打断别人基于旧提交的工作；过渡期内旧命名的在途 PR 照常按原分支名合入，不阻塞。
 
 然后在 GitHub 开 **Pull Request**，人类 review 后合并。**agent 不要直接 push `main`，不要 `--force`**（除非人类明确要求且你确认没有别人基于旧提交工作；优先 `--force-with-lease`）。
 
