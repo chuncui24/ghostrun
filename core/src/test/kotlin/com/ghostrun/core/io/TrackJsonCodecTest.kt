@@ -1,11 +1,14 @@
 package com.ghostrun.core.io
 
 import com.ghostrun.core.route.Track
+import com.ghostrun.core.route.TrackLibrary
 import com.ghostrun.core.route.TrackPoint
 import java.io.File
+import org.json.JSONObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TrackJsonCodecTest {
@@ -109,6 +112,31 @@ class TrackJsonCodecTest {
     fun `missing id gets generated`() {
         val t = TrackJsonCodec.decode("""{"points":[{"lat":36.0,"lng":117.0}]}""")
         assertTrue(t.id.isNotBlank())
+    }
+
+    @Test
+    fun `null id and name use defaults instead of literal null`() {
+        val t = TrackJsonCodec.decode(
+            """{"id":null,"name":null,"points":[{"lat":36.0,"lng":117.0}]}"""
+        )
+        assertTrue(t.id.isNotBlank())
+        assertFalse(t.id == "null")
+        assertEquals("未命名路线", t.name)
+    }
+
+    @Test
+    fun `encode uses two space pretty print`() {
+        val json = TrackJsonCodec.encode(sampleTrack())
+        assertTrue(json.contains("\n  \""))
+        assertTrue(json.trimEnd().endsWith("}"))
+    }
+
+    @Test
+    fun `null active track id round trips as null`() {
+        val json = TrackJsonCodec.encodeLibrary(TrackLibrary())
+        val root = JSONObject(json)
+        assertTrue(root.isNull("activeTrackId"))
+        assertNull(TrackJsonCodec.decodeLibrary(json).activeTrackId)
     }
 
     @Test
