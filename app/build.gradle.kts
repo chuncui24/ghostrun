@@ -42,10 +42,6 @@ android {
         // 把编译日期时间打进产物（应用信息里可直接看到，如 0.2.0-build.20261128-2120）
         versionNameSuffix = if (buildTimeStamp == "dev") "" else "-build.$buildTimeStamp"
 
-        // 只保留中文/英文资源：app 自身只有默认 values，第三方库（Compose/Miuix 等）
-        // 带进来的其它语言配置统一裁掉。显式列 zh-rCN，避免只写 zh 时简体变体被过滤。
-        resourceConfigurations += listOf("zh-rCN", "zh", "en")
-
         // 高德 Key 从 local.properties 读，不进版本库
         manifestPlaceholders["AMAP_KEY"] = localProperty("AMAP_KEY")
         // 构建信息，供应用内 / 诊断读取
@@ -115,15 +111,8 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
-        // 依赖的版本标记文件和 kotlinx-coroutines 调试探针不参与运行，直接排除。
-        resources.excludes += "META-INF/*.version"
-        resources.excludes += "DebugProbesKt.bin"
         // 高德 3D 地图 .so 默认 STORED；开启 legacy packaging 让其在 APK 中走 ZIP 压缩。
         jniLibs {
-            useLegacyPackaging = true
-        }
-        // classes.dex 默认 STORED；压缩后 APK 更小，代价是安装时解压、冷启动略慢。
-        dex {
             useLegacyPackaging = true
         }
     }
