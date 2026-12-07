@@ -44,7 +44,11 @@ class GhostRunModule : XposedModule() {
 
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
         val packageName = param.packageName
-        if (packageName == TARGET_YUNZHI || packageName in PRESET_TARGETS) {
+        // #29：生效作用域由「预设勾选 + 用户自定义」组成，运行期向 GhostRun 的
+        // StepProvider 查询；查不到（Provider 不可用 / 未配置）时回退编译期预设，
+        // 保证升级或跨进程失败时不会静默失效。
+        val effectiveTargets = queryEffectiveTargets()
+        if (packageName in effectiveTargets) {
             hookTargetPackage = packageName
             Log.i(TAG, "Target package ready, installing sensor, wifi & Health Connect hooks: $packageName")
             installAllHooks()
@@ -298,6 +302,53 @@ class GhostRunModule : XposedModule() {
             Log.i(TAG, "NetworkCapabilities wifi hooks installed: " + count)
         } catch (t: Throwable) {
             Log.e(TAG, "install NetworkCapabilities wifi hooks failed", t)
+        }
+    }
+
+    /**
+     * 查询生效作用域目标（#29）。
+     *
+     * 走 StepProvider 的 `get_scope_targets`：GhostRun 把「预设勾选 + 自定义」算好下发。
+     *
+     * **回退策略**：只有真的拿不到结果（Provider 不可用 / GhostRun 进程没起来 / 被限制 /
+     * 调用方未放行 / 异常）才返回编译期 [PRESET_TARGETS]，保证预设包名仍然 hook，不会整体静默失效。
+     *
+     * **空列表是合法结果**：用户在 UI 里显式取消全部勾选时，Provider 回传的是空列表，
+     * 表示「一个目标都不注入」，不能当成失败再回退预设（那会让「取消全选」变成「全选」）。
+     */
+    private fun queryEffectiveTargets(): Set<String> {
+        return try {
+            // 复用 SensorHub 的 Context 获取方式（反射 ActivityThread.currentApplication）。
+            // 拿不到就回退预设，不影响 hook 安装。
+            val context = resolveAppContext() ?: return PRESET_TARGETS.toSet()
+            val bundle = context.contentResolver.call(
+                Uri.parse("content://com.ghostrun.app.step_provider"),
+                com.ghostrun.app.provider.StepProvider.METHOD_GET_SCOPE_TARGETS,
+                null,
+                null,
+            ) ?: return PRESET_TARGETS.toSet()
+            val targets = bundle.getStringArrayList("targets")
+            if (targets == null) {
+                // 没有 targets 键 = Provider 没处理这次调用（被拒绝 / 旧版本），回退预设。
+                Log.i(TAG, "scope targets missing from provider, fallback to presets")
+                PRESET_TARGETS.toSet()
+            } else {
+                Log.i(TAG, "scope targets from provider: " + targets)
+                targets.toSet()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "query scope targets failed, fallback to presets: " + t.message)
+            PRESET_TARGETS.toSet()
+        }
+    }
+
+    /** 拿到目标进程的 Application Context（反射 ActivityThread.currentApplication）。 */
+    private fun resolveAppContext(): android.content.Context? {
+        return try {
+            val clazz = Class.forName("android.app.ActivityThread")
+            clazz.getMethod("currentApplication").invoke(null) as? android.content.Context
+        } catch (_: Throwable) {
+            null
         }
     }
 

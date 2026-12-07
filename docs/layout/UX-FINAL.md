@@ -1319,7 +1319,7 @@ miuix 全家桶统一 `0.9.5-rc05`：`miuix-ui-android`、`miuix-preference-andr
 ### 42.3 与 #26 / #29 的关系
 
 - **#26（残留清理）**：引导只做「告知」（第 9 步），不重复实现清理；文案与 `LocationLeakGuard` 的实际判定一致（服务存活则不清、已退出才清）。
-- **#29（作用域预设 + 自定义）**：`OobeChecks.lsposedCheck()` 目前用 `listOf(GhostRunModule.TARGET_YUNZHI)` 单目标判定，注释已标出 #29 落地后只需把 targets 换成 `effectiveScopeTargets`，判定逻辑不变。
+- **#29/#41（作用域预设 + 自定义）**：`OobeChecks.lsposedCheck()` 已改用 `ScopeTargets.effective(store)`，与首页自检、设置页「注入作用域」同一口径；OOBE 的 LSPOSED 步骤内嵌选择器，申请时提交的是当前生效集合而不是写死的云职体育。
 
 ### 42.4 代码位置（#24 重构后的接入点）
 
@@ -1487,3 +1487,45 @@ Miuix `ButtonDefaults` 的实测值（`miuix-ui-android-0.9.5-rc05` 字节码）
 - 去掉胶囊的 `shadow`：44dp 高的小胶囊，阴影扩散区和相邻胶囊叠在一起，看起来像两个按钮互相压住。
 - 尺寸：`minWidth` 96 → 104dp，左右内边距 14 → 16dp，图标 18dp + 间距 6dp + 三个 14sp 汉字 ≈ 98dp，留 6dp 余量，不再贴边。
 - 布局：模拟页第二行由「weight 占位 + 右对齐」改成「左对齐 + 尾部占位」，胶囊跟在标题下方，不再挤在面板右下角；编辑页底图胶囊去掉 `height(40.dp)` 的覆盖，和返回键、跟随胶囊同为 44dp。
+
+---
+
+## 49. LSPosed 作用域选择 UI（#29 / #41，2026-12-07 第十五轮）
+
+### 49.1 入口与层级
+
+- **设置页**新增第 7 个分类「注入作用域」（stage = 7），排在「反检测（WiFi）」和「外观」之间；Miuix 与 MD3E/COUI 两套设置主页都有这一行，子页复用同一套返回栈（§30）。
+- **OOBE 第 3 步（LSPOSED）** 的状态卡下面直接嵌同一个选择器；用户勾完目标就能在本页点「申请作用域」，不用再跳设置页。
+- 页面标题：Miuix `miuixSettingsStageTitle(7) = "注入作用域"`；MD3E `M3eSubPage(title = "注入作用域")`。
+
+### 49.2 内容结构（两套主题一致）
+
+1. **预设目标**：`GhostRunModule.PRESET_TARGETS` 的 5 个预设逐个开关，标题用中文名、副标题显示包名。列表由 `ScopePresets` 从后端常量自动生成，后端加预设不需要改 UI。
+2. **自定义包名**：手动输入 + 「添加」；已添加项右侧有删除按钮。格式校验走 `ScopeTargets.isValidPackageName()`（每段字母开头、段长 ≤63、总长 ≤255），重复包名直接拒绝。
+3. **实际作用域**：读 `XposedManager.activeScopeList`，显示 LSPosed 当前 scope 数量与包名；「覆盖情况」标注已覆盖 / 未覆盖的目标。
+4. **申请作用域**：按钮把「预设勾选 ∪ 自定义」整体交给 `XposedManager.requestScope()`，失败/未连接给出原因；服务未连接时按钮置灰，并提示先在 LSPosed 里启用模块。
+
+### 49.3 默认值与空集语义（关键决策）
+
+- **首次未配置时显示预设全选**。这与后端回退语义一致（`scopeConfigured=false` → 预设全部生效）；如果 UI 显示全不选，会和实际注入行为不符，是把用户当傻子。
+- 用户第一次勾选/取消/添加时写 `SettingsStore.scopeConfigured=true`；此后**空集就是「一个都不注入」**，不再回退预设。
+- 用户取消全部目标时，OOBE / 首页自检显示「未选择目标」，不会假报「已生效」。
+
+### 49.4 已安装检测的现实边界
+
+`pm.getPackageInfo(pkg, 0)` 在 Android 11+ 受包可见性过滤：没有在 `<queries>` 里声明的包会查不到。当前 manifest 只声明了 5 个预设，所以自定义包名的检测结果**只能作为参考**，文案写成「未检测到安装（可能未安装，或受包可见性限制）」，不阻断添加、也不谎报「未安装」。若以后要枚举全量应用，再单独评估 `QUERY_ALL_PACKAGES`（issue #41 已注明不在本轮引入）。
+
+### 49.5 代码位置
+
+- 共享状态/校验/申请：`ui/scope/ScopeContract.kt`（`rememberScopeEditorState()` / `ScopePresets` / `scopePackageError()`）
+- Miuix 渲染：`ui/scope/MiuixScopeSelector.kt`
+- MD3E / COUI 渲染：`ui/scope/M3eScopeSelector.kt`
+- 设置入口：`ui/miuix/MiuixSettingsScreen.kt` / `ui/m3e/M3eSettingsScreen.kt`（stage 7）
+- OOBE 嵌入：`ui/oobe/MiuixOobeContent.kt` / `ui/oobe/M3eOobeContent.kt`（仅 `OobeStepId.LSPOSED`）
+- 自检口径：`home/EnvironmentChecker.scopeCheck()` 与 `ui/oobe/OobeChecks.lsposedCheck()` 都改用 `ScopeTargets.effective(store)`
+
+### 49.6 硬规则
+
+- 作用域读写只经过 `SettingsStore` + `ScopeTargets.effective()`，两套 UI 不各算一份；新增预设只改 `GhostRunModule.PRESET_TARGETS`（中文名可在 `ScopeContract` 的 `PRESET_LABELS` 补）。
+- 「从未配置」与「配置为空」必须分开（`scopeConfigured`），任何只看集合是否为空的实现都会把「取消全选」变成「全选」。
+- `StepProvider` 的 `get_scope_targets` 返回空 `targets` 列表是合法结果；模块只在拿不到 `targets` 键时才回退编译期预设。

@@ -26,7 +26,8 @@ import com.ghostrun.app.home.EnvironmentChecker
 import com.ghostrun.app.home.HyperOsEntry
 import com.ghostrun.app.home.HyperOsSettings
 import com.ghostrun.app.root.RootChecker
-import com.ghostrun.app.xposed.GhostRunModule
+import com.ghostrun.app.data.SettingsStore
+import com.ghostrun.app.xposed.ScopeTargets
 import com.ghostrun.app.xposed.XposedManager
 
 /**
@@ -132,12 +133,21 @@ internal fun M3ePermissionGuideScreen(
             M3eDivider()
             M3eGuideRow(
                 icon = Icons.Filled.Layers,
-                title = "作用域（${GhostRunModule.TARGET_YUNZHI}）",
-                subtitle = "向 LSPosed 框架申请将目标应用（云职体育）加入注入作用域。",
+                title = "作用域（注入目标）",
+                subtitle = "向 LSPosed 申请把「预设勾选 + 自定义」的生效目标加入注入作用域。",
                 status = statusOf(checks, EnvironmentChecker.ID_SCOPE),
                 actionText = "申请加入",
                 onAction = {
-                    XposedManager.requestScope(listOf(GhostRunModule.TARGET_YUNZHI)) { _, _ -> }
+                    val targets = ScopeTargets.effective(SettingsStore(context))
+                    if (targets.isEmpty()) {
+                        android.widget.Toast.makeText(
+                            context,
+                            "先在 设置 → 注入作用域 里勾选目标",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    } else {
+                        XposedManager.requestScope(targets.toList()) { _, _ -> }
+                    }
                 },
             )
             M3eDivider()

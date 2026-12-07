@@ -46,6 +46,8 @@ import com.ghostrun.app.ui.m3e.M3eRadius
 import com.ghostrun.app.ui.m3e.M3eSpace
 import com.ghostrun.app.ui.m3e.M3eStatus
 import com.ghostrun.app.ui.m3e.M3eType
+import com.ghostrun.app.ui.scope.M3eScopeSelector
+import com.ghostrun.app.ui.scope.rememberScopeEditorState
 
 /**
  * MD3E 版引导页。
@@ -111,6 +113,16 @@ internal fun M3eOobeContent(model: OobeUiModel, actions: OobeActions) {
 
                 if (step.checkTitle != null) {
                     StepStatusCard(model, actions)
+                }
+
+                if (step.id == OobeStepId.LSPOSED) {
+                    // #41：作用域选择直接嵌在这一步里，用户勾完就能点「申请作用域」。
+                    // 勾选/申请后重新跑一遍环境检查，状态卡不会停在上一次结论。
+                    M3eScopeSelector(
+                        editor = rememberScopeEditorState(onChanged = actions.refresh),
+                        // 本步底部已经有「申请作用域」主按钮，选择器里不再重复一个。
+                        showRequestButton = false,
+                    )
                 }
 
                 if (step.bullets.isNotEmpty()) {

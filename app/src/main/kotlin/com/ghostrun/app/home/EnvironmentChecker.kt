@@ -6,7 +6,8 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import com.ghostrun.app.location.MockLocationPermission
 import com.ghostrun.app.root.RootChecker
-import com.ghostrun.app.xposed.GhostRunModule
+import com.ghostrun.app.data.SettingsStore
+import com.ghostrun.app.xposed.ScopeTargets
 import com.ghostrun.app.xposed.XposedManager
 
 /** 自检项的三态/四态。 */
@@ -146,29 +147,44 @@ class EnvironmentChecker(private val context: Context) {
             )
         }
 
+        // #29/#41：作用域不再只看写死的云职体育，而是「预设勾选 + 自定义」的生效集合。
+        val targets = ScopeTargets.effective(SettingsStore(context))
         val scope = XposedManager.refreshScope()
-        val target = GhostRunModule.TARGET_YUNZHI
+        val covered = targets.filter { it in scope }
+        val missing = targets - covered.toSet()
         return when {
-            scope.contains(target) -> EnvCheck(
+            targets.isEmpty() -> EnvCheck(
+                id = ID_SCOPE,
+                label = "作用域",
+                value = "未选择目标",
+                status = EnvStatus.WARN,
+                detail = "设置 → 注入作用域 里还没有勾选任何目标，注入会全部关闭",
+            )
+            covered.isNotEmpty() -> EnvCheck(
                 id = ID_SCOPE,
                 label = "作用域",
                 value = "已生效 (${scope.size})",
                 status = EnvStatus.OK,
-                detail = "已包含目标应用 $target",
+                detail = if (missing.isEmpty()) {
+                    "已覆盖全部 ${targets.size} 个目标"
+                } else {
+                    "已覆盖 ${covered.size}/${targets.size}：" + covered.joinToString("、") +
+                        "；未覆盖：" + missing.joinToString("、")
+                },
             )
             scope.isNotEmpty() -> EnvCheck(
                 id = ID_SCOPE,
                 label = "作用域",
                 value = "已生效 (${scope.size})",
-                status = EnvStatus.OK,
-                detail = "已包含: ${scope.take(2).joinToString()} 等",
+                status = EnvStatus.WARN,
+                detail = "作用域里还没有任何目标；需申请 " + targets.joinToString("、"),
             )
             else -> EnvCheck(
                 id = ID_SCOPE,
                 label = "作用域",
                 value = "未配置",
                 status = EnvStatus.WARN,
-                detail = "尚未添加作用域，可在权限引导中一键申请加入 $target",
+                detail = "尚未添加作用域，可在权限引导或 设置 → 注入作用域 中申请",
             )
         }
     }

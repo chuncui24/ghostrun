@@ -29,7 +29,6 @@ import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.home.EnvStatus
 import com.ghostrun.app.root.RootChecker
 import com.ghostrun.app.ui.m3e.M3eTheme
-import com.ghostrun.app.xposed.GhostRunModule
 import com.ghostrun.app.xposed.XposedManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -151,16 +150,23 @@ fun OobeScreen(
                 }
             }
 
-            OobeActionKind.REQUEST_SCOPE -> XposedManager.requestScope(
-                listOf(GhostRunModule.TARGET_YUNZHI),
-            ) { ok, message ->
-                scope.launch {
-                    Toast.makeText(
-                        context,
-                        if (ok) "作用域已生效" else (message ?: "作用域申请未通过"),
-                        Toast.LENGTH_LONG,
-                    ).show()
-                    refresh()
+            OobeActionKind.REQUEST_SCOPE -> {
+                // #41：申请的是「预设勾选 + 自定义」的生效集合，不是写死的云职体育单包。
+                val targets = com.ghostrun.app.xposed.ScopeTargets
+                    .effective(com.ghostrun.app.data.SettingsStore(context))
+                if (targets.isEmpty()) {
+                    Toast.makeText(context, "先在下方选择要注入的目标 App", Toast.LENGTH_LONG).show()
+                } else {
+                    XposedManager.requestScope(targets.toList()) { ok, message ->
+                        scope.launch {
+                            Toast.makeText(
+                                context,
+                                if (ok) "作用域已生效（${targets.size} 个目标）" else (message ?: "作用域申请未通过"),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            refresh()
+                        }
+                    }
                 }
             }
 

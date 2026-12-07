@@ -73,9 +73,16 @@ object LocationLeakGuard {
             }
             try {
                 val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-                TestProviderManager(lm).unregister()
-                Log.i(TAG, "stale test providers cleaned (service was not running)")
-                notify(onResult, true)
+                val manager = TestProviderManager(lm)
+                // unregisterAndReport 返回「是否真的移除了残留」：
+                // 没有残留时清理是空操作，不该给用户弹提示。
+                val removed = manager.unregisterAndReport()
+                if (removed) {
+                    Log.i(TAG, "stale test providers cleaned (service was not running)")
+                } else {
+                    Log.i(TAG, "no stale test provider found; nothing to clean")
+                }
+                notify(onResult, removed)
             } catch (t: Throwable) {
                 Log.w(TAG, "clean stale test providers failed", t)
                 notify(onResult, false)

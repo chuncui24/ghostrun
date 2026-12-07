@@ -33,6 +33,8 @@ import com.ghostrun.app.home.EnvStatus
 import com.ghostrun.app.ui.miuix.MiuixOs4Button
 import com.ghostrun.app.ui.miuix.miuixStatusAccent
 import com.ghostrun.app.ui.miuix.miuixStatusGlyph
+import com.ghostrun.app.ui.scope.MiuixScopeSelector
+import com.ghostrun.app.ui.scope.rememberScopeEditorState
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
@@ -104,6 +106,16 @@ internal fun MiuixOobeContent(model: OobeUiModel, actions: OobeActions) {
 
                 if (step.checkTitle != null) {
                     StepStatusCard(model, actions)
+                }
+
+                if (step.id == OobeStepId.LSPOSED) {
+                    // #41：作用域选择直接嵌在这一步里，用户勾完就能点「申请作用域」。
+                    // 勾选/申请后重新跑一遍环境检查，状态卡不会停在上一次结论。
+                    MiuixScopeSelector(
+                        editor = rememberScopeEditorState(onChanged = actions.refresh),
+                        // 本步底部已经有「申请作用域」主按钮，选择器里不再重复一个。
+                        showRequestButton = false,
+                    )
                 }
 
                 if (step.bullets.isNotEmpty()) {

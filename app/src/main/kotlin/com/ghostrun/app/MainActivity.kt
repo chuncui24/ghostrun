@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,7 +46,12 @@ class MainActivity : ComponentActivity() {
         // #26：清理上次被划卡/强杀后残留的 TestProvider。
         // 判定在后台线程里做：只有 MockLocationService 确实不在运行时才清，
         // 墓碑重建 / 模拟运行中切回都不会误伤（见 LocationLeakGuard 的说明）。
-        com.ghostrun.app.location.LocationLeakGuard.clearStaleIfServiceDead(this)
+        // 清理确实发生时弹 toast 告知用户（回调已在主线程）。
+        com.ghostrun.app.location.LocationLeakGuard.clearStaleIfServiceDead(this) { cleared ->
+            if (cleared) {
+                Toast.makeText(this, "已清理上次残留的模拟定位", Toast.LENGTH_SHORT).show()
+            }
+        }
 
         // 冷启动就由通知点进来：把「打开模拟页」事件交给 ViewModel，交给主壳消费。
         viewModel.handleIntent(intent)

@@ -60,6 +60,27 @@ class TestProviderManager(private val locationManager: LocationManager) {
         Log.i(TAG, "unregistered")
     }
 
+    /**
+     * 注销并返回「是否真的移除了残留」。
+     *
+     * 与 [unregister] 的区别只在返回值：公开 API 没有「这是不是一个 mock provider」
+     * 的查询接口（`ProviderProperties` 只有 power/accuracy/requirement 等字段），
+     * 唯一可靠的判定就是 try-remove 是否抛异常：
+     *   - 存在 test provider → `removeTestProvider` 成功返回
+     *   - 不存在 → 抛 `IllegalArgumentException("Provider <name> unknown")`
+     *
+     * 用于「清理残留后要不要提示用户」这类场景：无残留时清理是空操作，不该弹提示。
+     */
+    fun unregisterAndReport(): Boolean {
+        val removedGps = unregisterProviderReporting(LocationManager.GPS_PROVIDER)
+        val removedNetwork = unregisterProviderReporting(LocationManager.NETWORK_PROVIDER)
+        gpsRegistered = false
+        networkRegistered = false
+        val removed = removedGps || removedNetwork
+        Log.i(TAG, "unregistered (gpsRemoved=$removedGps networkRemoved=$removedNetwork)")
+        return removed
+    }
+
     private fun registerProvider(name: String, isGps: Boolean): Boolean {
         return try {
             // 先清理可能残留的旧注册（上次崩溃没清理干净）
@@ -129,6 +150,20 @@ class TestProviderManager(private val locationManager: LocationManager) {
             locationManager.removeTestProvider(name)
         } catch (_: Throwable) {
             // 已经不存在，忽略
+        }
+    }
+
+    /** 同 [unregisterProvider]，但返回「这次调用是否真的移除了 provider」。 */
+    private fun unregisterProviderReporting(name: String): Boolean {
+        return try {
+            if (locationManager.isProviderEnabled(name)) {
+                locationManager.setTestProviderEnabled(name, false)
+            }
+            locationManager.removeTestProvider(name)
+            true
+        } catch (_: Throwable) {
+            // provider 本来就不存在：removeTestProvider 抛 IllegalArgumentException
+            false
         }
     }
 

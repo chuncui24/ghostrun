@@ -181,6 +181,34 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_LINK_FALLBACK, value).apply()
         }
 
+    // ---------- LSPosed 注入作用域（#29） ----------
+
+    /**
+     * 用户是否在 UI 里显式配置过作用域。
+     *
+     * 必须和「两个集合都为空」分开存：用户把预设全部取消勾选、也没加自定义时，
+     * 语义是「一个目标都不注入」，不能再回退到编译期预设（否则取消勾选等于全选）。
+     */
+    var scopeConfigured: Boolean
+        get() = prefs.getBoolean(KEY_SCOPE_CONFIGURED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SCOPE_CONFIGURED, value).apply()
+        }
+
+    /** 用户显式勾选的预设作用域目标（仅在 [scopeConfigured] 为 true 时有意义）。 */
+    var enabledPresetScopeTargets: Set<String>
+        get() = prefs.getStringSet(KEY_SCOPE_PRESET_TARGETS, emptySet())?.toSet() ?: emptySet()
+        set(value) {
+            prefs.edit().putStringSet(KEY_SCOPE_PRESET_TARGETS, value).apply()
+        }
+
+    /** 用户自定义补充的作用域目标包名（不框死预设列表）。 */
+    var customScopeTargets: Set<String>
+        get() = prefs.getStringSet(KEY_SCOPE_CUSTOM_TARGETS, emptySet())?.toSet() ?: emptySet()
+        set(value) {
+            prefs.edit().putStringSet(KEY_SCOPE_CUSTOM_TARGETS, value).apply()
+        }
+
     /** 联动运行期状态（Service 写入，UI/诊断读取）：ACTIVE / NO_PERMISSION / NO_SENSOR / FALLBACK / OFF。 */
     var linkStatus: String
         get() = prefs.getString(KEY_LINK_STATUS, "") ?: ""
@@ -353,6 +381,9 @@ class SettingsStore(context: Context) {
         const val KEY_TRACKS_JSON = "tracks_json"
         const val KEY_ACTIVE_TRACK_ID = "active_track_id"
         const val KEY_OOBE_COMPLETED = "oobe_completed"
+        const val KEY_SCOPE_CONFIGURED = "scope_configured"
+        const val KEY_SCOPE_PRESET_TARGETS = "scope_preset_targets"
+        const val KEY_SCOPE_CUSTOM_TARGETS = "scope_custom_targets"
         const val KEY_DISTANCE = "distance"
         const val KEY_STEPS = "steps"
         const val KEY_RUNNING = "running"

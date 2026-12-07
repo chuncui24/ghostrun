@@ -38,17 +38,98 @@ git pull --rebase             # 开工前同步，减少冲突
 
 ```bash
 git pull --rebase                 # 1. 开工前同步
-git checkout -b feat/xxx          # 2. 单独开分支，别直接改 main
+git checkout -b docs/branch-naming_26_12_07_11_58   # 2. 单独开分支，别直接改 main（命名见 §2.1）
 # ...改代码...
 build.cmd                         # 3. 必须绿
 git add <只加你改的文件>            # 不要 git add -A 盲加
 git commit -m "feat(xxx): ..."
-git push -u origin feat/xxx       # 4. 推分支
+git push -u origin docs/branch-naming_26_12_07_11_58   # 4. 推分支
 ```
+
+### 2.1 分支命名规范（issue #35）
+
+```text
+<大类>/<标题>_<yy>_<MM>_<dd>_<HH>_<mm>
+```
+
+| 段 | 取值 | 说明 |
+|---|---|---|
+| 大类 | `feat` / `fix` / `docs` / `ci` / `chore` / `refactor` | 六选一，和提交信息的类型前缀对齐（§6 最后一条） |
+| 标题 | 小写英文或拼音，词间用 `-` | 简短、能看出这次改什么；**不能有空格**（Git 分支名不允许）、不能有中文，也不能用 `~` `^` `:` `?` `*` `[` |
+| yy | 年份后两位 | 2026 → `26` |
+| MM | 月份，两位 | 12 月 → `12`，3 月 → `03` |
+| dd | 日期，两位 | 7 日 → `07` |
+| HH | 小时，24 小时制，两位 | 9 点 → `09`，11 点 → `11` |
+| mm | 分钟，两位 | 5 分 → `05`，48 分 → `48` |
+
+- **时间戳全部补零**：月 / 日 / 时 / 分都是两位，这是 issue #35 明确的最终口径。
+- 时间戳取**开分支那一刻**的时间。
+- 时区默认 **UTC+8（Asia/Shanghai）**；用别的时间区时在 PR 正文里注明，分支名格式不变。
+
+正例（issue #35 提于 2026-12-07 11:48，UTC+8 → 时间戳 `26_12_07_11_48`）：
+
+- `feat/oobe-guide_26_12_07_11_48`
+- `fix/lock-file-daemon_26_03_07_09_05`
+- `docs/branch-naming_26_12_07_11_58`
+
+反例（历史上真实出现过，别再这么开）：`feat/xxx`（没有时间戳）、`ci-amap-secrets` / `docs-issue-format`（用 `-` 代替大类分隔符 `/`）。
+
+**生效范围**：本约定对**此后新开的 PR** 生效。**历史分支不回头重命名** —— 重命名要重推、可能牵出 force-push，会打断别人基于旧提交的工作；过渡期内旧命名的在途 PR 照常按原分支名合入，不阻塞。
 
 然后在 GitHub 开 **Pull Request**，人类 review 后合并。**agent 不要直接 push `main`，不要 `--force`**（除非人类明确要求且你确认没有别人基于旧提交工作；优先 `--force-with-lease`）。
 
-冲突处理见 §4。
+### 2.2 并行协作规范（多 agent / 多人同时开发）
+
+> 结论先行：**按目录分片并行，不用串行**。串行会拖慢（core 与 app 侧天然是两条线），
+> 真正的冲突源只有「同一文件被两处同时改」和「core 接口在途漂移」，管住这两点即可并跑。
+
+#### 2.2.1 目录锁：谁的活谁碰
+
+| 支线 | 负责范围 | 典型内容 |
+|---|---|---|
+| **core** | `core/**`、`core/build.gradle.kts` | 几何、坐标转换、轨迹、模拟引擎、JSON、心率 |
+| **app-UI** | `app/src/main/kotlin/com/ghostrun/app/ui/**` | Compose 页面、转场、主题（Miuix / MD3E / COUI） |
+| **app-模拟层** | `app/src/main/kotlin/com/ghostrun/app/{service,location,provider}/**` | `MockLocationService`、`TestProviderManager`、步频 |
+| **editor** | `editor/src/**`、`editor/frontend/**` | 路线编辑器（去 JFX、启动器、网页前端） |
+| **公共文件（独占）** | `AGENTS.md`、`README.md`、`gradle/**`、根 `build.gradle.kts`、`app/build.gradle.kts`、`.github/**`、`docs/**` | 同一时间**只允许一个分支修改**，动手前先说一声 |
+
+- 一个 agent / 一个人**只改自己那一格**；需要改别人负责的文件，先提 issue 沟通，别跨过去改。
+- **跨格改动（如「core 加字段 + app 跟着改」）** 由提需求的一方单独开一条分支、同步改完（见 2.2.2），不要拆成两条并行分支。
+
+#### 2.2.2 core 是共享根：接口优先合、保持兼容
+
+`core` 被 `app` 和 `editor` 同时依赖，是所有支线的公共上游。因此：
+
+1. **加功能 / 加字段（向下兼容）** → 单独开小 PR，**当天合并**，别挂在分支上。
+2. **合完后说一声**「core 已更新，请 rebase 一下」，对方 `git fetch && git rebase origin/main` 即可。
+3. **破坏性变更（删方法、改签名、改数据结构语义）** → 必须 **core + 所有调用方在同一个 PR 内一次改完**，不允许把 main 留在「编译不过」的中间态。
+
+#### 2.2.3 公共文件与构建配置的独占规则
+
+`AGENTS.md`、`gradle/libs.versions.toml`、根/模块 `build.gradle.kts`、`.github/workflows/**`、`docs/**` 这些**一改就可能和别人冲突**。规则：
+- 动手前**声明「我要改 X」**，改完合掉再放手；
+- 这类改动**不与其他代码改动混在一个 PR** 里，单独开分支（`docs/`、`ci/`、`chore/` 大类）。
+
+#### 2.2.4 本地隔离：worktree + 独立 Gradle 用户目录
+
+多人 / 多 agent 在同一台机器上并发时，**同一目录并发是最常见的冲突源**（互相覆盖、Gradle 抢锁）。做法：
+
+```bash
+# 每项并行工作在独立 worktree 里做（目录名短横线，分支名遵 §2.1）
+git worktree add .agents/worktrees/<短名> -b <大类>/<标题>_<时间戳> origin/main
+# 收尾后清掉，避免越堆越多
+git worktree remove .agents/worktrees/<短名>
+```
+
+- 给每个 worktree 配**独立的 `GRADLE_USER_HOME`**，避免 daemon / 缓存互踩：
+  `set "GRADLE_USER_HOME=<仓库>\.agents\gradle-home\<短名>"`
+- `build/` 产物天然各目录独立，不用额外处理；建/删 worktree 属于公共操作，用完及时清理。
+
+#### 2.2.5 合并顺序建议
+
+- 先合 `core`，再合依赖它的 `app` / `editor`；
+- 同一 PR 内不要夹带无关改动（小步、快合，减少在途窗口）；
+- 推送前先 `git fetch`，确认目标 PR 还没被合并（避免「合完还在推」产生孤儿 commit）。
 
 ---
 

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
@@ -67,6 +68,8 @@ import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
+import com.ghostrun.app.ui.scope.MiuixScopeSelector
+import com.ghostrun.app.ui.scope.rememberScopeEditorState
 import com.ghostrun.core.sim.HeartRateProfile
 import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.PathJitterSide
@@ -103,7 +106,8 @@ import androidx.compose.foundation.layout.width
  * - stage 0 = 设置主页（标题 + 分类卡片列表）
  * - stage 1..5 = 分类子页（返回箭头 + 分类标题 + 该分类原分组内容）
  * - stage 6 = 关于（应用名称、版本、说明与相关入口）
- * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观、6 关于
+ * - stage 7 = 注入作用域（LSPosed 预设勾选 + 自定义包名，#41）
+ * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观、6 关于、7 注入作用域
  *
  * stage 由 MainScreen 持有：系统手势返回与子页左上角按钮都通过
  * onStageChange(0) 退回设置主页，避免手势返回绕过子页层级直接跳首页。
@@ -172,6 +176,10 @@ internal fun MiuixSettingsScreen(
 
         6 -> SettingsSubPage(topPadding = topPadding) {
             AboutScreen()
+        }
+
+        7 -> SettingsSubPage {
+            MiuixScopeSelector(rememberScopeEditorState())
         }
 
         else -> SettingsHome(
@@ -250,6 +258,12 @@ private fun SettingsHome(
                 subtitle = "模拟运行时的 WiFi 处理策略",
                 modifier = categoryRowModifier(4),
                 onClick = { onOpenCategory(4) },
+            )
+            SettingsCategoryRow(
+                icon = Icons.Filled.Layers,
+                title = "注入作用域",
+                subtitle = "LSPosed 预设勾选、自定义包名与生效状态",
+                onClick = { onOpenCategory(7) },
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.Palette,
