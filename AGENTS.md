@@ -183,9 +183,10 @@ build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0
 ```
 
 > **云编译（GitHub Actions）**：`.github/workflows/android-build.yml` 在 Ubuntu runner 上跑
-> 等价于 `build.cmd check` 的单测（`:core:manualTest :editor:manualTest`）+ `:app:assembleDebug`。
+> 等价于 `build.cmd check` 的单测（`:core:manualTest :editor:manualTest`）+ `:app:assembleRelease`。
 > CI **不经过 `build.cmd`**，直接用 `./gradlew`，且必须用 `-Dorg.gradle.java.home="$JAVA_HOME"`
-> 覆盖 `gradle.properties` 里钉死的 Windows JDK 路径。CI 出的是 Debug APK 且 `AMAP_KEY` 为空，
+> 覆盖 `gradle.properties` 里钉死的 Windows JDK 路径。CI 出的是 arm64-v8a Release APK
+> （R8 + 资源收缩，与正式发版同一条链路）且 `AMAP_KEY` 为空，
 > 地图不可用（只为验证编译/签名/可安装）。
 
 ### 4.2 构建失败排查顺序（别乱试）

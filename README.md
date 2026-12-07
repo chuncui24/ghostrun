@@ -73,7 +73,7 @@ build.cmd runHttp      # 启动编辑器（本地 HTTP 服务，浏览器访问 
 仓库自带 `.github/workflows/android-build.yml`，在 GitHub 的 Ubuntu runner 上：
 
 - 跑等价于 `build.cmd check` 的单测（`:core:manualTest` + `:editor:manualTest`）；
-- 编译 `:app:assembleDebug` 并上传 Debug APK 作为 artifact；
+- 编译 `:app:assembleRelease`（R8 + 资源收缩）并上传 arm64-v8a Release APK 作为 artifact；
 - 用 `jpackage` 打出桌面编辑器 `app-image`（zip）作为 artifact。
 
 > **高德 Key 通过 GitHub Secrets 注入**（仓库 Settings → Secrets and variables → Actions）：
