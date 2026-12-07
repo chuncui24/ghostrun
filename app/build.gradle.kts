@@ -19,6 +19,16 @@ val appVersionCode = 6
 val buildTimeFull = providers.gradleProperty("ghostrun.buildTime").orNull ?: "dev"
 val buildTimeStamp = providers.gradleProperty("ghostrun.buildStamp").orNull ?: "dev"
 
+// CI 只打 arm64-v8a：命令行传 -Pghostrun.abi=arm64-v8a 时只保留这一个 ABI，
+// 省掉 v7a 的 dex / R8 / 打包（原来 v7a 编完就扔，从不上传）。
+// 不传就保持本机行为（armeabi-v7a + arm64-v8a 都打）。
+val abiFilter = providers.gradleProperty("ghostrun.abi").orNull
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.takeIf { it.isNotEmpty() }
+    ?: listOf("armeabi-v7a", "arm64-v8a")
+
 android {
     namespace = "com.ghostrun.app"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -28,7 +38,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("armeabi-v7a", "arm64-v8a")
+            include(*abiFilter.toTypedArray())
             isUniversalApk = false
         }
     }
