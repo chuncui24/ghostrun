@@ -108,8 +108,12 @@ class MockLocationService : Service() {
             // 进程级兜底：register() 内部先 removeTestProvider 再 add（§3.5），
             // 即使上次崩溃/被杀残留了 provider，本次启动也会一并清掉。
             val registered = pm.register()
-            if (!registered) {
+            if (registered) {
+                showProviderToast("模拟定位已就绪（gps + network）")
+            } else {
                 android.util.Log.e(TAG, "failed to register test provider — mock location permission not granted?")
+                // 报忧：注册失败用户必须知道，否则会以为在跑但实际没注入
+                showProviderToast("模拟位置权限未授予，无法注入定位")
             }
         } else {
             // 录制态下不注册，但要显式清掉可能残留的旧 provider，避免无人收尾
@@ -341,7 +345,12 @@ class MockLocationService : Service() {
         } catch (_: Throwable) {
         }
         cadenceTracker = null
+        // 用户主动停止（ACTION_STOP / 退出模拟页）：注销成功要告知用户真实 GPS 已恢复
+        val hadProvider = providerManager?.isGpsReady == true
         releaseProvider()
+        if (hadProvider) {
+            showProviderToast("模拟定位已注销，真实 GPS 已恢复")
+        }
         // 还原 WiFi 策略，避免用户被留在断网状态
         try {
             WifiRootController.restore(this)
@@ -351,6 +360,24 @@ class MockLocationService : Service() {
         try {
             settingsStore.linkStatus = "OFF"
         } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * 弹一条 mock provider 状态提示，让用户明确知道注册/注销是否成功。
+     *
+     * 为什么需要：
+     * - 注册失败（模拟位置权限没开）以前只写日志，用户看到「开始模拟」生效了却不知道
+     *   实际根本没注入，属于**静默失效**。
+     * - 注销成功也要告知，否则用户不确定真实 GPS 是否恢复（#26 的核心痛点）。
+     *
+     * 必须在主线程调用（Service 的 onCreate / shutdownInternal 都在主线程）。
+     */
+    private fun showProviderToast(message: String) {
+        try {
+            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "show provider toast failed", t)
         }
     }
 
