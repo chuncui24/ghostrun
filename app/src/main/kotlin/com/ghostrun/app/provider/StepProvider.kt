@@ -26,9 +26,17 @@ class StepProvider : ContentProvider() {
     private fun isCallerAllowed(): Boolean {
         val ctx = context ?: return false
         val caller = callingPackage ?: return false
-        return caller == ctx.packageName ||
-            caller == com.ghostrun.app.xposed.GhostRunModule.TARGET_YUNZHI ||
-            caller in com.ghostrun.app.xposed.GhostRunModule.PRESET_TARGETS
+        if (caller == ctx.packageName) return true
+        if (caller == com.ghostrun.app.xposed.GhostRunModule.TARGET_YUNZHI) return true
+        if (caller in com.ghostrun.app.xposed.GhostRunModule.PRESET_TARGETS) return true
+        // #29：用户自定义补充的作用域目标也要放行，否则模块在自定义包进程里
+        // 读不到状态（表现为「名字填了但 hook 不生效」）。
+        return try {
+            val store = SettingsStore(ctx)
+            caller in store.customScopeTargets
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
@@ -60,6 +68,20 @@ class StepProvider : ContentProvider() {
                 bundle.putString("hr_profile", store.heartRateProfile.name)
                 bundle.putString("wifi_block", store.wifiBlockMode.name)
             }
+
+            // #29：把「生效作用域目标集合」下发给模块，模块在 onPackageReady 里判断
+            // 当前包名是否在其中，从而支持用户自定义的包名（不框死预设列表）。
+            METHOD_GET_SCOPE_TARGETS -> {
+                val store = SettingsStore(ctx)
+                val effective = com.ghostrun.app.xposed.ScopeTargets.effective(ctx, store)
+                bundle.putStringArrayList("targets", ArrayList(effective))
+                // 同时回传「用户是否显式配置过」：false 时模块回退到编译期预设，
+                // 避免用户还没在 UI 里选就导致 hook 全部失效。
+                bundle.putBoolean(
+                    "configured",
+                    store.enabledPresetScopeTargets.isNotEmpty() || store.customScopeTargets.isNotEmpty(),
+                )
+            }
         }
         return bundle
     }
@@ -74,6 +96,9 @@ class StepProvider : ContentProvider() {
         const val AUTHORITY = "com.ghostrun.app.step_provider"
         val CONTENT_URI: Uri = Uri.parse("content://$AUTHORITY")
         const val METHOD_GET_SIM_STATE = "get_sim_state"
+
+        /** #29：查询生效作用域目标集合（返回 `targets` 列表 + `configured` 标志）。 */
+        const val METHOD_GET_SCOPE_TARGETS = "get_scope_targets"
 
         private const val TAG = "GhostRunStepProvider"
     }
