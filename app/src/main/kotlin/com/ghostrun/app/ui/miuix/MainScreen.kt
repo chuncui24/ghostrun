@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,7 +36,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.data.AppThemeMode
@@ -78,6 +82,7 @@ import top.yukonga.miuix.kmp.nav.core.NavKey
 import top.yukonga.miuix.kmp.nav.core.navBackStackOf
 import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
 import top.yukonga.miuix.kmp.nav.transition.NavTransitions
+import top.yukonga.miuix.kmp.nav.transition.NavTransitionCorners
 import top.yukonga.miuix.kmp.nav.transition.navGraphicsTransition
 import top.yukonga.miuix.kmp.nav.transition.navTransitionSource
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -112,6 +117,11 @@ private sealed interface MiuixRoute : NavKey {
 
     data object PermissionGuide : MiuixRoute {
         override val rank: Int get() = 30
+        override val isDetail: Boolean get() = true
+    }
+
+    data object About : MiuixRoute {
+        override val rank: Int get() = 34
         override val isDetail: Boolean get() = true
     }
 
@@ -479,13 +489,16 @@ fun MainScreen(
                 subtitle = "定位、模拟位置与注入能力",
                 large = false,
                 onBack = { nav.pop() },
-            ) {
+            ) { _, topPadding ->
                 MiuixPermissionGuideScreen(
                     checks = environmentChecks,
                     onRequestLocation = onRequestPermission,
                     onRequestMock = onRequestMockPermission,
+                    topPadding = topPadding,
                 )
             }
+
+            MiuixRoute.About -> MiuixAboutScreen(onBack = { nav.pop() })
 
             is MiuixRoute.TopTab -> when (route.index) {
                 0 -> MiuixTabPage(
@@ -500,15 +513,23 @@ fun MainScreen(
                             )
                         }
                     },
-                ) { conn ->
+                ) { conn, topPadding ->
                     MiuixHomeScreen(
                         checks = environmentChecks,
                         onOpenPermissionGuide = { pushRoute(MiuixRoute.PermissionGuide) },
                         scrollConnection = conn,
                         scrollState = homeScrollState,
+                        topPadding = topPadding,
                         bottomPadding = 120.dp,
                         // 无缝（Expansion）入口之二：首页状态卡 → 模拟页。
                         statusCardModifier = Modifier.navTransitionSource(MiuixRoute.Simulate),
+                        // 权限引导行 → 权限页（同 Card 内最后一行，底角圆角）。
+                        permissionRowModifier = Modifier.navTransitionSource(
+                            MiuixRoute.PermissionGuide,
+                            containerColor = MiuixTheme.colorScheme.surfaceContainer,
+                            corners = NavTransitionCorners(0.dp, 0.dp, 16.dp, 16.dp),
+                            sourceKey = "homePermissionGuide",
+                        ),
                     )
                 }
 
@@ -529,7 +550,7 @@ fun MainScreen(
                             Icon(imageVector = Icons.Filled.Add, contentDescription = "新建路线")
                         }
                     },
-                ) { conn ->
+                ) { conn, topPadding ->
                     MiuixRouteListScreen(
                         tracks = tracks,
                         activeTrackId = activeTrackId,
@@ -551,21 +572,62 @@ fun MainScreen(
                         onDeleteTrack = onDeleteTrack,
                         scrollConnection = conn,
                         scrollState = routeScrollState,
+                        topPadding = topPadding,
                         bottomPadding = 120.dp,
-                        // 无缝（Expansion）入口之一：路线卡片 → 路线编辑页。
-                        trackCardModifier = Modifier.navTransitionSource(MiuixRoute.RouteEditor),
+                        // 无缝（Expansion）入口之一：卡片内的「编辑」按钮 → 路线编辑页。
+                        // 源必须挂在按钮上，不能挂整张卡：`navTransitionSource` 是「按下的那个源获胜」，
+                        // 整卡源覆盖按钮的触控区，动画就会从整张卡扩开，和「模拟」不一致。
+                        editButtonModifier = Modifier.navTransitionSource(
+                            MiuixRoute.RouteEditor,
+                            containerColor = MiuixTheme.colorScheme.surfaceContainer,
+                            corners = NavTransitionCorners(16.dp, 16.dp, 16.dp, 16.dp),
+                            sourceKey = "routeEdit",
+                        ),
+                        // 卡片内的「模拟」按钮 → 模拟页：从按钮的胶囊扩展开场。
+                        simulateButtonModifier = Modifier.navTransitionSource(
+                            MiuixRoute.Simulate,
+                            containerColor = MiuixTheme.colorScheme.surfaceContainer,
+                            corners = NavTransitionCorners(16.dp, 16.dp, 16.dp, 16.dp),
+                            sourceKey = "routeSimulate",
+                        ),
                     )
                 }
 
-                else -> MiuixTabPage(title = "设置", subtitle = "配速、心率、外观与关于") { conn ->
+                else -> MiuixTabPage(title = "设置", subtitle = "配速、心率、外观与关于") { conn, topPadding ->
+                    // 组合期先取色：categoryRowModifier 是普通 (Int) -> Modifier 回调，
+                    // 在里面直接读 MiuixTheme.colorScheme 会触发 composable 调用错误。
+                    val categoryContainerColor = MiuixTheme.colorScheme.surfaceContainer
                     MiuixSettingsScreen(
                         state = settingsState,
                         actions = settingsActions,
                         stage = 0,
                         onStageChange = { openSettingsStage(it) },
+                        onOpenAbout = { pushRoute(MiuixRoute.About) },
                         scrollConnection = conn,
                         homeScrollState = settingsScrollState,
+                        topPadding = topPadding,
                         bottomPadding = 120.dp,
+                        // 六个分类行 → 各自子页的无缝（Expansion）源。
+                        // 同一张 Card 内：首行上圆角、末行下圆角，中间直角。
+                        categoryRowModifier = { stage ->
+                            val corners = when (stage) {
+                                1 -> NavTransitionCorners(16.dp, 16.dp, 0.dp, 0.dp)
+                                5 -> NavTransitionCorners(0.dp, 0.dp, 16.dp, 16.dp)
+                                else -> NavTransitionCorners(0.dp, 0.dp, 0.dp, 0.dp)
+                            }
+                            Modifier.navTransitionSource(
+                                MiuixRoute.SettingsPage(stage),
+                                containerColor = categoryContainerColor,
+                                corners = corners,
+                                sourceKey = "settingsCategory$stage",
+                            )
+                        },
+                        aboutRowModifier = Modifier.navTransitionSource(
+                            MiuixRoute.About,
+                            containerColor = MiuixTheme.colorScheme.surfaceContainer,
+                            corners = NavTransitionCorners(0.dp, 0.dp, 16.dp, 16.dp),
+                            sourceKey = "settingsAbout",
+                        ),
                     )
                 }
             }
@@ -574,12 +636,13 @@ fun MainScreen(
                 title = miuixSettingsStageTitle(route.stage),
                 large = false,
                 onBack = { nav.popUntil { it is MiuixRoute.TopTab } },
-            ) {
+            ) { _, topPadding ->
                 MiuixSettingsScreen(
                     state = settingsState,
                     actions = settingsActions,
                     stage = route.stage,
                     onStageChange = { openSettingsStage(it) },
+                    topPadding = topPadding,
                     bottomPadding = 24.dp,
                 )
             }
@@ -739,11 +802,14 @@ fun MainScreen(
                     entry<MiuixRoute.TopTab> { key ->
                         MiuixPageFrame { RouteHost(key) }
                     }
-                    entry<MiuixRoute.SettingsPage> { key ->
+                    entry<MiuixRoute.SettingsPage>(transition = expansionTransition) { key ->
                         MiuixPageFrame { RouteHost(key) }
                     }
-                    entry<MiuixRoute.PermissionGuide> {
+                    entry<MiuixRoute.PermissionGuide>(transition = expansionTransition) {
                         MiuixPageFrame { RouteHost(MiuixRoute.PermissionGuide) }
+                    }
+                    entry<MiuixRoute.About>(transition = expansionTransition) {
+                        MiuixPageFrame { RouteHost(MiuixRoute.About) }
                     }
                     entry<MiuixRoute.RouteEditor>(transition = expansionTransition) {
                         MiuixPageFrame { RouteHost(MiuixRoute.RouteEditor) }
@@ -751,7 +817,7 @@ fun MainScreen(
                     entry<MiuixRoute.Simulate>(transition = expansionTransition) {
                         MiuixPageFrame { RouteHost(MiuixRoute.Simulate) }
                     }
-                    entry<MiuixRoute.RouteRecord> {
+                    entry<MiuixRoute.RouteRecord>(transition = expansionTransition) {
                         MiuixPageFrame { RouteHost(MiuixRoute.RouteRecord) }
                     }
                 }
@@ -824,7 +890,7 @@ private fun MiuixTabPage(
     large: Boolean = true,
     onBack: (() -> Unit)? = null,
     actions: (@Composable RowScope.() -> Unit)? = null,
-    content: @Composable (NestedScrollConnection) -> Unit,
+    content: @Composable (NestedScrollConnection, Dp) -> Unit,
 ) {
     val scrollBehavior = MiuixScrollBehavior()
     val glassSupported = isRuntimeShaderSupported()
@@ -834,12 +900,33 @@ private fun MiuixTabPage(
     } else {
         null
     }
-    Column(
+    // 栏的高度要在布局后才知道；内容用同一份高度做滚动内容的内边距，
+    // 因此首屏内容正好落在栏下方，往上滑时才钻进栏底（OS4 的穿透）。
+    val density = LocalDensity.current
+    var barHeightPx by remember { mutableIntStateOf(0) }
+    val barHeight = with(density) { barHeightPx.toDp() }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             // 页内根也不透明：与 MiuixPageFrame 的外层底色一致，避免转场时透出被覆盖页。
             .background(surface),
     ) {
+        // 内容铺满整页并单独录玻璃采样；标题栏浮在上面，才能采样到「内容钻进栏底」的画面。
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (barBackdrop != null) Modifier.layerBackdrop(barBackdrop) else Modifier),
+        ) {
+            content(scrollBehavior.nestedScrollConnection, barHeight)
+        }
+        // OS4 顶部渐变模糊带：独立于库内 GlassTopAppBar 的滚动判定，页面一滚动就生效。
+        // 高度必须严格等于栏高（内容 topPadding 也是它），带子不能压到首屏正文上。
+        MiuixOs4TopBlurBand(
+            backdrop = barBackdrop,
+            modifier = Modifier.align(Alignment.TopCenter),
+            height = barHeight,
+        )
         GlassTopAppBar(
             title = title,
             largeTitle = title,
@@ -847,7 +934,12 @@ private fun MiuixTabPage(
             expandable = large,
             scrollBehavior = scrollBehavior,
             backdrop = barBackdrop,
-            progressiveBlur = barBackdrop != null,
+            // 渐变模糊由上面的 MiuixOs4TopBlurBand 统一负责，避免两层带子叠加后过度发灰。
+            progressiveBlur = false,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .onSizeChanged { barHeightPx = it.height },
             navigationIcon = {
                 if (onBack != null) {
                     GlassIconButton(onClick = onBack) {
@@ -860,14 +952,6 @@ private fun MiuixTabPage(
             },
             actions = { actions?.invoke(this) },
         )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .then(if (barBackdrop != null) Modifier.layerBackdrop(barBackdrop) else Modifier),
-        ) {
-            content(scrollBehavior.nestedScrollConnection)
-        }
     }
 }
 

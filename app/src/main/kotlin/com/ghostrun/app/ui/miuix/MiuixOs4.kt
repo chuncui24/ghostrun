@@ -5,28 +5,48 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassCardDefaults
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
@@ -54,12 +74,16 @@ internal fun MiuixOs4Button(
     enabled: Boolean = true,
     role: GlassDialogButtonRole = GlassDialogButtonRole.Normal,
     minHeight: Dp = 44.dp,
+    minWidth: Dp = 0.dp,
     onMap: Boolean = false,
+    textStyle: TextStyle? = null,
 ) {
     // 地图上的按钮：GlassDialogButton 本体只有很淡的半透明填充，直接叠在浅色地图上
     // 几乎看不见（实机反馈「底下按钮变透明」）。这里补一层不透明 surface 胶囊 + 细边 + 阴影，
     // 玻璃层仍保留按压/材质，只是底下有实色兜底。
-    val shape = RoundedCornerShape(26.dp)
+    // 圆角对齐 Miuix `ButtonDefaults.cornerRadius = 16dp`（此前 26dp 会把 36~40dp 高的按钮
+    // 压成 Material 大胶囊，用户实机反馈「不像 Miuix」）。
+    val shape = RoundedCornerShape(16.dp)
     val surfaced = if (onMap) {
         modifier
             .shadow(8.dp, shape, clip = false)
@@ -70,20 +94,21 @@ internal fun MiuixOs4Button(
     }
     GlassDialogButton(
         onClick = onClick,
-        modifier = surfaced,
+        // 宽度不足时 Text 会被裁成半个字（实机反馈「保存」两个字只剩笔画），
+        // 用 minWidth 兜住按钮自身的最小宽度，而不是让文字去挤。
+        modifier = if (minWidth > 0.dp) surfaced.widthIn(min = minWidth) else surfaced,
         enabled = enabled,
         role = role,
-        // 组件默认圆角是 16dp（GlassDialogButtonDefaults 的 getter 是 internal，读不到）；
-        // 地图上的按钮用 26dp 与表面层对齐。
-        cornerRadius = if (onMap) 26.dp else 16.dp,
+        cornerRadius = 16.dp,
         minHeight = minHeight,
-        insideMargin = PaddingValues(horizontal = 10.dp),
+        insideMargin = PaddingValues(horizontal = 13.dp),
     ) {
         Text(
             text = text,
-            style = MiuixTheme.textStyles.button,
+            style = textStyle ?: MiuixTheme.textStyles.button,
+            softWrap = false,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            overflow = TextOverflow.Clip,
         )
     }
 }
@@ -145,6 +170,183 @@ internal fun MiuixOs4DialogActionStack(
 }
 
 /**
+ * 全屏地图页顶部的 OS4 渐变遮罩。
+ *
+ * 地图是原生 View，Compose 的 layerBackdrop 采样不到它的像素，不能直接做
+ * progressive blur；这里用同款 surface 渐变压暗 + 顶栏玻璃面板兜底，
+ * 视觉上和列表页的 OS4 顶部渐变模糊一致，同时保证标题可读。
+ */
+@Composable
+internal fun MiuixMapTopScrim(
+    modifier: Modifier = Modifier,
+    height: Dp = 180.dp,
+    topAlpha: Float = 0.78f,
+) {
+    val surface = MiuixTheme.colorScheme.surface
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .background(
+                Brush.verticalGradient(
+                    0f to surface.copy(alpha = topAlpha),
+                    0.40f to surface.copy(alpha = topAlpha * 0.52f),
+                    0.72f to surface.copy(alpha = topAlpha * 0.18f),
+                    1f to Color.Transparent,
+                ),
+            ),
+    )
+}
+
+/**
+ * OS4 顶栏渐变模糊带（2026-12-07 第九轮）。
+ *
+ * 用 [Backdrop] 采样「顶栏以下的内容」，`progressiveTextureBlur` 从顶部满强度向底部渐隐，
+ * 上面再压一层 surface 渐变，就是 HyperOS 4 / Miuix `GlassTopAppBar` 的
+ * progressive blur 视觉；区别是这条带子**不依赖滚动状态判定**，页面一滚动内容钻进带子就被糊住。
+ *
+ * 为什么不用 `GlassTopAppBar(progressiveBlur = true)`：
+ * 它内部的带子只在 `isContentScrolled && 大标题折叠进度 > 0` 时才出现，
+ * 而列表页的滚动状态走的是外部 `ScrollState`，`expandable = false` 的二级页更是永远判不到，
+ * 实机表现为「下滑了但顶部还是平的」。
+ *
+ * [backdrop] 为 null（无 AGSL / 原生地图页）时退化成同色 surface 渐变遮罩，保证标题可读。
+ *
+ * **高度必须等于顶栏自身高度**（不要再 `+ 26.dp` 之类的外扩）：带子底部就是正文起始线，
+ * 首屏静止时带子下面没有任何内容，只有页面往上滚时才糊到东西；带子一旦比栏高，
+ * 静止时就会糊住第一段正文（权限引导页实机反馈）。
+ */
+@Composable
+internal fun MiuixOs4TopBlurBand(
+    backdrop: Backdrop?,
+    modifier: Modifier = Modifier,
+    height: Dp = 150.dp,
+    blurRadius: Float = 26f,
+) {
+    val surface = MiuixTheme.colorScheme.surface
+    if (backdrop == null || !isRuntimeShaderSupported()) {
+        MiuixMapTopScrim(
+            modifier = modifier,
+            height = height,
+            topAlpha = 0.72f,
+        )
+        return
+    }
+    // 强模糊在顶部（标题后面），到带子底部过渡成完全透明，和 OS4 的「渐隐」一致。
+    val gradient = remember { ProgressiveBlur.Top.copy(startFraction = 0.52f, curve = 0.62f) }
+    val scrimBrush = remember(surface) {
+        Brush.verticalGradient(
+            0f to surface.copy(alpha = 0.58f),
+            0.32f to surface.copy(alpha = 0.44f),
+            0.62f to surface.copy(alpha = 0.22f),
+            0.85f to surface.copy(alpha = 0.06f),
+            1f to Color.Transparent,
+        )
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            // drawBackdrop 为了让 blurRadius 的边缘不失真，会把采样层向外扩一圈（padding = 模糊半径），
+            // 画出来的模糊结果也会溢出节点边界：不裁的话 26dp 的模糊会糊到带子下面 26dp 的正文，
+            // 首屏第一段文字就变成「半透明糊字」（实机反馈「渐变挡住文字了」）。
+            // clipToBounds 必须在 progressiveTextureBlur 之前，才能裁住它的绘制结果。
+            .clipToBounds()
+            .progressiveTextureBlur(
+                backdrop = backdrop,
+                shape = RectangleShape,
+                gradient = gradient,
+                blurRadius = blurRadius,
+            )
+            // drawWithContent 保证遮罩画在模糊层之上、但仍在页面内容之前（这条带子是独立节点）。
+            .drawWithContent {
+                drawContent()
+                drawRect(brush = scrimBrush)
+            },
+    )
+}
+
+/**
+ * OS4 顶栏胶囊控件（底图切换 / 跟随定位 / 保存）。
+ *
+ * 之前直接套 Miuix `Button` / `GlassDialogButton`：前者在 44dp 行高里被 `insideMargin` 挤压，
+ * 三个字只剩两个半；后者没有最小宽度，两个字的「保存」被裁成半个字。
+ * 这里统一成：固定 44dp 高、最小宽度、图标 + 14sp/20sp 行高的单行文字，
+ * 文字永不换行、不省略号，宽度不够时先把按钮撑宽。
+ *
+ * 选中态**只能用不透明色**（[secondaryContainer] 这类 tonal 色）：早期用
+ * `primary.copy(alpha = 0.14f)` 半透明底，`squircleSurface` 下面的阴影会透出来，
+ * 浅色面板上会变成一块发灰的脏色，「跟随」实机就是这么变难看的。
+ *
+ * [primary] = true 时用主题色实心（等同 GlassDialogButtonRole.Primary），否则用 surfaceContainer 胶囊。
+ */
+@Composable
+internal fun MiuixOs4Pill(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    primary: Boolean = false,
+    active: Boolean = true,
+    enabled: Boolean = true,
+    height: Dp = 44.dp,
+    minWidth: Dp = 0.dp,
+    containerColor: Color? = null,
+    contentColor: Color? = null,
+) {
+    val container = containerColor ?: when {
+        primary -> MiuixTheme.colorScheme.primary
+        active -> MiuixTheme.colorScheme.surfaceContainer
+        else -> MiuixTheme.colorScheme.surfaceContainerHigh
+    }
+    val content = contentColor ?: when {
+        primary -> MiuixTheme.colorScheme.onPrimary
+        active -> MiuixTheme.colorScheme.onSurface
+        else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+    }
+    val shape = RoundedCornerShape(16.dp)
+    Card(
+        onClick = { if (enabled) onClick() },
+        modifier = modifier
+            .height(height)
+            .then(if (minWidth > 0.dp) Modifier.widthIn(min = minWidth) else Modifier)
+            // 不再画阴影：胶囊的高度只有 44dp，shadow 的扩散区会和相邻胶囊叠在一起，
+            // 看起来像两个按钮互相压住（实机反馈「右上角按钮有问题」）。
+            .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f), shape),
+        cornerRadius = 16.dp,
+        insideMargin = PaddingValues(0.dp),
+        colors = CardDefaults.defaultColors(color = container),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = content,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Text(
+                text = text,
+                color = content,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.Medium,
+                softWrap = false,
+                maxLines = 1,
+                overflow = TextOverflow.Clip,
+            )
+        }
+    }
+}
+
+/**
  * 页面内的 OS4 玻璃面板。
  *
  * `GlassCard` 本身只画一层很淡的 translucent fill，直接放在地图上几乎看不见；
@@ -180,6 +382,36 @@ internal fun MiuixGlassPanel(
         cornerRadius = cornerRadius,
         insideMargin = PaddingValues(0.dp),
         colors = GlassCardDefaults.colors(color = Color.Transparent),
+        content = content,
+    )
+}
+
+/**
+ * 压在地图上的实心操作面板。
+ *
+ * 与 [MiuixGlassPanel] 分工不同：玻璃面板用于「看信息」的浮层（顶栏），保留 OS4 材质；
+ * 底部操作条里全是按钮，玻璃的半透明底会让按钮和地图糊成一片（实机反馈「太虚」），
+ * 因此这里用 Miuix 官方 [Card]：不透明 `surface` 底、16dp 标准圆角、阴影抬起。
+ * 地图底图深浅不一，再补 1dp 极淡描边，保证边缘在地图上也清楚。
+ */
+@Composable
+internal fun MiuixMapPanel(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 16.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Card(
+        modifier = modifier
+            .shadow(8.dp, shape, clip = false)
+            .border(
+                width = 1.dp,
+                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                shape = shape,
+            ),
+        cornerRadius = cornerRadius,
+        insideMargin = PaddingValues(0.dp),
+        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surface),
         content = content,
     )
 }

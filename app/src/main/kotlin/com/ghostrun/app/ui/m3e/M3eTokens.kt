@@ -96,6 +96,9 @@ object M3eType {
     /** 13sp SemiBold：底栏选中项文字。 */
     val navLabel = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
 
+    /** 13sp SemiBold：连接式操作按钮组里的「图标 + 文字」。 */
+    val action = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+
     /** 13sp：次级正文（路线长度 / 点数、版本号、文字按钮）。 */
     val bodySmall = TextStyle(fontSize = 13.sp)
 

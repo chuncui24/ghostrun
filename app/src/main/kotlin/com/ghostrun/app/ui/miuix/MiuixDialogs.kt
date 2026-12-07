@@ -29,8 +29,8 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.RadioButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassDialog
-import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.material.icons.Icons
@@ -229,13 +229,20 @@ internal fun MiuixInputDialog(
         onDismissRequest = onDismissRequest,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            GlassTextField(
+            // 输入框必须用 Miuix 基础 TextField，而不是 GlassTextField：
+            // 玻璃输入框在玻璃弹窗里是透明底，开启动态取色后整块输入区只剩一行文字，
+            // 完全没有系统弹窗里「灰底圆角输入框」的层次（实机反馈）。
+            // 基础 TextField 的默认 colors.backgroundColor 就是 secondaryContainer（浅灰/深灰），
+            // 正是 HyperOS 弹窗输入框的规范底色。
+            TextField(
                 state = textState,
                 label = label,
                 useLabelAsPlaceholder = true,
                 lineLimits = TextFieldLineLimits.SingleLine,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 12.dp),
             )
             MiuixDialogActions(
                 confirmText = confirmText,

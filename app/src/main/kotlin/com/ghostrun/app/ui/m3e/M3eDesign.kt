@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -675,6 +676,105 @@ internal fun M3eIconButton(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.4f),
                 modifier = Modifier.size(20.dp),
             )
+        }
+    }
+}
+
+/** 连接式操作按钮的语义层级。 */
+internal enum class M3eActionEmphasis {
+    /** 次级操作：secondaryContainer 底 + onSecondaryContainer 字（filled tonal）。 */
+    Tonal,
+
+    /** 主操作：primary 实心 + onPrimary 字。 */
+    Filled,
+
+    /** 危险操作：errorContainer 底 + onErrorContainer 字。 */
+    Danger,
+}
+
+/** 连接式操作按钮组里的一项。 */
+internal data class M3eActionButton(
+    val label: String,
+    val onClick: () -> Unit,
+    val icon: ImageVector? = null,
+    val emphasis: M3eActionEmphasis = M3eActionEmphasis.Tonal,
+    val enabled: Boolean = true,
+)
+
+/**
+ * 连接式操作按钮组（Material 3 Expressive Button Group）。
+ *
+ * 规范要点：
+ * - 整组是一颗「分段胶囊」：段间只留 2dp 缝，首段左端 / 末段右端 24dp 整圆角，
+ *   中间段与相接边只有 8dp 圆角 —— 既不是四个独立药丸，也不是一个整条；
+ * - 用容器色分层，不用描边：次级 secondaryContainer、主操作 primary、危险 errorContainer；
+ * - 每段固定 46dp 高、图标 16dp + 文字 13sp SemiBold，四段等宽，指压区覆盖整段。
+ *
+ * 之所以不用 Material 的 `ButtonGroup`：那是实验 API，且内部按钮自带最小宽度与
+ * 溢出菜单，放进 24dp 圆角的路线卡片里会把「重命名」挤成省略号；
+ * 这里按同一套表达性度量自绘，行为、按压态与 MD3 一致，尺寸完全可控。
+ */
+@Composable
+internal fun M3eConnectedActions(
+    actions: List<M3eActionButton>,
+    modifier: Modifier = Modifier,
+) {
+    if (actions.isEmpty()) return
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(46.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        actions.forEachIndexed { index, action ->
+            val leading = index == 0
+            val trailing = index == actions.lastIndex
+            val shape = RoundedCornerShape(
+                topStart = if (leading) 23.dp else 8.dp,
+                bottomStart = if (leading) 23.dp else 8.dp,
+                topEnd = if (trailing) 23.dp else 8.dp,
+                bottomEnd = if (trailing) 23.dp else 8.dp,
+            )
+            val container = when {
+                !action.enabled -> MaterialTheme.colorScheme.surfaceContainerHighest
+                action.emphasis == M3eActionEmphasis.Filled -> MaterialTheme.colorScheme.primary
+                action.emphasis == M3eActionEmphasis.Danger -> MaterialTheme.colorScheme.errorContainer
+                else -> MaterialTheme.colorScheme.secondaryContainer
+            }
+            val content = when {
+                !action.enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                action.emphasis == M3eActionEmphasis.Filled -> MaterialTheme.colorScheme.onPrimary
+                action.emphasis == M3eActionEmphasis.Danger -> MaterialTheme.colorScheme.onErrorContainer
+                else -> MaterialTheme.colorScheme.onSecondaryContainer
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(shape)
+                    .background(container)
+                    .clickable(enabled = action.enabled, onClick = action.onClick)
+                    .padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (action.icon != null) {
+                    Icon(
+                        imageVector = action.icon,
+                        contentDescription = null,
+                        tint = content,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.size(M3eSpace.d4))
+                }
+                Text(
+                    text = action.label,
+                    color = content,
+                    style = LocalTextStyle.current.merge(M3eType.action),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

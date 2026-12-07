@@ -15,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,7 +88,13 @@ internal fun MiuixSimulateScreen(
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("速度", "步频", "步幅", "联动")
+    // 预检查结果与「弹窗是否可见」拆成两个状态：
+    // - precheckReport 在组合期直接读（下面的 `precheckReport?.let`），点击写入会立刻触发重组；
+    //   之前用 `lastReport` + SideEffect 中转，组合期没有任何 observer，点击后不会重组，
+    //   表现就是「点开始模拟没反应」，要等拖动滑条等无关状态变化才补弹（实机反馈）。
+    // - precheckVisible 单独控制 show，让 GlassDialog 退场动画还能播完。
     var precheckReport by remember { mutableStateOf<SimulationPrecheckReport?>(null) }
+    var precheckVisible by remember { mutableStateOf(false) }
     // 镜头是否跟随当前模拟点；用户一拖地图就自动停跟随，避免和用户抢镜头。
     var followLocation by remember { mutableStateOf(true) }
 
@@ -99,6 +104,7 @@ internal fun MiuixSimulateScreen(
             onStart()
         } else {
             precheckReport = report
+            precheckVisible = true
         }
     }
 
@@ -119,47 +125,73 @@ internal fun MiuixSimulateScreen(
         )
 
         // 顶栏与路线编辑页共用一套 A3 面板：返回键、标题/状态、底图切换同卡。
+        // 下面垫 OS4 渐变遮罩，地图全屏时顶栏不会直接压在等高线上。
+        MiuixMapTopScrim(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .height(180.dp),
+        )
         MiuixGlassPanel(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .padding(12.dp),
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                MiuixCircularBackButton(onClick = onBack)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "路线模拟",
-                        color = MiuixTheme.colorScheme.onBackground,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    val (statusText, statusColor) = when {
-                        running -> "运行中" to MiuixTheme.colorScheme.primary
-                        paused -> "已暂停" to Color(0xFFFFB020)
-                        else -> "未启动" to MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f)
+                // 标题行只放返回键与标题：底图 / 跟随两个胶囊挪到第二行，
+                // 否则挤在一行里会被压成 50dp 左右的小胶囊（实机反馈「右上角按钮太小」）。
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MiuixCircularBackButton(onClick = onBack)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "路线模拟",
+                            color = MiuixTheme.colorScheme.onBackground,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        val (statusText, statusColor) = when {
+                            running -> "运行中" to MiuixTheme.colorScheme.primary
+                            paused -> "已暂停" to Color(0xFFFFB020)
+                            else -> "未启动" to MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f)
+                        }
+                        Text(
+                            text = track.name.ifBlank { "未命名路线" } + " · " + statusText,
+                            color = statusColor,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
                     }
-                    Text(
-                        text = track.name.ifBlank { "未命名路线" } + " · " + statusText,
-                        color = statusColor,
-                        fontSize = 11.sp,
-                    )
                 }
-                MapLayerTogglePill(
-                    satelliteMap = satelliteMap,
-                    onToggle = onToggleSatelliteMap,
-                )
-                androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp))
-                FollowLocationPill(
-                    following = followLocation,
-                    onToggle = { followLocation = !followLocation },
-                )
+                // 第二行：底图 / 跟随两个胶囊，左对齐跟在标题下。
+                // 早期用 weight 占位把两个胶囊推到最右边：右边缘只剩 8dp 内边距，
+                // 44dp 高的小胶囊挤在角落，实机看起来像「按钮被压扁、还互相重叠」。
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MapLayerTogglePill(
+                        satelliteMap = satelliteMap,
+                        onToggle = onToggleSatelliteMap,
+                    )
+                    FollowLocationPill(
+                        following = followLocation,
+                        onToggle = { followLocation = !followLocation },
+                    )
+                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                }
             }
         }
 
@@ -421,19 +453,16 @@ internal fun MiuixSimulateScreen(
         }
     }
 
-    // 常驻组合 + show：保留 OverlayDialog 的退场动画。
-    // lastReport 用 SideEffect 更新：组合期间直接写 snapshot 状态是违规的。
-    val lastReport = remember { mutableStateOf<SimulationPrecheckReport?>(null) }
-    SideEffect {
-        if (precheckReport != null) lastReport.value = precheckReport
-    }
-    lastReport.value?.let { report ->
+    // 组合期直接读 precheckReport：点击写入后本帧就会重组成弹窗。
+    // 弹窗在关闭动画播完后（onDismissFinished）再把 report 清掉，保留完整的 GlassDialog 退场。
+    precheckReport?.let { report ->
         PrecheckDialog(
-            show = precheckReport != null,
+            show = precheckVisible,
             report = report,
-            onDismiss = { precheckReport = null },
+            onDismiss = { precheckVisible = false },
+            onDismissFinished = { precheckReport = null },
             onConfirmLaunch = {
-                precheckReport = null
+                precheckVisible = false
                 onStart()
             },
         )
@@ -591,6 +620,7 @@ private fun PrecheckDialog(
     show: Boolean,
     report: SimulationPrecheckReport,
     onDismiss: () -> Unit,
+    onDismissFinished: () -> Unit = {},
     onConfirmLaunch: () -> Unit,
 ) {
     GlassDialog(
@@ -600,6 +630,7 @@ private fun PrecheckDialog(
             String.format(Locale.US, "%.1f", report.trackReport.lengthMeters) + " m",
         // 页面内弹窗不能复用页面 layerBackdrop，避免玻璃自采样导致 RenderThread 栈溢出。
         backdrop = null,
+        onDismissFinished = onDismissFinished,
         onDismissRequest = onDismiss,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

@@ -1,7 +1,9 @@
 package com.ghostrun.app.ui.m3e
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,11 +12,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.PlayArrow
@@ -22,7 +26,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.ghostrun.core.route.Track
 import java.util.Locale
@@ -98,14 +102,7 @@ internal fun M3eRouteListScreen(
 
         tracks.forEach { track ->
             val selected = track.id == activeTrackId
-            M3eCard(
-                color = if (selected) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainer
-                },
-                onClick = { onSelectTrack(track.id) },
-            ) {
+            M3eCard(onClick = { onSelectTrack(track.id) }) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(M3eSpace.d18),
                     verticalArrangement = Arrangement.spacedBy(M3eSpace.d8),
@@ -134,41 +131,47 @@ internal fun M3eRouteListScreen(
                             style = LocalTextStyle.current.merge(M3eType.bodySmall),
                         )
                     }
-                    Text(
-                        text = "${track.points.size} 点 · " + (if (track.loop) "闭环" else "开环") +
-                            (if (selected) " · 当前" else ""),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = LocalTextStyle.current.merge(M3eType.bodySmall),
-                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(M3eSpace.d4),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(M3eSpace.d8),
                     ) {
-                        M3eTextAction(
-                            text = "编辑",
-                            icon = Icons.Filled.Edit,
-                            onClick = { onOpenEditor(track.id) },
+                        Text(
+                            text = "${track.points.size} 点 · " + (if (track.loop) "闭环" else "开环"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = LocalTextStyle.current.merge(M3eType.bodySmall),
                             modifier = Modifier.weight(1f),
                         )
-                        M3eTextAction(
-                            text = "模拟",
-                            icon = Icons.Filled.PlayArrow,
-                            enabled = track.isUsable(),
-                            onClick = { onOpenSimulate(track.id) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        M3eTextAction(
-                            text = "重命名",
-                            onClick = { renameTarget = track },
-                            modifier = Modifier.weight(1f),
-                        )
-                        M3eTextAction(
-                            text = "删除",
-                            icon = Icons.Filled.Delete,
-                            onClick = { deleteTarget = track },
-                            modifier = Modifier.weight(1f),
-                        )
+                        if (selected) M3eCurrentBadge()
                     }
+                    // M3 表达性的连接式按钮组：编辑 / 模拟 / 重命名 / 删除 连成一条分段胶囊。
+                    // 模拟是主操作（primary 实心），删除走 errorContainer，其余为 filled tonal。
+                    M3eConnectedActions(
+                        actions = listOf(
+                            M3eActionButton(
+                                label = "编辑",
+                                icon = Icons.Filled.Edit,
+                                onClick = { onOpenEditor(track.id) },
+                            ),
+                            M3eActionButton(
+                                label = "模拟",
+                                icon = Icons.Filled.PlayArrow,
+                                emphasis = M3eActionEmphasis.Filled,
+                                enabled = track.isUsable(),
+                                onClick = { onOpenSimulate(track.id) },
+                            ),
+                            M3eActionButton(
+                                label = "重命名",
+                                icon = Icons.Filled.DriveFileRenameOutline,
+                                onClick = { renameTarget = track },
+                            ),
+                            M3eActionButton(
+                                label = "删除",
+                                icon = Icons.Filled.Delete,
+                                emphasis = M3eActionEmphasis.Danger,
+                                onClick = { deleteTarget = track },
+                            ),
+                        ),
+                    )
                 }
             }
         }
@@ -213,18 +216,17 @@ internal fun M3eRouteListScreen(
 }
 
 @Composable
-private fun M3eTextAction(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    enabled: Boolean = true,
-) {
-    TextButton(onClick = onClick, enabled = enabled, modifier = modifier) {
-        if (icon != null) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.size(M3eSpace.d4))
-        }
-        Text(text = text, style = LocalTextStyle.current.merge(M3eType.bodySmall))
+private fun M3eCurrentBadge() {
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primaryContainer)
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = "当前",
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            style = LocalTextStyle.current.merge(M3eType.caption),
+        )
     }
 }
