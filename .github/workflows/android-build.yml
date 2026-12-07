@@ -1,15 +1,31 @@
-# GhostRun —— GitHub Actions 云编译（编译 + core/editor 单测 + Release APK）
+# GhostRun —— GitHub Actions 云编译（编译 + core/editor 单测 + Release APK + 桌面编辑器）
 #
-# 设计要点：
-#   - 不走 build.cmd（它是 Windows 入口，内含本机默认的 JDK / Android SDK 路径）；
-#     直接用 ./gradlew，并用 -Dorg.gradle.java.home 覆盖 gradle.properties 里钉死的 Windows JDK。
+# 【速度优化】检查内容与产物一项没少，只是换了跑法：
+#   1) 合并 job：编译 / 单测 / Release APK 放进同一个 Ubuntu job。
+#      原来三个 job 各 checkout、各装 JDK、各恢复一遍 Gradle 缓存、各配一次 SDK；
+#      APK job 还要从零再编一遍 :core/:editor。合并后只做一次，单测编出来的类直接被 APK 复用。
+#      单测失败 → job 变红 → 验签与上传都不执行，门禁效果与拆成两个 job 时一致。
+#   2) Gradle 缓存交给 gradle/actions/setup-gradle：它会把 caches/build-cache-1 一起缓存，
+#      R8 / Kotlin 编译产物才有机会跨 run 命中；旧方案 actions/cache 的 key 只看构建脚本，
+#      构建脚本不变就永远命中同一份旧缓存，build-cache 内容停在第一次。
+#   3) 去掉必然失败的 sdkmanager 调用：Google 仓库里没有 platforms;android-37（只有 37.0/37.1/37.2），
+#      而 runner 镜像自带 android-37.x 与 build-tools 36.1.0。旧写法每个 job 都要白起三次 JVM
+#      （--licenses + 必然失败的 android-37 + build-tools），现在只在真缺时才装。
+#   4) concurrency：同一个 PR 连续推提交时取消上一次 run，不用排队等旧结果。
+#   5) Release APK 只打 arm64-v8a（-Pghostrun.abi=arm64-v8a，见 app/build.gradle.kts 的 abiFilter），
+#      不再顺带打一份没人用的 v7a（原来 v7a 编完就扔，从不上传）。
+#   6) 桌面编辑器 job 去掉 needs，与 Android job 同时开跑；它本来只有 6 分钟，不该等单测。
+#      注意：单测红了桌面产物仍会产出，但 required check 仍是红的，PR 合不进去。
+#
+# 其它约定保持不变：
+#   - 不走 build.cmd（Windows 入口，内含本机 JDK / SDK 路径），直接用 ./gradlew，
+#     并用 -Dorg.gradle.java.home 覆盖 gradle.properties 里钉死的 Windows JDK。
 #   - 单测用自定义 manualTest 任务（Gradle 内置 :test 在 Kotlin 2.4.x 有 classpath bug）。
-#   - runner 已预装 Android SDK，不用 setup-android（它会因缺 'tools' 包报错）。
-#   - Gradle 缓存（~/.gradle/caches + wrapper）显著缩短后续 run 时间。
-#   - 签名 keystore 私有阶段随仓库带，CI 无需 secret；AMAP_KEY 留空 → 地图不可用（有意为之）。
-#   - CI 只出 arm64-v8a Release APK（R8 + 资源收缩，与正式发版同一条链路）。
-#     签名走仓库自带的 keystore/ghostrun.jks，CI 无需 secret。
+#   - 签名 keystore 随仓库带，CI 无需 secret；AMAP_KEY 来自 Secrets。
 #   - 开源前请删除 keystore 并关闭 Actions（见 docs/OPEN-SOURCE-CHECKLIST.md）。
+#
+# 合并后检查项从 3 个变成 2 个（android / desktop-editor），若仓库设了 required status checks，
+# 记得把分支保护里的检查名同步过去，否则 PR 会一直等一个不存在的检查。
 name: Android Build
 
 on:
@@ -31,10 +47,16 @@ on:
 permissions:
   contents: read
 
+# 同一分支/PR 连续推提交时，取消还没跑完的旧 run。
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
-    name: Compile + unit tests (core + editor)
+  android:
+    name: Compile + unit tests + Release APK (arm64-v8a)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -45,99 +67,46 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Cache Gradle
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
+      # 依赖 / transforms / build-cache 一起缓存。默认只在 main 上写缓存，PR 只读：
+      # PR 不必花时间打包缓存，下一次 PR 也能读到 main 上的最新一份。
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
 
-      - name: Locate preinstalled Android SDK
+      - name: Prepare Android SDK + local.properties
         run: |
           SDK_ROOT="/usr/local/lib/android/sdk"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "cmdline-tools: $(ls "$SDK_ROOT/cmdline-tools" 2>/dev/null | tr '\n' ' ')"
 
-      - name: Ensure android-37 platform + build-tools
-        run: |
-          SDK_ROOT="$ANDROID_SDK_ROOT"
-          SDKM=$(ls -d "$SDK_ROOT"/cmdline-tools/*/bin 2>/dev/null | head -1)
-          yes | "$SDKM/sdkmanager" --licenses >/dev/null 2>&1 || true
-          "$SDKM/sdkmanager" "platforms;android-37" || "$SDKM/sdkmanager" "platforms;android-37.0" || true
-          "$SDKM/sdkmanager" "build-tools;36.1.0" || true
-
-      - name: Prepare local.properties (AMap keys from Secrets)
-        run: |
-          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          echo "sdk.dir=$SDK_ROOT" > local.properties
           echo "AMAP_KEY=${{ secrets.AMAP_KEY }}" >> local.properties
           echo "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" >> local.properties
           echo "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" >> local.properties
 
-      - name: Make gradlew executable
-        run: chmod +x gradlew
-
-      - name: Run core + editor unit tests
-        run: |
-          ./gradlew :core:manualTest :editor:manualTest --no-daemon --console=plain \
-            -Pghostrun.repos=central \
-            -Dorg.gradle.java.home="$JAVA_HOME"
-
-  assemble-release:
-    name: Assemble release APK (arm64-v8a)
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Cache Gradle
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
-
-      - name: Locate preinstalled Android SDK
-        run: |
-          SDK_ROOT="/usr/local/lib/android/sdk"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "cmdline-tools: $(ls "$SDK_ROOT/cmdline-tools" 2>/dev/null | tr '\n' ' ')"
-
-      - name: Ensure android-37 platform + build-tools
-        run: |
-          SDK_ROOT="$ANDROID_SDK_ROOT"
-          SDKM=$(ls -d "$SDK_ROOT"/cmdline-tools/*/bin 2>/dev/null | head -1)
-          yes | "$SDKM/sdkmanager" --licenses >/dev/null 2>&1 || true
-          "$SDKM/sdkmanager" "platforms;android-37" || "$SDKM/sdkmanager" "platforms;android-37.0" || true
-          "$SDKM/sdkmanager" "build-tools;36.1.0" || true
-
-      - name: Prepare local.properties (AMap key from Secrets)
-        run: |
-          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
-          echo "AMAP_KEY=${{ secrets.AMAP_KEY }}" >> local.properties
+          # 镜像自带 android-37.x 与 build-tools 36.1.0；真缺了才调 sdkmanager。
+          if ls -d "$SDK_ROOT"/platforms/android-37* >/dev/null 2>&1 \
+             && [ -f "$SDK_ROOT/build-tools/36.1.0/source.properties" ]; then
+            echo "android-37.x + build-tools 36.1.0 already present, skip sdkmanager"
+          else
+            SDKM=$(ls -d "$SDK_ROOT"/cmdline-tools/*/bin 2>/dev/null | head -1)
+            yes | "$SDKM/sdkmanager" --licenses >/dev/null 2>&1 || true
+            "$SDKM/sdkmanager" "platforms;android-37.0" "build-tools;36.1.0" || true
+          fi
 
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Assemble release
+      # 单测和 APK 同一次 Gradle 调用：单测编好的 :core/:editor 直接复用；org.gradle.parallel=true
+      # 让两个模块的单测与 app 的编译/R8 并行。堆从 3G 抬到 4G：单测和 R8 现在挤在同一个 daemon 里，
+      # 留点余量避免 OOM（只影响内存，不影响产物）。
+      - name: Unit tests + release APK
         run: |
-          ./gradlew :app:assembleRelease --no-daemon --console=plain \
+          ./gradlew :core:manualTest :editor:manualTest :app:assembleRelease \
+            --console=plain \
             -Pghostrun.repos=central \
-            -Dorg.gradle.java.home="$JAVA_HOME"
+            -Pghostrun.abi=arm64-v8a \
+            -Dorg.gradle.java.home="$JAVA_HOME" \
+            -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8"
           echo '--- produced APKs ---'
           find app/build/outputs/apk -name '*.apk' -exec ls -la {} \;
 
@@ -157,8 +126,8 @@ jobs:
 
   desktop-editor:
     name: Package desktop editor (Windows app-image)
-    needs: test
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -169,15 +138,8 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Cache Gradle
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Prepare local.properties (sdk.dir + AMap web keys from Secrets)
         shell: pwsh
@@ -190,17 +152,19 @@ jobs:
         # packageEditor 是 Exec 任务，捕获了 script 对象，无法写入配置缓存；关掉配置缓存避免其序列化报错
         run: ./gradlew :editor:packageEditor "-Pghostrun.repos=central" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
 
-      - name: Zip app-image
+      - name: Check app-image exists
         shell: pwsh
         run: |
           $src = "editor/build/jpackage/GhostRunEditor"
           if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
-          Compress-Archive -Path "$src/*" -DestinationPath "editor/build/jpackage/GhostRunEditor-windows.zip" -Force
-          Get-Item "editor/build/jpackage/GhostRunEditor-windows.zip" | Format-List Name,Length
+          Get-ChildItem $src | Select-Object -First 5 Name
 
+      # 旧版先 Compress-Archive 再让 upload-artifact 再压一遍，Windows 上那份 PowerShell 压缩要一两分钟。
+      # 直接上传目录：artifact 解压即得 GhostRunEditor/，少一次完整压缩。
       - name: Upload desktop editor artifact
         uses: actions/upload-artifact@v6
         with:
           name: ghostrun-editor-windows
-          path: editor/build/jpackage/GhostRunEditor-windows.zip
+          path: editor/build/jpackage/GhostRunEditor
           if-no-files-found: error
+          compression-level: 1
