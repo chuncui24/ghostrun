@@ -106,7 +106,7 @@ build.cmd runHttp      # 启动编辑器（本地 HTTP 服务，浏览器访问 
 
 ## 贡献者
 
-本项目由「两个人类 + agents」共同维护，主要贡献者见 [CONTRIBUTORS.md](./CONTRIBUTORS.md)。
+欢迎任何人参与。主要贡献者与各自的负责范围见 [CONTRIBUTORS.md](./CONTRIBUTORS.md)；协作方式与代码约束见 [AGENTS.md](./AGENTS.md)。
 
 ## 致谢
 
