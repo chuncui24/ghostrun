@@ -271,6 +271,7 @@
 | GNSS | 卫星数抖动、路径抖动、海拔抖动 |
 | 配速 | 默认模式、步频/速度换算说明 |
 | 外观 | 主题、是否显示诊断信息（预留） |
+| 隐身 | 最近任务（多任务界面）不显示本应用（§51） |
 
 ---
 
@@ -1461,7 +1462,7 @@ Miuix `ButtonDefaults` 的实测值（`miuix-ui-android-0.9.5-rc05` 字节码）
 
 - `entry<MiuixRoute.RouteRecord>` 从默认 `ghostRunSlide` 改成 `expansionTransition`，录制页与编辑/模拟/权限/关于/设置子页一致。
 - 路径列表「模拟」按钮补 `navTransitionSource(MiuixRoute.Simulate, corners 16dp, sourceKey = "routeSimulate")`，点按钮进模拟页时从按钮胶囊扩展开场。
-- 一级 tab 切换沿用 NavDisplay 容器上的 fade-through（220ms alpha 0.35→1、260ms scale 0.97→1），`replace` 没有转场，这是唯一入口。
+- 一级 tab 切换沿用 NavDisplay 容器上的 fade-through（220ms alpha 0.35→1、260ms scale 0.97→1），`replace` 没有转场，这是唯一入口。**（已废弃，见 §50：整页 alpha 会让切 tab 时闪一层灰白）**
 
 ## 48. 渐变压字、编辑按钮转场源、模拟页胶囊（2026-12-07 第二十轮）
 
@@ -1529,3 +1530,107 @@ Miuix `ButtonDefaults` 的实测值（`miuix-ui-android-0.9.5-rc05` 字节码）
 - 作用域读写只经过 `SettingsStore` + `ScopeTargets.effective()`，两套 UI 不各算一份；新增预设只改 `GhostRunModule.PRESET_TARGETS`（中文名可在 `ScopeContract` 的 `PRESET_LABELS` 补）。
 - 「从未配置」与「配置为空」必须分开（`scopeConfigured`），任何只看集合是否为空的实现都会把「取消全选」变成「全选」。
 - `StepProvider` 的 `get_scope_targets` 返回空 `targets` 列表是合法结果；模块只在拿不到 `targets` 键时才回退编译期预设。
+
+---
+
+## 50. 一级 tab 切换：去掉整页 alpha，改用 Miuix 官方 pager 动效（2026-12-07 第二十一轮）
+
+实机录屏反馈：Miuix 主题下切底栏 tab 会「闪一下」。把 720×1600@30fps 的录屏逐帧导出后可见：点「设置」之后约 200ms 内，屏幕上一直是新页面，但所有文字、图标、卡片都只有约 35% 不透明度，像蒙了一层灰白，再慢慢恢复正常；点回「首页」同样。不是掉帧，是整页真的被调了 alpha。
+
+### 50.1 根因
+
+- `MainScreen` 在 `NavDisplay` 的 modifier 上挂了 `graphicsLayer { alpha = tabFade.value; scaleX/scaleY = tabScale.value }`。`selectTopTab()` 走 `nav.replace()` 时把 `tabFade` snap 到 0.35 再 animate 回 1（220ms），`tabScale` 从 0.97 回 1（260ms）。
+- `NavDisplay` 下面是 `Box.background(surface)`，整层 alpha = 0.35 等于把整页按 35% 叠在页面底色上：文字、卡片、深色状态卡全部褪成灰白，看起来就是闪一下。这条也违反 §28「全屏页之间禁止跨页 alpha」——只是这次 alpha 加在容器上而不是转场里，绕过了原来的检查。
+- 动机是 `replace` 不改变 `backStack.lastIndex`、库里 `animateTopTo` 不会重启，tab 切换本来没有转场；用整页 alpha 去「补动效」方向错了。
+
+### 50.2 修法
+
+1. **删掉整页 alpha / scale 假转场**：`tabFade`、`tabScale`、`tabSwitchTick` 与 `NavDisplay` 上的 `graphicsLayer` 全部移除。删掉之后是瞬切，实机反馈「不闪了，但动画也没了」——瞬切太生硬，所以继续做第 4 条。
+2. **顶栏状态和 `ScrollState` 一起活过 `replace`**：`MiuixScrollBehavior` / `TopAppBarState` 原本是 `MiuixTabPage` 内部 `remember` 的，切走即丢；而三个 `ScrollState` 是提升在 `MainScreen` 的。切回一个已经滚过的 tab，第一帧是「大标题完全展开 + 正文已经滚上去」，下一帧才塌下去——这是另一次跳动。现在 `MainScreen` 给三个 tab 各建一份 `MiuixScrollBehavior(rememberTopAppBarState())`，通过 `MiuixTabPage` 的新参数 `scrollBehavior` 传入；二级页不传，仍是页面自己 new 一份。
+3. **顶栏高度也跟着 tab 记**：`barHeight` 是 `onSizeChanged` 量出来的，新页面第一帧是 0，正文会先画到屏幕顶端（压在栏底/大标题上），下一帧才落到栏下。三个 tab 各记一份 `MutableIntState`（`barHeightState` 参数），首帧用的就是该 tab 上次量到的高度。
+4. **切页动效改用 Miuix 官方的 pager 方案**（用户要求「用 miuix 自带的」）：三个 tab 不再各占一个 NavDisplay 条目，合成一个 `MiuixRoute.Tabs`；条目内是 `HorizontalPager` + `PagerState.springAnimateToPage(page)`（`top.yukonga.miuix.kmp.utils`，miuix 文档里「点击 tab / 导航项」的标准动效），`userScrollEnabled = false`（只由 tab 点击驱动，不抢内容的横向手势）。三页并排、各自不透明底，位移归 pager，全程没有 alpha。为什么不能直接用 `NavTransitions.MiuixDefault`：NavDisplay 的转场挂在 `backStack.lastIndex` 上，切 tab 既不 push 也不 pop（`replace` 不改 index），预设转场根本不会触发；要触发就得让 tab 进栈累积，会破坏「非首页 tab 返回回首页」的语义。
+
+### 50.3 代码位置
+
+- `app/src/main/kotlin/com/ghostrun/app/ui/miuix/MainScreen.kt`：删除 `tabFade / tabScale / tabSwitchTick` 与 `NavDisplay` 的 `graphicsLayer`；新增 `home/route/settingsScrollBehavior`、`home/route/settingsBarHeightPx`；`MiuixTabPage` 增加 `scrollBehavior` / `barHeightState` 两个可选参数（默认 null = 原行为，二级页不受影响）。
+- 同上文件：`MiuixRoute.TopTab` 换成 `MiuixRoute.Tabs`（单个条目），`selectedTopTab` 提升成独立 state（不再进 backStack）；`RouteHost` 的 `MiuixRoute.Tabs` 分支里是 `rememberPagerState` + `HorizontalPager`，`LaunchedEffect(selectedTopTab)` 调 `springAnimateToPage`。
+
+### 50.4 硬规则
+
+- 一级 tab 之间不做任何整页 alpha / 缩放；要加切页动效只能作用在「非背景的内容层」，且不能出现半透明页面叠半透明页面。
+- 页面内部 `remember` 的滚动 / 顶栏状态，只要对应的 `ScrollState` 已经提升到主壳，就必须一起提升。
+- 一级 tab 的切页动效只走 pager：`selectedTopTab` 是唯一真源，pager 的 `currentPage` 由它驱动；不要再给 tab 外层补 `AnimatedContent` / `animateFloat` 的位移（会和 pager 自己的 spring 打架，出现双重位移）。
+- 三个 tab 必须常驻在同一个 pager 里才算「切页」；只要它们还是 NavDisplay 的三个条目，`replace` 就不会有转场，只能瞬切或加 alpha（后者就是 §28 禁止的闪白）。
+
+---
+
+## 51. 隐身：最近任务不显示本应用（2026-12-07 第二十二轮）
+
+设置页新增「隐身」分类（stage 8），里面只有一个开关：**最近任务不显示**。
+
+### 51.1 语义与边界
+
+- 只做「最近任务（多任务 / 最近应用）里不留本应用的卡片」，也就是应用在后台不可见；不做 `FLAG_SECURE`（截图/缩略图照常），也不做「切后台即 finish」。
+- 默认关闭，关掉立即恢复默认行为（下一次进最近任务就能看到卡片，不需要重启）。
+- 通知栏、前台服务（模拟定位 / 录制）、计步与注入都不受影响。通知栏要藏只能在系统通知设置里手动关「前台服务通知」，App 内做不到，说明文案里已写明。
+
+### 51.2 实现
+
+- 落盘：`SettingsStore.hideInRecents`（key `hide_in_recents`，默认 `false`）→ `MainUiState.hideInRecents` → `SettingsState.hideInRecents`；动作走 `MainUiActions.onHideInRecentsChange` → `MainViewModel` 落盘。
+- 应用：`MainActivity.applyRecentsVisibility()` 在 `ActivityManager.getAppTasks()` 里按 `taskId` 找到自己的任务，调 `AppTask.setExcludeFromRecents(bool)`。`onCreate` 先同步应用一次（避免第一帧在最近任务里露出），Compose 里 `LaunchedEffect(state.hideInRecents)` 负责开关即时生效，`onResume` 再兜一次（个别 ROM 进程重启后会丢任务级标记）。
+- **不能用 `Activity#setExcludeFromRecents`**：android-37 的 `android.jar` 里它是 @hide，编译直接 `Unresolved reference`；`ActivityManager.AppTask#setExcludeFromRecents` 才是公开 API（API 21+）。
+- `getAppTasks()` 的顺序不保证，必须按 `taskInfo?.taskId == taskId` 精确匹配；取第一个会误伤本应用的其他任务。
+
+### 51.3 代码位置
+
+- `app/src/main/kotlin/com/ghostrun/app/data/SettingsStore.kt`：`hideInRecents` + `KEY_HIDE_IN_RECENTS`。
+- `app/src/main/kotlin/com/ghostrun/app/MainActivity.kt`：`applyRecentsVisibility()`、`onCreate` 与 `LaunchedEffect` 两处调用。
+- `app/src/main/kotlin/com/ghostrun/app/ui/settings/SettingsContract.kt`、`MainUiState.kt`、`MainViewModel.kt`、`ui/GhostRunRoot.kt`：字段与动作透传。
+- 三套 UI：`ui/miuix/MiuixSettingsScreen.kt`（stage 8 + `StealthSection`）、`ui/coui/CouiSettingsScreen.kt`（`COUI_SETTINGS_STAGE_STEALTH = 8` + `CouiStealthSection`）、`ui/m3e/M3eSettingsScreen.kt`（stage 8 + `M3eStealthSection`）。
+
+### 51.4 硬规则
+
+- 隐身只作用于 Activity 任务：不要为了「更彻底」去 `finishAndRemoveTask()` 或改 `MockLocationService` 的 `stopWithTask`，那会把模拟定位的常驻行为一起改坏。
+- 开关必须能开能关并即时生效：只写清单 `android:excludeFromRecents="true"` 做不到可切换，不要走静态清单。
+- 新增分类 stage 时三套 UI 的编号保持一致（Miuix / COUI / M3E 都是 8）；Miuix 还要同步 `miuixSettingsStageTitle` 与 `MiuixRoute.SettingsPage.rank`，漏了标题会退化成「设置」。
+- 三套 UI 的开关文案要求一致：都说清「只在最近任务里消失，通知栏/模拟不受影响」。
+
+
+---
+
+## 52. 注入作用域转场补源 + 权限面审计（2026-12-07 第二十三轮）
+
+### 52.1 「注入作用域」为什么是硬切
+
+- 根因：`SettingsHome` 里「注入作用域」这行 `SettingsCategoryRow` 漏了 `modifier = categoryRowModifier(7)`，其余分类行（1/2/3/4/8/5）都挂了。没有 `navTransitionSource(MiuixRoute.SettingsPage(7), …)`，这一行就没有 Expansion 源，点进去只能是默认硬切。
+- 修法：补回 `modifier = categoryRowModifier(7)`。`MainScreen.kt` 的 `categoryRowModifier` 已按 stage 生成源与圆角（stage 1 上圆角、stage 5 下圆角、其余 0），stage 7 位于卡片中部，圆角 0 正确。
+- 硬规则：`SettingsHome` 里每一行分类只要 `onOpenCategory(n)`，就必须同时挂 `categoryRowModifier(n)`；`About` 行对应 `aboutRowModifier`。新增分类行漏挂 = 该行硬切，且不会有任何编译报错。
+
+### 52.2 权限面审计：那页里哪些是本应用声明的
+
+实机（HyperOS 4）权限页列出的 短信 / 发送彩信 / 读取剪贴板 / 写入剪贴板 / 获取设备动作与方向 / 获取应用列表 / 媒体音量控制 / 桌面快捷方式 / 锁屏显示 / 后台弹出界面 / 动态壁纸服务 / 链式启动管理，**没有一条是本应用声明的权限**。
+
+- `aapt2 dump permissions` 对 `app-arm64-v8a-release.apk` 与 debug 包结果完全一致：共 **13 条** + AndroidX 自动合并的 `com.ghostrun.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`。全历史 `git log -S"SEND_SMS"` / `-S"READ_SMS"` 零命中。
+- 上述条目是 HyperOS 的 **AppOps / 系统级开关**：页面对所有应用都显示，状态是系统默认值（蓝勾＝默认允许、红叉＝默认禁止），与 App 是否声明无关。清单里既没有对应 `uses-permission`，也没有可删的目标。
+- 其中「获取设备动作与方向」「媒体音量控制」这类会被点亮，是因为高德 SDK 读传感器、部分路径碰媒体音量——属于依赖行为，除非换掉依赖，否则删不掉。
+
+### 52.3 13 条权限与用途
+
+| 权限 | 用途 |
+| --- | --- |
+| INTERNET | 高德瓦片、地点搜索 |
+| ACCESS_NETWORK_STATE | 高德 SDK 网络状态 |
+| ACCESS_WIFI_STATE | 反检测（WiFi）读 `wm.isWifiEnabled`（`util/WifiRootController.kt`） |
+| ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION | 模拟定位（核心） |
+| ACTIVITY_RECOGNITION | LINKED 模式计步（`location/SensorCadenceTracker.kt`，只注册 TYPE_STEP_DETECTOR / TYPE_STEP_COUNTER） |
+| FOREGROUND_SERVICE / FOREGROUND_SERVICE_LOCATION | 模拟定位 / 录制常驻前台服务 |
+| POST_NOTIFICATIONS | 前台服务通知 |
+| POST_PROMOTED_NOTIFICATIONS | Android 16 实况通知（`service/LiveUpdate.kt`） |
+| WAKE_LOCK | `MockLocationService` / `RouteRecordingService` 的 PARTIAL_WAKE_LOCK |
+| ACCESS_MOCK_LOCATION | 开发者选项里授权模拟位置 |
+| WRITE_SECURE_SETTINGS | 跨进程状态串（`Settings.Global`），供 LSPosed 模块兜底读取 |
+
+### 52.4 硬规则
+
+- 不要用 `tools:node="remove"` 去「删」根本不存在的权限：清单合并器会为每一条刷 `no other declaration present` warning，lint 还会报 `PermissionImpliesUnsupportedChromeOsHardware`（本轮试过，7 个 error 直接打断 `check`）。
+- 权限页要「变干净」只能靠不声明 + 不调用；需要某个能力（剪贴板一键复制、传感器、媒体音量）就得接受对应条目出现。新增权限必须同步本节的表。
