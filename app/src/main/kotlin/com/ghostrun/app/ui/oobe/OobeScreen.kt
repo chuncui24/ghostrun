@@ -224,23 +224,26 @@ fun OobeScreen(
             }
         }
 
-        AppUiTheme.MD3E, AppUiTheme.COUI -> {
+        AppUiTheme.MD3E -> {
             val dark = when (themeMode) {
                 AppThemeMode.SYSTEM -> isSystemInDarkTheme()
                 AppThemeMode.LIGHT -> false
                 AppThemeMode.DARK -> true
             }
-            // COUI 与 MD3E 共用引导页结构，只换设计原语（与主壳同一套 skin）。
-            M3eTheme(
-                dark = dark,
-                monet = monetEnabled && uiTheme == AppUiTheme.MD3E,
-                skin = if (uiTheme == AppUiTheme.COUI) {
-                    com.ghostrun.app.ui.m3e.M3eSkin.COUI
-                } else {
-                    com.ghostrun.app.ui.m3e.M3eSkin.MD3E
-                },
-            ) {
+            M3eTheme(dark = dark, monet = monetEnabled, skin = com.ghostrun.app.ui.m3e.M3eSkin.MD3E) {
                 M3eOobeContent(model = model, actions = actions)
+            }
+        }
+
+        AppUiTheme.COUI -> {
+            val dark = when (themeMode) {
+                AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+            // COUI 有自己独立的引导页版式，不再套 M3eOobeContent。
+            com.ghostrun.app.ui.coui.CouiScope(dark = dark) {
+                com.ghostrun.app.ui.coui.CouiOobeContent(model = model, actions = actions)
             }
         }
     }

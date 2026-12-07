@@ -160,8 +160,9 @@ object OobeSteps {
             id = OobeStepId.FOREGROUND,
             title = "前台服务与通知",
             subtitle = "模拟运行时 GhostRun 需要常驻前台服务持续注入位置；" +
-                "通知权限决定状态通知是否可见，关闭后服务容易被系统中断。",
-            required = true,
+                "通知权限只影响状态通知是否可见，不授予也能正常模拟。",
+            // 通知权限是非必要权限：不把它算成「必需」，也不把未授予标成错误。
+            required = false,
             checkTitle = "通知权限",
             bullets = listOf(
                 "前台服务类型已在 Manifest 声明为 location，无需额外授权",

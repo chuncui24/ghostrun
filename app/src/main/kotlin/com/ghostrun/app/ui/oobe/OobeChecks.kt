@@ -44,12 +44,13 @@ object OobeChecks {
             put(
                 OobeStepId.FOREGROUND,
                 if (notificationGranted) {
-                    OobeCheck(EnvStatus.OK, "已授予", "状态通知可见，前台服务不会被通知栏阻断")
+                    OobeCheck(EnvStatus.OK, "已授予", "状态通知可见，前台服务通知不会被隐藏")
                 } else {
+                    // 通知权限是非必要权限：未授予只影响通知可见性，不能当作阻塞错误。
                     OobeCheck(
-                        EnvStatus.ERROR,
-                        "未授予",
-                        "模拟时状态通知不可见；部分 ROM 会因此限制前台服务存活",
+                        EnvStatus.WARN,
+                        "未授予（可选）",
+                        "状态通知不可见，但不影响模拟；需要时可到系统设置里开启通知",
                     )
                 },
             )

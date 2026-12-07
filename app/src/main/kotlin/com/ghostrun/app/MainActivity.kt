@@ -141,11 +141,11 @@ class MainActivity : ComponentActivity() {
          */
         const val EXTRA_OPEN_SIMULATE = "com.ghostrun.app.extra.OPEN_SIMULATE"
 
+        // 只申请「必需」的定位权限。通知、身体活动属于非必要权限，各自在需要时
+        // （OOBE / 联动模式首次启动）单独申请，不塞进这一次性弹窗里强制用户全部同意。
         private val REQUIRED_PERMISSIONS = arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
-            Manifest.permission.POST_NOTIFICATIONS,
-            Manifest.permission.ACTIVITY_RECOGNITION,
         )
     }
 }

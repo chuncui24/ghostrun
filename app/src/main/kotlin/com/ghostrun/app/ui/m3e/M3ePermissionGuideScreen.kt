@@ -1,5 +1,6 @@
 package com.ghostrun.app.ui.m3e
 
+import android.widget.Toast
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
@@ -83,7 +85,7 @@ internal fun M3ePermissionGuideScreen(
         }
 
         if (HyperOsSettings.isHyperOs()) {
-            M3eSectionLabel("HyperOS 4 系统设置")
+            M3eSectionLabel("HyperOS 4 系统设置（可选，不强制授权）")
             M3eCard {
                 M3eGuideRow(
                     icon = Icons.Filled.BatterySaver,
@@ -91,6 +93,7 @@ internal fun M3ePermissionGuideScreen(
                     subtitle = "设为「无限制」，避免息屏后模拟服务被系统清理。路径：应用信息 → 省电策略。",
                     status = statusOf(checks, EnvironmentChecker.ID_BATTERY_UNRESTRICTED),
                     actionText = "去设置",
+                    optional = true,
                     onAction = { HyperOsSettings.open(context, HyperOsEntry.BATTERY_SAVER) },
                 )
                 M3eDivider()
@@ -100,6 +103,7 @@ internal fun M3ePermissionGuideScreen(
                     subtitle = "允许开机或进程被清理后由系统拉起，模拟中断后可自动恢复。",
                     status = null,
                     actionText = "去开启",
+                    optional = true,
                     onAction = { HyperOsSettings.open(context, HyperOsEntry.AUTOSTART) },
                 )
                 M3eDivider()
@@ -109,6 +113,7 @@ internal fun M3ePermissionGuideScreen(
                     subtitle = "HyperOS 的「后台弹出界面」开关，后台拉起界面时需要；按系统实际文案为准。",
                     status = null,
                     actionText = "去开启",
+                    optional = true,
                     onAction = { HyperOsSettings.open(context, HyperOsEntry.BACKGROUND_POPUP) },
                 )
             }
@@ -135,6 +140,19 @@ internal fun M3ePermissionGuideScreen(
                     XposedManager.requestScope(listOf(GhostRunModule.TARGET_YUNZHI)) { _, _ -> }
                 },
             )
+            M3eDivider()
+            M3eGuideRow(
+                icon = Icons.Filled.RestartAlt,
+                title = "模块热重载",
+                subtitle = "模块更新后无需重启目标应用：通过 LSPosed API 102 把新代码换入已注入进程。",
+                status = null,
+                actionText = "立即重载",
+                onAction = {
+                    XposedManager.hotReloadRunningTargets { message ->
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    }
+                },
+            )
         }
     }
 }
@@ -146,19 +164,26 @@ private fun M3eGuideRow(
     subtitle: String,
     status: EnvStatus?,
     actionText: String,
+    optional: Boolean = false,
     onAction: () -> Unit,
 ) {
     M3eRow(
         title = title,
-        subtitle = subtitle,
+        subtitle = if (optional) "可选 · " + subtitle else subtitle,
         icon = icon,
         trailing = {
             Column(horizontalAlignment = androidx.compose.ui.Alignment.End) {
-                M3eDot(color = m3eStatusColor(status))
+                M3eDot(
+                    color = if (optional && status != EnvStatus.OK) {
+                        M3eStatus.neutral
+                    } else {
+                        m3eStatusColor(status)
+                    },
+                )
                 M3ePillButton(
                     text = actionText,
                     onClick = onAction,
-                    primary = true,
+                    primary = !optional,
                     horizontalPadding = M3eSpace.d14,
                     modifier = Modifier.padding(top = M3eSpace.d6),
                 )
