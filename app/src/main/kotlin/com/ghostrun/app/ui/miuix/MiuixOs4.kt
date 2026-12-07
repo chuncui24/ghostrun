@@ -269,6 +269,60 @@ internal fun MiuixOs4TopBlurBand(
 }
 
 /**
+ * OS4 胶囊内图标按钮。
+ *
+ * 和 [MiuixOs4Pill] 共用同一套高度、圆角、描边与容器色，用于撤销/删除这种
+ * 只有图标的动作；不要再用裸 `IconButton`，否则会和旁边的胶囊按钮不是一套语言。
+ */
+@Composable
+internal fun MiuixOs4IconPill(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    active: Boolean = true,
+    size: Dp = 40.dp,
+) {
+    val shape = RoundedCornerShape(GhostShapes.control)
+    val container = if (active) {
+        MiuixTheme.colorScheme.surfaceContainer
+    } else {
+        MiuixTheme.colorScheme.surfaceContainerHigh
+    }
+    val content = if (active) {
+        MiuixTheme.colorScheme.onSurface
+    } else {
+        MiuixTheme.colorScheme.onSurfaceVariantSummary
+    }
+    val disabledContent = MiuixTheme.colorScheme.disabledOnSecondaryVariant
+    Button(
+        onClick = onClick,
+        modifier = modifier
+            .size(size)
+            .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f), shape),
+        enabled = enabled,
+        cornerRadius = GhostShapes.control,
+        minWidth = size,
+        minHeight = size,
+        colors = ButtonDefaults.buttonColors(
+            color = container,
+            disabledColor = MiuixTheme.colorScheme.disabledSecondaryVariant,
+            contentColor = content,
+            disabledContentColor = disabledContent,
+        ),
+        insideMargin = PaddingValues(0.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) content else disabledContent,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+/**
  * OS4 顶栏胶囊控件（底图切换 / 跟随定位 / 保存）。
  *
  * 之前直接套 Miuix `Button` / `GlassDialogButton`：前者在 44dp 行高里被 `insideMargin` 挤压，
