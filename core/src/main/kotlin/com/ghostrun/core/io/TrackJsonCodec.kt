@@ -62,8 +62,8 @@ object TrackJsonCodec {
         }
 
         return Track(
-            id = root.optString("id").ifBlank { Track.defaultId() },
-            name = root.optString("name").ifBlank { "未命名路线" },
+            id = root.optStringOrNull("id").orEmpty().ifBlank { Track.defaultId() },
+            name = root.optStringOrNull("name").orEmpty().ifBlank { "未命名路线" },
             points = points,
             loop = root.optBoolean("loop", true),
             createdAt = root.optLong("createdAt", 0L),
@@ -121,12 +121,8 @@ object TrackJsonCodec {
                     // 跳过损坏条目，保留其余路线
                 }
             }
-            val activeRaw = if (root.has("activeTrackId") && !root.isNull("activeTrackId")) {
-                root.optString("activeTrackId")
-            } else {
-                null
-            }
-            val active = activeRaw?.takeIf { it.isNotBlank() }
+            // 缺失或 JSONObject.NULL 都视为未选中；Android 的 optString 会把 NULL 读成 "null"。
+            val active = root.optStringOrNull("activeTrackId")?.takeIf { it.isNotBlank() }
             return TrackLibrary(tracks, active).normalized()
         }
 
@@ -147,6 +143,9 @@ object TrackJsonCodec {
         }
         return out
     }
+
+    private fun JSONObject.optStringOrNull(key: String): String? =
+        if (has(key) && !isNull(key)) optString(key) else null
 
     private fun firstDouble(o: JSONObject, vararg keys: String): Double? {
         for (k in keys) {
