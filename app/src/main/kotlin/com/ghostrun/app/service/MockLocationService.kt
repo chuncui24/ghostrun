@@ -174,6 +174,9 @@ class MockLocationService : Service() {
                         return START_NOT_STICKY
                     }
                     config = readConfigFromIntent(intent, settingsStore.toSimulationConfig())
+                    // 路线自带参数（PR-A）：逐项覆盖全局，缺失/非法项回退全局。
+                    // 只在启动时套用；运行中的 ACTION_UPDATE_CONFIG 仍以用户滑条为准。
+                    track.profile?.let { profile -> config = profile.applyTo(config) }
                     readWifiBlockMode(intent)
                     applyWifiPolicy()
                     paused = false

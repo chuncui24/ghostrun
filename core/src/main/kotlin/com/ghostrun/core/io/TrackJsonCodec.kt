@@ -3,6 +3,8 @@ package com.ghostrun.core.io
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackLibrary
 import com.ghostrun.core.route.TrackPoint
+import com.ghostrun.core.route.TrackProfile
+import com.ghostrun.core.sim.PathJitterSide
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -43,6 +45,17 @@ object TrackJsonCodec {
             )
         }
         root.put("points", arr)
+        // 路线级模拟参数：只有带了 profile 才写，且只写有值的字段。
+        // 旧数据（无 profile）编码结果与以前逐字节一致。
+        track.profile?.let { profile ->
+            val p = JSONObject()
+            profile.loopCount?.let { p.put("loopCount", it) }
+            profile.pathJitterMeters?.let { p.put("pathJitterMeters", it) }
+            profile.pathJitterSide?.let { p.put("pathJitterSide", it.name) }
+            profile.altitudeJitterMeters?.let { p.put("altitudeJitterMeters", it) }
+            profile.gnssSatelliteJitterRatio?.let { p.put("gnssSatelliteJitterRatio", it) }
+            root.put("profile", p)
+        }
         return root
     }
 
@@ -67,6 +80,7 @@ object TrackJsonCodec {
             points = points,
             loop = root.optBoolean("loop", true),
             createdAt = root.optLong("createdAt", 0L),
+            profile = decodeProfile(root),
         )
     }
 
@@ -142,6 +156,34 @@ object TrackJsonCodec {
             out.add(TrackPoint(lat, lng, o.optDouble("alt", 0.0)))
         }
         return out
+    }
+
+    /**
+     * 解析路线级模拟参数（PR-A）。
+     *
+     * 兼容策略，原则是「坏字段不拖垮整条路线」：
+     * - 没有 `profile` 字段（旧数据）或不是对象 → `null`（完全用全局设置）；
+     * - 单个字段缺失 / 类型不对 / 非法枚举名 / 非有限数 → 该字段 `null`（该项回退全局）；
+     * - 全部字段都无效时仍返回 `TrackProfile()`，调用方用 [TrackProfile.isEmpty] 判断即可。
+     */
+    private fun decodeProfile(root: JSONObject): TrackProfile? {
+        val obj = root.optJSONObject("profile") ?: return null
+        val side = obj.optStringOrNull("pathJitterSide")
+            ?.let { name -> PathJitterSide.entries.firstOrNull { it.name == name } }
+        return TrackProfile(
+            loopCount = obj.optFiniteDouble("loopCount")?.toInt(),
+            pathJitterMeters = obj.optFiniteDouble("pathJitterMeters"),
+            pathJitterSide = side,
+            altitudeJitterMeters = obj.optFiniteDouble("altitudeJitterMeters"),
+            gnssSatelliteJitterRatio = obj.optFiniteDouble("gnssSatelliteJitterRatio"),
+        )
+    }
+
+    /** 读取一个有限双精度值：缺失、null、类型错误、NaN/Inf 一律返回 null。 */
+    private fun JSONObject.optFiniteDouble(key: String): Double? {
+        if (!has(key) || isNull(key)) return null
+        val v = optDouble(key, Double.NaN)
+        return if (v.isNaN() || v.isInfinite()) null else v
     }
 
     private fun JSONObject.optStringOrNull(key: String): String? =
