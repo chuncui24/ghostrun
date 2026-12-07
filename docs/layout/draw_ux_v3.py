@@ -1,14 +1,18 @@
+import os
 from PIL import Image, ImageDraw, ImageFont
+
+# 中文字体：默认用 Windows 的微软雅黑，可用环境变量 MSYH_FONT 覆盖
+FONT_PATH = os.environ.get("MSYH_FONT", "C:/Windows/Fonts/msyh.ttc")
 
 W, H = 1620, 1600
 img = Image.new("RGB", (W, H), "#111111")
 d = ImageDraw.Draw(img)
 
-F_TITLE = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 36)
-F_SEC   = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 24)
-F_BODY  = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 20)
-F_SMALL = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 17)
-F_TINY  = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 14)
+F_TITLE = ImageFont.truetype(FONT_PATH, 36)
+F_SEC   = ImageFont.truetype(FONT_PATH, 24)
+F_BODY  = ImageFont.truetype(FONT_PATH, 20)
+F_SMALL = ImageFont.truetype(FONT_PATH, 17)
+F_TINY  = ImageFont.truetype(FONT_PATH, 14)
 
 d.text((36, 20), "GhostRun UX v3（待确认 · 不急着实现）", font=F_TITLE, fill="#FFFFFF")
 d.text((36, 68), "2026-11-21 · 二级导航 / 首页概览 / 闭环画布交互 / 模拟页净化", font=F_BODY, fill="#9E9E9E")

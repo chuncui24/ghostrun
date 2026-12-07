@@ -12,7 +12,7 @@
 | 项 | 值 | 说明 |
 |---|---|---|
 | 项目 | GhostRun | 重写的模拟定位 / 路线跑步工具 |
-| 工作区 | D:/Agent_All/DSH_Tinker_折腾 | Windows 路径 |
+| 工作区 | 仓库根目录（克隆到任意本地路径） | 示例命令中统一写作 `<仓库根目录>` |
 | UI 库 | Miuix + MD3E 双主题（默认 Miuix，完整实现；MD3E 为 Material3 简版），依赖 `miuix-ui-android:0.9.5-rc04` 与 `compose.material3` | 同一 App 内按 `SettingsStore.uiTheme` 切换，已无 flavor |
 | 主交付产物 | app-arm64-v8a-release.apk / app-arm64-v8a-debug.apk | `build.cmd release-v8a` / `build.cmd apk-v8a` |
 | minSdk | 31（Android 12，规划下探至 26/Android 8.0） | 当前卡点为 TestProvider ProviderProperties 约束；后续增加版本分支即可支持 Android 8.0（Miuix 原生支持 API 24+，无需开 Material 线） |

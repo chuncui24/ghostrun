@@ -9,6 +9,8 @@ status: active
 
 # GhostRun 交接提示词（app 侧子会话用）
 
+> 历史快照：文中路径为当时的工作环境；本仓库现可克隆到任意路径，命令里的 `<仓库根目录>` 请换成你自己的克隆位置。
+
 > 用法：整段复制，粘贴到 app 侧新对话的第一条消息。
 > 完整背景与决策依据见 [[HANDOFF-notes]]，原项目调研见 [[research-fuckschoolrun]]。
 
@@ -18,7 +20,7 @@ status: active
 
 我正在把 https://github.com/Acooldog/fuckschoolrun （一个 Android 虚拟定位/路线模拟工具，fork 自 GoGoGo）**重写**成自己的项目，代号 **GhostRun**。
 
-工作目录：`D:\Agent_All\DSH_Tinker_折腾`
+工作目录：仓库根（克隆到任意路径）
 
 动机：原工具有三个硬伤——① 步频/步数是假的（作者在 issue #16 承认步频只是换算速度）；② 定位会闪回真实位置、跑到一半断掉（引擎跑在 Activity 主线程）；③ 必须去开发者选项手动选「模拟位置应用」。另外路线录制会把点写到 (0,0)。
 
@@ -169,7 +171,7 @@ POST /api/tracks/{id}/smooth    {"radiusMeters":6, "stepMeters":3}
 ## 验证方式
 
 ```powershell
-cd D:\Agent_All\DSH_Tinker_折腾
+cd <仓库根目录>
 .\build.cmd check          # 编译 + 全部测试
 .\build.cmd runHttp        # 启动前后端（API :8787，前端 :8788）
 .\build.cmd runEditor      # 启动 JavaFX 桌面版
@@ -178,7 +180,7 @@ cd D:\Agent_All\DSH_Tinker_折腾
 
 浏览器打开 **`http://127.0.0.1:8788/`**，**Ctrl+F5 强刷**。
 
-**不要直接用 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9.3.1 的启动器不支持，会报 `25.0.4.1` 错误。`build.cmd` 会把 `JAVA_HOME` 钉到 `D:\AndroidToolchain\jdk21`。
+**不要直接用 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9.3.1 的启动器不支持，会报 `25.0.4.1` 错误。`build.cmd` 会把 `JAVA_HOME` 指向 JDK 21（默认 `D:\AndroidToolchain\jdk21`，可用环境变量 `JDK` 覆盖）。
 
 ## 测试状态
 
@@ -191,7 +193,7 @@ cd D:\Agent_All\DSH_Tinker_折腾
 - **Rust 已装好**：rustc 1.100.0 (0ef1bc386 2026-11-09)，cargo 1.100.0 (3acc79c0c 2026-11-05)，在 `%USERPROFILE%\.cargo\bin`
 - **Tauri 前提满足**，但**是否加 Tauri 壳尚未决定**（当前纯 HTTP 模式已能用，浏览器访问即可）
 - WebView2 运行时已装（Edge 149）
-- Android SDK 在 `D:\AndroidToolchain\sdk`，JDK 21 在 `D:\AndroidToolchain\jdk21`
+- Android SDK 与 JDK 21 的位置随机器而定（本机示例 `D:\AndroidToolchain\{sdk,jdk21}`，可用 `ANDROID_SDK` / `JDK` 环境变量覆盖）
 - 高德 Key 需自行在 local.properties 配置（`AMAP_KEY` / `AMAP_WEB_KEY` / `AMAP_WEB_SECURITY_CODE`），申请步骤见仓库根 `CREDENTIALS.md`
 - 签名 keystore：`keystore/ghostrun.jks`，口令见 local.properties，SHA1 `3F:12:F7:D4:E1:9B:24:D5:4B:92:B4:96:8F:10:04:FB:22:3A:BA:8E`
 

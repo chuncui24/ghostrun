@@ -9,6 +9,10 @@ status: active
 
 # GhostRun 交接存档笔记
 
+> 历史快照：文中路径为当时的工作环境；本仓库现可克隆到任意路径，命令里的 `<仓库根目录>` 请换成你自己的克隆位置。
+
+> 历史快照：文中路径为当时工作环境，现已统一为「仓库根目录」（克隆到任意路径）。
+
 > 完整交接记录，配合 [[HANDOFF-prompt]] 使用。
 > 提示词给新对话直接粘贴，本笔记供日后检索和追溯决策依据。
 > 原项目调研见 [[research-fuckschoolrun]]，构建配置见 [[build-and-config]]。
@@ -21,7 +25,7 @@ status: active
 
 **GhostRun** —— 重写自 https://github.com/Acooldog/fuckschoolrun （Android 虚拟定位/路线模拟工具，fork 自 https://github.com/ZCShou/GoGoGo，GPL-3.0）。
 
-工作目录：`D:\Agent_All\DSH_Tinker_折腾`
+工作目录：仓库根（克隆到任意路径）
 
 ### 1.1 为什么重写（原工具的硬伤）
 
@@ -328,8 +332,8 @@ POST /api/tracks/{id}/smooth    {"radiusMeters":6, "stepMeters":3}
 
 | 项 | 值 | 路径 |
 |---|---|---|
-| JDK | 21.0.13.1 LTS (Temurin) | `D:\AndroidToolchain\jdk21` |
-| Android SDK | platform-37 + build-tools 36.0.0/36.1.0 + platform-tools | `D:\AndroidToolchain\sdk` |
+| JDK | 21.0.13.1 LTS (Temurin) | 本机示例 `D:\AndroidToolchain\jdk21`（可用环境变量 `JDK` 覆盖） |
+| Android SDK | platform-37 + build-tools 36.0.0/36.1.0 + platform-tools | 本机示例 `D:\AndroidToolchain\sdk`（可用 `ANDROID_SDK` 覆盖） |
 | Gradle | 9.3.1（wrapper 指腾讯镜像） | wrapper 自动下载 |
 | Rust | 1.100.0 (0ef1bc386 2026-11-09) | `%USERPROFILE%\.cargo\bin` |
 | Cargo | 1.100.0 (3acc79c0c 2026-11-05) | 同上 |
@@ -389,7 +393,7 @@ SHA1：`3F:12:F7:D4:E1:9B:24:D5:4B:92:B4:96:8F:10:04:FB:22:3A:BA:8E`（对应 `k
 ## 11. 构建命令速查
 
 ```powershell
-cd D:\Agent_All\DSH_Tinker_折腾
+cd <仓库根目录>
 
 .\build.cmd check              # 编译 + 全部测试
 .\build.cmd runHttp            # 启动前后端（API :8787，前端 :8788）
@@ -401,10 +405,10 @@ cd D:\Agent_All\DSH_Tinker_折腾
 .\build.cmd :editor:diagConfig # 打印高德配置读取结果
 ```
 
-**不要直接用 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9.3.1 的启动器不支持，会报 `25.0.4.1` 错误。`build.cmd` 会把 `JAVA_HOME` 钉到 `D:\AndroidToolchain\jdk21`。
+**不要直接用 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9.3.1 的启动器不支持，会报 `25.0.4.1` 错误。`build.cmd` 会把 `JAVA_HOME` 指向 JDK 21（默认 `D:\AndroidToolchain\jdk21`，可用环境变量 `JDK` 覆盖）。
 
 在 Android Studio 里打开项目时，去
-**File → Settings → Build Tools → Gradle → Gradle JVM** 选 `D:\AndroidToolchain\jdk21`。
+**File → Settings → Build Tools → Gradle → Gradle JVM** 选你的 JDK 21 目录（本机示例 `D:\AndroidToolchain\jdk21`）。
 
 ---
 
@@ -427,7 +431,7 @@ cd D:\Agent_All\DSH_Tinker_折腾
 
 ```
 Exception in thread "main" java.io.FileNotFoundException:
-C:\Users\CCShark\.gradle\wrapper\dists\gradle-9.3.1-bin\e6fpmcitnr2cbhj7h6pdk7btv\gradle-9.3.1-bin.zip.lck
+C:\Users\<用户名>\.gradle\wrapper\dists\gradle-9.3.1-bin\<哈希>\gradle-9.3.1-bin.zip.lck
 （拒绝访问）
 ```
 
@@ -474,7 +478,7 @@ Get-Process java -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 2
 
 # 2. 重新构建
-cd D:\Agent_All\DSH_Tinker_折腾
+cd <仓库根目录>
 .\build.cmd check
 ```
 
@@ -483,7 +487,7 @@ cd D:\Agent_All\DSH_Tinker_折腾
 如果不想杀所有 java（有别的 Java 应用在跑），只停 Gradle daemon：
 
 ```powershell
-cd D:\Agent_All\DSH_Tinker_折腾
+cd <仓库根目录>
 .\gradlew.bat --stop
 ```
 

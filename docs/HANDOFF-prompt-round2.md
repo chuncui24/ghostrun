@@ -10,6 +10,8 @@ round: 2
 
 # GhostRun 交接提示词（第二轮：Test Provider 注册）
 
+> 历史快照：文中路径为当时的工作环境；本仓库现可克隆到任意路径，命令里的 `<仓库根目录>` 请换成你自己的克隆位置。
+
 > 用法：整段复制，粘贴到 app 侧新对话的第一条消息。
 > 第一轮交接（项目背景、架构、core/editor 完成内容）见 [[HANDOFF-prompt]]。
 > 完整存档见 [[HANDOFF-notes]]（已含第 13 章 Gradle 锁文件故障记录）。
@@ -169,7 +171,7 @@ minSdk = "31"
 ## 构建命令
 
 ```powershell
-cd D:\Agent_All\DSH_Tinker_折腾
+cd <仓库根目录>
 .\build.cmd check              # 编译 + 全部测试
 .\build.cmd :app:compileDebugKotlin  # 只编译 app
 .\build.cmd assembleDebug      # 打 APK

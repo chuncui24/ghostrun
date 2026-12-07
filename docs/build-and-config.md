@@ -14,7 +14,7 @@ status: active
 ## 快速开始
 
 ```powershell
-cd D:\Agent_All\DSH_Tinker_折腾
+cd <仓库根目录>
 
 .\build.cmd check          # 编译 + 全部测试（core 191 + editor 9）
 .\build.cmd runHttp        # 启动编辑器（本地 HTTP 服务，浏览器访问 127.0.0.1:8788）
@@ -26,15 +26,15 @@ cd D:\Agent_All\DSH_Tinker_折腾
 .\build.cmd release-v8a    # Release APK，仅 arm64-v8a
 ```
 
-**不要直接用 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9.3.1 的启动器不支持，会报 `25.0.4.1` 错误。`build.cmd` 会把 `JAVA_HOME` 钉到 `D:\AndroidToolchain\jdk21`。
+**不要直接用 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9.3.1 的启动器不支持，会报 `25.0.4.1` 错误。`build.cmd` 会把 `JAVA_HOME` 指向 JDK 21（默认 `D:\AndroidToolchain\jdk21`，可用环境变量 `JDK` 覆盖，Android SDK 同理用 `ANDROID_SDK` 覆盖）。
 
 在 Android Studio 里打开项目时，去
 **File → Settings → Build Tools → Gradle → Gradle JVM**
-选 `D:\AndroidToolchain\jdk21`。
+选你的 JDK 21 目录（示例：`D:\AndroidToolchain\jdk21`）。
 
 ## 工具链
 
-装在 `D:\AndroidToolchain\`（工作区外，避免被沙箱回收）：
+一般装在某个固定目录（本机示例：`D:\AndroidToolchain\`，放在工作区外避免被沙箱回收；换成你自己的路径即可）：
 
 | 组件 | 版本 |
 |---|---|
@@ -170,7 +170,7 @@ editor 现在是纯 HTTP 后端 + 静态前端，用系统浏览器打开。入�
 解决办法：在纯 ASCII 路径的检出或 CI runner 上打包，或用 `-Dghostrun.jpackage.dest=<ASCII 目录>` 指定输出目录，例如：
 
 ```bat
-build.cmd :editor:packageEditor -Dghostrun.jpackage.dest=D:\build\ghostrun-editor
+build.cmd :editor:packageEditor -Dghostrun.jpackage.dest=D:\build\ghostrun-editor   :: 输出目录随你改
 ```
 
 > 打包时会把 `editor/frontend`、`editor/data`、`local.properties`（若存在）一并打进 app-image 的 `app` 目录，

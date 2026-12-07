@@ -16,17 +16,21 @@ REM output APKs no longer carry a flavor segment in name or path.
 
 setlocal
 
-set "JDK=D:\AndroidToolchain\jdk21"
+REM Toolchain defaults: override with environment variables JDK / ANDROID_SDK
+REM (this script is the Windows-only entry point; CI calls gradlew directly).
+if not defined JDK set "JDK=D:\AndroidToolchain\jdk21"
+if not defined ANDROID_SDK set "ANDROID_SDK=D:\AndroidToolchain\sdk"
+
 if not exist "%JDK%\bin\java.exe" (
-    echo ERROR: JDK 21 not found at %JDK%
-    echo Install a JDK 21 and edit JDK= in build.cmd
+    echo ERROR: JDK 21 not found at "%JDK%"
+    echo Install a JDK 21, or set the JDK environment variable to your JDK 21 home
     exit /b 1
 )
 
 set "JAVA_HOME=%JDK%"
 set "PATH=%JDK%\bin;%PATH%"
-set "ANDROID_SDK_ROOT=D:\AndroidToolchain\sdk"
-set "ANDROID_HOME=D:\AndroidToolchain\sdk"
+set "ANDROID_SDK_ROOT=%ANDROID_SDK%"
+set "ANDROID_HOME=%ANDROID_SDK%"
 
 cd /d "%~dp0"
 

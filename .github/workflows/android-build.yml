@@ -1,7 +1,7 @@
 # GhostRun —— GitHub Actions 云编译（编译 + core/editor 单测 + Release APK）
 #
 # 设计要点：
-#   - 不走 build.cmd（它钉死 Windows 的 D:/AndroidToolchain/jdk21 / sdk）；
+#   - 不走 build.cmd（它是 Windows 入口，内含本机默认的 JDK / Android SDK 路径）；
 #     直接用 ./gradlew，并用 -Dorg.gradle.java.home 覆盖 gradle.properties 里钉死的 Windows JDK。
 #   - 单测用自定义 manualTest 任务（Gradle 内置 :test 在 Kotlin 2.4.x 有 classpath bug）。
 #   - runner 已预装 Android SDK，不用 setup-android（它会因缺 'tools' 包报错）。
