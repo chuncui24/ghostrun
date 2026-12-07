@@ -1,35 +1,26 @@
 package com.ghostrun.app.ui.miuix
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,9 +35,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -57,13 +46,11 @@ import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackGeometry
 import com.ghostrun.app.ui.currentEditorCenter
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -522,7 +509,7 @@ internal fun MiuixRouteEditorScreen(
                                 onSaveRoute?.invoke()
                             },
                             primary = true,
-                            // 与返回键同为 44dp；最小宽度兜住两个字，避免被裁成半个字。
+                            // 与返回键同为 40dp；最小宽度兜住两个字，避免被裁成半个字。
                             minWidth = 76.dp,
                         )
                     }
@@ -530,63 +517,19 @@ internal fun MiuixRouteEditorScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp),
+                            .height(45.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(
-                                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                    shape = RoundedCornerShape(14.dp),
-                                )
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = "搜索",
-                                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable { doSearch() },
-                            )
-                            BasicTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { doSearch() }),
-                                textStyle = TextStyle(
-                                    color = MiuixTheme.colorScheme.onBackground,
-                                    fontSize = 13.sp,
-                                ),
-                                decorationBox = { innerTextField ->
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            text = "搜地点 / 坐标…",
-                                            color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.45f),
-                                            fontSize = 13.sp,
-                                        )
-                                    }
-                                    innerTextField()
-                                },
-                            )
-                            if (searchQuery.isNotEmpty()) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "清除",
-                                    tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable { searchQuery = "" },
-                                )
-                            }
-                        }
+                        InputField(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            onSearch = { doSearch() },
+                            expanded = false,
+                            onExpandedChange = {},
+                            modifier = Modifier.weight(1f),
+                            label = "搜地点或坐标",
+                        )
                         MapLayerTogglePill(
                             satelliteMap = satelliteMap,
                             onToggle = onToggleSatelliteMap,
@@ -631,31 +574,24 @@ internal fun MiuixRouteEditorScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        IconButton(
+                        MiuixOs4IconPill(
+                            icon = MiuixIcons.Symbol.Undo.toImageVector(),
+                            contentDescription = "撤销",
                             onClick = { undoLast() },
                             enabled = undoStack.isNotEmpty(),
-                        ) {
-                            Icon(
-                                imageVector = MiuixIcons.Symbol.Undo.toImageVector(),
-                                contentDescription = "撤销",
-                                tint = MiuixTheme.colorScheme.onSurface.copy(
-                                    alpha = if (undoStack.isNotEmpty()) 0.9f else 0.3f,
-                                ),
-                            )
-                        }
-                        IconButton(
+                            active = false,
+                        )
+                        MiuixOs4IconPill(
+                            icon = MiuixIcons.Symbol.Delete.toImageVector(),
+                            contentDescription = "清空路线",
                             onClick = { clearTrack() },
-                        ) {
-                            Icon(
-                                imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
-                                contentDescription = "清空路线",
-                                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.9f),
-                            )
-                        }
+                            active = false,
+                        )
                         Spacer(Modifier.weight(1f))
-                        Button(
+                        MiuixOs4Pill(
+                            text = if (track.loop) "已闭环" else "闭环",
                             onClick = {
                                 rememberCurrent()
                                 val newLoop = !track.loop
@@ -665,22 +601,16 @@ internal fun MiuixRouteEditorScreen(
                                     undoable = true,
                                 )
                             },
-                            colors = if (track.loop) {
-                                ButtonDefaults.buttonColors(
-                                    color = MiuixTheme.colorScheme.secondaryContainer,
-                                    contentColor = MiuixTheme.colorScheme.onSecondaryContainer,
-                                )
+                            primary = track.loop,
+                            active = false,
+                            minWidth = 76.dp,
+                            contentColor = if (track.loop) {
+                                MiuixTheme.colorScheme.onPrimary
                             } else {
-                                ButtonDefaults.buttonColors()
+                                MiuixTheme.colorScheme.onSurface
                             },
-                        ) {
-                            Text(
-                                text = if (track.loop) "已闭环" else "闭环",
-                                style = MiuixTheme.textStyles.button,
-                                maxLines = 1,
-                            )
-                        }
-                        TextButton(
+                        )
+                        MiuixOs4Pill(
                             text = "示例",
                             onClick = {
                                 rememberCurrent()
@@ -688,120 +618,104 @@ internal fun MiuixRouteEditorScreen(
                                 onTrackLoadSample(currentEditorCenter(track))
                                 notice = EditorNotice("已载入示例跑道", undoable = true)
                             },
-                            colors = ButtonDefaults.textButtonColors(),
+                            active = false,
+                            minWidth = 68.dp,
+                            contentColor = MiuixTheme.colorScheme.onSurface,
                         )
                     }
 
-                    // 路线处理四项：Miuix 标准 Button，未选走默认 secondaryVariant 实底，
-                    // 选中走 TabRow 同款 secondaryContainer 软底；不允许出现透明底按钮。
-                    // 尺寸/圆角/内边距全部走 ButtonDefaults（58/40/16/13）。
+                    // 路线处理四项：与模拟页底部参数 Tab 同一套胶囊语言。
+                    // 未选为深色 surfaceContainerHigh，选中直接走主题色实心；再点一次取消选择。
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         processingModes.forEachIndexed { index, label ->
                             val selected = pendingProcess == index
-                            Button(
+                            MiuixOs4Pill(
+                                text = label,
                                 onClick = {
                                     // 再点一次同一个 = 取消选择，回到「原始」。
                                     pendingProcess = if (selected) -1 else index
                                 },
                                 modifier = Modifier.weight(1f),
-                                minWidth = 0.dp,
-                                colors = if (selected) {
-                                    ButtonDefaults.buttonColors(
-                                        color = MiuixTheme.colorScheme.secondaryContainer,
-                                        contentColor = MiuixTheme.colorScheme.onBackground,
-                                    )
+                                primary = selected,
+                                active = false,
+                                contentColor = if (selected) {
+                                    MiuixTheme.colorScheme.onPrimary
                                 } else {
-                                    ButtonDefaults.buttonColors()
+                                    MiuixTheme.colorScheme.onSurface
                                 },
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MiuixTheme.textStyles.button,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        val currentLabel = if (previewTrack != null) processingModes[pendingProcess] else null
-                        val summary = if (currentLabel != null && previewAfter != null) {
-                            buildAnnotatedString {
-                                withStyle(
-                                    SpanStyle(
-                                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                                        fontSize = 13.sp,
-                                    ),
-                                ) {
-                                    append(currentLabel)
-                                    append("  ")
-                                }
-                                withStyle(
-                                    SpanStyle(
-                                        color = MiuixTheme.colorScheme.primary,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                ) {
-                                    append(previewBefore.toString())
-                                }
-                                withStyle(SpanStyle(color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f))) {
-                                    append("  →  ")
-                                }
-                                withStyle(
-                                    SpanStyle(
-                                        color = MiuixTheme.colorScheme.primary,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                ) {
-                                    append(previewAfter.toString())
-                                }
-                                withStyle(
-                                    SpanStyle(
-                                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                                        fontSize = 13.sp,
-                                    ),
-                                ) {
-                                    append(" 点")
-                                }
-                            }
-                        } else {
-                            AnnotatedString("选一种处理方式，点「应用」生效")
-                        }
-                        Text(
-                            text = summary,
-                            color = if (previewTrack != null) {
-                                MiuixTheme.colorScheme.onSurface
-                            } else {
-                                MiuixTheme.colorScheme.onSurfaceVariantSummary
-                            },
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            lineHeight = 19.sp,
-                            maxLines = 2,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Button(
-                            onClick = { applyPending() },
-                            enabled = previewTrack != null,
-                            colors = ButtonDefaults.buttonColorsPrimary(),
-                        ) {
-                            Text(
-                                text = "应用",
-                                style = MiuixTheme.textStyles.button,
                             )
                         }
                     }
+
+                    val currentLabel = if (previewTrack != null) processingModes[pendingProcess] else null
+                    val summary = if (currentLabel != null && previewAfter != null) {
+                        buildAnnotatedString {
+                            withStyle(
+                                SpanStyle(
+                                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                    fontSize = 13.sp,
+                                ),
+                            ) {
+                                append(currentLabel)
+                                append("  ")
+                            }
+                            withStyle(
+                                SpanStyle(
+                                    color = MiuixTheme.colorScheme.primary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            ) {
+                                append(previewBefore.toString())
+                            }
+                            withStyle(SpanStyle(color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f))) {
+                                append("  →  ")
+                            }
+                            withStyle(
+                                SpanStyle(
+                                    color = MiuixTheme.colorScheme.primary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            ) {
+                                append(previewAfter.toString())
+                            }
+                            withStyle(
+                                SpanStyle(
+                                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                    fontSize = 13.sp,
+                                ),
+                            ) {
+                                append(" 点")
+                            }
+                        }
+                    } else {
+                        AnnotatedString("选一种处理方式，点「应用」生效")
+                    }
+                    Text(
+                        text = summary,
+                        color = if (previewTrack != null) {
+                            MiuixTheme.colorScheme.onSurface
+                        } else {
+                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = 19.sp,
+                        maxLines = 2,
+                    )
+                    // 主操作与模拟页「开始模拟」同规格：50dp 全宽主色胶囊，居中单行文字。
+                    MiuixOs4Pill(
+                        text = "应用",
+                        onClick = { applyPending() },
+                        enabled = previewTrack != null,
+                        primary = true,
+                        height = 50.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }
@@ -814,7 +728,7 @@ internal fun MapLayerTogglePill(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // 与返回键同高同圆角：44dp 胶囊、14sp/20sp 单行文字。
+    // 与返回键同高同圆角：40dp 胶囊、14sp/20sp 单行文字。
     // 之前用 Miuix Button + insideMargin(vertical = 0) + height(44dp)，
     // 三个字被挤成「标准…」且字被裁掉半截（实机反馈「字体显示不正常」）。
     MiuixOs4Pill(

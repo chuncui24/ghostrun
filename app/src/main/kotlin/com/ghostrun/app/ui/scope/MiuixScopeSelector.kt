@@ -1,6 +1,5 @@
 package com.ghostrun.app.ui.scope
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +25,7 @@ import com.ghostrun.app.xposed.XposedManager
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -91,14 +91,17 @@ internal fun MiuixScopeSelector(
                         summary = scopeInstalledLabel(context, pkg) +
                             if (pkg in activeScope) " · 已在作用域内" else "",
                         endActions = {
-                            Icon(
-                                imageVector = Icons.Filled.Delete,
-                                contentDescription = "删除 $pkg",
-                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clickable { editor.removeCustom(pkg) },
-                            )
+                            IconButton(
+                                onClick = { editor.removeCustom(pkg) },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = "删除 $pkg",
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
                         },
                     )
                 }
@@ -165,7 +168,6 @@ internal fun MiuixScopeSelector(
                 onClick = editor.requestScope,
                 modifier = Modifier.fillMaxWidth(),
                 enabled = connected,
-                minHeight = 46.dp,
             )
         }
 

@@ -33,8 +33,9 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
@@ -149,7 +150,7 @@ internal fun MiuixDropdownRow(
                         endActions = {
                             if (index == selectedIndex) {
                                 Icon(
-                                    imageVector = Icons.Filled.Check,
+                                    imageVector = MiuixIcons.Symbol.Ok.toImageVector(),
                                     contentDescription = null,
                                     tint = MiuixTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp),

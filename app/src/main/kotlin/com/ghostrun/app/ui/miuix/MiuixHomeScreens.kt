@@ -16,13 +16,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.BatterySaver
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PictureInPictureAlt
@@ -53,8 +55,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.TabRow
-import top.yukonga.miuix.kmp.basic.TabRowDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -82,7 +82,7 @@ internal fun MiuixCircularBackButton(
         backdrop = null,
     ) {
         Icon(
-            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+            imageVector = MiuixIcons.Symbol.Back.toImageVector(),
             contentDescription = "返回",
             tint = MiuixTheme.colorScheme.onSurface,
             modifier = Modifier.size(20.dp),
@@ -98,15 +98,15 @@ internal fun MiuixCircularBackButton(
  * 首页状态卡的图标和列表里的状态点用的是不同绿色/红色，同一屏出现两种语义色。
  */
 internal fun miuixStatusAccent(status: EnvStatus): Color = when (status) {
-    EnvStatus.OK -> Color(0xFF34C759)
-    EnvStatus.ERROR -> Color(0xFFFF453A)
-    EnvStatus.WARN, EnvStatus.PENDING -> Color(0xFFFFB020)
+    EnvStatus.OK -> GhostStatusColors.success
+    EnvStatus.ERROR -> GhostStatusColors.danger
+    EnvStatus.WARN, EnvStatus.PENDING -> GhostStatusColors.warning
 }
 
 /** 状态图标：提示类图标放在文字前面（leading），不要做成被裁切的大装饰。 */
 internal fun miuixStatusGlyph(status: EnvStatus): ImageVector = when (status) {
-    EnvStatus.OK -> Icons.Filled.Check
-    EnvStatus.ERROR -> Icons.Filled.Close
+    EnvStatus.OK -> MiuixIcons.Symbol.Ok.toImageVector()
+    EnvStatus.ERROR -> MiuixIcons.Symbol.Close1.toImageVector()
     EnvStatus.WARN, EnvStatus.PENDING -> Icons.Filled.WarningAmber
 }
 
@@ -118,30 +118,6 @@ private fun StatusInlineIcon(status: EnvStatus, sizeDp: Int = 20) {
         contentDescription = null,
         tint = miuixStatusAccent(status),
         modifier = Modifier.size(sizeDp.dp),
-    )
-}
-
-/**
- * 统一的干净内嵌 TabRow：透明容器底（去掉浅灰/深黑底框），仅选中项带柔和胶囊高亮。
- */
-@Composable
-internal fun CleanMiuixTabRow(
-    tabs: List<String>,
-    selectedTabIndex: Int,
-    onTabSelected: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    TabRow(
-        tabs = tabs,
-        selectedTabIndex = selectedTabIndex,
-        onTabSelected = onTabSelected,
-        modifier = modifier,
-        colors = TabRowDefaults.tabRowColors(
-            backgroundColor = Color.Transparent,
-            contentColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            selectedBackgroundColor = MiuixTheme.colorScheme.secondaryContainer,
-            selectedContentColor = MiuixTheme.colorScheme.onBackground,
-        ),
     )
 }
 
@@ -272,7 +248,7 @@ private fun StatusDot(status: EnvStatus) {
 @Composable
 internal fun MiuixChevron() {
     Icon(
-        imageVector = Icons.Filled.ChevronRight,
+        imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
         contentDescription = null,
         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         modifier = Modifier.size(20.dp),
@@ -541,7 +517,6 @@ private fun GuideCard(
                 } else {
                     top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary
                 },
-                minHeight = 40.dp,
             )
         }
     }

@@ -15,13 +15,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.RadioButtonChecked
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -70,7 +63,13 @@ import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.HomeButton
+import top.yukonga.miuix.kmp.icon.symbol.MapAlbum
+import top.yukonga.miuix.kmp.icon.symbol.Recording
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -582,7 +581,7 @@ fun MainScreen(
                             pushRoute(MiuixRoute.RouteRecord)
                         }) {
                             Icon(
-                                imageVector = Icons.Filled.RadioButtonChecked,
+                                imageVector = MiuixIcons.Symbol.Recording.toImageVector(),
                                 contentDescription = "录制轨迹",
                             )
                         }
@@ -591,7 +590,7 @@ fun MainScreen(
                             modifier = Modifier.padding(start = 10.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Add,
+                                imageVector = MiuixIcons.Symbol.Add.toImageVector(),
                                 contentDescription = "新建路线",
                             )
                         }
@@ -796,15 +795,15 @@ fun MainScreen(
                     GlassNavigationBar(
                         items = listOf(
                             GlassNavigationItem(
-                                icon = Icons.Filled.Home,
+                                icon = MiuixIcons.Symbol.HomeButton.toImageVector(),
                                 label = "首页",
                             ),
                             GlassNavigationItem(
-                                icon = Icons.Filled.Map,
+                                icon = MiuixIcons.Symbol.MapAlbum.toImageVector(),
                                 label = "路径",
                             ),
                             GlassNavigationItem(
-                                icon = Icons.Filled.Settings,
+                                icon = MiuixIcons.Symbol.Settings.toImageVector(),
                                 label = "设置",
                             ),
                         ),
@@ -999,7 +998,7 @@ private fun MiuixTabPage(
                 if (onBack != null) {
                     GlassIconButton(onClick = onBack) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = MiuixIcons.Symbol.Back.toImageVector(),
                             contentDescription = "返回",
                         )
                     }

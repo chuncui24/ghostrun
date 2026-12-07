@@ -27,7 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
@@ -90,6 +89,9 @@ import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import java.util.Locale
 import kotlin.math.roundToInt
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -593,7 +595,7 @@ private fun SettingsCategoryRow(
         },
         endActions = {
             Icon(
-                imageVector = Icons.Filled.ChevronRight,
+                imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.size(20.dp),
@@ -1061,7 +1063,7 @@ private fun ThemePreviewCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(GhostShapes.card)
     // 直接用对应 Miuix 配色的层级色，浅色 / 深色预览不再写死 iOS 灰。
     val pageBg = colors.background
     val blockBg = colors.surfaceContainer
@@ -1129,7 +1131,7 @@ private fun ThemePreviewCard(
         }
         Text(
             text = label,
-            color = if (selected) accent else MiuixTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+            color = if (selected) accent else MiuixTheme.colorScheme.onSurfaceVariantSummary,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )

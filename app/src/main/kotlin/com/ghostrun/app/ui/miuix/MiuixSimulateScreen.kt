@@ -55,6 +55,7 @@ import java.util.Locale
 import androidx.compose.foundation.layout.heightIn
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassTabRow
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -176,8 +177,8 @@ internal fun MiuixSimulateScreen(
                         )
                         val (statusText, statusColor) = when {
                             running -> "运行中" to MiuixTheme.colorScheme.primary
-                            paused -> "已暂停" to Color(0xFFFFB020)
-                            else -> "未启动" to MiuixTheme.colorScheme.onBackground.copy(alpha = 0.55f)
+                            paused -> "已暂停" to GhostStatusColors.warning
+                            else -> "未启动" to MiuixTheme.colorScheme.onSurfaceVariantSummary
                         }
                         Text(
                             text = track.name.ifBlank { "未命名路线" } + " · " + statusText,
@@ -193,7 +194,7 @@ internal fun MiuixSimulateScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp),
+                        .height(40.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -292,10 +293,12 @@ internal fun MiuixSimulateScreen(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    CleanMiuixTabRow(
+                    GlassTabRow(
                         tabs = tabs,
-                        selectedTabIndex = selectedTab,
-                        onTabSelected = { selectedTab = it },
+                        selectedIndex = selectedTab,
+                        onSelect = { selectedTab = it },
+                        backdrop = mapBackdrop,
+                        modifier = Modifier.fillMaxWidth(),
                     )
 
                     when (selectedTab) {
@@ -407,20 +410,20 @@ internal fun MiuixSimulateScreen(
 
                                 Text(
                                     text = String.format(Locale.US, "真实步频 %.0f 步/分", cadenceSpm),
-                                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     fontSize = 12.sp,
                                 )
                                 if (running && cadenceSpm <= 0.0) {
                                     Text(
                                         text = "未检测到步频：请授予‘身体活动’权限并确认设备有计步传感器",
-                                        color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         fontSize = 11.sp,
                                     )
                                 }
                             } else {
                                 Text(
                                     text = "开启后按手机真实步频驱动虚拟跑步；需授予‘身体活动’权限。",
-                                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 )
                             }
                         }
@@ -538,12 +541,12 @@ private fun SpeedCurveStrip(
         ) {
             Text(
                 text = "速度变化曲线",
-                color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 fontSize = 11.sp,
             )
             Text(
                 text = rightSummary,
-                color = if (running) primaryColor else MiuixTheme.colorScheme.onBackground.copy(alpha = 0.75f),
+                color = if (running) primaryColor else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
             )
@@ -648,7 +651,7 @@ private fun SpeedCurveStrip(
             if (speedHistory.isEmpty()) {
                 Text(
                     text = "开始模拟后实时绘制速度曲线",
-                    color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.42f),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     fontSize = 11.sp,
                 )
             }
@@ -686,7 +689,7 @@ private fun PrecheckDialog(
                     val dotColor = if (issue.severity == PrecheckSeverity.ERROR) {
                         MiuixTheme.colorScheme.error
                     } else {
-                        Color(0xFFFFB020)
+                        GhostStatusColors.warning
                     }
                     BasicComponent(
                         title = issue.title,
@@ -737,7 +740,7 @@ private fun FloatingStat(label: String, value: String, modifier: Modifier = Modi
         )
         Text(
             text = label,
-            color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             fontSize = 11.sp,
         )
     }

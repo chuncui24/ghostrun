@@ -25,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -190,16 +189,16 @@ internal fun MiuixRouteRecordScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         val (statusText, statusColor) = when {
-                            !permissionGranted -> "未授予定位权限" to Color(0xFFFF453A)
-                            !gpsProviderEnabled -> "系统 GPS 未开启" to Color(0xFFFFB020)
+                            !permissionGranted -> "未授予定位权限" to GhostStatusColors.danger
+                            !gpsProviderEnabled -> "系统 GPS 未开启" to GhostStatusColors.warning
                             recordingState.phase == RecordingPhase.RECORDING ->
                                 "录制中 · 已关闭模拟注入" to MiuixTheme.colorScheme.primary
                             recordingState.phase == RecordingPhase.PAUSED ->
-                                "已暂停 · 已关闭模拟注入" to Color(0xFFFFB020)
+                                "已暂停 · 已关闭模拟注入" to GhostStatusColors.warning
                             recordingState.currentLocation != null ->
-                                "GPS 就绪 · 仅真实定位" to Color(0xFF34C759)
+                                "GPS 就绪 · 仅真实定位" to GhostStatusColors.success
                             else ->
-                                "搜星定位中 · 仅真实定位" to MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                                "搜星定位中 · 仅真实定位" to MiuixTheme.colorScheme.onSurfaceVariantSummary
                         }
                         Text(
                             text = statusText,
@@ -266,12 +265,12 @@ internal fun MiuixRouteRecordScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0x22FF453A))
+                            .background(GhostStatusColors.danger.copy(alpha = 0.13f))
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                     ) {
                         Text(
                             text = "已过滤 ${recordingState.rejectedMockCount} 个模拟定位点，请关闭外部模拟位置应用。",
-                            color = Color(0xFFFF453A),
+                            color = GhostStatusColors.danger,
                             fontSize = 12.sp,
                         )
                     }
@@ -293,7 +292,7 @@ internal fun MiuixRouteRecordScreen(
                     }
                     Text(
                         text = hintText,
-                        color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         fontSize = 12.sp,
                     )
                 }
@@ -422,7 +421,7 @@ internal fun FollowLocationPill(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // 和 MapLayerTogglePill / 返回键同高一档：44dp 胶囊，两个字的「跟随 / 自由」不裁字。
+    // 和 MapLayerTogglePill / 返回键同高一档：40dp 胶囊，两个字的「跟随 / 自由」不裁字。
     MiuixOs4Pill(
         text = if (following) "跟随" else "自由",
         onClick = onToggle,
@@ -454,7 +453,7 @@ private fun RecordStatCell(label: String, value: String, modifier: Modifier = Mo
         )
         Text(
             text = label,
-            color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             fontSize = 11.sp,
         )
     }
@@ -489,6 +488,7 @@ private fun SaveRecordedTrackDialog(
                 ),
                 color = MiuixTheme.colorScheme.onSurfaceSecondary,
                 fontSize = MiuixTheme.textStyles.body2.fontSize,
+                textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             )
             // 与 MiuixInputDialog 同一规范：弹窗里的文本输入要有 secondaryContainer 灰底，
