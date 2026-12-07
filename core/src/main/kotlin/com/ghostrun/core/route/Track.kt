@@ -24,6 +24,13 @@ data class Track(
     val points: List<TrackPoint>,
     val loop: Boolean = true,
     val createdAt: Long = 0L,
+    /**
+     * 路线自带的模拟参数快照（编辑器 ↔ App 联动）。
+     *
+     * `null` = 完全使用全局设置，与旧数据行为一致；非 null 时按字段逐项回退
+     * （见 [TrackProfile.applyTo]）。它只是「建议值」，不改 `SimulationConfig` 本身。
+     */
+    val profile: TrackProfile? = null,
 ) {
     fun isUsable(): Boolean = points.size >= 2 && lengthMeters() > 1.0
 
