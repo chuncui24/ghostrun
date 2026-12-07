@@ -1,5 +1,6 @@
 package com.ghostrun.app.ui.miuix
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WarningAmber
@@ -158,11 +160,17 @@ internal fun MiuixHomeScreen(
     onOpenPermissionGuide: () -> Unit,
     scrollConnection: NestedScrollConnection? = null,
     scrollState: ScrollState = rememberScrollState(),
+    topPadding: Dp = 0.dp,
     bottomPadding: Dp = 24.dp,
     /** 状态卡的附加 modifier（miuix-nav 的 navTransitionSource 无缝过渡源）。 */
     statusCardModifier: Modifier = Modifier,
+    /** 权限引导行的附加 modifier（同上，权限页的 Expansion 源）。 */
+    permissionRowModifier: Modifier = Modifier,
 ) {
-    val summary = summaryStatus(checks)
+    // 「可选」检查项（HyperOS 省电策略这类只能手动确认的系统开关）不进入首页自检列表，
+    // 也不参与整体结论：它们不是强制授权，只是提升后台存活率的建议，留在权限引导里说明即可。
+    val requiredChecks = checks.filter { !it.optional }
+    val summary = summaryStatus(requiredChecks)
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val heroBg = when (summary) {
         EnvStatus.OK -> if (dark) Color(0xFF17351F) else Color(0xFF1B3A2B)
@@ -188,7 +196,7 @@ internal fun MiuixHomeScreen(
             .miuixScrollEndHaptic()
             .miuixPageVerticalScroll(scrollState)
             .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = bottomPadding),
+            .padding(top = topPadding + 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Card(
@@ -220,7 +228,7 @@ internal fun MiuixHomeScreen(
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {
-            checks.forEach { check ->
+            requiredChecks.forEach { check ->
                 BasicComponent(
                     // 标题带结论值，副标题给可操作的原因（root uid / 框架版本 / 未授权原因等）。
                     // 之前只显示 value，detail 被整段丢掉，用户看到「未授权」却不知道下一步做什么。
@@ -235,6 +243,7 @@ internal fun MiuixHomeScreen(
             BasicComponent(
                 title = "权限引导",
                 summary = "按顺序完成定位、模拟位置与框架授权",
+                modifier = permissionRowModifier,
                 onClick = onOpenPermissionGuide,
                 endActions = { MiuixChevron() },
             )
@@ -285,6 +294,7 @@ internal fun MiuixPermissionGuideScreen(
     checks: List<EnvCheck>,
     onRequestLocation: () -> Unit,
     onRequestMock: () -> Unit,
+    topPadding: Dp = 0.dp,
 ) {
     val context = LocalContext.current
     Column(
@@ -293,11 +303,13 @@ internal fun MiuixPermissionGuideScreen(
             .navigationBarsPadding()
             .miuixScrollEndHaptic()
             .miuixPageVerticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp)
+            .padding(top = topPadding + 12.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(
-            text = "按顺序完成下列授权，GhostRun 才能正常使用定位模拟与注入能力。",
+            text = "按顺序完成下列授权，GhostRun 才能正常使用定位模拟与注入能力。" +
+                "标「可选」的项只影响后台存活与稳定性，不设置也能正常模拟。",
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             fontSize = 13.sp,
             modifier = Modifier.padding(horizontal = 4.dp),
@@ -325,7 +337,7 @@ internal fun MiuixPermissionGuideScreen(
         }
 
         if (HyperOsSettings.isHyperOs()) {
-            GuideSection(title = "HyperOS 4 系统设置") {
+            GuideSection(title = "HyperOS 4 系统设置（可选）") {
                 GuideCard(
                     icon = Icons.Filled.BatterySaver,
                     title = "省电策略",
@@ -333,6 +345,7 @@ internal fun MiuixPermissionGuideScreen(
                     status = statusOf(checks, EnvironmentChecker.ID_BATTERY_UNRESTRICTED),
                     statusText = statusText(checks, EnvironmentChecker.ID_BATTERY_UNRESTRICTED),
                     actionText = "去设置",
+                    optional = true,
                     onAction = { HyperOsSettings.open(context, HyperOsEntry.BATTERY_SAVER) },
                 )
                 GuideCard(
@@ -342,6 +355,7 @@ internal fun MiuixPermissionGuideScreen(
                     status = null,
                     statusText = "手动确认",
                     actionText = "去开启",
+                    optional = true,
                     onAction = { HyperOsSettings.open(context, HyperOsEntry.AUTOSTART) },
                 )
                 GuideCard(
@@ -351,6 +365,7 @@ internal fun MiuixPermissionGuideScreen(
                     status = null,
                     statusText = "手动确认",
                     actionText = "去开启",
+                    optional = true,
                     onAction = { HyperOsSettings.open(context, HyperOsEntry.BACKGROUND_POPUP) },
                 )
             }
@@ -390,6 +405,19 @@ internal fun MiuixPermissionGuideScreen(
                     }
                 },
             )
+            GuideCard(
+                icon = Icons.Filled.RestartAlt,
+                title = "模块热重载",
+                detail = "模块更新后无需重启目标应用：通过 LSPosed API 102 把新代码换入已注入进程。",
+                status = null,
+                statusText = "API 102",
+                actionText = "立即重载",
+                onAction = {
+                    com.ghostrun.app.xposed.XposedManager.hotReloadRunningTargets { message ->
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    }
+                },
+            )
         }
     }
 }
@@ -423,6 +451,7 @@ private fun GuideCard(
     status: EnvStatus?,
     statusText: String,
     actionText: String,
+    optional: Boolean = false,
     onAction: () -> Unit,
 ) {
     Column(
@@ -477,19 +506,41 @@ private fun GuideCard(
                 modifier = Modifier.weight(1f),
             ) {
                 if (status != null) {
-                    StatusInlineIcon(status = status, sizeDp = 16)
+                    // 可选项目用中性灰提示图标：橙色警告只留给真正需要处理的必选项。
+                    Icon(
+                        imageVector = if (optional && status != EnvStatus.OK) {
+                            Icons.Filled.Info
+                        } else {
+                            miuixStatusGlyph(status)
+                        },
+                        contentDescription = null,
+                        tint = if (optional && status != EnvStatus.OK) {
+                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        } else {
+                            miuixStatusAccent(status)
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
                 Text(
-                    text = statusText,
-                    color = status?.let { miuixStatusAccent(it) }
-                        ?: MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    text = if (optional) "可选 · " + statusText else statusText,
+                    color = if (optional && status != EnvStatus.OK) {
+                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    } else {
+                        status?.let { miuixStatusAccent(it) }
+                            ?: MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    },
                     fontSize = 13.sp,
                 )
             }
             MiuixOs4Button(
                 text = actionText,
                 onClick = onAction,
-                role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
+                role = if (optional) {
+                    top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Normal
+                } else {
+                    top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary
+                },
                 minHeight = 40.dp,
             )
         }

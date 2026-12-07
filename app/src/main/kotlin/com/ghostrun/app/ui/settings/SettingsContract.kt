@@ -22,6 +22,8 @@ data class SettingsState(
     val monetEnabled: Boolean,
     val useSatelliteMap: Boolean,
     val wifiBlockMode: WifiBlockMode,
+    /** 隐身：从「最近任务」里隐藏本应用。 */
+    val hideInRecents: Boolean = false,
 )
 
 /**
@@ -38,6 +40,7 @@ class SettingsActions(
     val onMonetChange: (Boolean) -> Unit,
     val onUseSatelliteMapChange: (Boolean) -> Unit,
     val onWifiBlockModeChange: (WifiBlockMode) -> Unit,
+    val onHideInRecentsChange: (Boolean) -> Unit = {},
     /** 重新进入首次启动引导（issue #30）；只重放引导，不改配置。 */
     val onOpenOobe: () -> Unit = {},
 )

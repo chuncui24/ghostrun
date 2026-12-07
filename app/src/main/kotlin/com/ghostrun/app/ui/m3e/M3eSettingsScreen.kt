@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -153,6 +154,13 @@ internal fun M3eSettingsScreen(
             M3eScopeSelector(rememberScopeEditorState())
         }
 
+        8 -> M3eSubPage(title = "隐身", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+            M3eStealthSection(
+                hideInRecents = state.hideInRecents,
+                onHideInRecentsChange = actions.onHideInRecentsChange,
+            )
+        }
+
         else -> M3eSettingsHome(
             onOpenCategory = onStageChange,
             onOpenOobe = actions.onOpenOobe,
@@ -175,7 +183,7 @@ private fun M3eSettingsHome(
             .padding(top = M3eSpace.d16, bottom = M3eSpace.d24),
         verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
     ) {
-        M3eLargeHeader(title = "设置", subtitle = "配速、心率、作用域与关于")
+        M3eLargeHeader(title = "设置", subtitle = "配速、心率、隐身与关于")
 
         Spacer(modifier = Modifier.height(M3eSpace.d6))
 
@@ -206,6 +214,13 @@ private fun M3eSettingsHome(
                 title = "反检测（WiFi）",
                 subtitle = "模拟运行时的 WiFi 处理策略",
                 onClick = { onOpenCategory(4) },
+            )
+            M3eDivider()
+            M3eCategoryRow(
+                icon = Icons.Filled.VisibilityOff,
+                title = "隐身",
+                subtitle = "最近任务（多任务界面）不显示本应用",
+                onClick = { onOpenCategory(8) },
             )
             M3eDivider()
             M3eCategoryRow(
@@ -585,6 +600,26 @@ private fun M3eWifiSection(
                     },
                 )
             },
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 分类 8：隐身
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun M3eStealthSection(
+    hideInRecents: Boolean,
+    onHideInRecentsChange: (Boolean) -> Unit,
+) {
+    M3eCard {
+        M3eSwitchRow(
+            title = "最近任务不显示",
+            subtitle = "多任务界面里看不到本应用；需要时从桌面图标重新打开" +
+                "（通知栏、模拟定位与计步不受影响）",
+            checked = hideInRecents,
+            onCheckedChange = onHideInRecentsChange,
         )
     }
 }

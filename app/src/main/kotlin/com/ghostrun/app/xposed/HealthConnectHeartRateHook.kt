@@ -43,7 +43,7 @@ internal object HealthConnectHeartRateHook {
     private const val DEFAULT_QUERY_WINDOW_MS = 60_000L
     private const val MAX_QUERY_WINDOW_MS = 60 * 60 * 1000L
 
-    fun install(hookFn: (Method, XposedInterface.Hooker) -> Unit) {
+    fun install(hookFn: (Method, String, XposedInterface.Hooker) -> Unit) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             Log.i(TAG, "Skip HealthConnect hooks: SDK=" + Build.VERSION.SDK_INT + " < 34")
             return
@@ -51,8 +51,11 @@ internal object HealthConnectHeartRateHook {
         installApi34(hookFn)
     }
 
+    private fun stableHookId(method: Method): String =
+        "healthconnect." + method.name + "(" + method.parameterTypes.joinToString(",") { it.name } + ")"
+
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private fun installApi34(hookFn: (Method, XposedInterface.Hooker) -> Unit) {
+    private fun installApi34(hookFn: (Method, String, XposedInterface.Hooker) -> Unit) {
         try {
             val managerClass = HealthConnectManager::class.java
             var hookedCount = 0
@@ -61,13 +64,13 @@ internal object HealthConnectHeartRateHook {
                 when (method.name) {
                     "readRecords" -> {
                         if (isThreeArgCallbackMethod(method, ReadRecordsRequest::class.java)) {
-                            hookFn(method, ReadRecordsHooker)
+                            hookFn(method, stableHookId(method), ReadRecordsHooker)
                             hookedCount++
                         }
                     }
                     "aggregate" -> {
                         if (isThreeArgCallbackMethod(method, AggregateRecordsRequest::class.java)) {
-                            hookFn(method, AggregateRecordsHooker)
+                            hookFn(method, stableHookId(method), AggregateRecordsHooker)
                             hookedCount++
                         }
                     }

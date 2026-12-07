@@ -24,6 +24,13 @@ data class EnvCheck(
     val value: String,
     val status: EnvStatus,
     val detail: String,
+    /**
+     * 非必须项：只做展示与引导，不参与首页「整体结论」的判定，也不进入首页自检列表。
+     *
+     * 典型是 HyperOS 的省电策略：系统不提供可编程开关，只能让用户手动去应用信息里设置；
+     * 把它当成「待完善」会一直把首页拖成黄色，用户会误以为不设置就不让用（实机反馈）。
+     */
+    val optional: Boolean = false,
 )
 
 /**
@@ -44,8 +51,8 @@ class EnvironmentChecker(private val context: Context) {
         add(mockPermissionCheck())
         add(locationPermissionCheck())
         add(foregroundServiceCheck())
-        // HyperOS 的省电策略只对小米系设备有意义，其他品牌不生成这一项，
-        // 免得首页状态卡被一个永远「手动确认」的检查项拖黄。
+        // HyperOS 的省电策略只对小米系设备有意义，其他品牌不生成这一项。
+        // 这一项是「可选」：只能手动去系统设置里确认，不参与首页整体结论，也不能被当成强制授权。
         if (HyperOsSettings.isHyperOs()) add(batteryPolicyCheck())
     }
 
@@ -65,8 +72,9 @@ class EnvironmentChecker(private val context: Context) {
             detail = if (unrestricted) {
                 "已加入电池优化白名单"
             } else {
-                "HyperOS：应用信息 → 省电策略 → 无限制"
+                "可选：HyperOS 应用信息 → 省电策略 → 无限制，不设置也能正常模拟"
             },
+            optional = true,
         )
     }
 

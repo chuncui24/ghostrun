@@ -11,7 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.ghostrun.app.data.SettingsStore
-import com.ghostrun.app.xposed.GhostRunModule
+import com.ghostrun.app.xposed.PresetTargets
 import com.ghostrun.app.xposed.ScopeTargets
 import com.ghostrun.app.xposed.XposedManager
 
@@ -19,15 +19,15 @@ import com.ghostrun.app.xposed.XposedManager
 data class ScopePreset(val packageName: String, val label: String)
 
 private val PRESET_LABELS = mapOf(
-    GhostRunModule.TARGET_YUNZHI to "云职体育",
+    PresetTargets.TARGET_YUNZHI to "云职体育",
     "com.lptyu.tanke" to "步道乐跑",
     "com.keep.keep" to "Keep",
     "com.yuedong.sport" to "悦动圈",
     "com.codoon.gps" to "咕咚",
 )
 
-/** 与 `GhostRunModule.PRESET_TARGETS` 自动同步：后端新增预设，这里自动出现（没有中文名时显示包名）。 */
-val ScopePresets: List<ScopePreset> = GhostRunModule.PRESET_TARGETS.map { pkg ->
+/** 与 `PresetTargets.PRESET_TARGETS` 自动同步：后端新增预设，这里自动出现（没有中文名时显示包名）。 */
+val ScopePresets: List<ScopePreset> = PresetTargets.PRESET_TARGETS.map { pkg ->
     ScopePreset(pkg, PRESET_LABELS[pkg] ?: pkg)
 }
 
@@ -85,7 +85,7 @@ fun rememberScopeEditorState(onChanged: () -> Unit = {}): ScopeEditorState {
             if (store.scopeConfigured) {
                 store.enabledPresetScopeTargets
             } else {
-                GhostRunModule.PRESET_TARGETS.toSet()
+                PresetTargets.PRESET_TARGETS.toSet()
             },
         )
     }

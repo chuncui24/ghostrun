@@ -63,6 +63,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
             monetEnabled = settings.monetEnabled,
             useSatelliteMap = settings.useSatelliteMap,
             wifiBlockMode = settings.wifiBlockMode,
+            hideInRecents = settings.hideInRecents,
             // 首次启动（或升级到本版本后第一次启动）主动弹一次引导，完成即落盘（issue #30）。
             showOobe = !settings.oobeCompleted,
         ),
@@ -186,7 +187,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     /** Activity 回到前台时调用：系统设置里改了权限，界面要跟上。 */
     fun refreshPermissions() {
         val context = getApplication<Application>()
-        val granted = REQUIRED_PERMISSIONS.all {
+        // 只有定位是「必需权限」：通知、身体活动都可以拒绝，拒绝后各自功能降级，
+        // 不能因此把整体权限判成未授予（route 录制页的可用性只取决于定位）。
+        val granted = ESSENTIAL_PERMISSIONS.all {
             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         }
         _uiState.update {
@@ -626,6 +629,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         settings.useSatelliteMap = enabled
     }
 
+    override fun onHideInRecentsChange(enabled: Boolean) {
+        _uiState.update { it.copy(hideInRecents = enabled) }
+        settings.hideInRecents = enabled
+    }
+
     override fun onOpenOobe() {
         _uiState.update { it.copy(showOobe = true) }
     }
@@ -639,11 +647,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         /** 滑条拖动时配置落盘/推送的最小间隔。 */
         private const val CONFIG_PERSIST_INTERVAL_MS = 200L
 
-        private val REQUIRED_PERMISSIONS = arrayOf(
+        private val ESSENTIAL_PERMISSIONS = arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
-            Manifest.permission.POST_NOTIFICATIONS,
-            Manifest.permission.ACTIVITY_RECOGNITION,
         )
     }
 }

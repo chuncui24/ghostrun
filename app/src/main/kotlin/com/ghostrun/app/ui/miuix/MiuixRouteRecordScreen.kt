@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,7 +48,9 @@ import java.util.Locale
 import androidx.compose.ui.text.style.TextAlign
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.glass.GlassDialog
-import top.yukonga.miuix.kmp.glass.GlassTextField
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -121,6 +125,15 @@ internal fun MiuixRouteRecordScreen(
         )
     }
 
+    // 地图单独录一层玻璃采样：面板再采样这一层，才有真正的背景模糊
+    //（与路线模拟页同一套做法；不接 backdrop 时面板就是一整块死白，实机反馈「框内白色长方形」）。
+    val mapBackdrop =
+        if (isRuntimeShaderSupported()) {
+            rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
+        } else {
+            null
+        }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -139,11 +152,19 @@ internal fun MiuixRouteRecordScreen(
             followTarget = if (followLocation) recordingState.currentLocation else null,
             satelliteMap = satelliteMap,
             onUserInteract = { followLocation = false },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (mapBackdrop != null) Modifier.layerBackdrop(mapBackdrop) else Modifier),
         )
 
         // 顶栏与路线编辑页共用 A3 面板：返回键、标题/录制状态在同一张玻璃卡内。
+        MiuixMapTopScrim(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .height(190.dp),
+        )
         MiuixGlassPanel(
+            backdrop = mapBackdrop,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -188,16 +209,18 @@ internal fun MiuixRouteRecordScreen(
                     }
                 }
 
+                // 与路线编辑页对齐：胶囊收在右端（编辑页是「搜索框占满 + 标准图靠右」），
+                // 不再左对齐跟在标题下面（实机反馈「模拟/录制的按钮位置和编辑页不一样」）。
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                     MapLayerTogglePill(
                         satelliteMap = satelliteMap,
                         onToggle = onToggleSatelliteMap,
                     )
-                    androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
                     FollowLocationPill(
                         following = followLocation,
                         onToggle = { followLocation = !followLocation },
@@ -208,6 +231,7 @@ internal fun MiuixRouteRecordScreen(
 
         // 底部数据 + 控制合并成一张玻璃卡，不再让按钮散落在卡片外面。
         MiuixGlassPanel(
+            backdrop = mapBackdrop,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -396,27 +420,27 @@ internal fun MiuixRouteRecordScreen(
 internal fun FollowLocationPill(
     following: Boolean,
     onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Card(onClick = onToggle) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.MyLocation,
-                contentDescription = "跟随真实定位",
-                tint = if (following) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = if (following) "跟随" else "自由",
-                color = if (following) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onBackground,
-                fontSize = 12.sp,
-                fontWeight = if (following) FontWeight.SemiBold else FontWeight.Normal,
-            )
-        }
-    }
+    // 和 MapLayerTogglePill / 返回键同高一档：44dp 胶囊，两个字的「跟随 / 自由」不裁字。
+    MiuixOs4Pill(
+        text = if (following) "跟随" else "自由",
+        onClick = onToggle,
+        modifier = modifier,
+        icon = Icons.Filled.MyLocation,
+        minWidth = 104.dp,
+        // 同 MapLayerTogglePill：选中态必须是**不透明**的浅色调和色。
+        containerColor = if (following) {
+            lerp(MiuixTheme.colorScheme.surfaceContainerHigh, MiuixTheme.colorScheme.primary, 0.20f)
+        } else {
+            MiuixTheme.colorScheme.surfaceContainerHigh
+        },
+        contentColor = if (following) {
+            MiuixTheme.colorScheme.primary
+        } else {
+            MiuixTheme.colorScheme.onSurface
+        },
+    )
 }
 
 @Composable
@@ -467,12 +491,16 @@ private fun SaveRecordedTrackDialog(
                 fontSize = MiuixTheme.textStyles.body2.fontSize,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             )
-            GlassTextField(
+            // 与 MiuixInputDialog 同一规范：弹窗里的文本输入要有 secondaryContainer 灰底，
+            // 不能用透明底的 GlassTextField。
+            TextField(
                 state = nameState,
                 label = "路线名称",
                 useLabelAsPlaceholder = true,
                 lineLimits = TextFieldLineLimits.SingleLine,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 8.dp),
             )
             BasicComponent(
                 title = "闭环路线",

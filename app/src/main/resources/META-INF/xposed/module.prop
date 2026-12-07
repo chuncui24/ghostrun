@@ -1,3 +1,5 @@
-minApiVersion=100
+minApiVersion=102
 targetApiVersion=102
 staticScope=false
+# API 102+：模块 APK 更新后由框架自动请求热重载（仍需 onHotReloading() 返回 true）
+autoHotReload=true

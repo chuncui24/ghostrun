@@ -1,6 +1,9 @@
 package com.ghostrun.app.ui.miuix
 
 import androidx.compose.foundation.background
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,10 +39,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
@@ -59,6 +68,7 @@ import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Rename
 import top.yukonga.miuix.kmp.icon.symbol.Undo
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -74,8 +84,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
  * Miuix 版路径列表页：多路线卡片，先选路径，再决定编辑/模拟/重命名/删除。
  *
  * 页面里不再画标题行：「新建 / 录制」是 Scaffold 顶部栏的 action，标题是顶部栏的大标题。
- * 每张路线卡是 [Card] + [BasicComponent]，选中态用左侧对勾 + 行尾「当前」，
- * 展开的操作按钮用 2×2 的 Miuix [Button]（实心灰底/主色），保证每个按钮可见且标签不换行。
+ * 每张路线卡是 [Card] + [BasicComponent]，选中态用左侧对勾 + 行尾「当前」；
+ * 展开后是一行动作：左侧「编辑 / 模拟」两枚实心玻璃按钮，右侧重命名 / 删除用
+ * Miuix Symbol 图标按钮（主色 / 错误色），四个动作同一条水平线。
  */
 @Composable
 internal fun MiuixRouteListScreen(
@@ -90,9 +101,12 @@ internal fun MiuixRouteListScreen(
     onDeleteTrack: (String) -> Unit,
     scrollConnection: NestedScrollConnection? = null,
     scrollState: ScrollState = rememberScrollState(),
+    topPadding: Dp = 0.dp,
     bottomPadding: Dp = 24.dp,
-    /** 路线卡片的附加 modifier（miuix-nav 的 navTransitionSource 无缝过渡源）。 */
-    trackCardModifier: Modifier = Modifier,
+    /** 「编辑」按钮的附加 modifier：点按钮进编辑页时，从按钮本身扩展开场（与「模拟」同构）。 */
+    editButtonModifier: Modifier = Modifier,
+    /** 「模拟」按钮的附加 modifier：点按钮进模拟页时，从按钮本身扩展开场。 */
+    simulateButtonModifier: Modifier = Modifier,
 ) {
     var renameTarget by remember { mutableStateOf<Track?>(null) }
     var deleteTarget by remember { mutableStateOf<Track?>(null) }
@@ -110,7 +124,7 @@ internal fun MiuixRouteListScreen(
             .miuixScrollEndHaptic()
             .miuixPageVerticalScroll(scrollState)
             .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = bottomPadding),
+            .padding(top = topPadding + 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (tracks.isEmpty()) {
@@ -126,7 +140,9 @@ internal fun MiuixRouteListScreen(
 
         for (track in tracks) {
             val selected = track.id == activeTrackId
-            Card(modifier = Modifier.fillMaxWidth().then(trackCardModifier)) {
+            // 卡片本身不再挂转场源：整卡按下会盖住按钮的源，
+            // 编辑页就会「从整张卡」而不是「从编辑按钮」展开（实机反馈动画和模拟页不一致）。
+            Card(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
                     title = track.name.ifBlank { "未命名路线" },
                     summary = buildString {
@@ -159,24 +175,37 @@ internal fun MiuixRouteListScreen(
                     onClick = { onSelectTrack(track.id) },
                 )
                 if (selected) {
-                    // 2×2 的实心按钮组：每个按钮都有自己的灰色底，标签不再被挤到换行。
-                    // 之前用 4 个等宽透明 TextButton，实机上既看不到按钮、重命名还会折行。
-                    Column(
+                    // 四个动作同一行：左侧「编辑 / 模拟」实心玻璃按钮按权重占满左侧空间，
+                    // 右侧紧跟 Miuix Symbol 图标按钮承载「重命名 / 删除」（主色 / 错误色）。
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            RowActionButton(text = "编辑", primary = true) { onOpenEditor(track.id) }
-                            RowActionButton(text = "模拟", enabled = track.isUsable()) {
-                                onOpenSimulate(track.id)
-                            }
+                        RowActionButton(
+                            text = "编辑",
+                            primary = true,
+                            modifier = Modifier.weight(1f).then(editButtonModifier),
+                        ) { onOpenEditor(track.id) }
+                        RowActionButton(
+                            text = "模拟",
+                            enabled = track.isUsable(),
+                            modifier = Modifier.weight(1f).then(simulateButtonModifier),
+                        ) {
+                            onOpenSimulate(track.id)
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            RowActionButton(text = "重命名") { renameTarget = track }
-                            RowActionButton(text = "删除") { deleteTarget = track }
-                        }
+                        RouteIconAction(
+                            icon = MiuixIcons.Symbol.Rename.toImageVector(),
+                            contentDescription = "重命名",
+                            tint = MiuixTheme.colorScheme.primary,
+                        ) { renameTarget = track }
+                        RouteIconAction(
+                            icon = MiuixIcons.Symbol.Delete.toImageVector(),
+                            contentDescription = "删除",
+                            tint = MiuixTheme.colorScheme.error,
+                        ) { deleteTarget = track }
                     }
                 }
             }
@@ -218,13 +247,14 @@ private fun androidx.compose.foundation.layout.RowScope.RowActionButton(
     text: String,
     primary: Boolean = false,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier.weight(1f),
     onClick: () -> Unit,
 ) {
     MiuixOs4Button(
         text = text,
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.weight(1f),
+        modifier = modifier,
         role = if (primary) {
             top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary
         } else {
@@ -232,6 +262,29 @@ private fun androidx.compose.foundation.layout.RowScope.RowActionButton(
         },
         minHeight = 50.dp,
     )
+}
+
+/**
+ * 低频二级动作：Miuix [IconButton] + Symbol 图标。
+ *
+ * 重命名用 `Symbol.Rename`（主色），删除用 `Symbol.Delete`（错误色）；
+ * 只保留图标与 40dp 触控区，不占主操作的位置。
+ */
+@Composable
+private fun RouteIconAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick = onClick) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(22.dp),
+        )
+    }
 }
 
 @Composable
@@ -267,6 +320,9 @@ private fun DeleteTrackDialog(
     )
 }
 
+/** 路线编辑页的状态提示；[undoable] 只表示这条操作语义上可以撤销，是否显示后缀由撤销栈决定。 */
+private data class EditorNotice(val text: String, val undoable: Boolean = false)
+
 /** Miuix 版路线编辑页：全屏高德地图 + 悬浮工具条。 */
 @Composable
 internal fun MiuixRouteEditorScreen(
@@ -283,9 +339,9 @@ internal fun MiuixRouteEditorScreen(
 ) {
     val context = LocalContext.current
     var undoStack by remember { mutableStateOf(listOf<Track>()) }
-    // 初始没有任何处理方式被选中，路线就是「原始」状态，提示语要配合这一点：
-    // 之前 TabRow 的 0 号位天生带选中态，看着像「加密已执行」，所以它才靠这句提示解释。
-    var processingNote by remember { mutableStateOf<String?>("点选处理方式后按「应用」生效，可撤销") }
+    // 提示只描述「发生了什么」；「可撤销」由 undoStack 在渲染时实时派生。
+    // 之前把「可撤销」写进文案字符串，撤销后提示不会跟着变（实机反馈③）。
+    var notice by remember { mutableStateOf<EditorNotice?>(EditorNotice("点选处理方式后按「应用」生效")) }
     var pendingProcess by remember { mutableIntStateOf(-1) }
     var searchQuery by remember { mutableStateOf("") }
     var cameraTarget by remember { mutableStateOf<GeoPoint?>(null) }
@@ -294,14 +350,30 @@ internal fun MiuixRouteEditorScreen(
         undoStack = (undoStack + track).takeLast(20)
     }
 
+    fun undoLast() {
+        val previous = undoStack.lastOrNull() ?: return
+        onTrackReplace(previous)
+        undoStack = undoStack.dropLast(1)
+        pendingProcess = -1
+        notice = EditorNotice("已撤销一步", undoable = undoStack.isNotEmpty())
+    }
+
+    fun clearTrack() {
+        // 清空是不可逆的大动作，必须先入撤销栈，否则误触后「撤销」救不回来。
+        rememberCurrent()
+        onTrackClear()
+        pendingProcess = -1
+        notice = EditorNotice("已清空路线", undoable = true)
+    }
+
     fun doSearch() {
         if (searchQuery.isNotBlank()) {
             LocationSearchHelper.search(context, searchQuery) { point, note ->
                 if (point != null) {
                     cameraTarget = point
-                    processingNote = "已定位: $note"
+                    notice = EditorNotice("已定位：$note")
                 } else {
-                    processingNote = note ?: "未找到目标地点"
+                    notice = EditorNotice(note ?: "未找到目标地点")
                 }
             }
         }
@@ -315,7 +387,7 @@ internal fun MiuixRouteEditorScreen(
     //      LazyListState.scrollToItem / animateScrollToItem，没有任何钳制
     //      （TabRowConfig.scrollToSelected 的字节码已核实），传 -1 是否安全取决于
     //      Compose 内部实现，不赌它。
-    // 所以改用四个可反选的 TextButton 承载「选中/未选」语义，索引恒不越界。
+    // 所以改用四个可反选的 Button 承载「选中/未选」语义，索引恒不越界。
     val processingModes = listOf("加密", "圆角", "平滑", "简化")
 
     fun processWith(src: Track, index: Int): Track = when (index) {
@@ -333,19 +405,31 @@ internal fun MiuixRouteEditorScreen(
             processWith(track, pendingProcess)
         }
     }
-    val previewText = previewTrack?.let { after ->
-        processingModes[pendingProcess] + "：" + track.points.size + " → " + after.points.size + " 点"
-    }
+    val previewBefore = track.points.size
+    val previewAfter = previewTrack?.points?.size
 
     fun applyPending() {
         val index = pendingProcess
         val processed = previewTrack ?: return
+        val before = track.points.size
         rememberCurrent()
         onTrackReplace(processed)
-        processingNote = processingModes[index] + " " + track.points.size + " -> " + processed.points.size + " 点，可撤销"
+        notice = EditorNotice(
+            text = processingModes[index] + "：" + before + " → " + processed.points.size + " 点",
+            undoable = true,
+        )
         // 应用完回到「未选」，避免选中态继续声称「当前就是简化/圆角」。
         pendingProcess = -1
     }
+
+    // 地图单独录一层玻璃采样：面板再采样这一层，才有真正的背景模糊。
+    // 采样层只包地图、不包面板（面板是兄弟节点），避免自采样递归。
+    val mapBackdrop =
+        if (isRuntimeShaderSupported()) {
+            rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
+        } else {
+            null
+        }
 
     Box(
         modifier = Modifier
@@ -356,7 +440,9 @@ internal fun MiuixRouteEditorScreen(
     ) {
         AMapTrackView(
             track = track,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (mapBackdrop != null) Modifier.layerBackdrop(mapBackdrop) else Modifier),
             cameraTarget = cameraTarget,
             satelliteMap = satelliteMap,
             onMapClick = { clicked ->
@@ -370,16 +456,25 @@ internal fun MiuixRouteEditorScreen(
                 if (nearFirst && !track.loop) {
                     rememberCurrent()
                     onTrackToggleLoop(true)
-                    processingNote = "已连接首末点闭合路线"
+                    notice = EditorNotice("已连接首末点闭合路线", undoable = true)
                 } else {
                     rememberCurrent()
                     onTrackPointAdd(clicked)
+                    // 加点后上一条操作提示已经过时；直接清掉，避免「已撤销一步」挂在地图上。
+                    notice = null
                 }
             },
         )
 
         // 顶部操作栏：返回键并入面板，一张玻璃卡承载标题/摘要/保存 + 搜索/底图。
+        // 面板下垫一层 OS4 surface 渐变，地图上滑时顶部不会直接切断（和列表页的渐进模糊同视觉）。
+        MiuixMapTopScrim(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .height(190.dp),
+        )
         MiuixGlassPanel(
+            backdrop = mapBackdrop,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -420,21 +515,22 @@ internal fun MiuixRouteEditorScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        MiuixOs4Button(
+                        MiuixOs4Pill(
                             text = "保存",
                             onClick = {
-                                processingNote = "路线已保存 (${track.points.size} 点)"
+                                notice = EditorNotice("路线已保存（${track.points.size} 点）")
                                 onSaveRoute?.invoke()
                             },
-                            role = GlassDialogButtonRole.Primary,
-                            minHeight = 36.dp,
+                            primary = true,
+                            // 与返回键同为 44dp；最小宽度兜住两个字，避免被裁成半个字。
+                            minWidth = 76.dp,
                         )
                     }
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(42.dp),
+                            .height(44.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -494,7 +590,6 @@ internal fun MiuixRouteEditorScreen(
                         MapLayerTogglePill(
                             satelliteMap = satelliteMap,
                             onToggle = onToggleSatelliteMap,
-                            modifier = Modifier.height(34.dp),
                         )
                     }
                 }
@@ -507,36 +602,39 @@ internal fun MiuixRouteEditorScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            processingNote?.let {
-                Card {
-                    Text(
-                        text = it,
-                        color = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
-            }
+            // 底部操作条同样走玻璃：地图模糊后是柔和的色块，按钮文字不会和路名打架
+            // （原先用不透明 MiuixMapPanel，实机看起来就是一块死白的方块）。
             MiuixGlassPanel(
+                backdrop = mapBackdrop,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    // 结果提示放在面板内：文案只描述操作，「可撤销」按撤销栈实时追加。
+                    notice?.let { current ->
+                        val undoHint = if (current.undoable && undoStack.isNotEmpty()) "，可撤销" else ""
+                        Text(
+                            text = current.text + undoHint,
+                            color = MiuixTheme.colorScheme.primary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         IconButton(
-                            onClick = {
-                                if (undoStack.isNotEmpty()) {
-                                    onTrackReplace(undoStack.last())
-                                    undoStack = undoStack.dropLast(1)
-                                }
-                            },
+                            onClick = { undoLast() },
                             enabled = undoStack.isNotEmpty(),
                         ) {
                             Icon(
@@ -548,12 +646,7 @@ internal fun MiuixRouteEditorScreen(
                             )
                         }
                         IconButton(
-                            onClick = {
-                                // 清空是不可逆的大动作，必须先入撤销栈，否则误触后「撤销」救不回来。
-                                rememberCurrent()
-                                onTrackClear()
-                                processingNote = "已清空路线，可点撤销恢复"
-                            },
+                            onClick = { clearTrack() },
                         ) {
                             Icon(
                                 imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
@@ -561,70 +654,153 @@ internal fun MiuixRouteEditorScreen(
                                 tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.9f),
                             )
                         }
-                        TextButton(
-                            text = if (track.loop) "已闭环" else "闭环",
+                        Spacer(Modifier.weight(1f))
+                        Button(
                             onClick = {
                                 rememberCurrent()
                                 val newLoop = !track.loop
                                 onTrackToggleLoop(newLoop)
-                                processingNote = if (newLoop) "已设置为闭环" else "已切换为开放路线"
+                                notice = EditorNotice(
+                                    text = if (newLoop) "已设置为闭环" else "已切换为开放路线",
+                                    undoable = true,
+                                )
                             },
                             colors = if (track.loop) {
-                                ButtonDefaults.textButtonColorsPrimary()
+                                ButtonDefaults.buttonColors(
+                                    color = MiuixTheme.colorScheme.secondaryContainer,
+                                    contentColor = MiuixTheme.colorScheme.onSecondaryContainer,
+                                )
                             } else {
-                                ButtonDefaults.textButtonColors()
+                                ButtonDefaults.buttonColors()
                             },
-                        )
-                        Spacer(Modifier.weight(1f))
+                        ) {
+                            Text(
+                                text = if (track.loop) "已闭环" else "闭环",
+                                style = MiuixTheme.textStyles.button,
+                                maxLines = 1,
+                            )
+                        }
                         TextButton(
                             text = "示例",
                             onClick = {
                                 rememberCurrent()
+                                pendingProcess = -1
                                 onTrackLoadSample(currentEditorCenter(track))
+                                notice = EditorNotice("已载入示例跑道", undoable = true)
                             },
+                            colors = ButtonDefaults.textButtonColors(),
                         )
                     }
-                    // 路线处理：四个可反选按钮 + 预览 + 「应用」。选中只预览，不立刻改路线。
+
+                    // 路线处理四项：Miuix 标准 Button，未选走默认 secondaryVariant 实底，
+                    // 选中走 TabRow 同款 secondaryContainer 软底；不允许出现透明底按钮。
+                    // 尺寸/圆角/内边距全部走 ButtonDefaults（58/40/16/13）。
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         processingModes.forEachIndexed { index, label ->
-                            TextButton(
-                                text = label,
+                            val selected = pendingProcess == index
+                            Button(
                                 onClick = {
                                     // 再点一次同一个 = 取消选择，回到「原始」。
-                                    pendingProcess = if (pendingProcess == index) -1 else index
+                                    pendingProcess = if (selected) -1 else index
                                 },
                                 modifier = Modifier.weight(1f),
                                 minWidth = 0.dp,
-                                minHeight = 34.dp,
-                                insideMargin = PaddingValues(horizontal = 0.dp),
-                                colors = if (pendingProcess == index) {
-                                    ButtonDefaults.textButtonColorsPrimary()
+                                colors = if (selected) {
+                                    ButtonDefaults.buttonColors(
+                                        color = MiuixTheme.colorScheme.secondaryContainer,
+                                        contentColor = MiuixTheme.colorScheme.onBackground,
+                                    )
                                 } else {
-                                    ButtonDefaults.textButtonColors()
+                                    ButtonDefaults.buttonColors()
                                 },
-                            )
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MiuixTheme.textStyles.button,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        val currentLabel = if (previewTrack != null) processingModes[pendingProcess] else null
+                        val summary = if (currentLabel != null && previewAfter != null) {
+                            buildAnnotatedString {
+                                withStyle(
+                                    SpanStyle(
+                                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                        fontSize = 13.sp,
+                                    ),
+                                ) {
+                                    append(currentLabel)
+                                    append("  ")
+                                }
+                                withStyle(
+                                    SpanStyle(
+                                        color = MiuixTheme.colorScheme.primary,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                ) {
+                                    append(previewBefore.toString())
+                                }
+                                withStyle(SpanStyle(color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.55f))) {
+                                    append("  →  ")
+                                }
+                                withStyle(
+                                    SpanStyle(
+                                        color = MiuixTheme.colorScheme.primary,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                ) {
+                                    append(previewAfter.toString())
+                                }
+                                withStyle(
+                                    SpanStyle(
+                                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                        fontSize = 13.sp,
+                                    ),
+                                ) {
+                                    append(" 点")
+                                }
+                            }
+                        } else {
+                            AnnotatedString("选一种处理方式，点「应用」生效")
+                        }
                         Text(
-                            text = previewText ?: "选一种处理方式，点「应用」生效",
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            fontSize = 11.sp,
+                            text = summary,
+                            color = if (previewTrack != null) {
+                                MiuixTheme.colorScheme.onSurface
+                            } else {
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            },
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            lineHeight = 19.sp,
+                            maxLines = 2,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(
-                            text = "应用",
+                        Button(
                             onClick = { applyPending() },
                             enabled = previewTrack != null,
-                            minHeight = 34.dp,
-                            colors = ButtonDefaults.textButtonColorsPrimary(),
-                        )
+                            colors = ButtonDefaults.buttonColorsPrimary(),
+                        ) {
+                            Text(
+                                text = "应用",
+                                style = MiuixTheme.textStyles.button,
+                            )
+                        }
                     }
                 }
             }
@@ -638,26 +814,28 @@ internal fun MapLayerTogglePill(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Button(
+    // 与返回键同高同圆角：44dp 胶囊、14sp/20sp 单行文字。
+    // 之前用 Miuix Button + insideMargin(vertical = 0) + height(44dp)，
+    // 三个字被挤成「标准…」且字被裁掉半截（实机反馈「字体显示不正常」）。
+    MiuixOs4Pill(
+        text = if (satelliteMap) "卫星图" else "标准图",
         onClick = onToggle,
         modifier = modifier,
-        colors = ButtonDefaults.buttonColors(),
-        cornerRadius = 20.dp,
-        minHeight = 34.dp,
-        insideMargin = PaddingValues(horizontal = 10.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Layers,
-            contentDescription = "切换地图底图",
-            tint = if (satelliteMap) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-            modifier = Modifier.size(16.dp),
-        )
-        Text(
-            text = if (satelliteMap) "卫星图" else "标准图",
-            color = if (satelliteMap) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onBackground,
-            fontSize = 12.sp,
-            fontWeight = if (satelliteMap) FontWeight.SemiBold else FontWeight.Normal,
-            modifier = Modifier.padding(start = 5.dp),
-        )
-    }
+        icon = Icons.Filled.Layers,
+        // 104dp：图标 18 + 间距 6 + 三个 14sp 汉字（约 42dp）+ 左右内边距 32dp，
+        // 正好留出 6dp 余量，不会像 96dp 时贴边（实机反馈「标准图」最后一笔被切）。
+        minWidth = 104.dp,
+        // 选中态用不透明的「主题色 + 表面色」混合底，而不是 primary 半透明：
+        // 半透明底会透出 Card 的阴影，实机是一块发灰的脏色（「跟随」就是这么难看的）。
+        containerColor = if (satelliteMap) {
+            lerp(MiuixTheme.colorScheme.surfaceContainerHigh, MiuixTheme.colorScheme.primary, 0.20f)
+        } else {
+            MiuixTheme.colorScheme.surfaceContainerHigh
+        },
+        contentColor = if (satelliteMap) {
+            MiuixTheme.colorScheme.primary
+        } else {
+            MiuixTheme.colorScheme.onSurface
+        },
+    )
 }

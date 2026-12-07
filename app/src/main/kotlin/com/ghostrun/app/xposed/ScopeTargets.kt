@@ -6,7 +6,7 @@ import com.ghostrun.app.data.SettingsStore
  * LSPosed 注入作用域目标集合（#29：预设 + 自定义可扩展）。
  *
  * 设计要点（为什么不是简单的 listOf）：
- * - **预设可勾选**：`GhostRunModule.PRESET_TARGETS` 只是候选，用户可以在 UI 里挑要生效哪些。
+ * - **预设可勾选**：`PresetTargets.PRESET_TARGETS`（[GhostRunModule] 只转发）只是候选，用户可以在 UI 里挑要生效哪些。
  * - **自定义可补充**：用户能填任意包名，不框死预设列表。
  * - **未配置即回退预设**：用户还没在 UI 里保存过作用域时，行为与改动前完全一致
  *   （`PRESET_TARGETS` 全部生效），避免升级后 hook 突然全失效。
@@ -27,7 +27,9 @@ object ScopeTargets {
      */
     fun effective(store: SettingsStore): Set<String> {
         if (!store.scopeConfigured) {
-            return GhostRunModule.PRESET_TARGETS.toSet()
+            // 只读 PresetTargets：GhostRunModule 依赖 compileOnly 的 libxposed，
+            // 从 App 进程碰它会 NoClassDefFoundError（OOBE 闪退的根因）。
+            return PresetTargets.PRESET_TARGETS.toSet()
         }
         return store.enabledPresetScopeTargets + store.customScopeTargets
     }

@@ -271,6 +271,7 @@
 | GNSS | 卫星数抖动、路径抖动、海拔抖动 |
 | 配速 | 默认模式、步频/速度换算说明 |
 | 外观 | 主题、是否显示诊断信息（预留） |
+| 隐身 | 最近任务（多任务界面）不显示本应用（§51） |
 
 ---
 
@@ -1337,32 +1338,185 @@ miuix 全家桶统一 `0.9.5-rc05`：`miuix-ui-android`、`miuix-preference-andr
 - 两套主题只允许在 content 层分叉，**步骤顺序、文案、检查口径必须在 `OobeModel` / `OobeChecks` 里保持唯一**，禁止在 UI 文件里各写一份；
 - 新增步骤只改 `OobeSteps.all`，进度条与完成页汇总会自动跟着变。
 
-## 43. LSPosed 作用域选择 UI（#29 / #41，2026-12-07 第十五轮）
+---
 
-### 43.1 入口与层级
+## 43. 路线编辑按钮规范化、撤销提示状态机与关于页流动背景（2026-12-07 第十五轮）
+
+用户实机截图指出四条：①编辑页按钮不像 Miuix；②关于页没有 HyperOS 3/4 的流动背景；③撤销后「可撤销」提示还留在屏幕上；④预览点数 11sp 太小、很难发现。
+
+### 43.1 按钮回到 Miuix 官方规格
+
+Miuix `ButtonDefaults` 的实测值（`miuix-ui-android-0.9.5-rc05` 字节码）：`minWidth = 58dp`、`minHeight = 40dp`、`cornerRadius = 16dp`、`insideMargin = 水平 13dp`。此前编辑页把 `TextButton` 压到 34dp 高、`insideMargin = 0`，`MapLayerTogglePill` 改成 20dp 圆角 / 34dp 高 / 10dp 内边距，底部还同时挂了 3 个 primary 实心块（已闭环 / 平滑 / 应用），既不符合尺寸规范，也没有主次层级。
+
+- **路线处理四项**改成 `Button` 分段选择：未选透明底、选中 `secondaryContainer` 软底（与 `CleanMiuixTabRow` 的选中态同色），仍支持再点一次取消；「应用」是全页唯一的 `buttonColorsPrimary()` 实心主操作。
+- **闭环 / 已闭环、示例**回到 `Button` / `TextButton` 官方默认尺寸；撤销 / 清空继续用 `IconButton` 与 Miuix Symbol 图标。
+- **保存按钮与地图上的 `MiuixOs4Button`** 去掉 26dp 胶囊半径，统一 16dp；`minHeight` 40dp、`insideMargin` 13dp。
+- **`MapLayerTogglePill`** 去掉 20dp 圆角 / 34dp 高 / 10dp 内边距，回退到 `ButtonDefaults`。
+
+### 43.2 撤销提示改成随状态实时计算
+
+- 提示文案里不再写死「可撤销」；渲染时按 `undoStack.isNotEmpty()` 追加，栈空即自动消失。
+- 撤销后文案改为「已撤销一步」；清空 / 应用 / 闭环 / 示例 / 保存 / 搜索各自写准确结果。
+- 清空与撤销都会把处理预览的选择复位（`pendingProcess = -1`），避免清空后还挂着上一轮的「平滑 65 → 257 点」。
+- 地图加点不再保留上一条提示，避免「已撤销一步」一直留在屏幕上。
+
+### 43.3 预览点数放大
+
+预览从 11sp 提到 14sp，数字用 15sp 主色 SemiBold，并和「应用」放在同一行左侧；这是点「应用」前唯一需要看的结果。
+
+### 43.4 关于页 HyperOS 流动背景
+
+- `AboutScreen` 顶部新增 `HyperOsAboutFlowHero`：28dp 圆角卡，Canvas 画 4 个径向渐变光团（主题色 + 青 / 紫 / 粉），`rememberInfiniteTransition` 18s 线性相位驱动位置与半径缓慢流动；底部用 `surface` 渐变收口，和下方 GlassCard 衔接。
+- 88dp 白底圆角 App 图标 + 35sp 应用名 + 版本号叠在流动层上；图标块补 12dp 阴影与 1dp 描边。
+- 明暗两套底色：浅色走「白 + 低透明度光团」，深色走「深蓝黑 + 高透明度光团」，文字颜色跟随 `MiuixTheme`。
+
+## 44. 权限「可选」分层、路线卡二级动作与模拟启动弹窗（2026-12-07 第十六轮）
+
+实机反馈三条：①首页「省电策略 · 手动确认」橙点像是在逼用户授权；②路径卡的「重命名 / 删除」还是大块实心按钮，不像 Miuix；③路线模拟里点「开始模拟」没反应，拖动速度条后才补弹确认窗。
+
+### 44.1 手动确认类系统开关改为「可选」
+
+- `EnvCheck` 新增 `optional` 字段；HyperOS 省电策略 `optional = true`。首页自检列表过滤掉可选项，整体结论（已就绪 / 待完善）也不再看它们，避免一个永远只能「手动确认」的系统开关把首页拖黄。
+- Miuix 与 MD3E 两套首页同步过滤；权限引导的 HyperOS 组标题改成「（可选，不强制授权）」，`GuideCard` / `M3eGuideRow` 增加 `optional`：状态点改中性灰 + 「可选 ·」前缀，动作按钮降为 Normal（非主色）。
+- OOBE 的「前台服务与通知」`required = false`：通知未授予只记 WARN「未授予（可选）」，不再当错误。
+- `REQUIRED_PERMISSIONS`（MainActivity）与 `ESSENTIAL_PERMISSIONS`（MainViewModel）只保留定位两项；通知、身体活动各自在 OOBE / 联动模式首次启动时单独申请，`permissionGranted` 也只由定位决定。
+
+### 44.2 路线卡：重命名 / 删除改为 Miuix 图标按钮
+
+- 展开后四个动作放同一条水平线：左侧「编辑 / 模拟」继续用实心玻璃按钮（按权重占满左侧空间，主操作不变），右侧用 Miuix `IconButton` + Symbol 图标：重命名 `Symbol.Rename`（主色）、删除 `Symbol.Delete`（错误色），22dp 图标 + 40dp 触控区，不再占一整行、也不和主按钮抢视觉。
+
+### 44.3 「开始模拟」点击无响应
+
+- 根因在状态观察链：`precheckReport` 只在 `lastReport.value?.let {}` 内部被读，而 `lastReport` 为 null 时该块根本不执行；`SideEffect` 里的读取不构成组合期 observer。点击写入 `precheckReport` 后没有任何作用域被失效，所以不会重组 —— 直到拖动速度条带来无关重组，才把 `SideEffect` 跑起来补弹窗。
+- 修复：组合期直接以 `precheckReport?.let` 作为门控（写入即失效、当帧重组）；`precheckVisible` 单独控制 `show`，`onDismissFinished` 清空 `report`，保留 GlassDialog 完整的进出场动画。
+
+## 45. LSPosed API 102 模块热重载（2026-12-07 第十七轮）
+
+目标：模块 APK 更新后不再要求用户重启目标应用（云职体育），由支持 libxposed API 102 的框架（LSPosed 2.x）在目标进程内换入新一代模块代码。
+
+### 45.1 触发面
+
+- `META-INF/xposed/module.prop` 的 `minApiVersion` 提到 102（`setId` / 热重载回调都是 API 102 起），并增加 `autoHotReload=true`：安装更新后框架自动请求热重载；是否放行仍由旧代码的 `onHotReloading()` 决定。
+- 权限引导 → 增强能力 → 「模块热重载」：`XposedService.getRunningTargets()` 取已注入进程，逐个 `hotReloadModule()`；Toast 汇总成功 / 失败 / 不支持 / 进程已退出。Miuix、MD3E、COUI 三套皮肤同一入口、同一文案。
+- 手动入口只负责「请求重载」，不负责配置下发；配置仍走 StepProvider / Settings.Global 实时读取。
+
+### 45.2 模块侧（目标进程）
+
+- 所有 hook 使用稳定 id（方法名 + 参数类型），新代以同 id 注册时由框架原子替换旧 hook。
+- `onHotReloading`（旧代码）：先把被代理的 `SensorManager` 注册还原成原始监听器（unregister 代理 → 用原采样参数 register 原始 listener），停掉 `SensorHub` 工作线程并 join，清空代理与注册表；再把运行状态 + 注册描述打包成 classloader-neutral 的 `ArrayList`（框架/应用对象 + 基本类型），交给 `setSavedInstanceState()`，返回 `true`。
+- `onHotReloaded`（新代码）：显式 `unhook()` 旧 hook 列表 → 按保存的包名重装 Sensor / WiFi / Health Connect hooks → 恢复运行状态 → 用新代 `GhostRunSensorProxy` 重新注册到原 `SensorManager`（先移除还原的原始监听器，避免双份回调）→ 按需重启工作线程。
+- 这样旧代对象不会残留在系统/应用类里（代理已移除、线程已停止），新代继续接管已经注册过的传感器监听。
+
+### 45.3 边界
+
+- libxposed 只允许「恰好一个 Java 入口类」的模块热重载；GhostRun 只有 `GhostRunModule` 一个入口，满足条件。
+- 框架 API < 102 时服务回调 `UNSUPPORTED`，UI 明确提示；不做降级为「重启目标应用」的自动操作。
+- 目标进程在重载期间死亡时回调 `PROCESS_DIED`，只计入失败汇总，不自动重试。
+
+## 46. 底部操作条改回实心 Card、处理按钮去透明（2026-12-07 第十八轮）
+
+实机截图反馈：路线编辑页压在地图上的底部面板「太虚」，点名的部位是面板里的按钮——四个处理项里未选按钮是透明底，地图直接透上来；「应用」在未选处理项时是 disabled primary 的浅色块，叠在半透明玻璃上几乎看不出形状。
+
+### 46.1 底部操作面板改用 Miuix Card
+
+- 新增 `MiuixOs4.kt` 的 `MiuixMapPanel`：内部是 Miuix 官方 `Card`，`surface` 不透明底、16dp 标准圆角、8dp 阴影 + 1dp `onSurface 6%` 描边。
+- 与 `MiuixGlassPanel` 的分工写死：玻璃面板只用于「看信息」的浮层（编辑页顶栏），凡是承载按钮的操作条一律用实心面板，避免按钮和地图糊在一起。
+- 编辑页底部操作条由 `MiuixGlassPanel` 换成 `MiuixMapPanel`，内边距 10dp → 12dp。
+
+### 46.2 处理按钮不再用透明底
+
+- 未选：`ButtonDefaults.buttonColors()`（`secondaryVariant` 实底 + `onSecondaryVariant` 文字），尺寸仍是 ButtonDefaults 的 58/40/16/13。
+- 选中：`secondaryContainer` 底 + `onBackground` 文字 + `SemiBold`，与 `TabRow` 选中态同色同字色。
+- 「应用」仍是全页唯一的 `buttonColorsPrimary()` 实心主操作；未选处理项时按 Miuix 标准走 disabled primary。
+- 闭环 / 示例 / 撤销 / 清空保持不变（Button 默认色、TextButton、IconButton），因为它们在实心 Card 上本来就可读。
+
+### 46.3 顺带
+
+- `MainScreen.kt` 的 `categoryRowModifier` 是普通 `(Int) -> Modifier` 回调，里面直接读 `MiuixTheme.colorScheme` 会触发 composable 调用错误；改为在组合期先取 `categoryContainerColor` 再传入。
+
+## 47. 顶栏按钮尺寸/字体、全局 OS4 渐变模糊、关于页与转场统一（2026-12-07 第十九轮）
+
+实机反馈五条：①右上角「标准图」字体显示不正常；②右上角按钮太小、和其它按钮不一样；③关于页要按 Miuix 标准版式；④所有界面下滑后顶部没有 OS4 渐变模糊；⑤所有界面都要无缝衔接过渡动画。逐条对应如下。
+
+### 47.1 地图页顶栏：胶囊控件统一成 `MiuixOs4Pill`
+
+- 新增 `MiuixOs4.kt` 的 `MiuixOs4Pill`：固定 44dp 高、最小宽度（`minWidth`）、`surfaceContainer`/主题色实底、1dp 描边、6dp 阴影，内容 = 18dp 图标 + 14sp/20sp 单行文字（`softWrap = false`、`overflow = Clip`，不再出现省略号把汉字裁掉半截）。
+- 根因：`MapLayerTogglePill` 之前是 Miuix `Button` + `height(44dp)` + `insideMargin(vertical = 0)`，三个字被挤成两个半；同行的「保存」走 `GlassDialogButton` 没有最小宽度，两个字被裁。两者都换成 `MiuixOs4Pill`。
+- `FollowLocationPill` 同步换成 `MiuixOs4Pill`（96dp 最小宽度），与返回键、底图胶囊同高同圆角（16dp），选中态用 `primary 14%` 底 + `primary` 文字。
+- 模拟页顶栏由「单行：返回 + 标题 + 两个胶囊」改成「两行：返回 + 标题 / 空白 + 底图 + 跟随」，录制页原本就是两行，三个地图页现在结构一致。
+
+### 47.2 全局 OS4 顶部渐变模糊：`MiuixOs4TopBlurBand`
+
+- 新增 `MiuixOs4TopBlurBand(backdrop, height = 顶栏高度 + 26dp)`：`Modifier.progressiveTextureBlur(backdrop, RectangleShape, ProgressiveBlur.Top.copy(startFraction = 0.52f, curve = 0.62f), blurRadius = 26f)` + surface 四段渐隐遮罩，就是 HyperOS 4 / Miuix 的 progressive blur 带。
+- 与库内 `GlassTopAppBar(progressiveBlur = true)` 的区别：库内带子只在「内容已滚动 AND 大标题折叠进度 > 0」时出现，列表页滚动状态来自外部 `ScrollState`、`expandable = false` 的二级页更是判不到；实机表现为「滑了但顶部还是平的」。自定义带子不依赖滚动判定，内容一钻进带子就被糊住。
+- `MiuixTabPage` 与 `MiuixAboutScreen` 都把 `progressiveBlur` 关掉，避免两层带子叠加发灰；`backdrop` 仍传给 `GlassIconButton`。
+- 地图页（原生 `AMapTrackView`）Compose 采样不到，继续用 `MiuixMapTopScrim` 的同色渐变压暗，视觉与列表页一致。
+
+### 47.3 关于页按 Miuix Gallery 版式重做
+
+- Hero：88dp 白底圆角图标（22dp 圆角、58dp 主题色跑步图标）+ 38sp/44sp 粗体应用名 + 16sp 版本号，上下各留 44dp / 40dp 呼吸区，卡片从屏幕中段才开始。
+- 两张 `GlassCard`（20dp 圆角、`surface 74%` 半透明，渐变背景透得出来），每张两行 `BasicComponent`：标题 17sp 半粗、右侧 15sp 次要色值 + 20dp chevron，按压水波由库提供。
+- 原 `ArrowPreference` + 两行副标题的 preference 版式、`AboutEndText` 一并删除。
+
+### 47.4 转场：所有二级页统一 Expansion
+
+- `entry<MiuixRoute.RouteRecord>` 从默认 `ghostRunSlide` 改成 `expansionTransition`，录制页与编辑/模拟/权限/关于/设置子页一致。
+- 路径列表「模拟」按钮补 `navTransitionSource(MiuixRoute.Simulate, corners 16dp, sourceKey = "routeSimulate")`，点按钮进模拟页时从按钮胶囊扩展开场。
+- 一级 tab 切换沿用 NavDisplay 容器上的 fade-through（220ms alpha 0.35→1、260ms scale 0.97→1），`replace` 没有转场，这是唯一入口。**（已废弃，见 §50：整页 alpha 会让切 tab 时闪一层灰白）**
+
+## 48. 渐变压字、编辑按钮转场源、模拟页胶囊（2026-12-07 第二十轮）
+
+实机又反馈三条：①权限引导页顶部渐变把说明文字糊住了；②路径页「编辑」按钮的无缝动画不像「模拟」那样从按钮扩展开场，要重构；③模拟页右上角两个胶囊仍有问题。逐条如下。
+
+### 48.1 渐变带不再压字：高度 = 栏高 + `clipToBounds`
+
+- 根因一：上一轮把带子做成 `barHeight + 26.dp`，而页面正文的 `topPadding` 只有 `barHeight`（+12dp 内边距）。带子比栏高 26dp，等于直接压在第一段正文上。
+- 根因二：`progressiveTextureBlur` 走 `drawBackdrop`，为了让 `blurRadius` 边缘不失真会把采样层向外扩一圈（`padding ≈ blurRadius`），模糊结果本身会溢出节点边界；带子高度对的时候它仍会往下漏 ~10~26dp。
+- 修法：`MiuixTabPage` / `MiuixAboutScreen` 的带子高度改成严格等于 `barHeight`；`MiuixOs4TopBlurBand` 里在 `progressiveTextureBlur` **之前**加 `Modifier.clipToBounds()`，把溢出的模糊裁回带子矩形。
+- 结果：静止时带子只覆盖顶栏自身区域（下面是纯背景，看不见任何东西）；页面上滑时内容钻进带子才被糊住，仍是 OS4 的 progressive blur 观感，但首屏正文永远清晰。
+
+### 48.2 「编辑」按钮的无缝动画：源必须挂在按钮上
+
+- 根因：`navTransitionSource` 的规则是「同一路由有多个源时，被按下的那个源获胜」，但整张路线卡上挂了 `MiuixRoute.RouteEditor` 的源，覆盖了按钮的触控区——按下「编辑」时被标记为按下的是**整张卡**，于是编辑页从整张卡扩开，和「模拟」（源只挂在按钮上）不一致。
+- 修法：卡片不再挂任何转场源（卡片只负责切换当前路线，不导航）；`MiuixRouteListScreen` 新增 `editButtonModifier` 参数，挂到「编辑」按钮上，`MainScreen` 传入 `navTransitionSource(MiuixRoute.RouteEditor, containerColor = surfaceContainer, corners 16dp, sourceKey = "routeEdit")`。
+- 「编辑 / 模拟」两个按钮现在都是 `weight(1f)` 等宽、50dp 高、16dp 圆角，从各自的胶囊扩展开场，动画起点与按压位置一致。
+
+### 48.3 模拟页胶囊：不透明 toned 底、去阴影、左对齐
+
+- 半透明底是真凶：选中态原来是 `primary.copy(alpha = 0.14f)`，半透明填充会把 `Card`（`squircleSurface`）底下的阴影透出来，浅色玻璃面板上就变成一块发灰的脏色，「跟随」实机看起来又暗又糊。
+- 改成 `lerp(surfaceContainerHigh, primary, 0.20f)` 的**不透明**调和色 + `primary` 文字；未选中仍是 `surfaceContainerHigh` + `onSurface`。
+- 去掉胶囊的 `shadow`：44dp 高的小胶囊，阴影扩散区和相邻胶囊叠在一起，看起来像两个按钮互相压住。
+- 尺寸：`minWidth` 96 → 104dp，左右内边距 14 → 16dp，图标 18dp + 间距 6dp + 三个 14sp 汉字 ≈ 98dp，留 6dp 余量，不再贴边。
+- 布局：模拟页第二行由「weight 占位 + 右对齐」改成「左对齐 + 尾部占位」，胶囊跟在标题下方，不再挤在面板右下角；编辑页底图胶囊去掉 `height(40.dp)` 的覆盖，和返回键、跟随胶囊同为 44dp。
+
+---
+
+## 49. LSPosed 作用域选择 UI（#29 / #41，2026-12-07 第十五轮）
+
+### 49.1 入口与层级
 
 - **设置页**新增第 7 个分类「注入作用域」（stage = 7），排在「反检测（WiFi）」和「外观」之间；Miuix 与 MD3E/COUI 两套设置主页都有这一行，子页复用同一套返回栈（§30）。
 - **OOBE 第 3 步（LSPOSED）** 的状态卡下面直接嵌同一个选择器；用户勾完目标就能在本页点「申请作用域」，不用再跳设置页。
 - 页面标题：Miuix `miuixSettingsStageTitle(7) = "注入作用域"`；MD3E `M3eSubPage(title = "注入作用域")`。
 
-### 43.2 内容结构（两套主题一致）
+### 49.2 内容结构（两套主题一致）
 
 1. **预设目标**：`GhostRunModule.PRESET_TARGETS` 的 5 个预设逐个开关，标题用中文名、副标题显示包名。列表由 `ScopePresets` 从后端常量自动生成，后端加预设不需要改 UI。
 2. **自定义包名**：手动输入 + 「添加」；已添加项右侧有删除按钮。格式校验走 `ScopeTargets.isValidPackageName()`（每段字母开头、段长 ≤63、总长 ≤255），重复包名直接拒绝。
 3. **实际作用域**：读 `XposedManager.activeScopeList`，显示 LSPosed 当前 scope 数量与包名；「覆盖情况」标注已覆盖 / 未覆盖的目标。
 4. **申请作用域**：按钮把「预设勾选 ∪ 自定义」整体交给 `XposedManager.requestScope()`，失败/未连接给出原因；服务未连接时按钮置灰，并提示先在 LSPosed 里启用模块。
 
-### 43.3 默认值与空集语义（关键决策）
+### 49.3 默认值与空集语义（关键决策）
 
 - **首次未配置时显示预设全选**。这与后端回退语义一致（`scopeConfigured=false` → 预设全部生效）；如果 UI 显示全不选，会和实际注入行为不符，是把用户当傻子。
 - 用户第一次勾选/取消/添加时写 `SettingsStore.scopeConfigured=true`；此后**空集就是「一个都不注入」**，不再回退预设。
 - 用户取消全部目标时，OOBE / 首页自检显示「未选择目标」，不会假报「已生效」。
 
-### 43.4 已安装检测的现实边界
+### 49.4 已安装检测的现实边界
 
 `pm.getPackageInfo(pkg, 0)` 在 Android 11+ 受包可见性过滤：没有在 `<queries>` 里声明的包会查不到。当前 manifest 只声明了 5 个预设，所以自定义包名的检测结果**只能作为参考**，文案写成「未检测到安装（可能未安装，或受包可见性限制）」，不阻断添加、也不谎报「未安装」。若以后要枚举全量应用，再单独评估 `QUERY_ALL_PACKAGES`（issue #41 已注明不在本轮引入）。
 
-### 43.5 代码位置
+### 49.5 代码位置
 
 - 共享状态/校验/申请：`ui/scope/ScopeContract.kt`（`rememberScopeEditorState()` / `ScopePresets` / `scopePackageError()`）
 - Miuix 渲染：`ui/scope/MiuixScopeSelector.kt`
@@ -1371,8 +1525,112 @@ miuix 全家桶统一 `0.9.5-rc05`：`miuix-ui-android`、`miuix-preference-andr
 - OOBE 嵌入：`ui/oobe/MiuixOobeContent.kt` / `ui/oobe/M3eOobeContent.kt`（仅 `OobeStepId.LSPOSED`）
 - 自检口径：`home/EnvironmentChecker.scopeCheck()` 与 `ui/oobe/OobeChecks.lsposedCheck()` 都改用 `ScopeTargets.effective(store)`
 
-### 43.6 硬规则
+### 49.6 硬规则
 
 - 作用域读写只经过 `SettingsStore` + `ScopeTargets.effective()`，两套 UI 不各算一份；新增预设只改 `GhostRunModule.PRESET_TARGETS`（中文名可在 `ScopeContract` 的 `PRESET_LABELS` 补）。
 - 「从未配置」与「配置为空」必须分开（`scopeConfigured`），任何只看集合是否为空的实现都会把「取消全选」变成「全选」。
 - `StepProvider` 的 `get_scope_targets` 返回空 `targets` 列表是合法结果；模块只在拿不到 `targets` 键时才回退编译期预设。
+
+---
+
+## 50. 一级 tab 切换：去掉整页 alpha，改用 Miuix 官方 pager 动效（2026-12-07 第二十一轮）
+
+实机录屏反馈：Miuix 主题下切底栏 tab 会「闪一下」。把 720×1600@30fps 的录屏逐帧导出后可见：点「设置」之后约 200ms 内，屏幕上一直是新页面，但所有文字、图标、卡片都只有约 35% 不透明度，像蒙了一层灰白，再慢慢恢复正常；点回「首页」同样。不是掉帧，是整页真的被调了 alpha。
+
+### 50.1 根因
+
+- `MainScreen` 在 `NavDisplay` 的 modifier 上挂了 `graphicsLayer { alpha = tabFade.value; scaleX/scaleY = tabScale.value }`。`selectTopTab()` 走 `nav.replace()` 时把 `tabFade` snap 到 0.35 再 animate 回 1（220ms），`tabScale` 从 0.97 回 1（260ms）。
+- `NavDisplay` 下面是 `Box.background(surface)`，整层 alpha = 0.35 等于把整页按 35% 叠在页面底色上：文字、卡片、深色状态卡全部褪成灰白，看起来就是闪一下。这条也违反 §28「全屏页之间禁止跨页 alpha」——只是这次 alpha 加在容器上而不是转场里，绕过了原来的检查。
+- 动机是 `replace` 不改变 `backStack.lastIndex`、库里 `animateTopTo` 不会重启，tab 切换本来没有转场；用整页 alpha 去「补动效」方向错了。
+
+### 50.2 修法
+
+1. **删掉整页 alpha / scale 假转场**：`tabFade`、`tabScale`、`tabSwitchTick` 与 `NavDisplay` 上的 `graphicsLayer` 全部移除。删掉之后是瞬切，实机反馈「不闪了，但动画也没了」——瞬切太生硬，所以继续做第 4 条。
+2. **顶栏状态和 `ScrollState` 一起活过 `replace`**：`MiuixScrollBehavior` / `TopAppBarState` 原本是 `MiuixTabPage` 内部 `remember` 的，切走即丢；而三个 `ScrollState` 是提升在 `MainScreen` 的。切回一个已经滚过的 tab，第一帧是「大标题完全展开 + 正文已经滚上去」，下一帧才塌下去——这是另一次跳动。现在 `MainScreen` 给三个 tab 各建一份 `MiuixScrollBehavior(rememberTopAppBarState())`，通过 `MiuixTabPage` 的新参数 `scrollBehavior` 传入；二级页不传，仍是页面自己 new 一份。
+3. **顶栏高度也跟着 tab 记**：`barHeight` 是 `onSizeChanged` 量出来的，新页面第一帧是 0，正文会先画到屏幕顶端（压在栏底/大标题上），下一帧才落到栏下。三个 tab 各记一份 `MutableIntState`（`barHeightState` 参数），首帧用的就是该 tab 上次量到的高度。
+4. **切页动效改用 Miuix 官方的 pager 方案**（用户要求「用 miuix 自带的」）：三个 tab 不再各占一个 NavDisplay 条目，合成一个 `MiuixRoute.Tabs`；条目内是 `HorizontalPager` + `PagerState.springAnimateToPage(page)`（`top.yukonga.miuix.kmp.utils`，miuix 文档里「点击 tab / 导航项」的标准动效），`userScrollEnabled = false`（只由 tab 点击驱动，不抢内容的横向手势）。三页并排、各自不透明底，位移归 pager，全程没有 alpha。为什么不能直接用 `NavTransitions.MiuixDefault`：NavDisplay 的转场挂在 `backStack.lastIndex` 上，切 tab 既不 push 也不 pop（`replace` 不改 index），预设转场根本不会触发；要触发就得让 tab 进栈累积，会破坏「非首页 tab 返回回首页」的语义。
+
+### 50.3 代码位置
+
+- `app/src/main/kotlin/com/ghostrun/app/ui/miuix/MainScreen.kt`：删除 `tabFade / tabScale / tabSwitchTick` 与 `NavDisplay` 的 `graphicsLayer`；新增 `home/route/settingsScrollBehavior`、`home/route/settingsBarHeightPx`；`MiuixTabPage` 增加 `scrollBehavior` / `barHeightState` 两个可选参数（默认 null = 原行为，二级页不受影响）。
+- 同上文件：`MiuixRoute.TopTab` 换成 `MiuixRoute.Tabs`（单个条目），`selectedTopTab` 提升成独立 state（不再进 backStack）；`RouteHost` 的 `MiuixRoute.Tabs` 分支里是 `rememberPagerState` + `HorizontalPager`，`LaunchedEffect(selectedTopTab)` 调 `springAnimateToPage`。
+
+### 50.4 硬规则
+
+- 一级 tab 之间不做任何整页 alpha / 缩放；要加切页动效只能作用在「非背景的内容层」，且不能出现半透明页面叠半透明页面。
+- 页面内部 `remember` 的滚动 / 顶栏状态，只要对应的 `ScrollState` 已经提升到主壳，就必须一起提升。
+- 一级 tab 的切页动效只走 pager：`selectedTopTab` 是唯一真源，pager 的 `currentPage` 由它驱动；不要再给 tab 外层补 `AnimatedContent` / `animateFloat` 的位移（会和 pager 自己的 spring 打架，出现双重位移）。
+- 三个 tab 必须常驻在同一个 pager 里才算「切页」；只要它们还是 NavDisplay 的三个条目，`replace` 就不会有转场，只能瞬切或加 alpha（后者就是 §28 禁止的闪白）。
+
+---
+
+## 51. 隐身：最近任务不显示本应用（2026-12-07 第二十二轮）
+
+设置页新增「隐身」分类（stage 8），里面只有一个开关：**最近任务不显示**。
+
+### 51.1 语义与边界
+
+- 只做「最近任务（多任务 / 最近应用）里不留本应用的卡片」，也就是应用在后台不可见；不做 `FLAG_SECURE`（截图/缩略图照常），也不做「切后台即 finish」。
+- 默认关闭，关掉立即恢复默认行为（下一次进最近任务就能看到卡片，不需要重启）。
+- 通知栏、前台服务（模拟定位 / 录制）、计步与注入都不受影响。通知栏要藏只能在系统通知设置里手动关「前台服务通知」，App 内做不到，说明文案里已写明。
+
+### 51.2 实现
+
+- 落盘：`SettingsStore.hideInRecents`（key `hide_in_recents`，默认 `false`）→ `MainUiState.hideInRecents` → `SettingsState.hideInRecents`；动作走 `MainUiActions.onHideInRecentsChange` → `MainViewModel` 落盘。
+- 应用：`MainActivity.applyRecentsVisibility()` 在 `ActivityManager.getAppTasks()` 里按 `taskId` 找到自己的任务，调 `AppTask.setExcludeFromRecents(bool)`。`onCreate` 先同步应用一次（避免第一帧在最近任务里露出），Compose 里 `LaunchedEffect(state.hideInRecents)` 负责开关即时生效，`onResume` 再兜一次（个别 ROM 进程重启后会丢任务级标记）。
+- **不能用 `Activity#setExcludeFromRecents`**：android-37 的 `android.jar` 里它是 @hide，编译直接 `Unresolved reference`；`ActivityManager.AppTask#setExcludeFromRecents` 才是公开 API（API 21+）。
+- `getAppTasks()` 的顺序不保证，必须按 `taskInfo?.taskId == taskId` 精确匹配；取第一个会误伤本应用的其他任务。
+
+### 51.3 代码位置
+
+- `app/src/main/kotlin/com/ghostrun/app/data/SettingsStore.kt`：`hideInRecents` + `KEY_HIDE_IN_RECENTS`。
+- `app/src/main/kotlin/com/ghostrun/app/MainActivity.kt`：`applyRecentsVisibility()`、`onCreate` 与 `LaunchedEffect` 两处调用。
+- `app/src/main/kotlin/com/ghostrun/app/ui/settings/SettingsContract.kt`、`MainUiState.kt`、`MainViewModel.kt`、`ui/GhostRunRoot.kt`：字段与动作透传。
+- 三套 UI：`ui/miuix/MiuixSettingsScreen.kt`（stage 8 + `StealthSection`）、`ui/coui/CouiSettingsScreen.kt`（`COUI_SETTINGS_STAGE_STEALTH = 8` + `CouiStealthSection`）、`ui/m3e/M3eSettingsScreen.kt`（stage 8 + `M3eStealthSection`）。
+
+### 51.4 硬规则
+
+- 隐身只作用于 Activity 任务：不要为了「更彻底」去 `finishAndRemoveTask()` 或改 `MockLocationService` 的 `stopWithTask`，那会把模拟定位的常驻行为一起改坏。
+- 开关必须能开能关并即时生效：只写清单 `android:excludeFromRecents="true"` 做不到可切换，不要走静态清单。
+- 新增分类 stage 时三套 UI 的编号保持一致（Miuix / COUI / M3E 都是 8）；Miuix 还要同步 `miuixSettingsStageTitle` 与 `MiuixRoute.SettingsPage.rank`，漏了标题会退化成「设置」。
+- 三套 UI 的开关文案要求一致：都说清「只在最近任务里消失，通知栏/模拟不受影响」。
+
+
+---
+
+## 52. 注入作用域转场补源 + 权限面审计（2026-12-07 第二十三轮）
+
+### 52.1 「注入作用域」为什么是硬切
+
+- 根因：`SettingsHome` 里「注入作用域」这行 `SettingsCategoryRow` 漏了 `modifier = categoryRowModifier(7)`，其余分类行（1/2/3/4/8/5）都挂了。没有 `navTransitionSource(MiuixRoute.SettingsPage(7), …)`，这一行就没有 Expansion 源，点进去只能是默认硬切。
+- 修法：补回 `modifier = categoryRowModifier(7)`。`MainScreen.kt` 的 `categoryRowModifier` 已按 stage 生成源与圆角（stage 1 上圆角、stage 5 下圆角、其余 0），stage 7 位于卡片中部，圆角 0 正确。
+- 硬规则：`SettingsHome` 里每一行分类只要 `onOpenCategory(n)`，就必须同时挂 `categoryRowModifier(n)`；`About` 行对应 `aboutRowModifier`。新增分类行漏挂 = 该行硬切，且不会有任何编译报错。
+
+### 52.2 权限面审计：那页里哪些是本应用声明的
+
+实机（HyperOS 4）权限页列出的 短信 / 发送彩信 / 读取剪贴板 / 写入剪贴板 / 获取设备动作与方向 / 获取应用列表 / 媒体音量控制 / 桌面快捷方式 / 锁屏显示 / 后台弹出界面 / 动态壁纸服务 / 链式启动管理，**没有一条是本应用声明的权限**。
+
+- `aapt2 dump permissions` 对 `app-arm64-v8a-release.apk` 与 debug 包结果完全一致：共 **13 条** + AndroidX 自动合并的 `com.ghostrun.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`。全历史 `git log -S"SEND_SMS"` / `-S"READ_SMS"` 零命中。
+- 上述条目是 HyperOS 的 **AppOps / 系统级开关**：页面对所有应用都显示，状态是系统默认值（蓝勾＝默认允许、红叉＝默认禁止），与 App 是否声明无关。清单里既没有对应 `uses-permission`，也没有可删的目标。
+- 其中「获取设备动作与方向」「媒体音量控制」这类会被点亮，是因为高德 SDK 读传感器、部分路径碰媒体音量——属于依赖行为，除非换掉依赖，否则删不掉。
+
+### 52.3 13 条权限与用途
+
+| 权限 | 用途 |
+| --- | --- |
+| INTERNET | 高德瓦片、地点搜索 |
+| ACCESS_NETWORK_STATE | 高德 SDK 网络状态 |
+| ACCESS_WIFI_STATE | 反检测（WiFi）读 `wm.isWifiEnabled`（`util/WifiRootController.kt`） |
+| ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION | 模拟定位（核心） |
+| ACTIVITY_RECOGNITION | LINKED 模式计步（`location/SensorCadenceTracker.kt`，只注册 TYPE_STEP_DETECTOR / TYPE_STEP_COUNTER） |
+| FOREGROUND_SERVICE / FOREGROUND_SERVICE_LOCATION | 模拟定位 / 录制常驻前台服务 |
+| POST_NOTIFICATIONS | 前台服务通知 |
+| POST_PROMOTED_NOTIFICATIONS | Android 16 实况通知（`service/LiveUpdate.kt`） |
+| WAKE_LOCK | `MockLocationService` / `RouteRecordingService` 的 PARTIAL_WAKE_LOCK |
+| ACCESS_MOCK_LOCATION | 开发者选项里授权模拟位置 |
+| WRITE_SECURE_SETTINGS | 跨进程状态串（`Settings.Global`），供 LSPosed 模块兜底读取 |
+
+### 52.4 硬规则
+
+- 不要用 `tools:node="remove"` 去「删」根本不存在的权限：清单合并器会为每一条刷 `no other declaration present` warning，lint 还会报 `PermissionImpliesUnsupportedChromeOsHardware`（本轮试过，7 个 error 直接打断 `check`）。
+- 权限页要「变干净」只能靠不声明 + 不调用；需要某个能力（剪贴板一键复制、传感器、媒体音量）就得接受对应条目出现。新增权限必须同步本节的表。

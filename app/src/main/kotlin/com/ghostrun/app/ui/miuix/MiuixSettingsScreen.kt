@@ -3,6 +3,13 @@ package com.ghostrun.app.ui.miuix
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +37,7 @@ import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,7 +46,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -48,6 +60,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.R
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
@@ -93,7 +108,8 @@ import androidx.compose.foundation.layout.width
  * - stage 1..5 = 分类子页（返回箭头 + 分类标题 + 该分类原分组内容）
  * - stage 6 = 关于（应用名称、版本、说明与相关入口）
  * - stage 7 = 注入作用域（LSPosed 预设勾选 + 自定义包名，#41）
- * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观、6 关于、7 注入作用域
+ * - stage 8 = 隐身（最近任务里隐藏本应用）
+ * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观、6 关于、7 注入作用域、8 隐身
  *
  * stage 由 MainScreen 持有：系统手势返回与子页左上角按钮都通过
  * onStageChange(0) 退回设置主页，避免手势返回绕过子页层级直接跳首页。
@@ -104,9 +120,13 @@ internal fun MiuixSettingsScreen(
     actions: SettingsActions,
     stage: Int,
     onStageChange: (Int) -> Unit,
+    onOpenAbout: () -> Unit = {},
     scrollConnection: NestedScrollConnection? = null,
     homeScrollState: ScrollState = rememberScrollState(),
+    topPadding: Dp = 0.dp,
     bottomPadding: Dp = 24.dp,
+    categoryRowModifier: (Int) -> Modifier = { Modifier },
+    aboutRowModifier: Modifier = Modifier,
 ) {
     val config = state.config
     val heartRateStrategy = state.heartRateStrategy
@@ -117,7 +137,7 @@ internal fun MiuixSettingsScreen(
     val wifiBlockMode = state.wifiBlockMode
 
     when (stage) {
-        1 -> SettingsSubPage {
+        1 -> SettingsSubPage(topPadding = topPadding) {
             PacingSection(
                 config = config,
                 lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
@@ -125,7 +145,7 @@ internal fun MiuixSettingsScreen(
             )
         }
 
-        2 -> SettingsSubPage {
+        2 -> SettingsSubPage(topPadding = topPadding) {
             HeartRateSection(
                 config = config,
                 heartRateStrategy = heartRateStrategy,
@@ -134,18 +154,18 @@ internal fun MiuixSettingsScreen(
             )
         }
 
-        3 -> SettingsSubPage {
+        3 -> SettingsSubPage(topPadding = topPadding) {
             GnssSection(config = config, onConfigChange = actions.onConfigChange)
         }
 
-        4 -> SettingsSubPage {
+        4 -> SettingsSubPage(topPadding = topPadding) {
             WifiSection(
                 wifiBlockMode = wifiBlockMode,
                 onWifiBlockModeChange = actions.onWifiBlockModeChange,
             )
         }
 
-        5 -> SettingsSubPage {
+        5 -> SettingsSubPage(topPadding = topPadding) {
             AppearanceSection(
                 themeMode = themeMode,
                 uiTheme = uiTheme,
@@ -156,20 +176,33 @@ internal fun MiuixSettingsScreen(
             )
         }
 
-        6 -> SettingsSubPage {
+        6 -> SettingsSubPage(topPadding = topPadding) {
             AboutScreen()
         }
 
-        7 -> SettingsSubPage {
+        // 作用域页同样要走 topPadding：漏掉它内容会从顶栏下方 4dp 开始画，
+        // 一滚动就钻到「注入作用域」标题底下（实机反馈「顶部被遮挡，下拉才看得到」）。
+        7 -> SettingsSubPage(topPadding = topPadding) {
             MiuixScopeSelector(rememberScopeEditorState())
+        }
+
+        8 -> SettingsSubPage(topPadding = topPadding) {
+            StealthSection(
+                hideInRecents = state.hideInRecents,
+                onHideInRecentsChange = actions.onHideInRecentsChange,
+            )
         }
 
         else -> SettingsHome(
             onOpenCategory = onStageChange,
+            onOpenAbout = onOpenAbout,
             onOpenOobe = actions.onOpenOobe,
             scrollConnection = scrollConnection,
             scrollState = homeScrollState,
+            topPadding = topPadding,
             bottomPadding = bottomPadding,
+            categoryRowModifier = categoryRowModifier,
+            aboutRowModifier = aboutRowModifier,
         )
     }
 }
@@ -183,10 +216,14 @@ internal fun MiuixSettingsScreen(
 @Composable
 private fun SettingsHome(
     onOpenCategory: (Int) -> Unit,
+    onOpenAbout: () -> Unit = {},
     onOpenOobe: () -> Unit = {},
     scrollConnection: NestedScrollConnection? = null,
     scrollState: ScrollState = rememberScrollState(),
+    topPadding: Dp = 0.dp,
     bottomPadding: Dp = 24.dp,
+    categoryRowModifier: (Int) -> Modifier = { Modifier },
+    aboutRowModifier: Modifier = Modifier,
 ) {
     Column(
         modifier = Modifier
@@ -201,7 +238,7 @@ private fun SettingsHome(
             .miuixScrollEndHaptic()
             .miuixPageVerticalScroll(scrollState)
             .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = bottomPadding),
+            .padding(top = topPadding + 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -209,43 +246,59 @@ private fun SettingsHome(
                 icon = Icons.Filled.Speed,
                 title = "配速",
                 subtitle = "安全限速、默认配速模式、步频步幅与圈数",
+                modifier = categoryRowModifier(1),
                 onClick = { onOpenCategory(1) },
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.Favorite,
                 title = "心率",
                 subtitle = "体质预设、Health Connect 拦截策略与生理微扰",
+                modifier = categoryRowModifier(2),
                 onClick = { onOpenCategory(2) },
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.GpsFixed,
                 title = "GNSS 仿真噪声",
                 subtitle = "卫星数、横向与海拔抖动、抖动方向",
+                modifier = categoryRowModifier(3),
                 onClick = { onOpenCategory(3) },
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.Wifi,
                 title = "反检测（WiFi）",
                 subtitle = "模拟运行时的 WiFi 处理策略",
+                modifier = categoryRowModifier(4),
                 onClick = { onOpenCategory(4) },
+            )
+            SettingsCategoryRow(
+                icon = Icons.Filled.VisibilityOff,
+                title = "隐身",
+                subtitle = "最近任务（多任务界面）不显示本应用",
+                modifier = categoryRowModifier(8),
+                onClick = { onOpenCategory(8) },
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.Layers,
                 title = "注入作用域",
                 subtitle = "LSPosed 预设勾选、自定义包名与生效状态",
+                // 2026-12-07：这行之前漏了 navTransitionSource，点进去是硬切，
+                // 和其余分类行的无缝（Expansion）转场对不上。补回源声明即可。
+                modifier = categoryRowModifier(7),
                 onClick = { onOpenCategory(7) },
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.Palette,
                 title = "外观",
                 subtitle = "界面风格、主题明暗配色",
+                modifier = categoryRowModifier(5),
                 onClick = { onOpenCategory(5) },
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.Info,
                 title = "关于",
                 subtitle = "应用名称、版本信息与相关入口",
-                onClick = { onOpenCategory(6) },
+                modifier = aboutRowModifier,
+                onClick = onOpenAbout,
             )
         }
 
@@ -261,9 +314,171 @@ private fun SettingsHome(
 }
 
 /**
- * 关于页：对齐 Miuix 官方示例 AboutPage 的 HyperOS 形态。
+ * 关于页顶部 HyperOS 3/4 风格流动背景。
  *
- * 顶部是白底圆角 App 图标 + 应用名 + 版本号（随页面滚动，不压成一张普通设置卡）；
+ * 不用位图、不用着色器：四个大半径径向渐变光团在 Canvas 上缓慢做 Lissajous 漂移，
+ * 18s 一个循环，每帧只重绘这一张卡；底部用 surface 渐变收口，和下面的 GlassCard 衔接。
+ */
+@Composable
+private fun HyperOsAboutFlowHero() {
+    val colorScheme = MiuixTheme.colorScheme
+    val dark = colorScheme.background.luminance() < 0.5f
+    val surface = colorScheme.surface
+    val phase = rememberInfiniteTransition(label = "about-flow").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 18_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "about-flow-phase",
+    )
+    val textColor = if (dark) Color.White else colorScheme.onBackground
+    val heroShape = RoundedCornerShape(28.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(336.dp)
+            .shadow(16.dp, heroShape, clip = false)
+            .clip(heroShape)
+            .background(
+                Brush.linearGradient(
+                    colors = if (dark) {
+                        listOf(Color(0xFF060D1C), Color(0xFF0A1730), Color(0xFF14102A))
+                    } else {
+                        listOf(Color(0xFFF1F6FF), Color(0xFFFFFFFF), Color(0xFFFFF4FA))
+                    },
+                ),
+            ),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val t = phase.value * 2f * PI.toFloat()
+            val baseAlpha = if (dark) 0.48f else 0.40f
+
+            fun blob(cx: Float, cy: Float, radius: Float, color: Color, alpha: Float) {
+                val center = Offset(cx * w, cy * h)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            color.copy(alpha = alpha),
+                            color.copy(alpha = alpha * 0.45f),
+                            Color.Transparent,
+                        ),
+                        center = center,
+                        radius = radius * w,
+                    ),
+                    radius = radius * w,
+                    center = center,
+                )
+            }
+
+            blob(
+                cx = 0.16f + 0.12f * sin(t),
+                cy = 0.24f + 0.10f * cos(t * 1.3f),
+                radius = 0.58f + 0.03f * sin(t * 0.9f),
+                color = colorScheme.primary,
+                alpha = baseAlpha,
+            )
+            blob(
+                cx = 0.86f + 0.08f * cos(t * 0.8f + 1.2f),
+                cy = 0.16f + 0.13f * sin(t * 0.9f),
+                radius = 0.46f + 0.03f * cos(t * 0.7f),
+                color = Color(0xFF35C9FF),
+                alpha = baseAlpha * 0.72f,
+            )
+            blob(
+                cx = 0.62f + 0.16f * sin(t * 0.7f + 2.4f),
+                cy = 0.78f + 0.10f * cos(t * 0.8f + 0.5f),
+                radius = 0.52f + 0.04f * sin(t * 0.6f),
+                color = Color(0xFF8B6CFF),
+                alpha = baseAlpha * 0.78f,
+            )
+            blob(
+                cx = 0.08f + 0.10f * cos(t * 1.1f + 1.8f),
+                cy = 0.84f + 0.08f * sin(t * 0.75f),
+                radius = 0.40f + 0.02f * sin(t * 1.2f),
+                color = Color(0xFFFF6FB5),
+                alpha = baseAlpha * 0.62f,
+            )
+            // 顶角冷光，模拟 HyperOS 玻璃盖在流动层上的高光。
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (dark) 0.10f else 0.42f),
+                        Color.Transparent,
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(w * 0.7f, h * 0.7f),
+                ),
+            )
+        }
+
+        // 底部收口到页面底色：流动层不能和下面的 GlassCard 之间出现硬边。
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(104.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            surface.copy(alpha = 0.55f),
+                            surface.copy(alpha = 0.92f),
+                        ),
+                    ),
+                ),
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 24.dp, end = 24.dp, bottom = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(88.dp)
+                    .shadow(12.dp, RoundedCornerShape(24.dp), clip = false)
+                    .background(Color.White, RoundedCornerShape(24.dp))
+                    .border(
+                        width = 1.dp,
+                        color = colorScheme.onSurface.copy(alpha = 0.10f),
+                        shape = RoundedCornerShape(24.dp),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_directions_run),
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(64.dp),
+                )
+            }
+            Text(
+                text = "GhostRun",
+                color = textColor,
+                fontSize = 35.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 14.dp, bottom = 5.dp),
+            )
+            Text(
+                text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                color = textColor.copy(alpha = 0.66f),
+                fontSize = 14.sp,
+            )
+        }
+    }
+}
+
+/**
+ * 关于页：HyperOS 3/4 形态。
+ *
+ * 顶部是 `HyperOsAboutFlowHero` 流动背景卡（App 图标 + 应用名 + 版本号，随页面滚动）；
  * 下面是 GlassCard + ArrowPreference 分组，而不是设置主页那种「图标 + 副标题 + 自绘 chevron」。
  */
 @Composable
@@ -280,36 +495,7 @@ private fun AboutScreen() {
         )
     }
 
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 40.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(88.dp)
-                .background(Color.White, RoundedCornerShape(24.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_directions_run),
-                contentDescription = null,
-                tint = MiuixTheme.colorScheme.primary,
-                modifier = Modifier.size(64.dp),
-            )
-        }
-        Text(
-            text = "GhostRun",
-            color = MiuixTheme.colorScheme.onBackground,
-            fontSize = 35.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(top = 12.dp, bottom = 5.dp),
-        )
-        Text(
-            text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            fontSize = 14.sp,
-        )
-    }
+    HyperOsAboutFlowHero()
 
     GlassCard(modifier = Modifier.fillMaxWidth()) {
         ArrowPreference(
@@ -367,6 +553,7 @@ private fun AboutEndText(text: String) {
  */
 @Composable
 private fun SettingsSubPage(
+    topPadding: Dp = 0.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
@@ -375,7 +562,7 @@ private fun SettingsSubPage(
             .miuixScrollEndHaptic()
             .miuixPageVerticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = 24.dp),
+            .padding(top = topPadding + 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         content()
@@ -388,11 +575,13 @@ private fun SettingsCategoryRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     BasicComponent(
         title = title,
         summary = subtitle,
+        modifier = modifier,
         onClick = onClick,
         startAction = {
             Icon(
@@ -696,6 +885,41 @@ private fun WifiSection(
                         }
                     )
                 },
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 分类 8：隐身
+// ---------------------------------------------------------------------------
+
+/**
+ * 隐身：只控制「最近任务」里是否留卡片。
+ *
+ * 实现是 Activity 级的 `setExcludeFromRecents`（见 MainActivity），不需要额外权限；
+ * 通知栏、前台服务、模拟定位与计步都不受影响——这一点必须写在说明里，否则用户会以为
+ * 「隐身」连通知都能藏。
+ */
+@Composable
+private fun StealthSection(
+    hideInRecents: Boolean,
+    onHideInRecentsChange: (Boolean) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            SettingsSwitchRow(
+                title = "最近任务不显示",
+                subtitle = "多任务界面里看不到本应用；需要时从桌面图标重新打开",
+                checked = hideInRecents,
+                onCheckedChange = onHideInRecentsChange,
+            )
+            BasicComponent(
+                title = "说明",
+                summary = "只隐藏「最近任务」里的卡片：通知栏、模拟定位与计步都不受影响；" +
+                    "部分 ROM 的最近任务缓存需 1~2 秒才刷新。",
             )
         }
     }

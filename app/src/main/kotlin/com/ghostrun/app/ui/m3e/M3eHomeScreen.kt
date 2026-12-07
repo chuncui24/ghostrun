@@ -43,10 +43,12 @@ internal fun M3eHomeScreen(
     onOpenPermissionGuide: () -> Unit,
     scrollState: ScrollState,
 ) {
+    // 「可选」项（HyperOS 省电策略等只能手动确认的系统开关）不进入自检列表，也不参与整体结论。
+    val requiredChecks = checks.filter { !it.optional }
     val summary = when {
-        checks.isEmpty() -> EnvStatus.PENDING
-        checks.any { it.status == EnvStatus.ERROR } -> EnvStatus.ERROR
-        checks.any { it.status == EnvStatus.WARN || it.status == EnvStatus.PENDING } -> EnvStatus.WARN
+        requiredChecks.isEmpty() -> EnvStatus.PENDING
+        requiredChecks.any { it.status == EnvStatus.ERROR } -> EnvStatus.ERROR
+        requiredChecks.any { it.status == EnvStatus.WARN || it.status == EnvStatus.PENDING } -> EnvStatus.WARN
         else -> EnvStatus.OK
     }
     val heroContainer = when (summary) {
@@ -69,7 +71,7 @@ internal fun M3eHomeScreen(
         EnvStatus.ERROR -> "存在阻塞项，未处理前无法正常模拟。请先完成权限引导。"
         else -> "基础能力可用，但仍有部分项未配置，建议补全后再模拟。"
     }
-    val okCount = checks.count { it.status == EnvStatus.OK }
+    val okCount = requiredChecks.count { it.status == EnvStatus.OK }
 
     Column(
         modifier = Modifier
@@ -122,7 +124,7 @@ internal fun M3eHomeScreen(
             }
             Spacer(modifier = Modifier.height(M3eSpace.d2))
             Text(
-                text = "$okCount / ${checks.size} 项通过 · GhostRun ${BuildConfig.VERSION_NAME}",
+                text = "$okCount / ${requiredChecks.size} 项通过 · GhostRun ${BuildConfig.VERSION_NAME}",
                 color = heroOnContainer.copy(alpha = 0.7f),
                 style = LocalTextStyle.current.merge(M3eType.caption),
             )
@@ -137,7 +139,7 @@ internal fun M3eHomeScreen(
 
         M3eSectionLabel(text = "自检结果")
         M3eCard {
-            checks.forEachIndexed { index, check ->
+            requiredChecks.forEachIndexed { index, check ->
                 if (index > 0) {
                     M3eDivider()
                 }
@@ -149,7 +151,7 @@ internal fun M3eHomeScreen(
                     },
                 )
             }
-            if (checks.isEmpty()) {
+            if (requiredChecks.isEmpty()) {
                 M3eRow(title = "正在检测…", subtitle = "读取权限、root 与框架状态")
             }
         }
