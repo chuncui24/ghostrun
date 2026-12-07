@@ -1,4 +1,4 @@
-# GhostRun —— GitHub Actions 云编译（编译 + core/editor 单测 + Debug APK）
+# GhostRun —— GitHub Actions 云编译（编译 + core/editor 单测 + Release APK）
 #
 # 设计要点：
 #   - 不走 build.cmd（它钉死 Windows 的 D:/AndroidToolchain/jdk21 / sdk）；
@@ -7,7 +7,8 @@
 #   - runner 已预装 Android SDK，不用 setup-android（它会因缺 'tools' 包报错）。
 #   - Gradle 缓存（~/.gradle/caches + wrapper）显著缩短后续 run 时间。
 #   - 签名 keystore 私有阶段随仓库带，CI 无需 secret；AMAP_KEY 留空 → 地图不可用（有意为之）。
-#   - CI 只出 arm64-v8a Debug APK（验证用途，打包更快）。
+#   - CI 只出 arm64-v8a Release APK（R8 + 资源收缩，与正式发版同一条链路）。
+#     签名走仓库自带的 keystore/ghostrun.jks，CI 无需 secret。
 #   - 开源前请删除 keystore 并关闭 Actions（见 docs/OPEN-SOURCE-CHECKLIST.md）。
 name: Android Build
 
@@ -85,8 +86,8 @@ jobs:
             -Pghostrun.repos=central \
             -Dorg.gradle.java.home="$JAVA_HOME"
 
-  assemble-debug:
-    name: Assemble debug APK (arm64-v8a)
+  assemble-release:
+    name: Assemble release APK (arm64-v8a)
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -132,19 +133,26 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Assemble debug
+      - name: Assemble release
         run: |
-          ./gradlew :app:assembleDebug --no-daemon --console=plain \
+          ./gradlew :app:assembleRelease --no-daemon --console=plain \
             -Pghostrun.repos=central \
             -Dorg.gradle.java.home="$JAVA_HOME"
           echo '--- produced APKs ---'
           find app/build/outputs/apk -name '*.apk' -exec ls -la {} \;
 
-      - name: Upload debug APK (arm64-v8a)
+      - name: Verify release signature
+        run: |
+          BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)
+          APK=$(ls app/build/outputs/apk/release/*arm64-v8a*.apk)
+          echo "build-tools: $BT"
+          "$BT/apksigner" verify --print-certs "$APK"
+
+      - name: Upload release APK (arm64-v8a)
         uses: actions/upload-artifact@v6
         with:
-          name: ghostrun-debug-arm64
-          path: app/build/outputs/apk/debug/*arm64-v8a*.apk
+          name: ghostrun-release-arm64
+          path: app/build/outputs/apk/release/*arm64-v8a*.apk
           if-no-files-found: error
 
   desktop-editor:
