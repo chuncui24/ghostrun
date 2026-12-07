@@ -2,10 +2,12 @@ package com.ghostrun.app.ui
 
 import android.app.Activity
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
@@ -40,11 +42,19 @@ fun GhostRunRoot(
         // 图标颜色只能由我们按主题显式指定；不指定时在浅色页面上会保持白色（实机反馈「状态栏反色有问题」）。
         // 用 themeMode 而不是 isSystemInDarkTheme 单独判断，是为了让「外观里强选浅色/深色」也立刻生效。
         SyncSystemBarIcons(themeMode = state.themeMode)
-        // OOBE 与主壳之间做淡入淡出，避免设置里「重新进入引导」时整屏硬切。
+        // OOBE 与主壳之间用「淡入 + 旧屏保持不透明」的转场：
+        // 两页都是不透明整屏，旧屏不能跟着 fadeOut——两页同时半透明时窗口黑底会透上来，
+        // 整屏先变暗再亮回来，实机观感就是「OOBE 背景会闪烁」。
+        // 旧屏只做 1px 位移（0px 会被 Compose 当成已完成提前移除，§37.9），新屏淡入压在上面。
         AnimatedContent(
             targetState = state.showOobe,
             transitionSpec = {
-                fadeIn(tween(durationMillis = 320)) togetherWith fadeOut(tween(durationMillis = 220))
+                ContentTransform(
+                    targetContentEnter = fadeIn(tween(durationMillis = 320)),
+                    initialContentExit = slideOutHorizontally(tween(durationMillis = 320)) { 1 },
+                    targetContentZIndex = 1f,
+                    sizeTransform = null,
+                )
             },
             label = "oobeSwitch",
         ) { showOobe ->

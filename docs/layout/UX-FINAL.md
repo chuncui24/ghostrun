@@ -1759,3 +1759,29 @@ AVD 备忘补充：本机同时跑两台模拟器时 `emulator-5556/5558` 会间
   「MiSans 字体 / 小米」入口，点击打开 MiSans 协议 PDF。
 - 验收基线（AVD `GhostRun_API37_x86_64`，release arm64-v8a）：MD3E 浅色设计绿、深色红色 + AMOLED、
   Miuix 深色红色均正常；release APK 44,093,637 B（含字体压缩后 14.4 MB）。
+
+## 59. Miuix OOBE 切页「背景闪烁」修复（2026-12-08 第二十五轮）
+
+### 59.1 症状
+
+Miuix 主题下，OOBE 五页之间切换时整屏先暗一下再亮回来：深色模式里权限页 ↔ 作用域页最明显，浅色的欢迎页 → 权限页像闪了一次；OOBE 收尾点「开始使用」进主壳也会整屏压黑一瞬。用户录屏（1080×2400、深色）逐帧可见转场中两页同时半透明，下层页面的文字、按钮直接透上来。
+
+### 59.2 真因
+
+同一类错误的第三次出现（前两次见 §28、§50）：**全屏页之间用了跨页 alpha，而且整屏底色画在会被 alpha 影响的那一层里**。
+
+- `ui/oobe/MiuixOobeContent.kt` 的页面 `AnimatedContent` 用 `fadeIn(220) togetherWith fadeOut(140)`；每页 `Box` 自带的 `background(surface)`、欢迎页渐变也跟着一起淡入淡出。两页同时半透明时合成 alpha < 1，窗口黑底透上来，整屏亮度先掉再回升。
+- `ui/GhostRunRoot.kt` 的 `oobeSwitch` 对两张不透明整屏同样 `fadeIn + fadeOut`，进入 / 退出 OOBE 时同样整屏压黑。
+
+模拟器实测（1080×2400 / Android 17 / 深色 / 30 fps 逐帧）：欢迎页 → 权限页转场时左侧纯背景亮度 227 → 126 → 83 → 53 单调下滑，约 0.5 s；不是两页位移，是整屏被调了 alpha。
+
+### 59.3 修法
+
+- **OOBE 内部页**：屏幕底色提到 `AnimatedContent` 外面，单独一层 `Box.background(MiuixTheme.colorScheme.surface)`；转场从跨页 alpha 改为**位移**——前进时新页整幅从右推入、旧页 1px 原地（`targetContentZIndex = 1f`），返回时旧页整幅滑出、目标页 1px 垫底（`-1f`），260 / 240 ms。任何一帧都至少有一张不透明页盖满屏幕。
+- **OOBE ↔ 主壳**：旧屏不再 `fadeOut`，改 `slideOutHorizontally { 1 }` 保持不透明；新屏 320 ms 淡入压在旧屏上（`targetContentZIndex = 1f`）。转场全程窗口黑底不参与合成，不会再出现整屏变暗。
+- 位移用 1px 而不是 0px：0px 退出会被 Compose 当成「已完成」提前移除（§37.9 的老坑）。
+
+### 59.4 验收
+
+- 模拟器重新录屏：欢迎页 → 权限页改为一整块不透明页从右推入，左侧背景亮度 227 →（一帧）→ 25，没有中间灰阶；点「开始使用」退场全程背景亮度恒定 21，没有塌陷。
+- `build.cmd check` 通过（编译 + 单测 + lint）；`build.cmd release-v8a` 产出 `0.6.0-build.20261208-0127`，28.44 MB，仅 arm64-v8a。
