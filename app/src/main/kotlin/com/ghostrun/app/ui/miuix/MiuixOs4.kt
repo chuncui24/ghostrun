@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,8 +35,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -48,6 +46,7 @@ import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassCardDefaults
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonDefaults
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -76,8 +75,8 @@ internal fun MiuixOs4Button(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     role: GlassDialogButtonRole = GlassDialogButtonRole.Normal,
-    minHeight: Dp = 44.dp,
-    minWidth: Dp = 0.dp,
+    minHeight: Dp = GlassDialogButtonDefaults.MinHeight,
+    minWidth: Dp = GlassDialogButtonDefaults.MinWidth,
     onMap: Boolean = false,
     textStyle: TextStyle? = null,
 ) {
@@ -86,7 +85,7 @@ internal fun MiuixOs4Button(
     // 玻璃层仍保留按压/材质，只是底下有实色兜底。
     // 圆角对齐 Miuix `ButtonDefaults.cornerRadius = 16dp`（此前 26dp 会把 36~40dp 高的按钮
     // 压成 Material 大胶囊，用户实机反馈「不像 Miuix」）。
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(GhostShapes.control)
     val surfaced = if (onMap) {
         modifier
             .shadow(8.dp, shape, clip = false)
@@ -102,9 +101,9 @@ internal fun MiuixOs4Button(
         modifier = if (minWidth > 0.dp) surfaced.widthIn(min = minWidth) else surfaced,
         enabled = enabled,
         role = role,
-        cornerRadius = 16.dp,
+        cornerRadius = GlassDialogButtonDefaults.CornerRadius,
         minHeight = minHeight,
-        insideMargin = PaddingValues(horizontal = 13.dp),
+        insideMargin = GlassDialogButtonDefaults.InsideMargin,
     ) {
         Text(
             text = text,
@@ -274,7 +273,7 @@ internal fun MiuixOs4TopBlurBand(
  *
  * 之前直接套 Miuix `Button` / `GlassDialogButton`：前者在 44dp 行高里被 `insideMargin` 挤压，
  * 三个字只剩两个半；后者没有最小宽度，两个字的「保存」被裁成半个字。
- * 这里统一成：固定 44dp 高、最小宽度、图标 + 14sp/20sp 行高的单行文字，
+ * 这里统一成：40dp 高、最小宽度、图标 + 14sp/20sp 行高的单行文字，
  * 文字永不换行、不省略号，宽度不够时先把按钮撑宽。
  *
  * 选中态**只能用不透明色**（[secondaryContainer] 这类 tonal 色）：早期用
@@ -292,7 +291,7 @@ internal fun MiuixOs4Pill(
     primary: Boolean = false,
     active: Boolean = true,
     enabled: Boolean = true,
-    height: Dp = 44.dp,
+    height: Dp = 40.dp,
     minWidth: Dp = 0.dp,
     containerColor: Color? = null,
     contentColor: Color? = null,
@@ -307,37 +306,36 @@ internal fun MiuixOs4Pill(
         active -> MiuixTheme.colorScheme.onSurface
         else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
     }
-    val shape = RoundedCornerShape(16.dp)
-    Card(
-        onClick = { if (enabled) onClick() },
+    val shape = RoundedCornerShape(GhostShapes.control)
+    val disabledContainer = if (primary) {
+        MiuixTheme.colorScheme.disabledPrimaryButton
+    } else {
+        MiuixTheme.colorScheme.disabledSecondaryVariant
+    }
+    val disabledContent = if (primary) {
+        MiuixTheme.colorScheme.disabledOnPrimaryButton
+    } else {
+        MiuixTheme.colorScheme.disabledOnSecondaryVariant
+    }
+    Button(
+        onClick = onClick,
         modifier = modifier
-            .height(height)
-            .then(if (minWidth > 0.dp) Modifier.widthIn(min = minWidth) else Modifier)
-            // 不再画阴影：胶囊的高度只有 44dp，shadow 的扩散区会和相邻胶囊叠在一起，
-            // 看起来像两个按钮互相压住（实机反馈「右上角按钮有问题」）。
             .border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f), shape),
-        cornerRadius = 16.dp,
-        insideMargin = PaddingValues(0.dp),
-        colors = CardDefaults.defaultColors(color = container),
+        enabled = enabled,
+        cornerRadius = GhostShapes.control,
+        minWidth = minWidth,
+        minHeight = height,
+        colors = ButtonDefaults.buttonColors(
+            color = container,
+            disabledColor = disabledContainer,
+            contentColor = content,
+            disabledContentColor = disabledContent,
+        ),
+        insideMargin = PaddingValues(horizontal = 16.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxHeight()
-                // 纯文字胶囊（保存 / 标准图这类）要「最小宽度 + Center」才能真居中：
-                // 只靠 16dp 内边距时，文字贴着左边，右边留一大块空白（实机反馈「保存没居中」）。
-                // 注意不能用 `fillMaxWidth`——胶囊常在 Row 里当一个兄弟节点，
-                // fillMaxWidth 会吃到「剩余宽度」把整条顶栏撑满（实机截图里「保存」横跨半个屏幕、压住标题）。
-                // 带图标的胶囊保持「图标 + 文字」紧凑左对齐。
-                .then(
-                    if (icon == null && minWidth > 0.dp) {
-                        Modifier.defaultMinSize(minWidth = minWidth)
-                    } else {
-                        Modifier
-                    },
-                )
-                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (icon == null) Arrangement.Center else Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.Center,
         ) {
             if (icon != null) {
                 Icon(
@@ -356,6 +354,7 @@ internal fun MiuixOs4Pill(
                 softWrap = false,
                 maxLines = 1,
                 overflow = TextOverflow.Clip,
+                modifier = Modifier.padding(start = if (icon != null) 6.dp else 0.dp),
             )
         }
     }
@@ -376,7 +375,7 @@ internal fun MiuixOs4Pill(
 @Composable
 internal fun MiuixGlassPanel(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 23.dp,
+    cornerRadius: Dp = GhostShapes.mapOverlay,
     backdrop: Backdrop? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -424,36 +423,6 @@ internal fun MiuixGlassPanel(
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
     }
-}
-
-/**
- * 压在地图上的实心操作面板。
- *
- * 与 [MiuixGlassPanel] 分工不同：玻璃面板用于「看信息」的浮层（顶栏），保留 OS4 材质；
- * 底部操作条里全是按钮，玻璃的半透明底会让按钮和地图糊成一片（实机反馈「太虚」），
- * 因此这里用 Miuix 官方 [Card]：不透明 `surface` 底、16dp 标准圆角、阴影抬起。
- * 地图底图深浅不一，再补 1dp 极淡描边，保证边缘在地图上也清楚。
- */
-@Composable
-internal fun MiuixMapPanel(
-    modifier: Modifier = Modifier,
-    cornerRadius: Dp = 16.dp,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val shape = RoundedCornerShape(cornerRadius)
-    Card(
-        modifier = modifier
-            .shadow(8.dp, shape, clip = false)
-            .border(
-                width = 1.dp,
-                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f),
-                shape = shape,
-            ),
-        cornerRadius = cornerRadius,
-        insideMargin = PaddingValues(0.dp),
-        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surface),
-        content = content,
-    )
 }
 
 /**

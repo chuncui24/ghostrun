@@ -59,6 +59,8 @@ class OobeActions(
     val back: () -> Unit,
     val quit: () -> Unit,
     val refresh: () -> Unit,
+    /** Miuix 的分组式 OOBE 需要直接触发任意一步的动作，而不是只触发当前 step。 */
+    val runAction: (OobeActionKind) -> Unit = {},
 )
 
 /**
@@ -215,6 +217,7 @@ fun OobeScreen(
         back = ::back,
         quit = onFinished,
         refresh = ::refresh,
+        runAction = { kind -> run(kind) },
     )
 
     when (uiTheme) {

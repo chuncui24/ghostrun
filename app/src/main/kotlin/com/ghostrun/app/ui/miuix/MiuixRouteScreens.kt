@@ -1,35 +1,26 @@
 package com.ghostrun.app.ui.miuix
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,9 +35,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -62,6 +51,7 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -522,7 +512,7 @@ internal fun MiuixRouteEditorScreen(
                                 onSaveRoute?.invoke()
                             },
                             primary = true,
-                            // 与返回键同为 44dp；最小宽度兜住两个字，避免被裁成半个字。
+                            // 与返回键同为 40dp；最小宽度兜住两个字，避免被裁成半个字。
                             minWidth = 76.dp,
                         )
                     }
@@ -530,63 +520,19 @@ internal fun MiuixRouteEditorScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp),
+                            .height(45.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(
-                                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                    shape = RoundedCornerShape(14.dp),
-                                )
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = "搜索",
-                                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable { doSearch() },
-                            )
-                            BasicTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { doSearch() }),
-                                textStyle = TextStyle(
-                                    color = MiuixTheme.colorScheme.onBackground,
-                                    fontSize = 13.sp,
-                                ),
-                                decorationBox = { innerTextField ->
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            text = "搜地点 / 坐标…",
-                                            color = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.45f),
-                                            fontSize = 13.sp,
-                                        )
-                                    }
-                                    innerTextField()
-                                },
-                            )
-                            if (searchQuery.isNotEmpty()) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "清除",
-                                    tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable { searchQuery = "" },
-                                )
-                            }
-                        }
+                        InputField(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            onSearch = { doSearch() },
+                            expanded = false,
+                            onExpandedChange = {},
+                            modifier = Modifier.weight(1f),
+                            label = "搜地点或坐标",
+                        )
                         MapLayerTogglePill(
                             satelliteMap = satelliteMap,
                             onToggle = onToggleSatelliteMap,
@@ -814,7 +760,7 @@ internal fun MapLayerTogglePill(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // 与返回键同高同圆角：44dp 胶囊、14sp/20sp 单行文字。
+    // 与返回键同高同圆角：40dp 胶囊、14sp/20sp 单行文字。
     // 之前用 Miuix Button + insideMargin(vertical = 0) + height(44dp)，
     // 三个字被挤成「标准…」且字被裁掉半截（实机反馈「字体显示不正常」）。
     MiuixOs4Pill(

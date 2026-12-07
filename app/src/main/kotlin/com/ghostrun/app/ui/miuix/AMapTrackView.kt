@@ -187,7 +187,7 @@ private fun MiuixMapZoomControl(
 ) {
     MiuixGlassPanel(
         modifier = modifier.width(46.dp),
-        cornerRadius = 23.dp,
+        cornerRadius = GhostShapes.mapOverlay,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             IconButton(

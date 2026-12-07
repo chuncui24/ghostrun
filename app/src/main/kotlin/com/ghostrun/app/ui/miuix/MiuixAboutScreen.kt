@@ -26,9 +26,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +46,10 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ghostrun.app.BuildConfig
@@ -194,7 +195,7 @@ internal fun MiuixAboutScreen(onBack: () -> Unit) {
             navigationIcon = {
                 GlassIconButton(onClick = onBack) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        imageVector = MiuixIcons.Symbol.Back.toImageVector(),
                         contentDescription = "返回",
                     )
                 }
@@ -221,7 +222,7 @@ private fun AboutHero() {
         Box(
             modifier = Modifier
                 .size(88.dp)
-                .background(Color.White, RoundedCornerShape(22.dp)),
+                .background(Color.White, RoundedCornerShape(GhostShapes.card)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -254,7 +255,7 @@ private fun AboutHero() {
 private fun AboutCard(content: @Composable ColumnScope.() -> Unit) {
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 20.dp,
+        cornerRadius = GhostShapes.card,
         insideMargin = PaddingValues(0.dp),
         colors = GlassCardDefaults.colors(
             color = MiuixTheme.colorScheme.surface.copy(alpha = 0.74f),
@@ -282,12 +283,12 @@ private fun AboutRow(
             if (value != null) {
                 Text(
                     text = value,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    fontSize = 15.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                    fontSize = MiuixTheme.textStyles.body2.fontSize,
                 )
             }
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.onSurfaceVariantActions.copy(alpha = 0.7f),
                 modifier = Modifier

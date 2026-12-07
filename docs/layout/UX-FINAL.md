@@ -1346,12 +1346,12 @@ miuix 全家桶统一 `0.9.5-rc05`：`miuix-ui-android`、`miuix-preference-andr
 
 ### 43.1 按钮回到 Miuix 官方规格
 
-Miuix `ButtonDefaults` 的实测值（`miuix-ui-android-0.9.5-rc05` 字节码）：`minWidth = 58dp`、`minHeight = 40dp`、`cornerRadius = 16dp`、`insideMargin = 水平 13dp`。此前编辑页把 `TextButton` 压到 34dp 高、`insideMargin = 0`，`MapLayerTogglePill` 改成 20dp 圆角 / 34dp 高 / 10dp 内边距，底部还同时挂了 3 个 primary 实心块（已闭环 / 平滑 / 应用），既不符合尺寸规范，也没有主次层级。
+Miuix `ButtonDefaults` 的实测值（`miuix-ui-android-0.9.5-rc05` 字节码）：`minWidth = 58dp`、`minHeight = 40dp`、`cornerRadius = 16dp`、`insideMargin = 水平 16dp、垂直 13dp`。`GlassDialogButtonDefaults` 则是 `minHeight = 50dp`、`cornerRadius = 16dp`、`insideMargin = 水平 24dp`。此前编辑页把 `TextButton` 压到 34dp 高、`insideMargin = 0`，`MapLayerTogglePill` 改成 20dp 圆角 / 34dp 高 / 10dp 内边距，底部还同时挂了 3 个 primary 实心块（已闭环 / 平滑 / 应用），既不符合尺寸规范，也没有主次层级。
 
 - **路线处理四项**改成 `Button` 分段选择：未选透明底、选中 `secondaryContainer` 软底（与 `CleanMiuixTabRow` 的选中态同色），仍支持再点一次取消；「应用」是全页唯一的 `buttonColorsPrimary()` 实心主操作。
 - **闭环 / 已闭环、示例**回到 `Button` / `TextButton` 官方默认尺寸；撤销 / 清空继续用 `IconButton` 与 Miuix Symbol 图标。
-- **保存按钮与地图上的 `MiuixOs4Button`** 去掉 26dp 胶囊半径，统一 16dp；`minHeight` 40dp、`insideMargin` 13dp。
-- **`MapLayerTogglePill`** 去掉 20dp 圆角 / 34dp 高 / 10dp 内边距，回退到 `ButtonDefaults`。
+- **保存按钮与地图上的 `MiuixOs4Button`** 统一走官方 `GlassDialogButtonDefaults`：50dp 高、水平 24dp 内边距、16dp 圆角；不再手写 40dp / 13dp。
+- **`MapLayerTogglePill`** 改为 40dp 高、16dp 圆角、水平 16dp 内边距；不再 20dp 圆角 / 34dp 高 / 10dp 内边距。
 
 ### 43.2 撤销提示改成随状态实时计算
 
@@ -1413,15 +1413,15 @@ Miuix `ButtonDefaults` 的实测值（`miuix-ui-android-0.9.5-rc05` 字节码）
 - 框架 API < 102 时服务回调 `UNSUPPORTED`，UI 明确提示；不做降级为「重启目标应用」的自动操作。
 - 目标进程在重载期间死亡时回调 `PROCESS_DIED`，只计入失败汇总，不自动重试。
 
-## 46. 底部操作条改回实心 Card、处理按钮去透明（2026-12-07 第十八轮）
+## 46. 底部操作条材质与处理按钮去透明（2026-12-07 第十八轮，晚间修订）
 
 实机截图反馈：路线编辑页压在地图上的底部面板「太虚」，点名的部位是面板里的按钮——四个处理项里未选按钮是透明底，地图直接透上来；「应用」在未选处理项时是 disabled primary 的浅色块，叠在半透明玻璃上几乎看不出形状。
 
-### 46.1 底部操作面板改用 Miuix Card
+### 46.1 底部操作面板：最终保留玻璃 + 实心按钮
 
-- 新增 `MiuixOs4.kt` 的 `MiuixMapPanel`：内部是 Miuix 官方 `Card`，`surface` 不透明底、16dp 标准圆角、8dp 阴影 + 1dp `onSurface 6%` 描边。
-- 与 `MiuixGlassPanel` 的分工写死：玻璃面板只用于「看信息」的浮层（编辑页顶栏），凡是承载按钮的操作条一律用实心面板，避免按钮和地图糊在一起。
-- 编辑页底部操作条由 `MiuixGlassPanel` 换成 `MiuixMapPanel`，内边距 10dp → 12dp。
+- 曾新增 `MiuixOs4.kt` 的 `MiuixMapPanel`（Miuix `Card`、`surface` 不透明底、16dp 圆角），但实机反馈它在地图上像一块「死白方块」，最终回退到 `MiuixGlassPanel`；该函数已无调用并删除。
+- 最终规则：**操作条允许使用玻璃面板**，但按钮本身必须是不透明或 tonal 实底，且与地图有足够对比度；禁止整排透明按钮直接压在玻璃上。
+- 三个地图页的底部操作条统一保持 `MiuixGlassPanel` + 实心/tonal 按钮；顶栏信息浮层同样用玻璃。
 
 ### 46.2 处理按钮不再用透明底
 
@@ -1440,7 +1440,7 @@ Miuix `ButtonDefaults` 的实测值（`miuix-ui-android-0.9.5-rc05` 字节码）
 
 ### 47.1 地图页顶栏：胶囊控件统一成 `MiuixOs4Pill`
 
-- 新增 `MiuixOs4.kt` 的 `MiuixOs4Pill`：固定 44dp 高、最小宽度（`minWidth`）、`surfaceContainer`/主题色实底、1dp 描边、6dp 阴影，内容 = 18dp 图标 + 14sp/20sp 单行文字（`softWrap = false`、`overflow = Clip`，不再出现省略号把汉字裁掉半截）。
+- 新增 `MiuixOs4.kt` 的 `MiuixOs4Pill`：40dp 高、最小宽度（`minWidth`）、`surfaceContainer`/主题色实底、1dp 描边，内容 = 18dp 图标 + 14sp/20sp 单行文字（`softWrap = false`、`overflow = Clip`，不再出现省略号把汉字裁掉半截）；圆角 16dp、无阴影。
 - 根因：`MapLayerTogglePill` 之前是 Miuix `Button` + `height(44dp)` + `insideMargin(vertical = 0)`，三个字被挤成两个半；同行的「保存」走 `GlassDialogButton` 没有最小宽度，两个字被裁。两者都换成 `MiuixOs4Pill`。
 - `FollowLocationPill` 同步换成 `MiuixOs4Pill`（96dp 最小宽度），与返回键、底图胶囊同高同圆角（16dp），选中态用 `primary 14%` 底 + `primary` 文字。
 - 模拟页顶栏由「单行：返回 + 标题 + 两个胶囊」改成「两行：返回 + 标题 / 空白 + 底图 + 跟随」，录制页原本就是两行，三个地图页现在结构一致。
@@ -1485,9 +1485,9 @@ Miuix `ButtonDefaults` 的实测值（`miuix-ui-android-0.9.5-rc05` 字节码）
 
 - 半透明底是真凶：选中态原来是 `primary.copy(alpha = 0.14f)`，半透明填充会把 `Card`（`squircleSurface`）底下的阴影透出来，浅色玻璃面板上就变成一块发灰的脏色，「跟随」实机看起来又暗又糊。
 - 改成 `lerp(surfaceContainerHigh, primary, 0.20f)` 的**不透明**调和色 + `primary` 文字；未选中仍是 `surfaceContainerHigh` + `onSurface`。
-- 去掉胶囊的 `shadow`：44dp 高的小胶囊，阴影扩散区和相邻胶囊叠在一起，看起来像两个按钮互相压住。
+- 去掉胶囊的 `shadow`：40dp 高的小胶囊，阴影扩散区和相邻胶囊叠在一起，看起来像两个按钮互相压住。
 - 尺寸：`minWidth` 96 → 104dp，左右内边距 14 → 16dp，图标 18dp + 间距 6dp + 三个 14sp 汉字 ≈ 98dp，留 6dp 余量，不再贴边。
-- 布局：模拟页第二行由「weight 占位 + 右对齐」改成「左对齐 + 尾部占位」，胶囊跟在标题下方，不再挤在面板右下角；编辑页底图胶囊去掉 `height(40.dp)` 的覆盖，和返回键、跟随胶囊同为 44dp。
+- 布局：模拟页第二行最终采用「weight 占位 + 右对齐」，与路线编辑页「搜索框占满 + 胶囊收在右端」一致；胶囊不再挤在标题下方，也不再贴左。编辑页底图胶囊去掉 `height(40.dp)` 的覆盖，和返回键、跟随胶囊同为 40dp。
 
 ---
 
@@ -1634,3 +1634,30 @@ Miuix `ButtonDefaults` 的实测值（`miuix-ui-android-0.9.5-rc05` 字节码）
 
 - 不要用 `tools:node="remove"` 去「删」根本不存在的权限：清单合并器会为每一条刷 `no other declaration present` warning，lint 还会报 `PermissionImpliesUnsupportedChromeOsHardware`（本轮试过，7 个 error 直接打断 `check`）。
 - 权限页要「变干净」只能靠不声明 + 不调用；需要某个能力（剪贴板一键复制、传感器、媒体音量）就得接受对应条目出现。新增权限必须同步本节的表。
+
+## 53. Miuix OOBE 改为 HyperOS 风格（2026-12-07）
+
+### 53.1 现状与结论
+
+Miuix 官方仓库没有独立的 OOBE / Onboarding 页面或组件：`example` 模块只有 `MainPage` / `SettingsPage` / `AboutPage` / `ComponentPage` / `GlassPage` 等通用组件页，检索 `Oobe|OOBE|Onboarding|Welcome|FirstRun|Intro` 无页面级命中。因此不能照搬官方模板，只能在官方组件上自建。
+
+### 53.2 新结构（参考 HyperCeiler 内置原生 OOBE）
+
+HyperCeiler 2.11.171 的 APK 内含 HyperOS 原生 `fan.provision` OOBE。拆包规格：启动页 90dp 图标 + 320x45 字标 + 70dp 圆形下一步 + 全屏奶油白→粉→长春花蓝渐变；详情页 56dp 顶栏（40dp 返回）、70dp 预览图、32sp 居中标题、14sp 副标题、50dp 主按钮（最大 336dp）；完成页 90dp 图标 + 字标 + 24sp 状态 + 50dp 按钮；原生 OOBE 无进度条。
+
+`app/src/main/kotlin/com/ghostrun/app/ui/oobe/MiuixOobeContent.kt` 不再把 10 个步骤逐页换皮，而是按原版 5 页流程重排：
+
+- 启动页：固定奶油白→粉→长春花蓝渐变、104dp 品牌图标、32sp `GhostRun` 字标、70dp 黑色 60% 圆（白色 31×22 箭头）；没有顶栏、进度条、说明段落和要点列表。
+- 权限设置：56dp 顶栏（40dp 返回）、70dp 预览图、32sp `title1` 居中标题、14sp `body2` 副标题；权限项合并为两组 56dp 列表行，行右侧只放状态图标，整行轻触触发对应授权动作；底部 50dp 主按钮（最大 336dp）+ 40dp「跳过」。
+- 注入作用域：同一套详情模板 + `MiuixScopeSelector`；作用域申请仍走官方组件，底部「下一步」。
+- 协议与声明：同一套详情模板 + 说明卡 + 40dp 复选框；未勾选时「下一步」禁用，仍保留「跳过」。
+- 完成页：96dp 品牌图标 + `GhostRun` 32sp 字标 + 24sp 状态 + 50dp「开始使用」；不再堆放检查汇总卡。
+- 页面切换 220ms 淡入 / 140ms 淡出；返回由每页顶部返回键和系统返回共同承担，完成页不再提供返回。
+
+### 53.3 硬规则
+
+- OOBE 标题只用 Miuix `title1`（32sp）；完成页状态用 `title2`（24sp）；正文 `body1` / `body2`；说明 `footnote1` / `footnote2`。不要手写 26/35/38sp。
+- 主按钮 50dp、文字按钮与顶部返回 40dp；启动页圆形下一步 70dp / 35dp 圆角，必须用官方 `IconButton`，不要自绘。
+- 不再恢复进度条；原版没有页数，OOBE 也不再显示 `N / M`。
+- 启动页固定浅色原生渐变，不随深色主题降级；字体与圆钮用固定深色/黑色，进入该页时强制深色状态栏图标，离开后恢复主题对应图标。
+- 真机验收至少覆盖 360dp / 411dp 两种宽度：启动页圆钮是否居中、权限行 56dp 是否被文字撑高、底部固定条是否遮挡内容。
