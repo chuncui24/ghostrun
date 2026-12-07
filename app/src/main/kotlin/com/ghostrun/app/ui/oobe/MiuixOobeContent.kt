@@ -5,10 +5,10 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ghostrun.app.R
@@ -115,37 +116,65 @@ internal fun MiuixOobeContent(model: OobeUiModel, actions: OobeActions) {
         page -= 1
     }
 
-    AnimatedContent(
-        targetState = page,
-        modifier = Modifier.fillMaxSize(),
-        transitionSpec = {
-            fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(140))
-        },
-        label = "miuixOobePage",
-    ) { current ->
-        when (current) {
-            PAGE_WELCOME -> StartupPage(onNext = { page = PAGE_PERMISSIONS })
-            PAGE_PERMISSIONS -> PermissionPage(
-                model = model,
-                actions = actions,
-                onBack = { page = PAGE_WELCOME },
-                onNext = { page = PAGE_SCOPE },
-                onScope = { page = PAGE_SCOPE },
-            )
-            PAGE_SCOPE -> ScopePage(
-                model = model,
-                actions = actions,
-                scopeEditor = scopeEditor,
-                onBack = { page = PAGE_PERMISSIONS },
-                onNext = { page = PAGE_NOTICE },
-            )
-            PAGE_NOTICE -> NoticePage(
-                agreed = agreed,
-                onAgreedChange = { agreed = it },
-                onBack = { page = PAGE_SCOPE },
-                onNext = { page = PAGE_FINISH },
-            )
-            PAGE_FINISH -> FinishPage(model = model, actions = actions)
+    // 屏幕底色单独一层：转场只动页面内容，底色永远是这块不透明 surface。
+    // 之前底色画在各页自己的 Box 里，跨页 alpha 一叠加，窗口黑底就会透上来，
+    // 观感就是「切页的时候背景闪一下」。
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MiuixTheme.colorScheme.surface),
+    ) {
+        AnimatedContent(
+            targetState = page,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                // 全屏页之间禁止跨页 alpha（§28）：旧页原地保持不透明，新页整幅推入；
+                // 返回时新旧角色对调，旧页整幅滑出。任何一帧都至少有一张不透明页盖满屏幕。
+                val goingForward = targetState > initialState
+                val spec = tween<IntOffset>(durationMillis = if (goingForward) 260 else 240)
+                if (goingForward) {
+                    ContentTransform(
+                        targetContentEnter = slideInHorizontally(spec) { it },
+                        // 1px 而非 0：0px 退出会被 Compose 当成已完成，旧页提前移除（§37.9）。
+                        initialContentExit = slideOutHorizontally(spec) { 1 },
+                        targetContentZIndex = 1f,
+                        sizeTransform = null,
+                    )
+                } else {
+                    ContentTransform(
+                        targetContentEnter = slideInHorizontally(spec) { 1 },
+                        initialContentExit = slideOutHorizontally(spec) { it },
+                        targetContentZIndex = -1f,
+                        sizeTransform = null,
+                    )
+                }
+            },
+            label = "miuixOobePage",
+        ) { current ->
+            when (current) {
+                PAGE_WELCOME -> StartupPage(onNext = { page = PAGE_PERMISSIONS })
+                PAGE_PERMISSIONS -> PermissionPage(
+                    model = model,
+                    actions = actions,
+                    onBack = { page = PAGE_WELCOME },
+                    onNext = { page = PAGE_SCOPE },
+                    onScope = { page = PAGE_SCOPE },
+                )
+                PAGE_SCOPE -> ScopePage(
+                    model = model,
+                    actions = actions,
+                    scopeEditor = scopeEditor,
+                    onBack = { page = PAGE_PERMISSIONS },
+                    onNext = { page = PAGE_NOTICE },
+                )
+                PAGE_NOTICE -> NoticePage(
+                    agreed = agreed,
+                    onAgreedChange = { agreed = it },
+                    onBack = { page = PAGE_SCOPE },
+                    onNext = { page = PAGE_FINISH },
+                )
+                PAGE_FINISH -> FinishPage(model = model, actions = actions)
+            }
         }
     }
 }
