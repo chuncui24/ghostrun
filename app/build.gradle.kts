@@ -115,6 +115,14 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+
+        // 【暂缓】PR #45 的体积优化（resourceConfigurations 资源裁剪、META-INF 排除、
+        // dex.useLegacyPackaging）已撤回，见 PR #46。恢复时的注意事项：
+        //   - 理由已修正：当初顾虑「dex 压缩拖慢冷启动」经实机验证**不成立**（实测冷启动极快），
+        //     所以这不是性能决策，而是**阶段优先级**——当前以写功能为主，暂缓非关键的体积优化，
+        //     同时减少构建配置变量，便于排查功能问题。
+        //   - 待功能稳定后重新评估体积时，可参考 PR #45 的原实现整体恢复。
+        //   - 其中 exclude(org.json) 已保留在上方 dependencies 中，属于正确性修复，无需重做。
     }
 }
 
