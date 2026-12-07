@@ -6,6 +6,7 @@ import com.ghostrun.app.MainUiState
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.ui.m3e.MainScreen as M3eMainScreen
 import com.ghostrun.app.ui.miuix.MainScreen as MiuixMainScreen
+import com.ghostrun.app.ui.oobe.OobeScreen
 import com.ghostrun.app.ui.theme.GhostRunTheme
 
 /**
@@ -22,6 +23,15 @@ fun GhostRunRoot(
     onRequestMockPermission: () -> Unit,
 ) {
     GhostRunTheme {
+        if (state.showOobe) {
+            // 首次启动 / 设置里重新进入：独立整屏，不参与主壳的三 tab 与二级页转场（issue #30）。
+            OobeScreen(
+                uiTheme = state.uiTheme,
+                themeMode = state.themeMode,
+                monetEnabled = state.monetEnabled,
+                onFinished = actions::onFinishOobe,
+            )
+        } else {
         when (state.uiTheme) {
             AppUiTheme.MIUIX -> MiuixMainScreen(
                 permissionGranted = state.permissionGranted,
@@ -78,9 +88,11 @@ fun GhostRunRoot(
                 onStopRecording = actions::onStopRecording,
                 onSaveRecordedTrack = actions::onSaveRecordedTrack,
                 onRequestMockPermission = onRequestMockPermission,
+                onOpenOobe = actions::onOpenOobe,
+                openSimulateTick = state.openSimulateTick,
             )
 
-            AppUiTheme.MD3E -> M3eMainScreen(
+            AppUiTheme.MD3E, AppUiTheme.COUI -> M3eMainScreen(
                 permissionGranted = state.permissionGranted,
                 onRequestPermission = onRequestPermission,
                 track = state.activeTrack,
@@ -135,7 +147,15 @@ fun GhostRunRoot(
                 onStopRecording = actions::onStopRecording,
                 onSaveRecordedTrack = actions::onSaveRecordedTrack,
                 onRequestMockPermission = onRequestMockPermission,
+                onOpenOobe = actions::onOpenOobe,
+                openSimulateTick = state.openSimulateTick,
+                skin = if (state.uiTheme == AppUiTheme.COUI) {
+                    com.ghostrun.app.ui.m3e.M3eSkin.COUI
+                } else {
+                    com.ghostrun.app.ui.m3e.M3eSkin.MD3E
+                },
             )
+        }
         }
     }
 }

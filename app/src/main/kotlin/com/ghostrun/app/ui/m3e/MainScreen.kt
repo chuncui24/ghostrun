@@ -1,5 +1,6 @@
 package com.ghostrun.app.ui.m3e
 
+import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
@@ -34,6 +35,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +73,12 @@ import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackRecorderState
 import com.ghostrun.core.sim.SimulationConfig
+import com.itos.coui.backdrop.ProvideCouiBackdrop
+import com.itos.coui.backdrop.couiBackdrop
+import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.effect.CouiFloatingRenderer
+import com.itos.coui.navigation.CouiNavigationItem
+import com.itos.coui.navigation.NavigationBar as CouiNavigationBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
@@ -141,6 +151,12 @@ fun MainScreen(
     onStopRecording: () -> Unit = {},
     onSaveRecordedTrack: (Track) -> Unit = {},
     onRequestMockPermission: () -> Unit,
+    /** 设置页「首次启动引导」重入入口（issue #30）。 */
+    onOpenOobe: () -> Unit = {},
+    /** 通知点进来时 +1：主壳切到「路径 → 模拟」。 */
+    openSimulateTick: Int = 0,
+    /** 设计原语：MD3E 或 COUI（第三套 ColorOS 皮肤）。 */
+    skin: M3eSkin = M3eSkin.MD3E,
 ) {
     val context = LocalContext.current
     var environmentChecks by remember { mutableStateOf(listOf<EnvCheck>()) }
@@ -164,6 +180,7 @@ fun MainScreen(
         onMonetChange = onMonetChange,
         onUseSatelliteMapChange = onUseSatelliteMapChange,
         onWifiBlockModeChange = onWifiBlockModeChange,
+        onOpenOobe = onOpenOobe,
     )
 
     LaunchedEffect(Unit) {
@@ -180,6 +197,16 @@ fun MainScreen(
     // 录制页「有未保存轨迹时先弹确认」的触发计数：返回手势/返回键只负责 +1，
     // 由录制页自己决定弹不弹（与 Miuix 侧 recordExitPromptTick 同一做法）。
     var recordExitPromptTick by remember { mutableIntStateOf(0) }
+
+    // 实况通知 / 常驻通知点进来：直接落到「路径 → 模拟」。
+    // 没有可用路线（服务已停、路线被删）时退回路径列表，不硬进空模拟页。
+    LaunchedEffect(openSimulateTick) {
+        if (openSimulateTick <= 0) return@LaunchedEffect
+        settingsStage = 0
+        showPermissionGuide = false
+        currentPage = 1
+        pathStage = if (tracks.isNotEmpty()) 2 else 0
+    }
 
     // 滚动状态提升到这里：转场期间旧页仍被 AnimatedContent 保持在合成里，
     // 共用同一个 ScrollState 才能保证返回时位置和离开前完全一致（与 Miuix 侧同一思路）。
@@ -290,12 +317,29 @@ fun MainScreen(
         }
     }
 
-    M3eTheme(dark = dark, monet = monetEnabled) {
+    val couiSkin = skin == M3eSkin.COUI
+    // COUI 底栏是真正的玻璃材质，需要一份「不含底栏自身」的页面图层做采样。
+    val navBackdrop = rememberCouiBackdrop(diagnosticName = "m3e-nav")
+    // RuntimeShader 创建可能失败（ROM 裁剪）：失败就退回 MD3E 药丸底栏，不崩。
+    val couiNavRenderer = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching { CouiFloatingRenderer() }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    M3eTheme(dark = dark, monet = monetEnabled && !couiSkin, skin = skin) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background),
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (couiSkin) Modifier.couiBackdrop(navBackdrop) else Modifier),
+            ) {
             AnimatedContent(
                 targetState = Triple(currentPage, pathStage, settingsStage),
                 // 预测性返回的几何：手势进行中容器里只有当前页，所以这层变换只作用在当前页上，
@@ -469,27 +513,52 @@ fun MainScreen(
                 }
             }
 
+            }
+
             if (!isDetail) {
-                M3eFloatingNavBar(
-                    selected = currentPage,
-                    onSelect = { index ->
-                        currentPage = index
-                        pathStage = 0
-                        settingsStage = 0
-                        showPermissionGuide = false
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(
-                            start = M3eSpace.d24,
-                            end = M3eSpace.d24,
-                            bottom = navBarSpace + M3eSpace.d12,
-                        ),
-                )
+                val selectPage: (Int) -> Unit = { index ->
+                    currentPage = index
+                    pathStage = 0
+                    settingsStage = 0
+                    showPermissionGuide = false
+                }
+                if (couiSkin && Build.VERSION.SDK_INT >= 34 && couiNavRenderer != null) {
+                    // ColorOS 悬浮胶囊底栏：玻璃材质由 COUI 自己画，页面图层只负责提供采样源。
+                    // 低版本（31–33）没有 RuntimeShader，退回 MD3E 药丸底栏。
+                    Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+                        ProvideCouiBackdrop(navBackdrop) {
+                            CouiNavigationBar(
+                                renderer = couiNavRenderer,
+                                items = M3eCouiNavItems,
+                                selectedIndex = currentPage,
+                                onSelection = selectPage,
+                            )
+                        }
+                    }
+                } else {
+                    M3eFloatingNavBar(
+                        selected = currentPage,
+                        onSelect = selectPage,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(
+                                start = M3eSpace.d24,
+                                end = M3eSpace.d24,
+                                bottom = navBarSpace + M3eSpace.d12,
+                            ),
+                    )
+                }
             }
         }
     }
 }
+
+/** COUI 底栏条目：未选中用 Outlined，选中换 Filled（ColorOS 的配对规则）。 */
+private val M3eCouiNavItems = listOf(
+    CouiNavigationItem(title = "首页", icon = Icons.Outlined.Home, selectedIcon = Icons.Filled.Home),
+    CouiNavigationItem(title = "路径", icon = Icons.Outlined.Map, selectedIcon = Icons.Filled.Map),
+    CouiNavigationItem(title = "设置", icon = Icons.Outlined.Settings, selectedIcon = Icons.Filled.Settings),
+)
 
 private data class M3eNavItem(val label: String, val icon: ImageVector)
 

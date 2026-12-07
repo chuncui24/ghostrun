@@ -147,6 +147,10 @@ dependencies {
     // Miuix 官方 Symbol 图标（Undo / Delete 等），与 Miuix 组件同版本。
     implementation("top.yukonga.miuix.kmp:miuix-icons-symbol-android:0.9.5-rc05")
 
+    // COUI-Kit：第三套界面（ColorOS 17 风格）。与 Miuix / MD3E 同包共存，
+    // 只在 AppUiTheme.COUI 下走 COUI 原语，不替换 Material3 的全局策略。
+    implementation(libs.coui)
+
     // AndroidX
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

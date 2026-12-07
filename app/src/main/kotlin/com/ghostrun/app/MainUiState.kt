@@ -47,6 +47,21 @@ data class MainUiState(
     val gpsProviderEnabled: Boolean = true,
     val simPoint: GeoPoint? = null,
     val speedHistory: List<Double> = emptyList(),
+    /**
+     * 是否显示首次启动引导（issue #30）。
+     *
+     * 首启由 [SettingsStore.oobeCompleted] 决定；设置页「首次启动引导」会把这里重新置 true，
+     * 只重放引导，不动任何配置。
+     */
+    val showOobe: Boolean = false,
+    /**
+     * 「打开模拟页」请求计数。
+     *
+     * 实况通知 / 常驻通知点进来时由 [MainViewModel.handleIntent] +1，
+     * 主壳把这个值当一次事件消费：切到路径 tab 并进入模拟页。
+     * 用计数而不是布尔，连续点两次通知也能各触发一次。
+     */
+    val openSimulateTick: Int = 0,
 ) {
     /** 当前选中路线；id 失效回退首条；空库给一个安全的空路线。 */
     val activeTrack: Track = tracks.firstOrNull { it.id == activeTrackId }
@@ -99,6 +114,12 @@ interface MainUiActions {
     fun onMonetChange(enabled: Boolean)
     fun onUseSatelliteMapChange(enabled: Boolean)
     fun onWifiBlockModeChange(mode: WifiBlockMode)
+
+    /** 重新进入首次启动引导（issue #30）。 */
+    fun onOpenOobe()
+
+    /** 引导结束（完成或跳过）：落盘标记，之后不再主动出现。 */
+    fun onFinishOobe()
 
     fun onStart()
     fun onPause()

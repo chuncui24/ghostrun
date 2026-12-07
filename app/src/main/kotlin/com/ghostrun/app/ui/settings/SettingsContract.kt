@@ -38,4 +38,6 @@ class SettingsActions(
     val onMonetChange: (Boolean) -> Unit,
     val onUseSatelliteMapChange: (Boolean) -> Unit,
     val onWifiBlockModeChange: (WifiBlockMode) -> Unit,
+    /** 重新进入首次启动引导（issue #30）；只重放引导，不改配置。 */
+    val onOpenOobe: () -> Unit = {},
 )

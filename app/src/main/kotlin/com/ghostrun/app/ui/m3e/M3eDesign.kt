@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -33,13 +34,28 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.itos.coui.button.Button as CouiButton
+import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.layout.Divider as CouiDivider
+import com.itos.coui.layout.Item as CouiItem
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text as CouiText
+import com.itos.coui.text.rememberCouiTextStyle
+import com.itos.coui.theme.CouiColorScheme
+import com.itos.coui.theme.CouiTheme
+import com.itos.coui.theme.LocalCouiDarkTheme
 
 /**
  * MD3E（Material 3 Expressive）设计套件。
@@ -125,13 +141,44 @@ private val M3eShapes = Shapes(
     extraLarge = RoundedCornerShape(30.dp),
 )
 
+/**
+ * 同一套页面结构下的两种设计原语。
+ *
+ * - [MD3E]：Material 3 表达性（原有实现）；
+ * - [COUI]：COUI-Kit / ColorOS 17（第三套界面，卡片、行、按钮、底栏换成 COUI 组件）。
+ */
+enum class M3eSkin { MD3E, COUI }
+
+internal val LocalM3eSkin = staticCompositionLocalOf { M3eSkin.MD3E }
+
 /** MD3E 主题壳：浅色/深色由外部决定，不跟随 Miuix 的 ThemeController。 */
 @Composable
 internal fun M3eTheme(
     dark: Boolean,
     monet: Boolean = false,
+    skin: M3eSkin = M3eSkin.MD3E,
     content: @Composable () -> Unit,
 ) {
+    if (skin == M3eSkin.COUI) {
+        // COUI 自带 ColorOS 色板，不接 Monet：壁纸取色会把强调色改成蓝紫，
+        // 和 COUI 的白卡/黑色底不搭。
+        CouiTheme(darkTheme = dark) {
+            val scheme = couiMaterialScheme(dark, CouiTheme.colorScheme)
+            CompositionLocalProvider(
+                LocalM3eDark provides dark,
+                LocalM3eSkin provides M3eSkin.COUI,
+                LocalCouiDarkTheme provides dark,
+            ) {
+                MaterialTheme(
+                    colorScheme = scheme,
+                    shapes = M3eShapes,
+                    typography = M3eTypography,
+                    content = content,
+                )
+            }
+        }
+        return
+    }
     val context = LocalContext.current
     val colorScheme = when {
         !monet -> if (dark) M3eDarkColors else M3eLightColors
@@ -150,9 +197,92 @@ internal fun M3eTheme(
     }
 }
 
+/**
+ * COUI 色板 → Material 3 ColorScheme。
+ *
+ * 页面/卡片/文字直接用 COUI 的原生值；容器色用强调色的低透明度叠色，
+ * 这样首页状态卡、主按钮在浅色和深色下都还是 ColorOS 的蓝白调。
+ */
+private fun couiMaterialScheme(dark: Boolean, c: CouiColorScheme) = if (dark) {
+    darkColorScheme(
+        primary = c.accent,
+        onPrimary = c.onAccent,
+        primaryContainer = c.accent.copy(alpha = 0.24f),
+        onPrimaryContainer = c.onSurface,
+        secondary = c.accent,
+        onSecondary = c.onAccent,
+        secondaryContainer = c.container,
+        onSecondaryContainer = c.onSurface,
+        tertiary = c.accent,
+        onTertiary = c.onAccent,
+        tertiaryContainer = Color(0xFFFFB74D).copy(alpha = 0.24f),
+        onTertiaryContainer = c.onSurface,
+        error = Color(0xFFFF6B6B),
+        onError = Color.Black,
+        errorContainer = Color(0xFFFF6B6B).copy(alpha = 0.24f),
+        onErrorContainer = c.onSurface,
+        background = c.background,
+        onBackground = c.onSurface,
+        surface = c.background,
+        onSurface = c.onSurface,
+        surfaceVariant = c.container,
+        onSurfaceVariant = c.onSurfaceVariant,
+        surfaceContainerLowest = c.background,
+        surfaceContainerLow = c.card,
+        surfaceContainer = c.card,
+        surfaceContainerHigh = c.card,
+        surfaceContainerHighest = c.onSurface.copy(alpha = 0.10f),
+        outline = c.onSurfaceVariant,
+        outlineVariant = c.outlineVariant,
+    )
+} else {
+    lightColorScheme(
+        primary = c.accent,
+        onPrimary = c.onAccent,
+        primaryContainer = c.accent.copy(alpha = 0.14f),
+        onPrimaryContainer = c.onSurface,
+        secondary = c.accent,
+        onSecondary = c.onAccent,
+        secondaryContainer = c.container,
+        onSecondaryContainer = c.onSurface,
+        tertiary = c.accent,
+        onTertiary = c.onAccent,
+        tertiaryContainer = Color(0xFFFFB74D).copy(alpha = 0.20f),
+        onTertiaryContainer = c.onSurface,
+        error = Color(0xFFD93036),
+        onError = Color.White,
+        errorContainer = Color(0xFFD93036).copy(alpha = 0.14f),
+        onErrorContainer = c.onSurface,
+        background = c.background,
+        onBackground = c.onSurface,
+        surface = c.background,
+        onSurface = c.onSurface,
+        surfaceVariant = c.container,
+        onSurfaceVariant = c.onSurfaceVariant,
+        surfaceContainerLowest = Color.White,
+        surfaceContainerLow = c.card,
+        surfaceContainer = c.card,
+        surfaceContainerHigh = c.card,
+        surfaceContainerHighest = c.onSurface.copy(alpha = 0.06f),
+        outline = c.onSurfaceVariant,
+        outlineVariant = c.outlineVariant,
+    )
+}
+
 /** 分区标签：卡片组的标题，小号 + 次级色 + 略宽字距。 */
 @Composable
 internal fun M3eSectionLabel(text: String, modifier: Modifier = Modifier) {
+    if (LocalM3eSkin.current == M3eSkin.COUI) {
+        // COUI GroupTitle：12sp、距屏幕左缘 32dp（页面外层已留 20dp，这里补 12dp）。
+        CouiText(
+            text = text,
+            kind = CouiTextKind.GroupTitle,
+            color = CouiTheme.colorScheme.onSurfaceVariant,
+            modifier = modifier.padding(start = 12.dp, top = 22.dp, bottom = 6.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+        )
+        return
+    }
     Text(
         text = text,
         modifier = modifier.padding(start = M3eSpace.d4, top = M3eSpace.d8, bottom = M3eSpace.d2),
@@ -170,6 +300,24 @@ internal fun M3eCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(M3eRadius.card)
+    if (LocalM3eSkin.current == M3eSkin.COUI) {
+        // COUI 的分组卡片是 24dp 圆角 + 纯色卡面；页面外层已有 20dp 边距，
+        // 这里不再套 Group（否则左右会叠成 36dp）。
+        val cardColor = if (color == MaterialTheme.colorScheme.surfaceContainer) {
+            CouiTheme.colorScheme.card
+        } else {
+            color
+        }
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(cardColor)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            content = content,
+        )
+        return
+    }
     if (onClick == null) {
         Card(
             modifier = modifier.fillMaxWidth(),
@@ -205,6 +353,59 @@ internal fun M3eRow(
     onClick: (() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
+    if (LocalM3eSkin.current == M3eSkin.COUI) {
+        val accent = CouiTheme.colorScheme.accent
+        val iconVector = icon
+        CouiItem(
+            modifier = modifier,
+            icon = iconVector?.let {
+                {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(accent.copy(alpha = 0.12f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = it,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            },
+            title = {
+                CouiText(
+                    text = title,
+                    kind = CouiTextKind.ItemTitle,
+                    color = CouiTheme.colorScheme.onSurface,
+                )
+            },
+            summary = subtitle?.takeIf { it.isNotBlank() }?.let {
+                {
+                    CouiText(
+                        text = it,
+                        kind = CouiTextKind.ItemSummary,
+                        color = CouiTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            trailing = {
+                // COUI Item 的 trailing 不是 RowScope：在外层自建 Row 后再把原来的
+                // RowScope 内容放进去，避免调用方的 Modifier.weight 等扩展失效。
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(M3eSpace.d6),
+                ) {
+                    trailing?.invoke(this)
+                }
+            },
+            onClick = onClick,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+        )
+        return
+    }
     val base = modifier
         .fillMaxWidth()
         .then(if (onClick != null) Modifier.clickableRow(onClick) else Modifier)
@@ -266,6 +467,10 @@ private fun Modifier.clickableRow(onClick: () -> Unit): Modifier = clickable(onC
 /** 卡片内分隔线：左右留 18dp，与行文字对齐。 */
 @Composable
 internal fun M3eDivider() {
+    if (LocalM3eSkin.current == M3eSkin.COUI) {
+        CouiDivider(startIndent = 18.dp, endIndent = 18.dp)
+        return
+    }
     HorizontalDivider(
         modifier = Modifier.padding(horizontal = M3eSpace.d18),
         thickness = 1.dp,
@@ -286,6 +491,18 @@ internal fun M3ePillButton(
     containerColor: Color? = null,
     contentColor: Color? = null,
 ) {
+    if (LocalM3eSkin.current == M3eSkin.COUI) {
+        // COUI 胶囊按钮：主操作用 Primary（强调色实心），次操作用 Secondary（浅填色）。
+        // 不能用原先的 Material Surface：ColorOS 的按钮高度/圆角/按压态都由组件自己管。
+        CouiButton(
+            modifier = modifier,
+            text = text,
+            onClick = onClick,
+            enabled = enabled,
+            style = if (primary) CouiButtonStyle.Primary else CouiButtonStyle.Secondary,
+        )
+        return
+    }
     val container = containerColor ?: when {
         !enabled -> MaterialTheme.colorScheme.surfaceContainerHighest
         primary -> MaterialTheme.colorScheme.primary
@@ -296,17 +513,20 @@ internal fun M3ePillButton(
         primary -> MaterialTheme.colorScheme.onPrimary
         else -> MaterialTheme.colorScheme.onSecondaryContainer
     }
-    Surface(
-        modifier = modifier.height(48.dp),
-        shape = CircleShape,
-        color = container,
-        onClick = onClick,
-        enabled = enabled,
+    // 不能用 Surface + fillMaxSize：Surface 在 Row 的非加权子项里拿到的 maxWidth 是整行宽，
+    // 内容 fillMaxSize 会把尾随区撑满，左侧 weight(1f) 的文字列被压成 1 个字宽
+    // （实机：权限引导的「定位权限 / ACCESS_FINE_LOCATION…」竖排成一根线，按钮拉满整卡）。
+    // 用 Box 自绘：宽度跟随内容（或调用方给的 weight），高度固定 48dp，内容始终居中。
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .clip(CircleShape)
+            .background(container)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = horizontalPadding),
+        contentAlignment = Alignment.Center,
     ) {
-        // Surface 的 content 会被撑满（propagateMinConstraints），
-        // Row 必须 fillMaxSize + 居中对齐，否则文字会贴在左上角（实机反馈过）。
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPadding),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
@@ -335,6 +555,47 @@ internal fun M3eLargeHeader(
     accent: String? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
+    if (LocalM3eSkin.current == M3eSkin.COUI) {
+        // ColorOS 大标题：系统 semibold、32sp，双色标题的强调段用主题蓝。
+        // HomeTitle 原始 40sp 在 1080p 手机上会把「GhostRun」挤出屏幕，压到 32。
+        val titleStyle = rememberCouiTextStyle(CouiTextKind.HomeTitle)
+            .copy(fontSize = 32.sp, lineHeight = 40.sp)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(modifier = Modifier.weight(1f)) {
+                    BasicText(
+                        text = title,
+                        style = titleStyle.copy(color = CouiTheme.colorScheme.onSurface),
+                    )
+                    if (accent != null) {
+                        BasicText(
+                            text = accent,
+                            style = titleStyle.copy(color = CouiTheme.colorScheme.accent),
+                        )
+                    }
+                }
+                if (trailing != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(M3eSpace.d8),
+                        content = trailing,
+                    )
+                }
+            }
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(M3eSpace.d4))
+                CouiText(
+                    text = subtitle,
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        return
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -382,6 +643,24 @@ internal fun M3eIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    if (LocalM3eSkin.current == M3eSkin.COUI) {
+        Box(
+            modifier = modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(CouiTheme.colorScheme.container)
+                .clickable(enabled = enabled, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = CouiTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.4f),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        return
+    }
     Surface(
         modifier = modifier.size(44.dp),
         shape = CircleShape,

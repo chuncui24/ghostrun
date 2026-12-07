@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Wifi
@@ -145,12 +146,20 @@ internal fun M3eSettingsScreen(
             M3eAboutSection()
         }
 
-        else -> M3eSettingsHome(onOpenCategory = onStageChange, scrollState = homeScrollState)
+        else -> M3eSettingsHome(
+            onOpenCategory = onStageChange,
+            onOpenOobe = actions.onOpenOobe,
+            scrollState = homeScrollState,
+        )
     }
 }
 
 @Composable
-private fun M3eSettingsHome(onOpenCategory: (Int) -> Unit, scrollState: ScrollState) {
+private fun M3eSettingsHome(
+    onOpenCategory: (Int) -> Unit,
+    onOpenOobe: () -> Unit = {},
+    scrollState: ScrollState,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -204,6 +213,14 @@ private fun M3eSettingsHome(onOpenCategory: (Int) -> Unit, scrollState: ScrollSt
                 title = "关于",
                 subtitle = "应用名称、版本信息与相关入口",
                 onClick = { onOpenCategory(6) },
+            )
+        }
+        M3eCard {
+            M3eCategoryRow(
+                icon = Icons.Filled.RocketLaunch,
+                title = "首次启动引导",
+                subtitle = "重新查看权限、作用域与定位残留说明",
+                onClick = onOpenOobe,
             )
         }
         Spacer(modifier = Modifier.height(M3eSpace.d96))
@@ -577,14 +594,22 @@ private fun M3eAppearanceSection(
             selectedLabel = when (uiTheme) {
                 AppUiTheme.MIUIX -> "Miuix"
                 AppUiTheme.MD3E -> "MD3E"
+                AppUiTheme.COUI -> "COUI"
             },
-            subtitle = "两套界面完全独立，切换后立即生效并保留到下次启动",
+            subtitle = "三套界面完全独立，切换后立即生效并保留到下次启动",
             options = listOf(
                 "Miuix" to "Miuix / HyperOS 风格完整界面",
                 "MD3E" to "Material 3 表达性风格界面",
+                "COUI" to "ColorOS 17 风格界面（COUI-Kit）",
             ),
             onSelect = { idx ->
-                onUiThemeChange(if (idx == 0) AppUiTheme.MIUIX else AppUiTheme.MD3E)
+                onUiThemeChange(
+                    when (idx) {
+                        0 -> AppUiTheme.MIUIX
+                        1 -> AppUiTheme.MD3E
+                        else -> AppUiTheme.COUI
+                    },
+                )
             },
         )
         M3eDivider()

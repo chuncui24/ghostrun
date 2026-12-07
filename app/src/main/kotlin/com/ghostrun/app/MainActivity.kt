@@ -47,6 +47,9 @@ class MainActivity : ComponentActivity() {
         // 墓碑重建 / 模拟运行中切回都不会误伤（见 LocationLeakGuard 的说明）。
         com.ghostrun.app.location.LocationLeakGuard.clearStaleIfServiceDead(this)
 
+        // 冷启动就由通知点进来：把「打开模拟页」事件交给 ViewModel，交给主壳消费。
+        viewModel.handleIntent(intent)
+
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -71,6 +74,16 @@ class MainActivity : ComponentActivity() {
         // 从设置页回来后重新检查权限，并同步后台服务最新进度
         viewModel.refreshPermissions()
         viewModel.syncProgressFromPrefs()
+    }
+
+    /**
+     * 已在栈里时点通知（singleTop + CLEAR_TOP）：不会再走 onCreate，
+     * 这里补一次意图处理，保证「模拟中 → 点实况通知 → 回到模拟页」。
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewModel.handleIntent(intent)
     }
 
     override fun onStop() {
@@ -119,6 +132,14 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_CADENCE = "cadence"
         const val EXTRA_LOOP_INDEX = "loop_index"
         const val EXTRA_HEART_RATE = "heart_rate"
+
+        /**
+         * 通知点进来时带这个 extra：主壳消费后切到「路径 → 模拟」。
+         *
+         * 之前通知只发裸 Intent，Activity 复用栈时会停在默认的首页 tab，
+         * 用户看到的是「点实况通知回到首页」。
+         */
+        const val EXTRA_OPEN_SIMULATE = "com.ghostrun.app.extra.OPEN_SIMULATE"
 
         private val REQUIRED_PERMISSIONS = arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
