@@ -146,6 +146,10 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
+    // Material You 动态配色（PaletteStyle / ColorSpec 2025 / AMOLED）。
+    // 直接使用 material-color-utilities 6.1.0 生成 DynamicScheme，再由 GhostPalette 映射成
+    // Compose ColorScheme；不再依赖 material-kolor 5.0.1（其旧包名与 Miuix 使用的 6.x 冲突）。
+    implementation(libs.material.color.utilities)
     debugImplementation(libs.compose.ui.tooling)
 
     // 两套 UI 同包共存：Miuix 与 Compose Material3 必须同时进入编译/运行 classpath。

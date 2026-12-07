@@ -1,7 +1,16 @@
 package com.ghostrun.app.ui.m3e
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,12 +29,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.SettingsBrightness
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,18 +55,25 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ghostrun.app.ui.theme.animateGhostColors
+import com.ghostrun.app.ui.theme.withGhostAmoled
 import com.itos.coui.button.Button as CouiButton
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.layout.Divider as CouiDivider
@@ -98,6 +125,8 @@ private val M3eLightColors = lightColorScheme(
     surfaceContainer = Color(0xFFEBEFE7),
     surfaceContainerHigh = Color(0xFFE5E9E1),
     surfaceContainerHighest = Color(0xFFDFE4DC),
+    surfaceBright = Color(0xFFFBFEF7),
+    surfaceDim = Color(0xFFD7DBD3),
     outline = Color(0xFF71796F),
     outlineVariant = Color(0xFFC1C9BD),
 )
@@ -130,6 +159,8 @@ private val M3eDarkColors = darkColorScheme(
     surfaceContainer = Color(0xFF1D211C),
     surfaceContainerHigh = Color(0xFF272B26),
     surfaceContainerHighest = Color(0xFF323630),
+    surfaceBright = Color(0xFF373C35),
+    surfaceDim = Color(0xFF101410),
     outline = Color(0xFF8B938A),
     outlineVariant = Color(0xFF414941),
 )
@@ -139,7 +170,7 @@ private val M3eShapes = Shapes(
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(18.dp),
     large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(30.dp),
+    extraLarge = RoundedCornerShape(32.dp),
 )
 
 /**
@@ -153,10 +184,15 @@ enum class M3eSkin { MD3E, COUI }
 internal val LocalM3eSkin = staticCompositionLocalOf { M3eSkin.MD3E }
 
 /** MD3E 主题壳：浅色/深色由外部决定，不跟随 Miuix 的 ThemeController。 */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun M3eTheme(
     dark: Boolean,
     monet: Boolean = false,
+    keyColor: Int = 0,
+    paletteStyle: String = "TonalSpot",
+    colorSpec: String = "SPEC_2025",
+    amoled: Boolean = false,
     skin: M3eSkin = M3eSkin.MD3E,
     content: @Composable () -> Unit,
 ) {
@@ -180,17 +216,37 @@ internal fun M3eTheme(
         }
         return
     }
-    val context = LocalContext.current
-    val colorScheme = when {
-        !monet -> if (dark) M3eDarkColors else M3eLightColors
-        dark -> dynamicDarkColorScheme(context)
-        else -> dynamicLightColorScheme(context)
+    // 与 SukiSU Nova 相同的取色优先级：选了主题色就用主题色；
+    // 没选但开了 Monet 就跟随壁纸；两者都没有时才回退到设计默认绿色。
+    val generated = monet || keyColor != 0
+    val colorScheme = if (generated) {
+        val style = com.ghostrun.app.ui.theme.paletteStyleOf(paletteStyle)
+        val spec = com.ghostrun.app.ui.theme.colorSpecOf(colorSpec)
+        val seed = if (keyColor != 0) {
+            Color(keyColor)
+        } else {
+            null
+        }
+        com.ghostrun.app.ui.theme.rememberGhostColorScheme(
+            seedColor = seed,
+            isDark = dark,
+            isAmoled = amoled,
+            paletteStyle = style,
+            colorSpec = spec,
+        ).withGhostAmoled(amoled).animateGhostColors()
+    } else {
+        when {
+            amoled && dark -> M3eDarkColors.withGhostAmoled(true)
+            dark -> M3eDarkColors
+            else -> M3eLightColors
+        }
     }
     // 状态色 token 要按「用户实际选的明暗」取值，而不是系统深色模式：
     // 用户手动锁定浅色时系统可能正好是深色，跟着 isSystemInDarkTheme() 会取错一套色。
     CompositionLocalProvider(LocalM3eDark provides dark) {
-        MaterialTheme(
+        MaterialExpressiveTheme(
             colorScheme = colorScheme,
+            motionScheme = MotionScheme.expressive(),
             shapes = M3eShapes,
             typography = M3eTypography,
             content = content,
@@ -268,6 +324,279 @@ private fun couiMaterialScheme(dark: Boolean, c: CouiColorScheme) = if (dark) {
         outline = c.onSurfaceVariant,
         outlineVariant = c.outlineVariant,
     )
+}
+
+/**
+ * MD3E 开关：SukiSU Nova 的 ExpressiveSwitch —— 滑块里带对勾/叉号，
+ * 比 Material 默认的无内容滑块更容易一眼读出状态。
+ */
+@Composable
+internal fun M3eSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    androidx.compose.material3.Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = enabled,
+        thumbContent = {
+            Icon(
+                imageVector = if (checked) {
+                    Icons.Filled.Check
+                } else {
+                    Icons.Filled.Close
+                },
+                contentDescription = null,
+                modifier = Modifier.size(androidx.compose.material3.SwitchDefaults.IconSize),
+            )
+        },
+    )
+}
+
+/**
+ * MD3E 分段卡片组：对齐 SukiSU Nova 的 SegmentedColumn。
+ *
+ * 整组里每一行都是独立 Surface：最外两行 24dp 外圆角，中间行 6dp 内圆角，
+ * 行间 2dp 缝。视觉上是一摞「胶囊卡片」，而不是一张大卡 + 分隔线。
+ */
+@Composable
+internal fun M3eSegmentedGroup(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        content = content,
+    )
+}
+
+/** 分段组里的一行；[index] / [count] 决定外圆角落在哪一端。 */
+@Composable
+internal fun M3eSegment(
+    index: Int,
+    count: Int,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val outer = 24.dp
+    val inner = 6.dp
+    val top = if (index == 0) outer else inner
+    val bottom = if (index == count - 1) outer else inner
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(
+            topStart = top,
+            topEnd = top,
+            bottomStart = bottom,
+            bottomEnd = bottom,
+        ),
+        color = MaterialTheme.colorScheme.surfaceBright,
+    ) {
+        Column(content = content)
+    }
+}
+
+/** 主题色色板：整行圆点，0 = 「自动」（主题色不指定，走壁纸 / 设计默认）。 */
+@Composable
+internal fun M3eColorSwatchRow(
+    selectedColor: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = M3eSpace.d16, vertical = M3eSpace.d12),
+        horizontalArrangement = Arrangement.spacedBy(M3eSpace.d12),
+    ) {
+        M3eColorSwatch(
+            color = null,
+            selected = selectedColor == 0,
+            label = "自动",
+            onClick = { onSelect(0) },
+        )
+        com.ghostrun.app.ui.theme.ghostKeyColorOptions.forEach { option ->
+            M3eColorSwatch(
+                color = Color(option.argb),
+                selected = selectedColor == option.argb,
+                label = option.label,
+                onClick = { onSelect(option.argb) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun M3eColorSwatch(
+    color: Color?,
+    selected: Boolean,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val tint = if (color == null || color.luminance() > 0.55f) Color.Black else Color.White
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .then(
+                if (selected) {
+                    Modifier.border(2.dp, scheme.onSurface, CircleShape)
+                } else {
+                    Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.5f), CircleShape)
+                },
+            )
+            .padding(3.dp)
+            .clip(CircleShape)
+            .then(
+                if (color == null) {
+                    Modifier.background(
+                        Brush.sweepGradient(
+                            listOf(scheme.primary, scheme.tertiary, scheme.secondary, scheme.primary),
+                        ),
+                    )
+                } else {
+                    Modifier.background(color)
+                },
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/** 主题模式：四段连体按钮（跟随系统 / 浅色 / 深色 / AMOLED）。 */
+@Composable
+internal fun M3eThemeModeButtons(
+    mode: com.ghostrun.app.data.AppThemeMode,
+    onModeChange: (com.ghostrun.app.data.AppThemeMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val modes = listOf(
+        com.ghostrun.app.data.AppThemeMode.SYSTEM to Icons.Filled.SettingsBrightness,
+        com.ghostrun.app.data.AppThemeMode.LIGHT to Icons.Filled.LightMode,
+        com.ghostrun.app.data.AppThemeMode.DARK to Icons.Filled.DarkMode,
+        com.ghostrun.app.data.AppThemeMode.AMOLED to Icons.Filled.Contrast,
+    )
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        modes.forEachIndexed { index, (item, icon) ->
+            val outer = 24.dp
+            val inner = 6.dp
+            val top = if (index == 0) outer else inner
+            val bottom = if (index == modes.lastIndex) outer else inner
+            val shape = RoundedCornerShape(
+                topStart = top,
+                topEnd = top,
+                bottomStart = bottom,
+                bottomEnd = bottom,
+            )
+            val selected = mode == item
+            Surface(
+                onClick = { onModeChange(item) },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp),
+                shape = shape,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+            ) {
+                Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = item.name,
+                        tint = if (selected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 主题预览卡：标题 + 当前模式/风格 + 一排色板，对应 SukiSU 的 compact preview。 */
+@Composable
+internal fun M3eThemePreviewCard(
+    modeLabel: String,
+    styleLabel: String,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(M3eRadius.card),
+        color = scheme.surfaceBright,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = M3eSpace.d18, vertical = M3eSpace.d16),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(M3eSpace.d14),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(scheme.primaryContainer),
+                contentAlignment = androidx.compose.ui.Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Palette,
+                    contentDescription = null,
+                    tint = scheme.onPrimaryContainer,
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = modeLabel,
+                    color = scheme.onSurface,
+                    style = LocalTextStyle.current.merge(M3eType.rowTitle),
+                )
+                Text(
+                    text = styleLabel,
+                    color = scheme.onSurfaceVariant,
+                    style = LocalTextStyle.current.merge(M3eType.bodySmall),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    scheme.primary,
+                    scheme.secondary,
+                    scheme.tertiary,
+                    scheme.primaryContainer,
+                ).forEach { color ->
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(color),
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** 分区标签：卡片组的标题，小号 + 次级色 + 略宽字距。 */
@@ -407,9 +736,35 @@ internal fun M3eRow(
         )
         return
     }
+    // SukiSU Nova 的 MD3E 列表按下时缩到 0.97（MediumBouncy 弹簧），
+    // 比纯 ripple 更有「表达性」；没有 onClick 的行不参与。
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "M3eRowPressScale",
+    )
     val base = modifier
         .fillMaxWidth()
-        .then(if (onClick != null) Modifier.clickableRow(onClick) else Modifier)
+        .graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+        }
+        .then(
+            if (onClick != null) {
+                Modifier.clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                )
+            } else {
+                Modifier
+            },
+        )
         .heightIn(min = 56.dp)
         .padding(horizontal = M3eSpace.d18, vertical = M3eSpace.d14)
     Row(
@@ -418,12 +773,14 @@ internal fun M3eRow(
         horizontalArrangement = Arrangement.spacedBy(M3eSpace.d14),
     ) {
         if (icon != null) {
+            // SukiSU Nova 的 MD3E 列表：36dp 圆角方块（12dp），secondaryContainer 底色，
+            // 比 Material 默认的圆形图标容器更「表达性」。
             Box(
                 modifier = Modifier
                     .size(36.dp)
                     .background(
                         color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(12.dp),
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -461,9 +818,6 @@ internal fun M3eRow(
         }
     }
 }
-
-/** 行点击的水波纹（MD3 用有界 ripple，这里用默认 indication 的 clickable）。 */
-private fun Modifier.clickableRow(onClick: () -> Unit): Modifier = clickable(onClick = onClick)
 
 /** 卡片内分隔线：左右留 18dp，与行文字对齐。 */
 @Composable

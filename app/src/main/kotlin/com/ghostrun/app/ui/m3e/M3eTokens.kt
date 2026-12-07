@@ -9,6 +9,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ghostrun.app.ui.theme.withGhostFont
 
 /**
  * MD3E 设计 token（档 A：只做集中化）。
@@ -150,7 +151,7 @@ internal val M3eTypography = Typography(
     bodySmall = MaterialDefaultTypography.bodySmall.merge(M3eType.caption),
     labelLarge = MaterialDefaultTypography.labelLarge.merge(M3eType.bodyEmphasis),
     labelMedium = MaterialDefaultTypography.labelMedium.merge(M3eType.caption),
-)
+).withGhostFont()
 
 /** 间距 token：`dN` 就是 N.dp，数值与改动前完全一致。 */
 object M3eSpace {

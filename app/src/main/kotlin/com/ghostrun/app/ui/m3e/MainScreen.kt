@@ -116,6 +116,10 @@ fun MainScreen(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     uiTheme: AppUiTheme = AppUiTheme.MD3E,
     monetEnabled: Boolean,
+    /** 主题色 ARGB；0 = 设计默认 / 跟随壁纸。 */
+    themeKeyColor: Int = 0,
+    themePaletteStyle: String = "TonalSpot",
+    themeColorSpec: String = "SPEC_2025",
     useSatelliteMap: Boolean = false,
     wifiBlockMode: com.ghostrun.app.data.WifiBlockMode = com.ghostrun.app.data.WifiBlockMode.OFF,
     /** 隐身：最近任务里是否隐藏本应用。 */
@@ -139,6 +143,9 @@ fun MainScreen(
     onThemeModeChange: (AppThemeMode) -> Unit = {},
     onUiThemeChange: (AppUiTheme) -> Unit = {},
     onMonetChange: (Boolean) -> Unit,
+    onThemeKeyColorChange: (Int) -> Unit = {},
+    onThemePaletteStyleChange: (String) -> Unit = {},
+    onThemeColorSpecChange: (String) -> Unit = {},
     onUseSatelliteMapChange: (Boolean) -> Unit = {},
     onWifiBlockModeChange: (com.ghostrun.app.data.WifiBlockMode) -> Unit = {},
     onHideInRecentsChange: (Boolean) -> Unit = {},
@@ -172,6 +179,9 @@ fun MainScreen(
         themeMode = themeMode,
         uiTheme = uiTheme,
         monetEnabled = monetEnabled,
+        themeKeyColor = themeKeyColor,
+        themePaletteStyle = themePaletteStyle,
+        themeColorSpec = themeColorSpec,
         useSatelliteMap = useSatelliteMap,
         wifiBlockMode = wifiBlockMode,
         hideInRecents = hideInRecents,
@@ -182,6 +192,9 @@ fun MainScreen(
         onThemeModeChange = onThemeModeChange,
         onUiThemeChange = onUiThemeChange,
         onMonetChange = onMonetChange,
+        onThemeKeyColorChange = onThemeKeyColorChange,
+        onThemePaletteStyleChange = onThemePaletteStyleChange,
+        onThemeColorSpecChange = onThemeColorSpecChange,
         onUseSatelliteMapChange = onUseSatelliteMapChange,
         onWifiBlockModeChange = onWifiBlockModeChange,
         onHideInRecentsChange = onHideInRecentsChange,
@@ -260,7 +273,7 @@ fun MainScreen(
     val dark = when (themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
         AppThemeMode.LIGHT -> false
-        AppThemeMode.DARK -> true
+        AppThemeMode.DARK, AppThemeMode.AMOLED -> true
     }
 
     val isDetail = pathStage != 0 || settingsStage != 0 || showPermissionGuide
@@ -334,7 +347,15 @@ fun MainScreen(
         }
     }
 
-    M3eTheme(dark = dark, monet = monetEnabled && !couiSkin, skin = skin) {
+    M3eTheme(
+        dark = dark,
+        monet = monetEnabled && !couiSkin,
+        keyColor = themeKeyColor,
+        paletteStyle = themePaletteStyle,
+        colorSpec = themeColorSpec,
+        amoled = themeMode == AppThemeMode.AMOLED && !couiSkin,
+        skin = skin,
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()

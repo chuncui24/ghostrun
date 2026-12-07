@@ -40,7 +40,13 @@ data class MainUiState(
     val lastEnabledMaxSpeedMps: Float = SettingsStore.DEFAULT_MAX_SPEED_MPS,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val uiTheme: AppUiTheme = AppUiTheme.MIUIX,
-    val monetEnabled: Boolean = true,
+    val monetEnabled: Boolean = false,
+    /** 主题色 ARGB；0 = 不指定（设计默认 / 跟随壁纸）。 */
+    val themeKeyColor: Int = 0,
+    /** materialkolor PaletteStyle 名称。 */
+    val themePaletteStyle: String = SettingsStore.DEFAULT_THEME_PALETTE_STYLE,
+    /** materialkolor ColorSpec 名称。 */
+    val themeColorSpec: String = SettingsStore.DEFAULT_THEME_COLOR_SPEC,
     val useSatelliteMap: Boolean = false,
     val wifiBlockMode: WifiBlockMode = WifiBlockMode.OFF,
     /** 隐身：从「最近任务」里隐藏本应用（Activity 任务级，不影响通知栏）。 */
@@ -90,6 +96,9 @@ data class MainUiState(
         themeMode = themeMode,
         uiTheme = uiTheme,
         monetEnabled = monetEnabled,
+        themeKeyColor = themeKeyColor,
+        themePaletteStyle = themePaletteStyle,
+        themeColorSpec = themeColorSpec,
         useSatelliteMap = useSatelliteMap,
         wifiBlockMode = wifiBlockMode,
         hideInRecents = hideInRecents,
@@ -115,6 +124,9 @@ interface MainUiActions {
     fun onThemeModeChange(mode: AppThemeMode)
     fun onUiThemeChange(theme: AppUiTheme)
     fun onMonetChange(enabled: Boolean)
+    fun onThemeKeyColorChange(color: Int)
+    fun onThemePaletteStyleChange(style: String)
+    fun onThemeColorSpecChange(spec: String)
     fun onUseSatelliteMapChange(enabled: Boolean)
     fun onWifiBlockModeChange(mode: WifiBlockMode)
 

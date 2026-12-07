@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -77,6 +78,8 @@ import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
+import com.ghostrun.app.ui.theme.ghostColorSpecs
+import com.ghostrun.app.ui.theme.ghostPaletteStyles
 import com.ghostrun.app.ui.scope.M3eScopeSelector
 import com.ghostrun.app.ui.scope.rememberScopeEditorState
 import com.ghostrun.core.sim.HeartRateProfile
@@ -135,14 +138,20 @@ internal fun M3eSettingsScreen(
             M3eWifiSection(wifiBlockMode, actions.onWifiBlockModeChange)
         }
 
-        5 -> M3eSubPage(title = "外观", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+        5 -> M3eSubPage(title = "主题设置", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
             M3eAppearanceSection(
                 themeMode = themeMode,
                 uiTheme = uiTheme,
                 monetEnabled = monetEnabled,
+                keyColor = state.themeKeyColor,
+                paletteStyle = state.themePaletteStyle,
+                colorSpec = state.themeColorSpec,
                 onThemeModeChange = actions.onThemeModeChange,
                 onUiThemeChange = actions.onUiThemeChange,
                 onMonetChange = actions.onMonetChange,
+                onKeyColorChange = actions.onThemeKeyColorChange,
+                onPaletteStyleChange = actions.onThemePaletteStyleChange,
+                onColorSpecChange = actions.onThemeColorSpecChange,
             )
         }
 
@@ -187,70 +196,83 @@ private fun M3eSettingsHome(
 
         Spacer(modifier = Modifier.height(M3eSpace.d6))
 
-        M3eCard {
-            M3eCategoryRow(
-                icon = Icons.Filled.Speed,
-                title = "配速",
-                subtitle = "安全限速、默认配速模式、步频步幅与圈数",
-                onClick = { onOpenCategory(1) },
-            )
-            M3eDivider()
-            M3eCategoryRow(
-                icon = Icons.Filled.Favorite,
-                title = "心率",
-                subtitle = "体质预设、Health Connect 拦截策略与生理微扰",
-                onClick = { onOpenCategory(2) },
-            )
-            M3eDivider()
-            M3eCategoryRow(
-                icon = Icons.Filled.GpsFixed,
-                title = "GNSS 仿真噪声",
-                subtitle = "卫星数、横向与海拔抖动、抖动方向",
-                onClick = { onOpenCategory(3) },
-            )
-            M3eDivider()
-            M3eCategoryRow(
-                icon = Icons.Filled.Wifi,
-                title = "反检测（WiFi）",
-                subtitle = "模拟运行时的 WiFi 处理策略",
-                onClick = { onOpenCategory(4) },
-            )
-            M3eDivider()
-            M3eCategoryRow(
-                icon = Icons.Filled.VisibilityOff,
-                title = "隐身",
-                subtitle = "最近任务（多任务界面）不显示本应用",
-                onClick = { onOpenCategory(8) },
-            )
-            M3eDivider()
-            M3eCategoryRow(
-                icon = Icons.Filled.Layers,
-                title = "注入作用域",
-                subtitle = "LSPosed 预设勾选、自定义包名与生效状态",
-                onClick = { onOpenCategory(7) },
-            )
-            M3eDivider()
-            M3eCategoryRow(
-                icon = Icons.Filled.Palette,
-                title = "外观",
-                subtitle = "界面风格、主题明暗配色",
-                onClick = { onOpenCategory(5) },
-            )
-            M3eDivider()
-            M3eCategoryRow(
-                icon = Icons.Filled.Info,
-                title = "关于",
-                subtitle = "应用名称、版本信息与相关入口",
-                onClick = { onOpenCategory(6) },
-            )
+        // SukiSU Nova 的 MD3E 设置首页：每一类是一段独立 Surface，
+        // 外层 24dp、内层 6dp 圆角 + 2dp 缝，比「一张大卡 + 分隔线」更像一摞胶囊。
+        M3eSegmentedGroup {
+            M3eSegment(index = 0, count = 7) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Speed,
+                    title = "配速",
+                    subtitle = "安全限速、默认配速模式、步频步幅与圈数",
+                    onClick = { onOpenCategory(1) },
+                )
+            }
+            M3eSegment(index = 1, count = 7) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Favorite,
+                    title = "心率",
+                    subtitle = "体质预设、Health Connect 拦截策略与生理微扰",
+                    onClick = { onOpenCategory(2) },
+                )
+            }
+            M3eSegment(index = 2, count = 7) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.GpsFixed,
+                    title = "GNSS 仿真噪声",
+                    subtitle = "卫星数、横向与海拔抖动、抖动方向",
+                    onClick = { onOpenCategory(3) },
+                )
+            }
+            M3eSegment(index = 3, count = 7) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Wifi,
+                    title = "反检测（WiFi）",
+                    subtitle = "模拟运行时的 WiFi 处理策略",
+                    onClick = { onOpenCategory(4) },
+                )
+            }
+            M3eSegment(index = 4, count = 7) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.VisibilityOff,
+                    title = "隐身",
+                    subtitle = "最近任务（多任务界面）不显示本应用",
+                    onClick = { onOpenCategory(8) },
+                )
+            }
+            M3eSegment(index = 5, count = 7) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Layers,
+                    title = "注入作用域",
+                    subtitle = "LSPosed 预设勾选、自定义包名与生效状态",
+                    onClick = { onOpenCategory(7) },
+                )
+            }
+            M3eSegment(index = 6, count = 7) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Palette,
+                    title = "主题设置",
+                    subtitle = "界面风格、主题色、配色风格与色彩标准",
+                    onClick = { onOpenCategory(5) },
+                )
+            }
         }
-        M3eCard {
-            M3eCategoryRow(
-                icon = Icons.Filled.RocketLaunch,
-                title = "首次启动引导",
-                subtitle = "重新查看权限、作用域与定位残留说明",
-                onClick = onOpenOobe,
-            )
+        M3eSegmentedGroup {
+            M3eSegment(index = 0, count = 2) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Info,
+                    title = "关于",
+                    subtitle = "应用名称、版本信息与相关入口",
+                    onClick = { onOpenCategory(6) },
+                )
+            }
+            M3eSegment(index = 1, count = 2) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.RocketLaunch,
+                    title = "首次启动引导",
+                    subtitle = "重新查看权限、作用域与定位残留说明",
+                    onClick = onOpenOobe,
+                )
+            }
         }
         Spacer(modifier = Modifier.height(M3eSpace.d96))
     }
@@ -633,66 +655,203 @@ private fun M3eAppearanceSection(
     themeMode: AppThemeMode,
     uiTheme: AppUiTheme,
     monetEnabled: Boolean,
+    keyColor: Int,
+    paletteStyle: String,
+    colorSpec: String,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onUiThemeChange: (AppUiTheme) -> Unit,
     onMonetChange: (Boolean) -> Unit,
+    onKeyColorChange: (Int) -> Unit,
+    onPaletteStyleChange: (String) -> Unit,
+    onColorSpecChange: (String) -> Unit,
 ) {
+    val modeLabel = when (themeMode) {
+        AppThemeMode.SYSTEM -> "跟随系统"
+        AppThemeMode.LIGHT -> "浅色"
+        AppThemeMode.DARK -> "深色"
+        AppThemeMode.AMOLED -> "纯黑 AMOLED"
+    }
+    val specLabel = colorSpec.removePrefix("SPEC_")
+
+    // SukiSU Nova 主题设置页顶部的 compact preview：先让用户看到「当前是什么主题」。
+    M3eThemePreviewCard(
+        modeLabel = modeLabel,
+        styleLabel = "$paletteStyle · Material $specLabel",
+    )
+
+    M3eSectionLabel("颜色")
+
+    M3eSegmentedGroup {
+        M3eSegment(index = 0, count = 3) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = M3eSpace.d16, vertical = M3eSpace.d14),
+                verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
+            ) {
+                Text(
+                    text = "主题模式",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = LocalTextStyle.current.merge(M3eType.rowTitle),
+                )
+                M3eThemeModeButtons(
+                    mode = themeMode,
+                    onModeChange = onThemeModeChange,
+                )
+                Text(
+                    text = "AMOLED 会把页面与卡片表面压成纯黑；跟随系统时随系统深色模式自动切换。",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = LocalTextStyle.current.merge(M3eType.captionLoose),
+                )
+            }
+        }
+        M3eSegment(index = 1, count = 3) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = M3eSpace.d14, bottom = M3eSpace.d4),
+                verticalArrangement = Arrangement.spacedBy(M3eSpace.d8),
+            ) {
+                Text(
+                    text = "主题色",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = LocalTextStyle.current.merge(M3eType.rowTitle),
+                    modifier = Modifier.padding(horizontal = M3eSpace.d18),
+                )
+                M3eColorSwatchRow(
+                    selectedColor = keyColor,
+                    onSelect = onKeyColorChange,
+                )
+                Text(
+                    text = "选「自动」跟随壁纸；选具体颜色后由 Material You 重新生成整套配色。",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = LocalTextStyle.current.merge(M3eType.captionLoose),
+                    modifier = Modifier.padding(horizontal = M3eSpace.d18),
+                )
+            }
+        }
+        M3eSegment(index = 2, count = 3) {
+            var showStyleDialog by remember { mutableStateOf(false) }
+            M3eRow(
+                title = "配色风格",
+                subtitle = "温和 / 鲜艳 / 跳跃三种调色方案",
+                onClick = { showStyleDialog = true },
+                trailing = {
+                    M3eRowEndText(paletteStyle)
+                    M3eRowChevron()
+                },
+            )
+            if (showStyleDialog) {
+                M3eSingleChoiceDialog(
+                    title = "配色风格",
+                    options = ghostPaletteStyles.map { style ->
+                        style.name to when (style) {
+                            com.ghostrun.app.ui.theme.GhostPaletteStyle.TonalSpot -> "默认：平静、低饱和的色调"
+                            com.ghostrun.app.ui.theme.GhostPaletteStyle.Neutral -> "近乎黑白灰，只保留一点点色相"
+                            com.ghostrun.app.ui.theme.GhostPaletteStyle.Vibrant -> "强调色最鲜艳，适合想要高对比的界面"
+                            com.ghostrun.app.ui.theme.GhostPaletteStyle.Expressive -> "跳跃的玩色方案，源色相不会直接出现"
+                            com.ghostrun.app.ui.theme.GhostPaletteStyle.Rainbow -> "彩虹式多彩，多种色相同时出现"
+                            com.ghostrun.app.ui.theme.GhostPaletteStyle.FruitSalad -> "水果沙拉：相邻色相组合"
+                            com.ghostrun.app.ui.theme.GhostPaletteStyle.Monochrome -> "纯黑白灰"
+                            com.ghostrun.app.ui.theme.GhostPaletteStyle.Fidelity -> "把源色放进 primaryContainer"
+                            com.ghostrun.app.ui.theme.GhostPaletteStyle.Content -> "按内容图片取色（无图片时退回源色）"
+                            else -> "Material You 扩展配色"
+                        }
+                    },
+                    selectedIndex = ghostPaletteStyles.indexOfFirst { it.name == paletteStyle },
+                    onSelect = { index ->
+                        showStyleDialog = false
+                        onPaletteStyleChange(ghostPaletteStyles[index].name)
+                    },
+                    onDismiss = { showStyleDialog = false },
+                )
+            }
+        }
+    }
+
+    Spacer(modifier = Modifier.height(M3eSpace.d10))
+
+    M3eSegmentedGroup {
+        M3eSegment(index = 0, count = 2) {
+            var showSpecDialog by remember { mutableStateOf(false) }
+            M3eRow(
+                title = "色彩标准",
+                subtitle = "2021 / 2025 两版取色规范",
+                onClick = { showSpecDialog = true },
+                trailing = {
+                    M3eRowEndText(colorSpec)
+                    M3eRowChevron()
+                },
+            )
+            if (showSpecDialog) {
+                M3eSingleChoiceDialog(
+                    title = "色彩标准",
+                    options = ghostColorSpecs.map { spec ->
+                        spec.name to when (spec) {
+                            com.materialkolor.dynamiccolor.ColorSpec.SpecVersion.SPEC_2021 -> "2021 规范：经典 Material 3 取色"
+                            com.materialkolor.dynamiccolor.ColorSpec.SpecVersion.SPEC_2025 -> "2025 规范：更细腻的色调映射（推荐）"
+                            else -> "最新实验规范"
+                        }
+                    },
+                    selectedIndex = ghostColorSpecs.indexOfFirst { it.name == colorSpec },
+                    onSelect = { index ->
+                        showSpecDialog = false
+                        onColorSpecChange(ghostColorSpecs[index].name)
+                    },
+                    onDismiss = { showSpecDialog = false },
+                )
+            }
+        }
+        M3eSegment(index = 1, count = 2) {
+            M3eSwitchRow(
+                title = "动态取色（Monet）",
+                subtitle = "跟随系统壁纸；关闭时使用设计绿",
+                checked = monetEnabled,
+                onCheckedChange = onMonetChange,
+            )
+        }
+    }
+
+    M3eSectionLabel("界面")
+
+    M3eSegmentedGroup {
+        M3eSegment(index = 0, count = 2) {
+            M3ePickerRow(
+                title = "界面风格",
+                selectedLabel = when (uiTheme) {
+                    AppUiTheme.MIUIX -> "Miuix"
+                    AppUiTheme.MD3E -> "MD3E"
+                    AppUiTheme.COUI -> "COUI"
+                },
+                subtitle = "三套界面完全独立，切换后立即生效并保留到下次启动",
+                options = listOf(
+                    "Miuix" to "Miuix / HyperOS 风格完整界面",
+                    "MD3E" to "Material 3 表达性风格界面",
+                    "COUI" to "ColorOS 17 风格界面（COUI-Kit）",
+                ),
+                onSelect = { idx ->
+                    onUiThemeChange(
+                        when (idx) {
+                            0 -> AppUiTheme.MIUIX
+                            1 -> AppUiTheme.MD3E
+                            else -> AppUiTheme.COUI
+                        },
+                    )
+                },
+            )
+        }
+        M3eSegment(index = 1, count = 2) {
+            M3eRow(
+                title = "主题设置说明",
+                subtitle = "MD3E 的主题色、配色风格、色彩标准与 AMOLED 只作用于 MD3E；" +
+                    "Miuix 在它自己的主题设置页里维护同样的选项。",
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(M3eSpace.d10))
+
     M3eCard {
-        M3ePickerRow(
-            title = "界面风格",
-            selectedLabel = when (uiTheme) {
-                AppUiTheme.MIUIX -> "Miuix"
-                AppUiTheme.MD3E -> "MD3E"
-                AppUiTheme.COUI -> "COUI"
-            },
-            subtitle = "三套界面完全独立，切换后立即生效并保留到下次启动",
-            options = listOf(
-                "Miuix" to "Miuix / HyperOS 风格完整界面",
-                "MD3E" to "Material 3 表达性风格界面",
-                "COUI" to "ColorOS 17 风格界面（COUI-Kit）",
-            ),
-            onSelect = { idx ->
-                onUiThemeChange(
-                    when (idx) {
-                        0 -> AppUiTheme.MIUIX
-                        1 -> AppUiTheme.MD3E
-                        else -> AppUiTheme.COUI
-                    },
-                )
-            },
-        )
-        M3eDivider()
-        M3ePickerRow(
-            title = "主题外观",
-            selectedLabel = when (themeMode) {
-                AppThemeMode.SYSTEM -> "跟随系统"
-                AppThemeMode.LIGHT -> "浅色"
-                AppThemeMode.DARK -> "深色"
-            },
-            subtitle = "控制全局界面明暗配色",
-            options = listOf(
-                "跟随系统" to "随系统深色模式自动切换",
-                "浅色" to "始终使用浅色配色",
-                "深色" to "始终使用深色配色",
-            ),
-            onSelect = { idx ->
-                onThemeModeChange(
-                    when (idx) {
-                        0 -> AppThemeMode.SYSTEM
-                        1 -> AppThemeMode.LIGHT
-                        else -> AppThemeMode.DARK
-                    },
-                )
-            },
-        )
-        M3eDivider()
-        M3eSwitchRow(
-            title = "动态取色（Monet）",
-            subtitle = "跟随系统壁纸颜色",
-            checked = monetEnabled,
-            onCheckedChange = onMonetChange,
-        )
-        M3eDivider()
         M3eRow(
             title = "日志 WebDAV 上传（规划中）",
             subtitle = "后续将支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
@@ -736,6 +895,16 @@ private fun M3eAboutSection() {
             icon = Icons.Filled.Description,
             onClick = { uriHandler.openUri("https://www.gnu.org/licenses/gpl-3.0.html") },
             trailing = { M3eRowEndText("GPL-3.0") },
+        )
+        M3eDivider()
+        M3eRow(
+            title = "MiSans 字体",
+            subtitle = "界面字体由小米 MiSans 提供（免费商用授权）",
+            icon = Icons.Filled.TextFields,
+            onClick = {
+                uriHandler.openUri("https://hyperos.mi.com/font-download/MiSans%E5%AD%97%E4%BD%93%E7%9F%A5%E8%AF%86%E4%BA%A7%E6%9D%83%E8%AE%B8%E5%8F%AF%E5%8D%8F%E8%AE%AE.pdf")
+            },
+            trailing = { M3eRowEndText("小米") },
         )
         M3eDivider()
         M3eRow(
@@ -924,7 +1093,7 @@ private fun M3eSwitchRow(
         subtitle = subtitle,
         onClick = { onCheckedChange(!checked) },
         trailing = {
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
+            M3eSwitch(checked = checked, onCheckedChange = onCheckedChange)
         },
     )
 }

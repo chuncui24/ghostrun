@@ -94,6 +94,8 @@ internal fun MiuixRouteListScreen(
     editButtonModifier: Modifier = Modifier,
     /** 「模拟」按钮的附加 modifier：点按钮进模拟页时，从按钮本身扩展开场。 */
     simulateButtonModifier: Modifier = Modifier,
+    /** 空态「还没有路线」整行的附加 modifier：点它进编辑页时同样走 Expansion。 */
+    createRouteModifier: Modifier = Modifier,
 ) {
     var renameTarget by remember { mutableStateOf<Track?>(null) }
     var deleteTarget by remember { mutableStateOf<Track?>(null) }
@@ -115,7 +117,7 @@ internal fun MiuixRouteListScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (tracks.isEmpty()) {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().then(createRouteModifier)) {
                 BasicComponent(
                     title = "还没有路线",
                     summary = "点右上角「+」手绘一条，或点录制按钮走一段真实 GPS 轨迹。",

@@ -111,6 +111,9 @@ fun CouiMainScreen(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     uiTheme: AppUiTheme = AppUiTheme.COUI,
     monetEnabled: Boolean,
+    themeKeyColor: Int = 0,
+    themePaletteStyle: String = "TonalSpot",
+    themeColorSpec: String = "SPEC_2025",
     useSatelliteMap: Boolean = false,
     wifiBlockMode: WifiBlockMode = WifiBlockMode.OFF,
     /** 隐身：最近任务里是否隐藏本应用。 */
@@ -133,6 +136,9 @@ fun CouiMainScreen(
     onThemeModeChange: (AppThemeMode) -> Unit = {},
     onUiThemeChange: (AppUiTheme) -> Unit = {},
     onMonetChange: (Boolean) -> Unit,
+    onThemeKeyColorChange: (Int) -> Unit = {},
+    onThemePaletteStyleChange: (String) -> Unit = {},
+    onThemeColorSpecChange: (String) -> Unit = {},
     onUseSatelliteMapChange: (Boolean) -> Unit = {},
     onWifiBlockModeChange: (WifiBlockMode) -> Unit = {},
     onHideInRecentsChange: (Boolean) -> Unit = {},
@@ -161,6 +167,9 @@ fun CouiMainScreen(
         themeMode = themeMode,
         uiTheme = uiTheme,
         monetEnabled = monetEnabled,
+        themeKeyColor = themeKeyColor,
+        themePaletteStyle = themePaletteStyle,
+        themeColorSpec = themeColorSpec,
         useSatelliteMap = useSatelliteMap,
         wifiBlockMode = wifiBlockMode,
         hideInRecents = hideInRecents,
@@ -171,6 +180,9 @@ fun CouiMainScreen(
         onThemeModeChange = onThemeModeChange,
         onUiThemeChange = onUiThemeChange,
         onMonetChange = onMonetChange,
+        onThemeKeyColorChange = onThemeKeyColorChange,
+        onThemePaletteStyleChange = onThemePaletteStyleChange,
+        onThemeColorSpecChange = onThemeColorSpecChange,
         onUseSatelliteMapChange = onUseSatelliteMapChange,
         onWifiBlockModeChange = onWifiBlockModeChange,
         onHideInRecentsChange = onHideInRecentsChange,
@@ -238,7 +250,7 @@ fun CouiMainScreen(
     val dark = when (themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
         AppThemeMode.LIGHT -> false
-        AppThemeMode.DARK -> true
+        AppThemeMode.DARK, AppThemeMode.AMOLED -> true
     }
 
     val isDetail = pathStage != 0 || settingsStage != 0 || showPermissionGuide

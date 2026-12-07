@@ -54,6 +54,9 @@ fun GhostRunRoot(
                     uiTheme = state.uiTheme,
                     themeMode = state.themeMode,
                     monetEnabled = state.monetEnabled,
+                    themeKeyColor = state.themeKeyColor,
+                    themePaletteStyle = state.themePaletteStyle,
+                    themeColorSpec = state.themeColorSpec,
                     onFinished = actions::onFinishOobe,
                 )
             } else {
@@ -87,6 +90,9 @@ fun GhostRunRoot(
                 themeMode = state.themeMode,
                 uiTheme = state.uiTheme,
                 monetEnabled = state.monetEnabled,
+                themeKeyColor = state.themeKeyColor,
+                themePaletteStyle = state.themePaletteStyle,
+                themeColorSpec = state.themeColorSpec,
                 useSatelliteMap = state.useSatelliteMap,
                 wifiBlockMode = state.wifiBlockMode,
                 hideInRecents = state.hideInRecents,
@@ -109,6 +115,9 @@ fun GhostRunRoot(
                 onThemeModeChange = actions::onThemeModeChange,
                 onUiThemeChange = actions::onUiThemeChange,
                 onMonetChange = actions::onMonetChange,
+                onThemeKeyColorChange = actions::onThemeKeyColorChange,
+                onThemePaletteStyleChange = actions::onThemePaletteStyleChange,
+                onThemeColorSpecChange = actions::onThemeColorSpecChange,
                 onUseSatelliteMapChange = actions::onUseSatelliteMapChange,
                 onWifiBlockModeChange = actions::onWifiBlockModeChange,
                 onHideInRecentsChange = actions::onHideInRecentsChange,
@@ -148,6 +157,9 @@ fun GhostRunRoot(
                 themeMode = state.themeMode,
                 uiTheme = state.uiTheme,
                 monetEnabled = state.monetEnabled,
+                themeKeyColor = state.themeKeyColor,
+                themePaletteStyle = state.themePaletteStyle,
+                themeColorSpec = state.themeColorSpec,
                 useSatelliteMap = state.useSatelliteMap,
                 wifiBlockMode = state.wifiBlockMode,
                 hideInRecents = state.hideInRecents,
@@ -170,6 +182,9 @@ fun GhostRunRoot(
                 onThemeModeChange = actions::onThemeModeChange,
                 onUiThemeChange = actions::onUiThemeChange,
                 onMonetChange = actions::onMonetChange,
+                onThemeKeyColorChange = actions::onThemeKeyColorChange,
+                onThemePaletteStyleChange = actions::onThemePaletteStyleChange,
+                onThemeColorSpecChange = actions::onThemeColorSpecChange,
                 onUseSatelliteMapChange = actions::onUseSatelliteMapChange,
                 onWifiBlockModeChange = actions::onWifiBlockModeChange,
                 onHideInRecentsChange = actions::onHideInRecentsChange,
@@ -209,6 +224,9 @@ fun GhostRunRoot(
                 themeMode = state.themeMode,
                 uiTheme = state.uiTheme,
                 monetEnabled = state.monetEnabled,
+                themeKeyColor = state.themeKeyColor,
+                themePaletteStyle = state.themePaletteStyle,
+                themeColorSpec = state.themeColorSpec,
                 useSatelliteMap = state.useSatelliteMap,
                 wifiBlockMode = state.wifiBlockMode,
                 hideInRecents = state.hideInRecents,
@@ -230,6 +248,9 @@ fun GhostRunRoot(
                 onThemeModeChange = actions::onThemeModeChange,
                 onUiThemeChange = actions::onUiThemeChange,
                 onMonetChange = actions::onMonetChange,
+                onThemeKeyColorChange = actions::onThemeKeyColorChange,
+                onThemePaletteStyleChange = actions::onThemePaletteStyleChange,
+                onThemeColorSpecChange = actions::onThemeColorSpecChange,
                 onUseSatelliteMapChange = actions::onUseSatelliteMapChange,
                 onWifiBlockModeChange = actions::onWifiBlockModeChange,
                 onHideInRecentsChange = actions::onHideInRecentsChange,
@@ -266,7 +287,7 @@ private fun SyncSystemBarIcons(themeMode: AppThemeMode) {
     val view = LocalView.current
     val dark = when (themeMode) {
         AppThemeMode.LIGHT -> false
-        AppThemeMode.DARK -> true
+        AppThemeMode.DARK, AppThemeMode.AMOLED -> true
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
     if (!view.isInEditMode) {

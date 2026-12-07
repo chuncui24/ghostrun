@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
@@ -605,19 +606,22 @@ private fun CouiAppearanceSection(state: SettingsState, actions: SettingsActions
                 AppThemeMode.SYSTEM -> "跟随系统"
                 AppThemeMode.LIGHT -> "浅色"
                 AppThemeMode.DARK -> "深色"
+                AppThemeMode.AMOLED -> "纯黑 AMOLED"
             },
             subtitle = "控制全局界面明暗配色",
             options = listOf(
                 "跟随系统" to "随系统深色模式自动切换",
                 "浅色" to "始终使用浅色配色",
                 "深色" to "始终使用深色配色",
+                "纯黑 AMOLED" to "深色 + 纯黑背景；COUI 仍用 ColorOS 深色卡面色",
             ),
             onSelect = { idx ->
                 actions.onThemeModeChange(
                     when (idx) {
                         0 -> AppThemeMode.SYSTEM
                         1 -> AppThemeMode.LIGHT
-                        else -> AppThemeMode.DARK
+                        2 -> AppThemeMode.DARK
+                        else -> AppThemeMode.AMOLED
                     },
                 )
             },
@@ -629,6 +633,11 @@ private fun CouiAppearanceSection(state: SettingsState, actions: SettingsActions
             checked = false,
             onCheckedChange = {},
             enabled = false,
+        )
+        CouiDivider()
+        CouiRow(
+            title = "主题色 / 配色风格 / 色彩标准",
+            summary = "COUI 固定使用 ColorOS 强调色，不参与 Material You 取色；这三个选项只在 MD3E 与 Miuix 生效。",
         )
         CouiDivider()
         CouiRow(
@@ -666,6 +675,16 @@ private fun CouiAboutSection() {
             summary = "GPL-3.0",
             icon = Icons.Filled.Description,
             onClick = { uriHandler.openUri("https://www.gnu.org/licenses/gpl-3.0.html") },
+            trailing = { CouiChevron() },
+        )
+        CouiDivider()
+        CouiRow(
+            title = "MiSans 字体",
+            summary = "界面字体由小米 MiSans 提供（免费商用授权）",
+            icon = Icons.Filled.TextFields,
+            onClick = {
+                uriHandler.openUri("https://hyperos.mi.com/font-download/MiSans%E5%AD%97%E4%BD%93%E7%9F%A5%E8%AF%86%E4%BA%A7%E6%9D%83%E8%AE%B8%E5%8F%AF%E5%8D%8F%E8%AE%AE.pdf")
+            },
             trailing = { CouiChevron() },
         )
         CouiDivider()

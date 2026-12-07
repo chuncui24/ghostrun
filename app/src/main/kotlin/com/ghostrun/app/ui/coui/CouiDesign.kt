@@ -72,6 +72,7 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text as CouiText
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.theme.LocalCouiDarkTheme
+import com.ghostrun.app.ui.theme.withGhostFont
 
 /**
  * COUI（ColorOS 17 / COUI-Kit）独立主题的设计层。
@@ -191,7 +192,7 @@ internal fun CouiScope(dark: Boolean, content: @Composable () -> Unit) {
         ) {
             MaterialTheme(
                 colorScheme = couiMaterialScheme(dark, CouiTheme.colorScheme),
-                typography = Typography(),
+                typography = Typography().withGhostFont(),
                 content = content,
             )
         }

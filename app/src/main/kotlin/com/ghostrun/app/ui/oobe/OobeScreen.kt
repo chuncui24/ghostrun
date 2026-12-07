@@ -24,18 +24,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.compose.ui.graphics.Color
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.home.EnvStatus
 import com.ghostrun.app.root.RootChecker
 import com.ghostrun.app.ui.m3e.M3eTheme
+import com.ghostrun.app.ui.miuix.GhostMiuixTextStyles
 import com.ghostrun.app.xposed.XposedManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeColorSpec
 import top.yukonga.miuix.kmp.theme.ThemeController
+import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
 
 /** 两套 UI 共用的引导页数据快照。 */
 data class OobeUiModel(
@@ -83,7 +87,10 @@ class OobeActions(
 fun OobeScreen(
     uiTheme: AppUiTheme,
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    monetEnabled: Boolean = true,
+    monetEnabled: Boolean = false,
+    themeKeyColor: Int = 0,
+    themePaletteStyle: String = "TonalSpot",
+    themeColorSpec: String = "SPEC_2025",
     onFinished: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -222,13 +229,30 @@ fun OobeScreen(
 
     when (uiTheme) {
         AppUiTheme.MIUIX -> {
+            val paletteActive = monetEnabled || themeKeyColor != 0
             val colorSchemeMode = when (themeMode) {
-                AppThemeMode.SYSTEM -> if (monetEnabled) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
-                AppThemeMode.LIGHT -> if (monetEnabled) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
-                AppThemeMode.DARK -> if (monetEnabled) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
+                AppThemeMode.SYSTEM -> if (paletteActive) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
+                AppThemeMode.LIGHT -> if (paletteActive) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
+                AppThemeMode.DARK,
+                AppThemeMode.AMOLED -> if (paletteActive) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
             }
-            val controller = remember(colorSchemeMode) { ThemeController(colorSchemeMode) }
-            MiuixTheme(controller = controller) {
+            val keyColor = if (themeKeyColor != 0) Color(themeKeyColor) else null
+            val paletteStyle = remember(themePaletteStyle) {
+                runCatching { ThemePaletteStyle.valueOf(themePaletteStyle) }
+                    .getOrDefault(ThemePaletteStyle.TonalSpot)
+            }
+            val colorSpec = remember(themeColorSpec) {
+                if (themeColorSpec.endsWith("2021")) ThemeColorSpec.Spec2021 else ThemeColorSpec.Spec2025
+            }
+            val controller = remember(colorSchemeMode, keyColor, paletteStyle, colorSpec) {
+                ThemeController(
+                    colorSchemeMode = colorSchemeMode,
+                    keyColor = keyColor,
+                    paletteStyle = paletteStyle,
+                    colorSpec = colorSpec,
+                )
+            }
+            MiuixTheme(controller = controller, textStyles = GhostMiuixTextStyles) {
                 MiuixOobeContent(model = model, actions = actions)
             }
         }
@@ -237,9 +261,17 @@ fun OobeScreen(
             val dark = when (themeMode) {
                 AppThemeMode.SYSTEM -> isSystemInDarkTheme()
                 AppThemeMode.LIGHT -> false
-                AppThemeMode.DARK -> true
+                AppThemeMode.DARK, AppThemeMode.AMOLED -> true
             }
-            M3eTheme(dark = dark, monet = monetEnabled, skin = com.ghostrun.app.ui.m3e.M3eSkin.MD3E) {
+            M3eTheme(
+                dark = dark,
+                monet = monetEnabled,
+                keyColor = themeKeyColor,
+                paletteStyle = themePaletteStyle,
+                colorSpec = themeColorSpec,
+                amoled = themeMode == AppThemeMode.AMOLED,
+                skin = com.ghostrun.app.ui.m3e.M3eSkin.MD3E,
+            ) {
                 M3eOobeContent(model = model, actions = actions)
             }
         }
@@ -248,7 +280,7 @@ fun OobeScreen(
             val dark = when (themeMode) {
                 AppThemeMode.SYSTEM -> isSystemInDarkTheme()
                 AppThemeMode.LIGHT -> false
-                AppThemeMode.DARK -> true
+                AppThemeMode.DARK, AppThemeMode.AMOLED -> true
             }
             // COUI 有自己独立的引导页版式，不再套 M3eOobeContent。
             com.ghostrun.app.ui.coui.CouiScope(dark = dark) {
