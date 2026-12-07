@@ -7,6 +7,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import com.ghostrun.app.data.SettingsStore
+import com.ghostrun.app.xposed.ScopeTargets
 
 /**
  * 跨进程运动状态与步数提供者。
@@ -73,14 +74,11 @@ class StepProvider : ContentProvider() {
             // 当前包名是否在其中，从而支持用户自定义的包名（不框死预设列表）。
             METHOD_GET_SCOPE_TARGETS -> {
                 val store = SettingsStore(ctx)
-                val effective = com.ghostrun.app.xposed.ScopeTargets.effective(ctx, store)
+                val effective = ScopeTargets.effective(store)
                 bundle.putStringArrayList("targets", ArrayList(effective))
-                // 同时回传「用户是否显式配置过」：false 时模块回退到编译期预设，
-                // 避免用户还没在 UI 里选就导致 hook 全部失效。
-                bundle.putBoolean(
-                    "configured",
-                    store.enabledPresetScopeTargets.isNotEmpty() || store.customScopeTargets.isNotEmpty(),
-                )
+                // 回传「用户是否显式配置过」。注意：配置为空（一个都不选）时 targets 是空列表，
+                // 但 configured=true，模块不能把空列表当成「Provider 不可用」而回退预设。
+                bundle.putBoolean("configured", store.scopeConfigured)
             }
         }
         return bundle

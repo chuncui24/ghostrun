@@ -228,10 +228,11 @@ class GhostRunModule : XposedModule() {
      *
      * 走 StepProvider 的 `get_scope_targets`：GhostRun 把「预设勾选 + 自定义」算好下发。
      *
-     * **回退策略**：Provider 不可用（GhostRun 进程没起来 / 被限制 / 调用方未放行）时
-     * 返回编译期 [PRESET_TARGETS]。这保证：
-     * - 用户还没在 UI 里配置过 → 行为与改动前一致（预设全生效）
-     * - Provider 偶发失败 → 至少预设包名仍然 hook，不会整体静默失效
+     * **回退策略**：只有真的拿不到结果（Provider 不可用 / GhostRun 进程没起来 / 被限制 /
+     * 调用方未放行 / 异常）才返回编译期 [PRESET_TARGETS]，保证预设包名仍然 hook，不会整体静默失效。
+     *
+     * **空列表是合法结果**：用户在 UI 里显式取消全部勾选时，Provider 回传的是空列表，
+     * 表示「一个目标都不注入」，不能当成失败再回退预设（那会让「取消全选」变成「全选」）。
      */
     private fun queryEffectiveTargets(): Set<String> {
         return try {
@@ -243,10 +244,11 @@ class GhostRunModule : XposedModule() {
                 com.ghostrun.app.provider.StepProvider.METHOD_GET_SCOPE_TARGETS,
                 null,
                 null,
-            )
-            val targets = bundle?.getStringArrayList("targets")
-            if (targets.isNullOrEmpty()) {
-                Log.i(TAG, "scope targets unavailable from provider, fallback to presets")
+            ) ?: return PRESET_TARGETS.toSet()
+            val targets = bundle.getStringArrayList("targets")
+            if (targets == null) {
+                // 没有 targets 键 = Provider 没处理这次调用（被拒绝 / 旧版本），回退预设。
+                Log.i(TAG, "scope targets missing from provider, fallback to presets")
                 PRESET_TARGETS.toSet()
             } else {
                 Log.i(TAG, "scope targets from provider: " + targets)
