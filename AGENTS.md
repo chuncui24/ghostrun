@@ -124,6 +124,12 @@ git worktree remove .agents/worktrees/<短名>
 - 给每个 worktree 配**独立的 `GRADLE_USER_HOME`**，避免 daemon / 缓存互踩：
   `set "GRADLE_USER_HOME=<仓库>\.agents\gradle-home\<短名>"`
 - `build/` 产物天然各目录独立，不用额外处理；建/删 worktree 属于公共操作，用完及时清理。
+- **新 worktree 第一次构建前必须复制 `local.properties`**：它在 `.gitignore` 里，
+  worktree 不会带过来，直接 `build.cmd` 会报
+  `SDK location not found ... <worktree>/local.properties`（2026-12-07 实测）：
+  `cp <仓库>/local.properties <仓库>/.agents/worktrees/<短名>/`。
+  同理，若 `GIT_SSH_COMMAND` 用了相对路径，在 worktree 里 push/fetch 也会失败，需显式给绝对路径。
+  详见 `docs/build-and-config.md` 的「worktree 里第一次构建」。
 
 #### 2.2.5 合并顺序建议
 
