@@ -9,12 +9,14 @@ import android.net.Uri
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
+import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
 import com.ghostrun.core.sim.HeartRateHistoryBuffer
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
+import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.cos
 import kotlin.math.sin
@@ -28,6 +30,13 @@ import kotlin.math.sin
  */
 class GhostRunModule : XposedModule() {
 
+    /** 已经安装过 hook 的目标包名；热重载时用于在新代里重建同一套 hook。 */
+    private var hookTargetPackage: String? = null
+
+    override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
+        Log.i(TAG, "Module generation loaded: process=${param.processName}, api=${apiVersion}")
+    }
+
     override fun onPackageLoaded(param: XposedModuleInterface.PackageLoadedParam) {
         val packageName = param.packageName
         Log.i(TAG, "GhostRunModule loaded in package: $packageName")
@@ -36,20 +45,78 @@ class GhostRunModule : XposedModule() {
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
         val packageName = param.packageName
         if (packageName == TARGET_YUNZHI || packageName in PRESET_TARGETS) {
-            Log.i(TAG, "Target package ready, installing sensor & Health Connect hooks: $packageName")
-            installSensorHooks()
-            try {
-                installWifiHooks()
-            } catch (t: Throwable) {
-                Log.e(TAG, "Failed to install wifi hooks", t)
-            }
-            HealthConnectHeartRateHook.install { method, hooker ->
-                hook(method).intercept(hooker)
-            }
+            hookTargetPackage = packageName
+            Log.i(TAG, "Target package ready, installing sensor, wifi & Health Connect hooks: $packageName")
+            installAllHooks()
             // 立即唤醒 SensorHub 工作线程以尽早打通跨进程 IPC 链路
             SensorHub.startWorkerIfNeeded()
         }
     }
+
+    /**
+     * API 102 热重载第一步：旧代码退场。
+     *
+     * 必须停掉模块自有线程、清掉系统/应用类里持有的模块对象（SensorManager 里的代理监听器），
+     * 并把需要跨代传递的状态换成 classloader-neutral 的对象（框架/应用对象 + 基本类型）。
+     */
+    override fun onHotReloading(param: XposedModuleInterface.HotReloadingParam): Boolean {
+        Log.i(TAG, "onHotReloading: package=$hookTargetPackage")
+        return try {
+            val savedState = SensorHub.snapshotForHotReload(hookTargetPackage)
+            param.setSavedInstanceState(savedState)
+            Log.i(TAG, "onHotReloading accepted, savedState prepared")
+            true
+        } catch (t: Throwable) {
+            Log.e(TAG, "onHotReloading rejected", t)
+            false
+        }
+    }
+
+    /**
+     * API 102 热重载第二步：新代码接管。
+     *
+     * 框架不会自动重放 onPackageReady，所以这里必须显式重建 hook、恢复 SensorHub 状态，
+     * 并把旧代还回来的注册描述重新挂到 SensorManager 上。
+     */
+    override fun onHotReloaded(param: XposedModuleInterface.HotReloadedParam) {
+        val oldHooks = param.oldHookHandles
+        Log.i(
+            TAG,
+            "onHotReloaded: oldHooks=${oldHooks.size}, process=${param.processName}, " +
+                "savedState=${param.savedInstanceState != null}, extras=${param.extras?.keySet()}",
+        )
+        oldHooks.forEach { handle ->
+            try {
+                handle.unhook()
+            } catch (t: Throwable) {
+                Log.w(TAG, "unhook old hook failed: ${t.message}")
+            }
+        }
+
+        val packageName = SensorHub.packageFromSavedState(param.savedInstanceState)
+        if (packageName != null) {
+            hookTargetPackage = packageName
+            installAllHooks()
+        }
+        SensorHub.restoreAfterHotReload(param.savedInstanceState, startWorker = true)
+        Log.i(TAG, "onHotReloaded completed: package=$packageName")
+    }
+
+    private fun installAllHooks() {
+        installSensorHooks()
+        try {
+            installWifiHooks()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to install wifi hooks", t)
+        }
+        HealthConnectHeartRateHook.install { method, hookId, hooker ->
+            hook(method).setId(hookId).intercept(hooker)
+        }
+    }
+
+    /** 稳定 hook id：方法名 + 参数类型。新代以同 id 注册时由框架原子替换旧 hook。 */
+    private fun hookIdFor(prefix: String, method: Method): String =
+        prefix + "#" + method.name + "(" + method.parameterTypes.joinToString(",") { it.name } + ")"
 
     private fun installSensorHooks() {
         try {
@@ -62,10 +129,15 @@ class GhostRunModule : XposedModule() {
                     method.parameterTypes.isNotEmpty() &&
                     method.parameterTypes[0] == SensorEventListener::class.java
                 ) {
-                    hook(method).intercept(object : XposedInterface.Hooker {
+                    hook(method).setId(hookIdFor("sensor.register", method)).intercept(object : XposedInterface.Hooker {
                         override fun intercept(chain: XposedInterface.Chain): Any? {
                             val originalListener = chain.args.getOrNull(0) as? SensorEventListener
                             val sensor = chain.args.getOrNull(1) as? Sensor
+
+                            // 热重载还原原始监听器时直接透传，不能再套一层代理
+                            if (SensorHub.isHotReloadPassThrough) {
+                                return chain.proceed()
+                            }
 
                             // 防重复代理：已是代理实例直接透传
                             if (originalListener is GhostRunSensorProxy) {
@@ -75,6 +147,12 @@ class GhostRunModule : XposedModule() {
                             if (originalListener != null && sensor != null && isMotionSensor(sensor)) {
                                 Log.i(TAG, "Intercepted registerListener for motion sensor: type=" + sensor.type + ", name=" + sensor.name)
                                 val proxy = SensorHub.getOrCreateProxy(originalListener, sensor)
+                                SensorHub.recordRegistration(
+                                    manager = chain.thisObject as? SensorManager,
+                                    original = originalListener,
+                                    sensor = sensor,
+                                    args = chain.args,
+                                )
                                 val newArgs = chain.args.toTypedArray()
                                 newArgs[0] = proxy
                                 return chain.proceed(newArgs)
@@ -92,8 +170,11 @@ class GhostRunModule : XposedModule() {
                     method.parameterTypes.isNotEmpty() &&
                     method.parameterTypes[0] == SensorEventListener::class.java
                 ) {
-                    hook(method).intercept(object : XposedInterface.Hooker {
+                    hook(method).setId(hookIdFor("sensor.unregister", method)).intercept(object : XposedInterface.Hooker {
                         override fun intercept(chain: XposedInterface.Chain): Any? {
+                            if (SensorHub.isHotReloadPassThrough) {
+                                return chain.proceed()
+                            }
                             val originalListener = chain.args.getOrNull(0) as? SensorEventListener
                             if (originalListener is GhostRunSensorProxy) {
                                 return chain.proceed()
@@ -101,6 +182,7 @@ class GhostRunModule : XposedModule() {
                             if (originalListener != null) {
                                 val proxy = SensorHub.removeProxy(originalListener)
                                 if (proxy != null) {
+                                    SensorHub.removeRegistration(originalListener)
                                     val newArgs = chain.args.toTypedArray()
                                     newArgs[0] = proxy
                                     return chain.proceed(newArgs)
@@ -134,7 +216,7 @@ class GhostRunModule : XposedModule() {
                 try {
                     when (method.name) {
                         "isWifiEnabled" -> {
-                            hook(method).intercept(object : XposedInterface.Hooker {
+                            hook(method).setId("wifi.WifiManager." + method.name).intercept(object : XposedInterface.Hooker {
                                 override fun intercept(chain: XposedInterface.Chain): Any? {
                                     if (SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
                                     return false
@@ -143,7 +225,7 @@ class GhostRunModule : XposedModule() {
                             count++
                         }
                         "getWifiState" -> {
-                            hook(method).intercept(object : XposedInterface.Hooker {
+                            hook(method).setId("wifi.WifiManager." + method.name).intercept(object : XposedInterface.Hooker {
                                 override fun intercept(chain: XposedInterface.Chain): Any? {
                                     if (SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
                                     return WifiManager.WIFI_STATE_DISABLED
@@ -178,7 +260,7 @@ class GhostRunModule : XposedModule() {
                 if (!fakeByName.containsKey(method.name)) continue
                 val fake = fakeByName[method.name]
                 try {
-                    hook(method).intercept(object : XposedInterface.Hooker {
+                    hook(method).setId("wifi.WifiInfo." + method.name).intercept(object : XposedInterface.Hooker {
                         override fun intercept(chain: XposedInterface.Chain): Any? {
                             if (SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
                             return fake
@@ -201,7 +283,7 @@ class GhostRunModule : XposedModule() {
             for (method in clazz.declaredMethods) {
                 if (method.name != "hasTransport" || method.parameterTypes.size != 1) continue
                 try {
-                    hook(method).intercept(object : XposedInterface.Hooker {
+                    hook(method).setId("wifi.NetworkCapabilities.hasTransport").intercept(object : XposedInterface.Hooker {
                         override fun intercept(chain: XposedInterface.Chain): Any? {
                             if (SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
                             if (chain.args.getOrNull(0) == NetworkCapabilities.TRANSPORT_WIFI) return false
@@ -289,6 +371,14 @@ internal class GhostRunSensorProxy(
 internal object SensorHub {
     private const val TAG = "GhostRunXposedHub"
     private val proxies = ConcurrentHashMap<SensorEventListener, GhostRunSensorProxy>()
+    private val registrations = ConcurrentHashMap<SensorEventListener, SensorRegistration>()
+
+    /**
+     * 热重载还原原始监听器期间为 true：registerListener 的 hook 直接透传，
+     * 避免把刚还原的原始监听器又包成代理。
+     */
+    @Volatile var isHotReloadPassThrough: Boolean = false
+        private set
 
     @Volatile var isRunning: Boolean = false
     @Volatile var currentSteps: Long = 0L
@@ -301,7 +391,9 @@ internal object SensorHub {
 
     private val heartRateHistory = HeartRateHistoryBuffer()
 
-    private var workerStarted = false
+    @Volatile private var workerStarted = false
+    @Volatile private var workerStopRequested = false
+    @Volatile private var workerThread: Thread? = null
     private var lastSyncTime = 0L
     private var lastStepDetectorTime = 0L
     private var lastStepCounterDispatched = -1L
@@ -327,15 +419,224 @@ internal object SensorHub {
         return proxies.remove(original)
     }
 
+    fun removeRegistration(original: SensorEventListener) {
+        registrations.remove(original)
+    }
+
+    /**
+     * 记录一次 registerListener 调用，热重载时按同样的重载与参数把原始监听器还原。
+     *
+     * 存的是 SensorManager / Sensor / Handler / 原始 listener 这些框架或应用对象，
+     * 不持有任何模块类实例，可以安全地跨代传递。
+     */
+    fun recordRegistration(
+        manager: SensorManager?,
+        original: SensorEventListener,
+        sensor: Sensor,
+        args: List<Any?>,
+    ) {
+        if (manager == null || isHotReloadPassThrough) return
+        val samplingPeriodUs = (args.getOrNull(2) as? Number)?.toInt()
+            ?: SensorManager.SENSOR_DELAY_NORMAL
+        var maxReportLatencyUs = -1
+        var handler: Handler? = null
+        val kind = when {
+            args.size >= 5 -> {
+                maxReportLatencyUs = (args.getOrNull(3) as? Number)?.toInt() ?: -1
+                handler = args.getOrNull(4) as? Handler
+                3
+            }
+            args.size == 4 -> {
+                val fourth = args.getOrNull(3)
+                if (fourth is Handler) {
+                    handler = fourth
+                    1
+                } else {
+                    maxReportLatencyUs = (fourth as? Number)?.toInt() ?: -1
+                    2
+                }
+            }
+            else -> 0
+        }
+        registrations[original] = SensorRegistration(
+            manager = manager,
+            original = original,
+            sensor = sensor,
+            samplingPeriodUs = samplingPeriodUs,
+            maxReportLatencyUs = maxReportLatencyUs,
+            handler = handler,
+            kind = kind,
+        )
+    }
+
+    /**
+     * 旧代退场：把 SensorManager 里的代理监听器换回原始监听器，停掉自有线程，
+     * 并把需要跨代传递的状态整理成 classloader-neutral 的 ArrayList。
+     */
+    fun snapshotForHotReload(packageName: String?): Any? {
+        isHotReloadPassThrough = true
+        val savedRegistrations = ArrayList<Any?>()
+        for (reg in registrations.values) {
+            try {
+                proxies[reg.original]?.let { proxy -> reg.manager.unregisterListener(proxy) }
+                registerOriginal(reg)
+            } catch (t: Throwable) {
+                Log.w(TAG, "hot reload: restore original listener failed: " + t.message)
+            }
+            savedRegistrations.add(
+                arrayOf(
+                    reg.manager,
+                    reg.original,
+                    reg.sensor,
+                    reg.samplingPeriodUs,
+                    reg.maxReportLatencyUs,
+                    reg.handler,
+                    reg.kind,
+                ),
+            )
+        }
+
+        val meta = HashMap<String, Any?>()
+        meta["package"] = packageName
+        meta["running"] = isRunning
+        meta["steps"] = currentSteps
+        meta["cadence"] = currentCadence
+        meta["speed"] = currentSpeed
+        meta["heartRate"] = currentHeartRateBpm
+        meta["hrStrategy"] = currentHeartRateStrategy
+        meta["hrProfile"] = currentHeartRateProfile
+        meta["wifiBlock"] = currentWifiBlockMode
+
+        registrations.clear()
+        proxies.clear()
+        stopWorker()
+        isHotReloadPassThrough = false
+        Log.i(TAG, "hot reload snapshot prepared: registrations=" + savedRegistrations.size)
+        return arrayListOf<Any?>(meta, savedRegistrations)
+    }
+
+    fun packageFromSavedState(state: Any?): String? {
+        val list = state as? ArrayList<*> ?: return null
+        val meta = list.getOrNull(0) as? Map<*, *> ?: return null
+        return meta["package"] as? String
+    }
+
+    /**
+     * 新代接管：恢复运行状态，并把旧代还原过的原始监听器重新换成新代代理。
+     * 先移除原始监听器再注册代理，避免同一传感器出现双份回调。
+     */
+    fun restoreAfterHotReload(state: Any?, startWorker: Boolean) {
+        try {
+            val list = state as? ArrayList<*> ?: return
+            val meta = list.getOrNull(0) as? Map<*, *> ?: return
+            isRunning = meta["running"] as? Boolean ?: false
+            currentSteps = (meta["steps"] as? Number)?.toLong() ?: 0L
+            currentCadence = (meta["cadence"] as? Number)?.toFloat() ?: 172f
+            currentSpeed = (meta["speed"] as? Number)?.toFloat() ?: 2.8f
+            currentHeartRateBpm = (meta["heartRate"] as? Number)?.toInt() ?: 0
+            currentHeartRateStrategy = meta["hrStrategy"] as? String ?: "SMART_PROTECT"
+            currentHeartRateProfile = meta["hrProfile"] as? String ?: "STANDARD"
+            currentWifiBlockMode = meta["wifiBlock"] as? String ?: "OFF"
+
+            val savedRegistrations = list.getOrNull(1) as? List<*> ?: emptyList<Any?>()
+            isHotReloadPassThrough = true
+            try {
+                for (item in savedRegistrations) {
+                    val arr = item as? Array<*> ?: continue
+                    val manager = arr.getOrNull(0) as? SensorManager ?: continue
+                    val original = arr.getOrNull(1) as? SensorEventListener ?: continue
+                    val sensor = arr.getOrNull(2) as? Sensor ?: continue
+                    val samplingPeriodUs = (arr.getOrNull(3) as? Number)?.toInt()
+                        ?: SensorManager.SENSOR_DELAY_NORMAL
+                    val maxReportLatencyUs = (arr.getOrNull(4) as? Number)?.toInt() ?: -1
+                    val handler = arr.getOrNull(5) as? Handler
+                    val kind = (arr.getOrNull(6) as? Number)?.toInt() ?: 0
+                    try {
+                        // 只摘掉这一个传感器的原始注册，避免误伤同一 listener 上的其它传感器
+                        manager.unregisterListener(original, sensor)
+                        val proxy = getOrCreateProxy(original, sensor)
+                        registerProxy(manager, proxy, sensor, samplingPeriodUs, maxReportLatencyUs, handler, kind)
+                        registrations[original] = SensorRegistration(
+                            manager = manager,
+                            original = original,
+                            sensor = sensor,
+                            samplingPeriodUs = samplingPeriodUs,
+                            maxReportLatencyUs = maxReportLatencyUs,
+                            handler = handler,
+                            kind = kind,
+                        )
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "hot reload: re-register proxy failed: " + t.message)
+                    }
+                }
+            } finally {
+                isHotReloadPassThrough = false
+            }
+            if (startWorker && registrations.isNotEmpty()) {
+                startWorkerIfNeeded()
+            }
+            Log.i(TAG, "hot reload restore done: registrations=" + registrations.size + ", running=" + isRunning)
+        } catch (t: Throwable) {
+            Log.e(TAG, "restoreAfterHotReload failed", t)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun registerOriginal(reg: SensorRegistration) {
+        val manager = reg.manager
+        val listener = reg.original
+        when (reg.kind) {
+            1 -> reg.handler?.let { manager.registerListener(listener, reg.sensor, reg.samplingPeriodUs, it) }
+                ?: manager.registerListener(listener, reg.sensor, reg.samplingPeriodUs)
+            2 -> manager.registerListener(listener, reg.sensor, reg.samplingPeriodUs, reg.maxReportLatencyUs)
+            3 -> reg.handler?.let {
+                manager.registerListener(listener, reg.sensor, reg.samplingPeriodUs, reg.maxReportLatencyUs, it)
+            } ?: manager.registerListener(listener, reg.sensor, reg.samplingPeriodUs)
+            else -> manager.registerListener(listener, reg.sensor, reg.samplingPeriodUs)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun registerProxy(
+        manager: SensorManager,
+        proxy: SensorEventListener,
+        sensor: Sensor,
+        samplingPeriodUs: Int,
+        maxReportLatencyUs: Int,
+        handler: Handler?,
+        kind: Int,
+    ) {
+        when (kind) {
+            1 -> handler?.let { manager.registerListener(proxy, sensor, samplingPeriodUs, it) }
+                ?: manager.registerListener(proxy, sensor, samplingPeriodUs)
+            2 -> manager.registerListener(proxy, sensor, samplingPeriodUs, maxReportLatencyUs)
+            3 -> handler?.let {
+                manager.registerListener(proxy, sensor, samplingPeriodUs, maxReportLatencyUs, it)
+            } ?: manager.registerListener(proxy, sensor, samplingPeriodUs)
+            else -> manager.registerListener(proxy, sensor, samplingPeriodUs)
+        }
+    }
+
+    private data class SensorRegistration(
+        val manager: SensorManager,
+        val original: SensorEventListener,
+        val sensor: Sensor,
+        val samplingPeriodUs: Int,
+        val maxReportLatencyUs: Int,
+        val handler: Handler?,
+        val kind: Int,
+    )
+
     fun startWorkerIfNeeded() {
         if (workerStarted) return
         synchronized(this) {
             if (workerStarted) return
             workerStarted = true
+            workerStopRequested = false
 
-            Thread({
+            val thread = Thread({
                 Log.i(TAG, "SensorHub background worker thread started")
-                while (true) {
+                while (!workerStopRequested) {
                     try {
                         val now = SystemClock.uptimeMillis()
                         // 1. 每 500ms 同步一次 GhostRun 主状态
@@ -357,9 +658,28 @@ internal object SensorHub {
                         try { Thread.sleep(500L) } catch (_: Throwable) {}
                     }
                 }
-            }, "GhostRun-SensorHub").apply {
-                isDaemon = true
-                start()
+                Log.i(TAG, "SensorHub background worker thread stopped")
+            }, "GhostRun-SensorHub")
+            thread.isDaemon = true
+            workerThread = thread
+            thread.start()
+        }
+    }
+
+    /** 热重载前必须停掉模块自有线程；join 有上限，避免框架回调被卡死。 */
+    private fun stopWorker() {
+        workerStopRequested = true
+        val thread = workerThread
+        workerThread = null
+        workerStarted = false
+        if (thread != null) {
+            try {
+                thread.interrupt()
+            } catch (_: Throwable) {
+            }
+            try {
+                thread.join(1500L)
+            } catch (_: Throwable) {
             }
         }
     }
