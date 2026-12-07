@@ -22,6 +22,9 @@ captures/
 .ssh443-kit/
 .tmp/
 
+# ---- 本机私有：Obsidian vault 位置（docs/tools/find-vault.mjs 读取，见 AGENTS.md §7）----
+.vault-path
+
 # ---- 上游参考克隆（LSPosed / libxposed / fuckschoolrun，按各自仓库另行 clone）----
 _upstream/
 

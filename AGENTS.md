@@ -292,7 +292,11 @@ build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0
 
 **本机维护者的** Obsidian vault（不随仓库分发）里 `00-Inbox/` 有更完整的历史交接：`HANDOFF-notes.md`、`HANDOFF-prompt-round3.md`、`HANDOFF-录制与多路线-2026-11-27.md`。
 
-> 新协作者拿不到这个 vault —— 接手所需的完整信息都已同步进仓库的 `docs/HANDOFF-*.md`，以本文与 `docs/` 为准。本机维护者另外用 `$env:GHOSTRUN_VAULT` 或自定路径定位自己的 vault。
+> 新协作者拿不到这个 vault —— 接手所需的完整信息都已同步进仓库的 `docs/HANDOFF-*.md`，以本文与 `docs/` 为准。
+> 本机维护者定位 vault：
+>
+> 1. 环境变量 `GHOSTRUN_VAULT`，或仓库根的 `.vault-path`（一行绝对路径，已 gitignore，推荐，一次配置长期有效）
+> 2. 校验：`node docs/tools/find-vault.mjs`（也可以用 `--vault <路径>` 临时指定；找不到时退出码非 0）
 
 ---
 
