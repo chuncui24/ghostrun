@@ -1336,3 +1336,154 @@ miuix 全家桶统一 `0.9.5-rc05`：`miuix-ui-android`、`miuix-preference-andr
 - **引导页是独立整屏**，不进主壳 `NavDisplay` / `AnimatedContent`，所以不触发 §28 的跨页 alpha 限制；
 - 两套主题只允许在 content 层分叉，**步骤顺序、文案、检查口径必须在 `OobeModel` / `OobeChecks` 里保持唯一**，禁止在 UI 文件里各写一份；
 - 新增步骤只改 `OobeSteps.all`，进度条与完成页汇总会自动跟着变。
+
+---
+
+## 43. 路线编辑按钮规范化、撤销提示状态机与关于页流动背景（2026-12-07 第十五轮）
+
+用户实机截图指出四条：①编辑页按钮不像 Miuix；②关于页没有 HyperOS 3/4 的流动背景；③撤销后「可撤销」提示还留在屏幕上；④预览点数 11sp 太小、很难发现。
+
+### 43.1 按钮回到 Miuix 官方规格
+
+Miuix `ButtonDefaults` 的实测值（`miuix-ui-android-0.9.5-rc05` 字节码）：`minWidth = 58dp`、`minHeight = 40dp`、`cornerRadius = 16dp`、`insideMargin = 水平 13dp`。此前编辑页把 `TextButton` 压到 34dp 高、`insideMargin = 0`，`MapLayerTogglePill` 改成 20dp 圆角 / 34dp 高 / 10dp 内边距，底部还同时挂了 3 个 primary 实心块（已闭环 / 平滑 / 应用），既不符合尺寸规范，也没有主次层级。
+
+- **路线处理四项**改成 `Button` 分段选择：未选透明底、选中 `secondaryContainer` 软底（与 `CleanMiuixTabRow` 的选中态同色），仍支持再点一次取消；「应用」是全页唯一的 `buttonColorsPrimary()` 实心主操作。
+- **闭环 / 已闭环、示例**回到 `Button` / `TextButton` 官方默认尺寸；撤销 / 清空继续用 `IconButton` 与 Miuix Symbol 图标。
+- **保存按钮与地图上的 `MiuixOs4Button`** 去掉 26dp 胶囊半径，统一 16dp；`minHeight` 40dp、`insideMargin` 13dp。
+- **`MapLayerTogglePill`** 去掉 20dp 圆角 / 34dp 高 / 10dp 内边距，回退到 `ButtonDefaults`。
+
+### 43.2 撤销提示改成随状态实时计算
+
+- 提示文案里不再写死「可撤销」；渲染时按 `undoStack.isNotEmpty()` 追加，栈空即自动消失。
+- 撤销后文案改为「已撤销一步」；清空 / 应用 / 闭环 / 示例 / 保存 / 搜索各自写准确结果。
+- 清空与撤销都会把处理预览的选择复位（`pendingProcess = -1`），避免清空后还挂着上一轮的「平滑 65 → 257 点」。
+- 地图加点不再保留上一条提示，避免「已撤销一步」一直留在屏幕上。
+
+### 43.3 预览点数放大
+
+预览从 11sp 提到 14sp，数字用 15sp 主色 SemiBold，并和「应用」放在同一行左侧；这是点「应用」前唯一需要看的结果。
+
+### 43.4 关于页 HyperOS 流动背景
+
+- `AboutScreen` 顶部新增 `HyperOsAboutFlowHero`：28dp 圆角卡，Canvas 画 4 个径向渐变光团（主题色 + 青 / 紫 / 粉），`rememberInfiniteTransition` 18s 线性相位驱动位置与半径缓慢流动；底部用 `surface` 渐变收口，和下方 GlassCard 衔接。
+- 88dp 白底圆角 App 图标 + 35sp 应用名 + 版本号叠在流动层上；图标块补 12dp 阴影与 1dp 描边。
+- 明暗两套底色：浅色走「白 + 低透明度光团」，深色走「深蓝黑 + 高透明度光团」，文字颜色跟随 `MiuixTheme`。
+
+## 44. 权限「可选」分层、路线卡二级动作与模拟启动弹窗（2026-12-07 第十六轮）
+
+实机反馈三条：①首页「省电策略 · 手动确认」橙点像是在逼用户授权；②路径卡的「重命名 / 删除」还是大块实心按钮，不像 Miuix；③路线模拟里点「开始模拟」没反应，拖动速度条后才补弹确认窗。
+
+### 44.1 手动确认类系统开关改为「可选」
+
+- `EnvCheck` 新增 `optional` 字段；HyperOS 省电策略 `optional = true`。首页自检列表过滤掉可选项，整体结论（已就绪 / 待完善）也不再看它们，避免一个永远只能「手动确认」的系统开关把首页拖黄。
+- Miuix 与 MD3E 两套首页同步过滤；权限引导的 HyperOS 组标题改成「（可选，不强制授权）」，`GuideCard` / `M3eGuideRow` 增加 `optional`：状态点改中性灰 + 「可选 ·」前缀，动作按钮降为 Normal（非主色）。
+- OOBE 的「前台服务与通知」`required = false`：通知未授予只记 WARN「未授予（可选）」，不再当错误。
+- `REQUIRED_PERMISSIONS`（MainActivity）与 `ESSENTIAL_PERMISSIONS`（MainViewModel）只保留定位两项；通知、身体活动各自在 OOBE / 联动模式首次启动时单独申请，`permissionGranted` 也只由定位决定。
+
+### 44.2 路线卡：重命名 / 删除改为 Miuix 图标按钮
+
+- 展开后四个动作放同一条水平线：左侧「编辑 / 模拟」继续用实心玻璃按钮（按权重占满左侧空间，主操作不变），右侧用 Miuix `IconButton` + Symbol 图标：重命名 `Symbol.Rename`（主色）、删除 `Symbol.Delete`（错误色），22dp 图标 + 40dp 触控区，不再占一整行、也不和主按钮抢视觉。
+
+### 44.3 「开始模拟」点击无响应
+
+- 根因在状态观察链：`precheckReport` 只在 `lastReport.value?.let {}` 内部被读，而 `lastReport` 为 null 时该块根本不执行；`SideEffect` 里的读取不构成组合期 observer。点击写入 `precheckReport` 后没有任何作用域被失效，所以不会重组 —— 直到拖动速度条带来无关重组，才把 `SideEffect` 跑起来补弹窗。
+- 修复：组合期直接以 `precheckReport?.let` 作为门控（写入即失效、当帧重组）；`precheckVisible` 单独控制 `show`，`onDismissFinished` 清空 `report`，保留 GlassDialog 完整的进出场动画。
+
+## 45. LSPosed API 102 模块热重载（2026-12-07 第十七轮）
+
+目标：模块 APK 更新后不再要求用户重启目标应用（云职体育），由支持 libxposed API 102 的框架（LSPosed 2.x）在目标进程内换入新一代模块代码。
+
+### 45.1 触发面
+
+- `META-INF/xposed/module.prop` 的 `minApiVersion` 提到 102（`setId` / 热重载回调都是 API 102 起），并增加 `autoHotReload=true`：安装更新后框架自动请求热重载；是否放行仍由旧代码的 `onHotReloading()` 决定。
+- 权限引导 → 增强能力 → 「模块热重载」：`XposedService.getRunningTargets()` 取已注入进程，逐个 `hotReloadModule()`；Toast 汇总成功 / 失败 / 不支持 / 进程已退出。Miuix、MD3E、COUI 三套皮肤同一入口、同一文案。
+- 手动入口只负责「请求重载」，不负责配置下发；配置仍走 StepProvider / Settings.Global 实时读取。
+
+### 45.2 模块侧（目标进程）
+
+- 所有 hook 使用稳定 id（方法名 + 参数类型），新代以同 id 注册时由框架原子替换旧 hook。
+- `onHotReloading`（旧代码）：先把被代理的 `SensorManager` 注册还原成原始监听器（unregister 代理 → 用原采样参数 register 原始 listener），停掉 `SensorHub` 工作线程并 join，清空代理与注册表；再把运行状态 + 注册描述打包成 classloader-neutral 的 `ArrayList`（框架/应用对象 + 基本类型），交给 `setSavedInstanceState()`，返回 `true`。
+- `onHotReloaded`（新代码）：显式 `unhook()` 旧 hook 列表 → 按保存的包名重装 Sensor / WiFi / Health Connect hooks → 恢复运行状态 → 用新代 `GhostRunSensorProxy` 重新注册到原 `SensorManager`（先移除还原的原始监听器，避免双份回调）→ 按需重启工作线程。
+- 这样旧代对象不会残留在系统/应用类里（代理已移除、线程已停止），新代继续接管已经注册过的传感器监听。
+
+### 45.3 边界
+
+- libxposed 只允许「恰好一个 Java 入口类」的模块热重载；GhostRun 只有 `GhostRunModule` 一个入口，满足条件。
+- 框架 API < 102 时服务回调 `UNSUPPORTED`，UI 明确提示；不做降级为「重启目标应用」的自动操作。
+- 目标进程在重载期间死亡时回调 `PROCESS_DIED`，只计入失败汇总，不自动重试。
+
+## 46. 底部操作条改回实心 Card、处理按钮去透明（2026-12-07 第十八轮）
+
+实机截图反馈：路线编辑页压在地图上的底部面板「太虚」，点名的部位是面板里的按钮——四个处理项里未选按钮是透明底，地图直接透上来；「应用」在未选处理项时是 disabled primary 的浅色块，叠在半透明玻璃上几乎看不出形状。
+
+### 46.1 底部操作面板改用 Miuix Card
+
+- 新增 `MiuixOs4.kt` 的 `MiuixMapPanel`：内部是 Miuix 官方 `Card`，`surface` 不透明底、16dp 标准圆角、8dp 阴影 + 1dp `onSurface 6%` 描边。
+- 与 `MiuixGlassPanel` 的分工写死：玻璃面板只用于「看信息」的浮层（编辑页顶栏），凡是承载按钮的操作条一律用实心面板，避免按钮和地图糊在一起。
+- 编辑页底部操作条由 `MiuixGlassPanel` 换成 `MiuixMapPanel`，内边距 10dp → 12dp。
+
+### 46.2 处理按钮不再用透明底
+
+- 未选：`ButtonDefaults.buttonColors()`（`secondaryVariant` 实底 + `onSecondaryVariant` 文字），尺寸仍是 ButtonDefaults 的 58/40/16/13。
+- 选中：`secondaryContainer` 底 + `onBackground` 文字 + `SemiBold`，与 `TabRow` 选中态同色同字色。
+- 「应用」仍是全页唯一的 `buttonColorsPrimary()` 实心主操作；未选处理项时按 Miuix 标准走 disabled primary。
+- 闭环 / 示例 / 撤销 / 清空保持不变（Button 默认色、TextButton、IconButton），因为它们在实心 Card 上本来就可读。
+
+### 46.3 顺带
+
+- `MainScreen.kt` 的 `categoryRowModifier` 是普通 `(Int) -> Modifier` 回调，里面直接读 `MiuixTheme.colorScheme` 会触发 composable 调用错误；改为在组合期先取 `categoryContainerColor` 再传入。
+
+## 47. 顶栏按钮尺寸/字体、全局 OS4 渐变模糊、关于页与转场统一（2026-12-07 第十九轮）
+
+实机反馈五条：①右上角「标准图」字体显示不正常；②右上角按钮太小、和其它按钮不一样；③关于页要按 Miuix 标准版式；④所有界面下滑后顶部没有 OS4 渐变模糊；⑤所有界面都要无缝衔接过渡动画。逐条对应如下。
+
+### 47.1 地图页顶栏：胶囊控件统一成 `MiuixOs4Pill`
+
+- 新增 `MiuixOs4.kt` 的 `MiuixOs4Pill`：固定 44dp 高、最小宽度（`minWidth`）、`surfaceContainer`/主题色实底、1dp 描边、6dp 阴影，内容 = 18dp 图标 + 14sp/20sp 单行文字（`softWrap = false`、`overflow = Clip`，不再出现省略号把汉字裁掉半截）。
+- 根因：`MapLayerTogglePill` 之前是 Miuix `Button` + `height(44dp)` + `insideMargin(vertical = 0)`，三个字被挤成两个半；同行的「保存」走 `GlassDialogButton` 没有最小宽度，两个字被裁。两者都换成 `MiuixOs4Pill`。
+- `FollowLocationPill` 同步换成 `MiuixOs4Pill`（96dp 最小宽度），与返回键、底图胶囊同高同圆角（16dp），选中态用 `primary 14%` 底 + `primary` 文字。
+- 模拟页顶栏由「单行：返回 + 标题 + 两个胶囊」改成「两行：返回 + 标题 / 空白 + 底图 + 跟随」，录制页原本就是两行，三个地图页现在结构一致。
+
+### 47.2 全局 OS4 顶部渐变模糊：`MiuixOs4TopBlurBand`
+
+- 新增 `MiuixOs4TopBlurBand(backdrop, height = 顶栏高度 + 26dp)`：`Modifier.progressiveTextureBlur(backdrop, RectangleShape, ProgressiveBlur.Top.copy(startFraction = 0.52f, curve = 0.62f), blurRadius = 26f)` + surface 四段渐隐遮罩，就是 HyperOS 4 / Miuix 的 progressive blur 带。
+- 与库内 `GlassTopAppBar(progressiveBlur = true)` 的区别：库内带子只在「内容已滚动 AND 大标题折叠进度 > 0」时出现，列表页滚动状态来自外部 `ScrollState`、`expandable = false` 的二级页更是判不到；实机表现为「滑了但顶部还是平的」。自定义带子不依赖滚动判定，内容一钻进带子就被糊住。
+- `MiuixTabPage` 与 `MiuixAboutScreen` 都把 `progressiveBlur` 关掉，避免两层带子叠加发灰；`backdrop` 仍传给 `GlassIconButton`。
+- 地图页（原生 `AMapTrackView`）Compose 采样不到，继续用 `MiuixMapTopScrim` 的同色渐变压暗，视觉与列表页一致。
+
+### 47.3 关于页按 Miuix Gallery 版式重做
+
+- Hero：88dp 白底圆角图标（22dp 圆角、58dp 主题色跑步图标）+ 38sp/44sp 粗体应用名 + 16sp 版本号，上下各留 44dp / 40dp 呼吸区，卡片从屏幕中段才开始。
+- 两张 `GlassCard`（20dp 圆角、`surface 74%` 半透明，渐变背景透得出来），每张两行 `BasicComponent`：标题 17sp 半粗、右侧 15sp 次要色值 + 20dp chevron，按压水波由库提供。
+- 原 `ArrowPreference` + 两行副标题的 preference 版式、`AboutEndText` 一并删除。
+
+### 47.4 转场：所有二级页统一 Expansion
+
+- `entry<MiuixRoute.RouteRecord>` 从默认 `ghostRunSlide` 改成 `expansionTransition`，录制页与编辑/模拟/权限/关于/设置子页一致。
+- 路径列表「模拟」按钮补 `navTransitionSource(MiuixRoute.Simulate, corners 16dp, sourceKey = "routeSimulate")`，点按钮进模拟页时从按钮胶囊扩展开场。
+- 一级 tab 切换沿用 NavDisplay 容器上的 fade-through（220ms alpha 0.35→1、260ms scale 0.97→1），`replace` 没有转场，这是唯一入口。
+
+## 48. 渐变压字、编辑按钮转场源、模拟页胶囊（2026-12-07 第二十轮）
+
+实机又反馈三条：①权限引导页顶部渐变把说明文字糊住了；②路径页「编辑」按钮的无缝动画不像「模拟」那样从按钮扩展开场，要重构；③模拟页右上角两个胶囊仍有问题。逐条如下。
+
+### 48.1 渐变带不再压字：高度 = 栏高 + `clipToBounds`
+
+- 根因一：上一轮把带子做成 `barHeight + 26.dp`，而页面正文的 `topPadding` 只有 `barHeight`（+12dp 内边距）。带子比栏高 26dp，等于直接压在第一段正文上。
+- 根因二：`progressiveTextureBlur` 走 `drawBackdrop`，为了让 `blurRadius` 边缘不失真会把采样层向外扩一圈（`padding ≈ blurRadius`），模糊结果本身会溢出节点边界；带子高度对的时候它仍会往下漏 ~10~26dp。
+- 修法：`MiuixTabPage` / `MiuixAboutScreen` 的带子高度改成严格等于 `barHeight`；`MiuixOs4TopBlurBand` 里在 `progressiveTextureBlur` **之前**加 `Modifier.clipToBounds()`，把溢出的模糊裁回带子矩形。
+- 结果：静止时带子只覆盖顶栏自身区域（下面是纯背景，看不见任何东西）；页面上滑时内容钻进带子才被糊住，仍是 OS4 的 progressive blur 观感，但首屏正文永远清晰。
+
+### 48.2 「编辑」按钮的无缝动画：源必须挂在按钮上
+
+- 根因：`navTransitionSource` 的规则是「同一路由有多个源时，被按下的那个源获胜」，但整张路线卡上挂了 `MiuixRoute.RouteEditor` 的源，覆盖了按钮的触控区——按下「编辑」时被标记为按下的是**整张卡**，于是编辑页从整张卡扩开，和「模拟」（源只挂在按钮上）不一致。
+- 修法：卡片不再挂任何转场源（卡片只负责切换当前路线，不导航）；`MiuixRouteListScreen` 新增 `editButtonModifier` 参数，挂到「编辑」按钮上，`MainScreen` 传入 `navTransitionSource(MiuixRoute.RouteEditor, containerColor = surfaceContainer, corners 16dp, sourceKey = "routeEdit")`。
+- 「编辑 / 模拟」两个按钮现在都是 `weight(1f)` 等宽、50dp 高、16dp 圆角，从各自的胶囊扩展开场，动画起点与按压位置一致。
+
+### 48.3 模拟页胶囊：不透明 toned 底、去阴影、左对齐
+
+- 半透明底是真凶：选中态原来是 `primary.copy(alpha = 0.14f)`，半透明填充会把 `Card`（`squircleSurface`）底下的阴影透出来，浅色玻璃面板上就变成一块发灰的脏色，「跟随」实机看起来又暗又糊。
+- 改成 `lerp(surfaceContainerHigh, primary, 0.20f)` 的**不透明**调和色 + `primary` 文字；未选中仍是 `surfaceContainerHigh` + `onSurface`。
+- 去掉胶囊的 `shadow`：44dp 高的小胶囊，阴影扩散区和相邻胶囊叠在一起，看起来像两个按钮互相压住。
+- 尺寸：`minWidth` 96 → 104dp，左右内边距 14 → 16dp，图标 18dp + 间距 6dp + 三个 14sp 汉字 ≈ 98dp，留 6dp 余量，不再贴边。
+- 布局：模拟页第二行由「weight 占位 + 右对齐」改成「左对齐 + 尾部占位」，胶囊跟在标题下方，不再挤在面板右下角；编辑页底图胶囊去掉 `height(40.dp)` 的覆盖，和返回键、跟随胶囊同为 44dp。
