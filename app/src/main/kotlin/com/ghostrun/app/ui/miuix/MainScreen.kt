@@ -158,6 +158,7 @@ private fun miuixSettingsStageTitle(stage: Int): String = when (stage) {
     4 -> "反检测（WiFi）"
     5 -> "外观"
     6 -> "关于"
+    7 -> "注入作用域"
     else -> "设置"
 }
 
@@ -557,7 +558,7 @@ fun MainScreen(
                     )
                 }
 
-                else -> MiuixTabPage(title = "设置", subtitle = "配速、心率、外观与关于") { conn ->
+                else -> MiuixTabPage(title = "设置", subtitle = "配速、心率、作用域与关于") { conn ->
                     MiuixSettingsScreen(
                         state = settingsState,
                         actions = settingsActions,

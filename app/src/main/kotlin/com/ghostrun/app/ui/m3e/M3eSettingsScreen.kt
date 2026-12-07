@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
@@ -75,6 +76,8 @@ import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
+import com.ghostrun.app.ui.scope.M3eScopeSelector
+import com.ghostrun.app.ui.scope.rememberScopeEditorState
 import com.ghostrun.core.sim.HeartRateProfile
 import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.PathJitterSide
@@ -146,6 +149,10 @@ internal fun M3eSettingsScreen(
             M3eAboutSection()
         }
 
+        7 -> M3eSubPage(title = "注入作用域", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+            M3eScopeSelector(rememberScopeEditorState())
+        }
+
         else -> M3eSettingsHome(
             onOpenCategory = onStageChange,
             onOpenOobe = actions.onOpenOobe,
@@ -168,7 +175,7 @@ private fun M3eSettingsHome(
             .padding(top = M3eSpace.d16, bottom = M3eSpace.d24),
         verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
     ) {
-        M3eLargeHeader(title = "设置", subtitle = "配速、心率、外观与关于")
+        M3eLargeHeader(title = "设置", subtitle = "配速、心率、作用域与关于")
 
         Spacer(modifier = Modifier.height(M3eSpace.d6))
 
@@ -199,6 +206,13 @@ private fun M3eSettingsHome(
                 title = "反检测（WiFi）",
                 subtitle = "模拟运行时的 WiFi 处理策略",
                 onClick = { onOpenCategory(4) },
+            )
+            M3eDivider()
+            M3eCategoryRow(
+                icon = Icons.Filled.Layers,
+                title = "注入作用域",
+                subtitle = "LSPosed 预设勾选、自定义包名与生效状态",
+                onClick = { onOpenCategory(7) },
             )
             M3eDivider()
             M3eCategoryRow(
