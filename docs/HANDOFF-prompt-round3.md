@@ -172,7 +172,7 @@ KEY_SPEED / KEY_MAX_SPEED / KEY_LOOPS / KEY_TRACK_JSON / KEY_DISTANCE / KEY_STEP
 ### 4.3 sub-agent prompt 模板
 
 ```
-你在 <任务>。工作目录 D:\Agent_All\DSH_Tinker_折腾。
+你在 <任务>。工作目录为仓库根目录（`<仓库根目录>`）。
 
 硬性要求：
 1. 输出较大的工具调用（读文件/grep/glob）先收窄范围；单文件 > 300 行只读
@@ -212,7 +212,7 @@ KEY_SPEED / KEY_MAX_SPEED / KEY_LOOPS / KEY_TRACK_JSON / KEY_DISTANCE / KEY_STEP
 
 **构建失败的排查顺序**（先按这个查，别乱试）：
 
-1. 报 `25.0.4.1` 这种版本号错误 → JDK 不对。`build.cmd` 已钉死 `D:\AndroidToolchain\jdk21`，确认没绕过它直接调 `gradlew.bat`。
+1. 报 `25.0.4.1` 这种版本号错误 → JDK 不对。`build.cmd` 默认使用 `D:\AndroidToolchain\jdk21`（可用 `JDK` 覆盖），确认没绕过它直接调 `gradlew.bat`。
 2. 报 Gradle `.lck` **拒绝访问** → **不是锁文件问题**，是有僵尸 daemon 占着。执行：
    ```powershell
    Get-Process java -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -251,7 +251,7 @@ KEY_SPEED / KEY_MAX_SPEED / KEY_LOOPS / KEY_TRACK_JSON / KEY_DISTANCE / KEY_STEP
 | `research-fuckschoolrun.md` | 原项目 10 个问题 + 我们的对策 |
 | `build-and-config.md` | 构建配置、Debian 移植步骤 |
 
-项目内镜像：`D:\Agent_All\DSH_Tinker_折腾\docs\`（与 vault 同步）。
+项目内镜像：`docs/`（仓库内，与 vault 同步）。
 
 ---
 

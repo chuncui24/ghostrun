@@ -14,7 +14,7 @@ build.cmd                     # = gradlew check：编译 + core/editor 全部单
 git pull --rebase             # 开工前同步，减少冲突
 ```
 
-**构建永远是 `build.cmd`，不要直接调 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9 启动器会报 `25.0.4.1` 这类版本号错误。`build.cmd` 把 `JAVA_HOME` 钉在 `D:\AndroidToolchain\jdk21`。
+**构建永远是 `build.cmd`，不要直接调 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9 启动器会报 `25.0.4.1` 这类版本号错误。`build.cmd` 把 `JAVA_HOME` 指向 JDK 21（默认 `D:\AndroidToolchain\jdk21`，可用环境变量 `JDK` 覆盖）。
 
 ---
 
@@ -194,7 +194,7 @@ build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0
 1. **报 `25.0.4.1` 之类版本号错误** → JDK 不对，你是不是绕过了 `build.cmd`。
 2. **报 Gradle `.lck` 拒绝访问** → **不是锁文件问题**，是僵尸 Gradle daemon 占着句柄。`Get-Process java | Stop-Process -Force`（或 `gradlew.bat --stop`）后重跑。**不要删 `.lck` 文件**。
 3. **Lint 报 `WrongConstant`** → 常量必须写字面量，不能用 Kotlin 条件表达式包（Lint 追不到）。参考 `TestProviderManager` 里按 GPS/Network 拆成两个方法的写法。
-4. **路径含中文「折腾」报错** → `gradle.properties` 里的 `android.overridePathCheck=true` 不能删。
+4. **路径含中文报错** → `gradle.properties` 里的 `android.overridePathCheck=true` 不能删（仓库克隆在含中文的目录时必踩）。
 
 ### 4.3 新增测试类必须手动登记
 
@@ -216,7 +216,7 @@ build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0
 ### 构建 / Gradle / 工具链
 
 - JDK 必须是 21；`build.cmd` 是唯一入口（JDK 25 会让 Gradle 启动失败）。
-- 工作区路径含中文，`android.overridePathCheck=true` 必须保留。
+- 仓库可克隆到任意路径（含中文），`android.overridePathCheck=true` 必须保留。
 - `gradle.properties` 里路径要转义：`D\:/AndroidToolchain/jdk21`，否则 Lint 报 `PropertyEscape`。
 - `signingConfigs` 必须写在 `buildTypes` **之前**；AGP 9 已自动创建 `debug` 签名配置，重新创建会冲突（项目里叫 `ghost`）。
 - 新增 `manualTest` 测试类要手动登记（见 §4.3）。
@@ -290,7 +290,7 @@ build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0
 | `docs/HANDOFF-*.md` | 历轮交接记录（历史快照，**以本文为准**） |
 | `study/apk-size/` | APK 体积拆解 |
 
-Obsidian vault（`D:\Agent_All\ObsidianVault`，不随仓库分发）里 `00-Inbox/` 有更完整的历史交接：`HANDOFF-notes.md`、`HANDOFF-prompt-round3.md`、`HANDOFF-录制与多路线-2026-11-27.md`。
+Obsidian vault（`<你的 Obsidian 库路径>`，不随仓库分发）里 `00-Inbox/` 有更完整的历史交接：`HANDOFF-notes.md`、`HANDOFF-prompt-round3.md`、`HANDOFF-录制与多路线-2026-11-27.md`。
 
 ---
 

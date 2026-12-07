@@ -1,8 +1,8 @@
 # GhostRun Android APK 体积解剖报告（anatomy.md）
 
 分析对象（均存在，未修改任何文件）：
-- A = `D:/Agent_All/DSH_Tinker_折腾/app/build/outputs/apk/m3e/debug/app-m3e-debug.apk`
-- B = `D:/Agent_All/DSH_Tinker_折腾/app/build/outputs/apk/miuix/debug/app-miuix-debug.apk`
+- A = `app/build/outputs/apk/m3e/debug/app-m3e-debug.apk`
+- B = `app/build/outputs/apk/miuix/debug/app-miuix-debug.apk`
 工具：Python 3.11 `zipfile` 读取每个 zip entry 的 compress_size / file_size / compress_type（aapt2、apkanalyzer、zipinfo 本机均不可用，`command -v` 无输出）。
 所有条目大小均为 zip entry 原始数据；"STORED" 表示该条目未压缩（compress_size == file_size）。
 

@@ -270,7 +270,7 @@ PoC 范围：flavor + 依赖 + `MiuixTheme` + 首页，底部导航可顺手换�
 - [S25] https://github.com/limczhh/miuix-skill （第三方说明“非小米官方库”，仅用于消歧）
 - [S26] https://github.com/compose-miuix-ui/miuix/blob/main/LICENSE
 
-**本地来源**（路径相对主项目根目录 `D:\Agent_All\DSH_Tinker_折腾`）
+**本地来源**（路径相对仓库根目录）
 
 - [L1] `app/src/main/kotlin/com/ghostrun/app/ui/theme/Theme.kt:15-20`
 - [L2] `app/src/main/kotlin/com/ghostrun/app/ui/MainScreen.kt:81-108,132-175,183-199`
