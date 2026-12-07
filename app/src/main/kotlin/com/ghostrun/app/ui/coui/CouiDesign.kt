@@ -338,13 +338,16 @@ internal fun CouiRow(
 
 /** 行分隔线：ColorOS 的缩进与标题文字对齐。 */
 @Composable
-internal fun CouiDivider(startIndent: Int = 18) {
+internal fun CouiDivider(startIndent: Int = 18, endIndent: Int = 18) {
+    // 发丝线：COUI 的 outlineVariant 本身偏深，直接 45% 叠在浅色卡上是「切卡片」的观感。
+    // 改成 onSurface 极低透明度的细线，并且左右等距内缩 —— 只用来分隔，不抢视觉。
+    val dark = CouiDark.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = startIndent.dp)
+            .padding(start = startIndent.dp, end = endIndent.dp)
             .height(1.dp)
-            .background(CouiTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            .background(CouiTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.14f else 0.07f)),
     )
 }
 

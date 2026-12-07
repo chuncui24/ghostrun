@@ -40,6 +40,18 @@
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- 权限面审计（2026-12-07）。
+         APK 实际只声明上面这 13 条 + AndroidX 自动合并的
+         com.ghostrun.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION，逐条都有用途：
+         网络（高德瓦片/地点搜索）、WiFi 状态（反检测读 isWifiEnabled）、精确定位、
+         计步（LINKED 模式）、前台服务 + 定位类型、通知 + 实况通知、WakeLock、
+         模拟位置、WRITE_SECURE_SETTINGS（跨进程状态串）。
+         注意：HyperOS 权限页「其他权限」里的 短信/发送彩信/剪贴板/媒体音量控制/桌面快捷方式/
+         锁屏显示/后台弹出界面/动态壁纸服务/链式启动管理 是系统 AppOps 条目，对所有应用都显示，
+         状态是系统默认值，不是本应用声明的权限，清单里删不掉；能做的只有不声明、不调用。
+         别为了「看起来干净」加 tools:node="remove"：合并器会为每条不存在的声明刷 warning，
+         lint 还会报 PermissionImpliesUnsupportedChromeOsHardware。 -->
+
     <!-- 包可见性：查询目标 hook 应用。必须与 GhostRunModule.PRESET_TARGETS 保持一致，
          否则模块在目标进程里解析 StepProvider / 探测包信息会被 Android 11+ 的可见性过滤挡掉。
          后两个是 HyperOS 权限引导的系统设置深链目标，不加就 resolve/拉起不到。 -->

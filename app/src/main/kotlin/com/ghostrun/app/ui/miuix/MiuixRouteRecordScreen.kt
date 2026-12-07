@@ -48,6 +48,9 @@ import java.util.Locale
 import androidx.compose.ui.text.style.TextAlign
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -122,6 +125,15 @@ internal fun MiuixRouteRecordScreen(
         )
     }
 
+    // 地图单独录一层玻璃采样：面板再采样这一层，才有真正的背景模糊
+    //（与路线模拟页同一套做法；不接 backdrop 时面板就是一整块死白，实机反馈「框内白色长方形」）。
+    val mapBackdrop =
+        if (isRuntimeShaderSupported()) {
+            rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
+        } else {
+            null
+        }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -140,7 +152,9 @@ internal fun MiuixRouteRecordScreen(
             followTarget = if (followLocation) recordingState.currentLocation else null,
             satelliteMap = satelliteMap,
             onUserInteract = { followLocation = false },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (mapBackdrop != null) Modifier.layerBackdrop(mapBackdrop) else Modifier),
         )
 
         // 顶栏与路线编辑页共用 A3 面板：返回键、标题/录制状态在同一张玻璃卡内。
@@ -150,6 +164,7 @@ internal fun MiuixRouteRecordScreen(
                 .height(190.dp),
         )
         MiuixGlassPanel(
+            backdrop = mapBackdrop,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -194,12 +209,14 @@ internal fun MiuixRouteRecordScreen(
                     }
                 }
 
-                // 与模拟页同一套：胶囊左对齐跟在标题下，不再推到面板最右边。
+                // 与路线编辑页对齐：胶囊收在右端（编辑页是「搜索框占满 + 标准图靠右」），
+                // 不再左对齐跟在标题下面（实机反馈「模拟/录制的按钮位置和编辑页不一样」）。
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                     MapLayerTogglePill(
                         satelliteMap = satelliteMap,
                         onToggle = onToggleSatelliteMap,
@@ -208,13 +225,13 @@ internal fun MiuixRouteRecordScreen(
                         following = followLocation,
                         onToggle = { followLocation = !followLocation },
                     )
-                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                 }
             }
         }
 
         // 底部数据 + 控制合并成一张玻璃卡，不再让按钮散落在卡片外面。
         MiuixGlassPanel(
+            backdrop = mapBackdrop,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()

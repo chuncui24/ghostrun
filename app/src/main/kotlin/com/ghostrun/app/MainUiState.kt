@@ -43,6 +43,8 @@ data class MainUiState(
     val monetEnabled: Boolean = true,
     val useSatelliteMap: Boolean = false,
     val wifiBlockMode: WifiBlockMode = WifiBlockMode.OFF,
+    /** 隐身：从「最近任务」里隐藏本应用（Activity 任务级，不影响通知栏）。 */
+    val hideInRecents: Boolean = false,
     val recordingState: TrackRecorderState = TrackRecorderState(),
     val gpsProviderEnabled: Boolean = true,
     val simPoint: GeoPoint? = null,
@@ -90,6 +92,7 @@ data class MainUiState(
         monetEnabled = monetEnabled,
         useSatelliteMap = useSatelliteMap,
         wifiBlockMode = wifiBlockMode,
+        hideInRecents = hideInRecents,
     )
 }
 
@@ -114,6 +117,9 @@ interface MainUiActions {
     fun onMonetChange(enabled: Boolean)
     fun onUseSatelliteMapChange(enabled: Boolean)
     fun onWifiBlockModeChange(mode: WifiBlockMode)
+
+    /** 隐身：最近任务里是否隐藏本应用。 */
+    fun onHideInRecentsChange(enabled: Boolean)
 
     /** 重新进入首次启动引导（issue #30）。 */
     fun onOpenOobe()

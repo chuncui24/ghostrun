@@ -63,6 +63,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
             monetEnabled = settings.monetEnabled,
             useSatelliteMap = settings.useSatelliteMap,
             wifiBlockMode = settings.wifiBlockMode,
+            hideInRecents = settings.hideInRecents,
             // 首次启动（或升级到本版本后第一次启动）主动弹一次引导，完成即落盘（issue #30）。
             showOobe = !settings.oobeCompleted,
         ),
@@ -626,6 +627,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     override fun onUseSatelliteMapChange(enabled: Boolean) {
         _uiState.update { it.copy(useSatelliteMap = enabled) }
         settings.useSatelliteMap = enabled
+    }
+
+    override fun onHideInRecentsChange(enabled: Boolean) {
+        _uiState.update { it.copy(hideInRecents = enabled) }
+        settings.hideInRecents = enabled
     }
 
     override fun onOpenOobe() {

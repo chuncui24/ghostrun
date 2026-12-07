@@ -118,6 +118,8 @@ fun MainScreen(
     monetEnabled: Boolean,
     useSatelliteMap: Boolean = false,
     wifiBlockMode: com.ghostrun.app.data.WifiBlockMode = com.ghostrun.app.data.WifiBlockMode.OFF,
+    /** 隐身：最近任务里是否隐藏本应用。 */
+    hideInRecents: Boolean = false,
     recordingState: TrackRecorderState = TrackRecorderState(),
     gpsProviderEnabled: Boolean = true,
     mockPermission: Boolean,
@@ -139,6 +141,7 @@ fun MainScreen(
     onMonetChange: (Boolean) -> Unit,
     onUseSatelliteMapChange: (Boolean) -> Unit = {},
     onWifiBlockModeChange: (com.ghostrun.app.data.WifiBlockMode) -> Unit = {},
+    onHideInRecentsChange: (Boolean) -> Unit = {},
     onStart: () -> Unit,
     onPause: () -> Unit = {},
     onResume: () -> Unit = {},
@@ -171,6 +174,7 @@ fun MainScreen(
         monetEnabled = monetEnabled,
         useSatelliteMap = useSatelliteMap,
         wifiBlockMode = wifiBlockMode,
+        hideInRecents = hideInRecents,
     )
     val settingsActions = SettingsActions(
         onConfigChange = onConfigChange,
@@ -180,6 +184,7 @@ fun MainScreen(
         onMonetChange = onMonetChange,
         onUseSatelliteMapChange = onUseSatelliteMapChange,
         onWifiBlockModeChange = onWifiBlockModeChange,
+        onHideInRecentsChange = onHideInRecentsChange,
         onOpenOobe = onOpenOobe,
     )
 

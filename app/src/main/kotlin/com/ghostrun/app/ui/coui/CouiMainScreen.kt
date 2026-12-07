@@ -113,6 +113,8 @@ fun CouiMainScreen(
     monetEnabled: Boolean,
     useSatelliteMap: Boolean = false,
     wifiBlockMode: WifiBlockMode = WifiBlockMode.OFF,
+    /** 隐身：最近任务里是否隐藏本应用。 */
+    hideInRecents: Boolean = false,
     recordingState: TrackRecorderState = TrackRecorderState(),
     gpsProviderEnabled: Boolean = true,
     mockPermission: Boolean,
@@ -133,6 +135,7 @@ fun CouiMainScreen(
     onMonetChange: (Boolean) -> Unit,
     onUseSatelliteMapChange: (Boolean) -> Unit = {},
     onWifiBlockModeChange: (WifiBlockMode) -> Unit = {},
+    onHideInRecentsChange: (Boolean) -> Unit = {},
     onStart: () -> Unit,
     onPause: () -> Unit = {},
     onResume: () -> Unit = {},
@@ -160,6 +163,7 @@ fun CouiMainScreen(
         monetEnabled = monetEnabled,
         useSatelliteMap = useSatelliteMap,
         wifiBlockMode = wifiBlockMode,
+        hideInRecents = hideInRecents,
     )
     val settingsActions = SettingsActions(
         onConfigChange = onConfigChange,
@@ -169,6 +173,7 @@ fun CouiMainScreen(
         onMonetChange = onMonetChange,
         onUseSatelliteMapChange = onUseSatelliteMapChange,
         onWifiBlockModeChange = onWifiBlockModeChange,
+        onHideInRecentsChange = onHideInRecentsChange,
         onOpenOobe = onOpenOobe,
     )
 
@@ -180,12 +185,14 @@ fun CouiMainScreen(
 
     var currentPage by remember { mutableIntStateOf(0) }
     var pathStage by remember { mutableIntStateOf(0) }
+    var settingsStage by remember { mutableIntStateOf(0) }
     var showPermissionGuide by remember { mutableStateOf(false) }
     var recordExitPromptTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(openSimulateTick) {
         if (openSimulateTick <= 0) return@LaunchedEffect
         showPermissionGuide = false
+        settingsStage = 0
         currentPage = 1
         pathStage = if (tracks.isNotEmpty()) 2 else 0
     }
@@ -234,7 +241,7 @@ fun CouiMainScreen(
         AppThemeMode.DARK -> true
     }
 
-    val isDetail = pathStage != 0 || showPermissionGuide
+    val isDetail = pathStage != 0 || settingsStage != 0 || showPermissionGuide
     val navBarSpace = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     val hasUnsavedRecording: Boolean =
@@ -251,6 +258,7 @@ fun CouiMainScreen(
     fun popBack() {
         when {
             showPermissionGuide -> showPermissionGuide = false
+            settingsStage != 0 -> settingsStage = 0
             pathStage == 1 -> {
                 if (running || paused) onStop()
                 cancelNewRoute()
@@ -298,154 +306,163 @@ fun CouiMainScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(CouiTheme.colorScheme.background)
-                .couiBackdrop(navBackdrop),
         ) {
-            AnimatedContent(
-                targetState = Triple(currentPage, pathStage, showPermissionGuide),
-                modifier = Modifier.graphicsLayer {
-                    val p = backProgress
-                    val scale = 1f - 0.04f * p
-                    scaleX = scale
-                    scaleY = scale
-                    shape = RoundedCornerShape(28.dp * p)
-                    clip = true
-                    shadowElevation = 16.dp.toPx() * p
-                },
-                transitionSpec = {
-                    fun rank(t: Triple<Int, Int, Boolean>) = t.first * 100 + t.second * 10 + (if (t.third) 1 else 0)
-                    val forward = rank(targetState) >= rank(initialState)
-                    val spec = tween<androidx.compose.ui.unit.IntOffset>(260)
-                    if (forward) {
-                        ContentTransform(
-                            targetContentEnter = slideInHorizontally(spec) { it },
-                            initialContentExit = slideOutHorizontally(spec) { 1 },
-                            targetContentZIndex = 1f,
-                            sizeTransform = null,
-                        )
-                    } else {
-                        ContentTransform(
-                            targetContentEnter = slideInHorizontally(spec) { 1 },
-                            initialContentExit = slideOutHorizontally(spec) { it },
-                            targetContentZIndex = -1f,
-                            sizeTransform = null,
-                        )
-                    }
-                },
-                label = "coui_page",
-            ) { (page, path, permissionGuide) ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(CouiTheme.colorScheme.background),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
+            // 背景模糊的「采样源」只包页面内容：把采样它的浮层（底栏）也包进来，
+            // HyperOS 的 MI 背景模糊会在 RenderThread 递归 prepareTree 直到栈溢出（signal 11）。
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .couiBackdrop(navBackdrop),
+            ) {
+                AnimatedContent(
+                    targetState = Triple(currentPage, pathStage, showPermissionGuide),
+                    modifier = Modifier.graphicsLayer {
+                        val p = backProgress
+                        val scale = 1f - 0.04f * p
+                        scaleX = scale
+                        scaleY = scale
+                        shape = RoundedCornerShape(28.dp * p)
+                        clip = true
+                        shadowElevation = 16.dp.toPx() * p
+                    },
+                    transitionSpec = {
+                        fun rank(t: Triple<Int, Int, Boolean>) = t.first * 100 + t.second * 10 + (if (t.third) 1 else 0)
+                        val forward = rank(targetState) >= rank(initialState)
+                        val spec = tween<androidx.compose.ui.unit.IntOffset>(260)
+                        if (forward) {
+                            ContentTransform(
+                                targetContentEnter = slideInHorizontally(spec) { it },
+                                initialContentExit = slideOutHorizontally(spec) { 1 },
+                                targetContentZIndex = 1f,
+                                sizeTransform = null,
+                            )
+                        } else {
+                            ContentTransform(
+                                targetContentEnter = slideInHorizontally(spec) { 1 },
+                                initialContentExit = slideOutHorizontally(spec) { it },
+                                targetContentZIndex = -1f,
+                                sizeTransform = null,
+                            )
+                        }
+                    },
+                    label = "coui_page",
+                ) { (page, path, permissionGuide) ->
                     Box(
                         modifier = Modifier
-                            .widthIn(max = 840.dp)
                             .fillMaxSize()
-                            .background(CouiTheme.colorScheme.background)
-                            .then(if (path == 1 || path == 2 || path == 3) Modifier else Modifier.statusBarsPadding())
-                            .padding(bottom = navBarSpace),
+                            .background(CouiTheme.colorScheme.background),
+                        contentAlignment = Alignment.TopCenter,
                     ) {
-                        when {
-                            path == 1 -> CouiRouteEditorScreen(
-                                track = track,
-                                satelliteMap = useSatelliteMap,
-                                onToggleSatelliteMap = { onUseSatelliteMapChange(!useSatelliteMap) },
-                                onBack = ::cancelNewRoute,
-                                onConfirm = ::confirmNewRoute,
-                                onTrackPointAdd = onTrackPointAdd,
-                                onTrackClear = onTrackClear,
-                                onTrackToggleLoop = onTrackToggleLoop,
-                                onTrackLoadSample = onTrackLoadSample,
-                                onTrackReplace = onTrackReplace,
-                            )
-
-                            path == 2 -> CouiRouteSimulateScreen(
-                                track = track,
-                                config = config,
-                                running = running,
-                                paused = paused,
-                                distanceMeters = distanceMeters,
-                                stepCount = stepCount,
-                                cadenceSpm = cadenceSpm,
-                                loopIndex = loopIndex,
-                                heartRateBpm = heartRateBpm,
-                                speedHistory = speedHistory,
-                                satelliteMap = useSatelliteMap,
-                                currentLocation = currentLocation,
-                                mockPermission = mockPermission,
-                                onBack = { pathStage = 0 },
-                                onToggleSatelliteMap = { onUseSatelliteMapChange(!useSatelliteMap) },
-                                onConfigChange = onConfigChange,
-                                onStart = onStart,
-                                onPause = onPause,
-                                onResume = onResume,
-                                onStop = onStop,
-                                onRequestMockPermission = onRequestMockPermission,
-                            )
-
-                            path == 3 -> CouiRouteRecordScreen(
-                                recordingState = recordingState,
-                                gpsProviderEnabled = gpsProviderEnabled,
-                                permissionGranted = permissionGranted,
-                                satelliteMap = useSatelliteMap,
-                                exitPromptTick = recordExitPromptTick,
-                                onToggleSatelliteMap = { onUseSatelliteMapChange(!useSatelliteMap) },
-                                onRequestPermission = onRequestPermission,
-                                onPrepareRecording = onPrepareRecording,
-                                onStartRecording = onStartRecording,
-                                onPauseRecording = onPauseRecording,
-                                onResumeRecording = onResumeRecording,
-                                onResetRecording = onResetRecording,
-                                onSaveTrack = { recordedTrack, goToEditor ->
-                                    onSaveRecordedTrack(recordedTrack)
-                                    pathStage = if (goToEditor) 1 else 0
-                                },
-                                onDiscardAndBack = ::exitRecording,
-                            )
-
-                            permissionGuide -> CouiPermissionGuideScreen(
-                                checks = environmentChecks,
-                                scrollState = permissionGuideScrollState,
-                                onBack = { showPermissionGuide = false },
-                                onRequestLocation = onRequestPermission,
-                                onRequestMock = onRequestMockPermission,
-                            )
-
-                            page == 0 -> CouiHomeScreen(
-                                checks = environmentChecks,
-                                scrollState = homeScrollState,
-                                onRecheck = {
-                                    environmentChecks = EnvironmentChecker(context).checkAll()
-                                },
-                                onOpenPermissionGuide = { showPermissionGuide = true },
-                            )
-
-                            page == 1 -> CouiRouteListScreen(
-                                tracks = tracks,
-                                activeTrackId = activeTrackId,
-                                scrollState = routeScrollState,
-                                onCreateRoute = ::startNewRoute,
-                                onSelectTrack = onSelectTrack,
-                                onOpenEditor = { id ->
-                                    onSelectTrack(id)
-                                    pathStage = 1
-                                },
-                                onOpenSimulate = { id ->
-                                    onSelectTrack(id)
-                                    pathStage = 2
-                                },
-                                onOpenRecord = { pathStage = 3 },
-                                onRenameTrack = onRenameTrack,
-                                onDeleteTrack = onDeleteTrack,
-                            )
-
-                            else -> CouiSettingsScreen(
-                                state = settingsState,
-                                actions = settingsActions,
-                                scrollState = settingsScrollState,
-                            )
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = 840.dp)
+                                .fillMaxSize()
+                                .background(CouiTheme.colorScheme.background)
+                                .then(if (path == 1 || path == 2 || path == 3) Modifier else Modifier.statusBarsPadding())
+                                .padding(bottom = navBarSpace),
+                        ) {
+                            when {
+                                path == 1 -> CouiRouteEditorScreen(
+                                    track = track,
+                                    satelliteMap = useSatelliteMap,
+                                    onToggleSatelliteMap = { onUseSatelliteMapChange(!useSatelliteMap) },
+                                    onBack = ::cancelNewRoute,
+                                    onConfirm = ::confirmNewRoute,
+                                    onTrackPointAdd = onTrackPointAdd,
+                                    onTrackClear = onTrackClear,
+                                    onTrackToggleLoop = onTrackToggleLoop,
+                                    onTrackLoadSample = onTrackLoadSample,
+                                    onTrackReplace = onTrackReplace,
+                                )
+    
+                                path == 2 -> CouiRouteSimulateScreen(
+                                    track = track,
+                                    config = config,
+                                    running = running,
+                                    paused = paused,
+                                    distanceMeters = distanceMeters,
+                                    stepCount = stepCount,
+                                    cadenceSpm = cadenceSpm,
+                                    loopIndex = loopIndex,
+                                    heartRateBpm = heartRateBpm,
+                                    speedHistory = speedHistory,
+                                    satelliteMap = useSatelliteMap,
+                                    currentLocation = currentLocation,
+                                    mockPermission = mockPermission,
+                                    onBack = { pathStage = 0 },
+                                    onToggleSatelliteMap = { onUseSatelliteMapChange(!useSatelliteMap) },
+                                    onConfigChange = onConfigChange,
+                                    onStart = onStart,
+                                    onPause = onPause,
+                                    onResume = onResume,
+                                    onStop = onStop,
+                                    onRequestMockPermission = onRequestMockPermission,
+                                )
+    
+                                path == 3 -> CouiRouteRecordScreen(
+                                    recordingState = recordingState,
+                                    gpsProviderEnabled = gpsProviderEnabled,
+                                    permissionGranted = permissionGranted,
+                                    satelliteMap = useSatelliteMap,
+                                    exitPromptTick = recordExitPromptTick,
+                                    onToggleSatelliteMap = { onUseSatelliteMapChange(!useSatelliteMap) },
+                                    onRequestPermission = onRequestPermission,
+                                    onPrepareRecording = onPrepareRecording,
+                                    onStartRecording = onStartRecording,
+                                    onPauseRecording = onPauseRecording,
+                                    onResumeRecording = onResumeRecording,
+                                    onResetRecording = onResetRecording,
+                                    onSaveTrack = { recordedTrack, goToEditor ->
+                                        onSaveRecordedTrack(recordedTrack)
+                                        pathStage = if (goToEditor) 1 else 0
+                                    },
+                                    onDiscardAndBack = ::exitRecording,
+                                )
+    
+                                permissionGuide -> CouiPermissionGuideScreen(
+                                    checks = environmentChecks,
+                                    scrollState = permissionGuideScrollState,
+                                    onBack = { showPermissionGuide = false },
+                                    onRequestLocation = onRequestPermission,
+                                    onRequestMock = onRequestMockPermission,
+                                )
+    
+                                page == 0 -> CouiHomeScreen(
+                                    checks = environmentChecks,
+                                    scrollState = homeScrollState,
+                                    onRecheck = {
+                                        environmentChecks = EnvironmentChecker(context).checkAll()
+                                    },
+                                    onOpenPermissionGuide = { showPermissionGuide = true },
+                                )
+    
+                                page == 1 -> CouiRouteListScreen(
+                                    tracks = tracks,
+                                    activeTrackId = activeTrackId,
+                                    scrollState = routeScrollState,
+                                    onCreateRoute = ::startNewRoute,
+                                    onSelectTrack = onSelectTrack,
+                                    onOpenEditor = { id ->
+                                        onSelectTrack(id)
+                                        pathStage = 1
+                                    },
+                                    onOpenSimulate = { id ->
+                                        onSelectTrack(id)
+                                        pathStage = 2
+                                    },
+                                    onOpenRecord = { pathStage = 3 },
+                                    onRenameTrack = onRenameTrack,
+                                    onDeleteTrack = onDeleteTrack,
+                                )
+    
+                                else -> CouiSettingsScreen(
+                                    state = settingsState,
+                                    actions = settingsActions,
+                                    stage = settingsStage,
+                                    onStageChange = { settingsStage = it },
+                                    scrollState = settingsScrollState,
+                                )
+                            }
                         }
                     }
                 }
@@ -455,6 +472,7 @@ fun CouiMainScreen(
                 val selectPage: (Int) -> Unit = { index ->
                     currentPage = index
                     pathStage = 0
+                    settingsStage = 0
                     showPermissionGuide = false
                 }
                 if (Build.VERSION.SDK_INT >= 34 && couiNavRenderer != null) {

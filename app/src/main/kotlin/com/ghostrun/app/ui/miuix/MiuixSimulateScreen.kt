@@ -42,6 +42,9 @@ import com.ghostrun.core.sim.PrecheckSeverity
 import com.ghostrun.core.sim.SimulationConfig
 import com.ghostrun.core.sim.SimulationPrecheck
 import com.ghostrun.core.sim.SimulationPrecheckReport
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Slider
@@ -84,6 +87,7 @@ internal fun MiuixSimulateScreen(
     onStart: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
+    onStop: () -> Unit,
     onRequestMockPermission: () -> Unit,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -108,6 +112,15 @@ internal fun MiuixSimulateScreen(
         }
     }
 
+    // 地图单独录一层玻璃采样：面板再采样这一层，才有真正的背景模糊。
+    // 采样层只包地图、不包面板（面板是兄弟节点），避免自采样递归。
+    val mapBackdrop =
+        if (isRuntimeShaderSupported()) {
+            rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
+        } else {
+            null
+        }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -121,7 +134,9 @@ internal fun MiuixSimulateScreen(
             satelliteMap = satelliteMap,
             followTarget = if (followLocation) currentLocation else null,
             onUserInteract = { followLocation = false },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (mapBackdrop != null) Modifier.layerBackdrop(mapBackdrop) else Modifier),
         )
 
         // 顶栏与路线编辑页共用一套 A3 面板：返回键、标题/状态、底图切换同卡。
@@ -132,6 +147,7 @@ internal fun MiuixSimulateScreen(
                 .height(180.dp),
         )
         MiuixGlassPanel(
+            backdrop = mapBackdrop,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -172,9 +188,8 @@ internal fun MiuixSimulateScreen(
                         )
                     }
                 }
-                // 第二行：底图 / 跟随两个胶囊，左对齐跟在标题下。
-                // 早期用 weight 占位把两个胶囊推到最右边：右边缘只剩 8dp 内边距，
-                // 44dp 高的小胶囊挤在角落，实机看起来像「按钮被压扁、还互相重叠」。
+                // 第二行：底图 / 跟随两个胶囊，**右对齐**，与路线编辑页第二行的
+                // 「搜索框占满 + 胶囊收在右端」同一版式（实机反馈「模拟页按钮位置奇怪」）。
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -182,6 +197,7 @@ internal fun MiuixSimulateScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                     MapLayerTogglePill(
                         satelliteMap = satelliteMap,
                         onToggle = onToggleSatelliteMap,
@@ -190,7 +206,6 @@ internal fun MiuixSimulateScreen(
                         following = followLocation,
                         onToggle = { followLocation = !followLocation },
                     )
-                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -208,6 +223,7 @@ internal fun MiuixSimulateScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             MiuixGlassPanel(
+                backdrop = mapBackdrop,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -269,6 +285,7 @@ internal fun MiuixSimulateScreen(
             }
 
             MiuixGlassPanel(
+                backdrop = mapBackdrop,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -422,22 +439,46 @@ internal fun MiuixSimulateScreen(
 
             when {
                 running -> {
-                    MiuixOs4Button(
-                        text = "暂停模拟",
-                        onClick = onPause,
+                    // 暂停与停止同一行：停止是「结束这次模拟」，夹在暂停下面单独一行
+                    // 会让人以为是二级操作，也把小屏的地图可视区顶掉（实机反馈）。
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        onMap = true,
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MiuixOs4Button(
+                            text = "暂停模拟",
+                            onClick = onPause,
+                            modifier = Modifier.weight(1f),
+                            onMap = true,
+                        )
+                        MiuixOs4Button(
+                            text = "停止模拟",
+                            onClick = onStop,
+                            modifier = Modifier.weight(1f),
+                            onMap = true,
+                        )
+                    }
                 }
                 paused -> {
-                    MiuixOs4Button(
-                        text = "继续模拟",
-                        onClick = onResume,
-                        enabled = mockPermission,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
-                        onMap = true,
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MiuixOs4Button(
+                            text = "继续模拟",
+                            onClick = onResume,
+                            enabled = mockPermission,
+                            modifier = Modifier.weight(1f),
+                            role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
+                            onMap = true,
+                        )
+                        MiuixOs4Button(
+                            text = "停止模拟",
+                            onClick = onStop,
+                            modifier = Modifier.weight(1f),
+                            onMap = true,
+                        )
+                    }
                 }
                 else -> {
                     MiuixOs4Button(

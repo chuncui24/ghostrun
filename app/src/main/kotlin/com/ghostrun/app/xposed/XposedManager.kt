@@ -95,7 +95,7 @@ object XposedManager {
      * @param packages 要申请加入的目标包名列表，默认包含用户指定的 com.yunzhi.tiyu
      */
     fun requestScope(
-        packages: List<String> = listOf(GhostRunModule.TARGET_YUNZHI),
+        packages: List<String> = listOf(PresetTargets.TARGET_YUNZHI),
         onResult: (success: Boolean, message: String?) -> Unit,
     ) {
         val service = xposedService

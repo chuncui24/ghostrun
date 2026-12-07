@@ -28,8 +28,8 @@ class StepProvider : ContentProvider() {
         val ctx = context ?: return false
         val caller = callingPackage ?: return false
         if (caller == ctx.packageName) return true
-        if (caller == com.ghostrun.app.xposed.GhostRunModule.TARGET_YUNZHI) return true
-        if (caller in com.ghostrun.app.xposed.GhostRunModule.PRESET_TARGETS) return true
+        if (caller == com.ghostrun.app.xposed.PresetTargets.TARGET_YUNZHI) return true
+        if (caller in com.ghostrun.app.xposed.PresetTargets.PRESET_TARGETS) return true
         // #29：用户自定义补充的作用域目标也要放行，否则模块在自定义包进程里
         // 读不到状态（表现为「名字填了但 hook 不生效」）。
         return try {

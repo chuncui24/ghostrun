@@ -1,6 +1,9 @@
 package com.ghostrun.app.ui.miuix
 
 import androidx.compose.foundation.background
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -419,6 +422,15 @@ internal fun MiuixRouteEditorScreen(
         pendingProcess = -1
     }
 
+    // 地图单独录一层玻璃采样：面板再采样这一层，才有真正的背景模糊。
+    // 采样层只包地图、不包面板（面板是兄弟节点），避免自采样递归。
+    val mapBackdrop =
+        if (isRuntimeShaderSupported()) {
+            rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
+        } else {
+            null
+        }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -428,7 +440,9 @@ internal fun MiuixRouteEditorScreen(
     ) {
         AMapTrackView(
             track = track,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (mapBackdrop != null) Modifier.layerBackdrop(mapBackdrop) else Modifier),
             cameraTarget = cameraTarget,
             satelliteMap = satelliteMap,
             onMapClick = { clicked ->
@@ -460,6 +474,7 @@ internal fun MiuixRouteEditorScreen(
                 .height(190.dp),
         )
         MiuixGlassPanel(
+            backdrop = mapBackdrop,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -587,8 +602,10 @@ internal fun MiuixRouteEditorScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // 底部是操作条，全部是按钮：用不透明 Card 承载，按钮不再透出地图。
-            MiuixMapPanel(
+            // 底部操作条同样走玻璃：地图模糊后是柔和的色块，按钮文字不会和路名打架
+            // （原先用不透明 MiuixMapPanel，实机看起来就是一块死白的方块）。
+            MiuixGlassPanel(
+                backdrop = mapBackdrop,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(

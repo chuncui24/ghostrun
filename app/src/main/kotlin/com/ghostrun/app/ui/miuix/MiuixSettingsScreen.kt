@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -107,7 +108,8 @@ import androidx.compose.foundation.layout.width
  * - stage 1..5 = 分类子页（返回箭头 + 分类标题 + 该分类原分组内容）
  * - stage 6 = 关于（应用名称、版本、说明与相关入口）
  * - stage 7 = 注入作用域（LSPosed 预设勾选 + 自定义包名，#41）
- * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观、6 关于、7 注入作用域
+ * - stage 8 = 隐身（最近任务里隐藏本应用）
+ * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观、6 关于、7 注入作用域、8 隐身
  *
  * stage 由 MainScreen 持有：系统手势返回与子页左上角按钮都通过
  * onStageChange(0) 退回设置主页，避免手势返回绕过子页层级直接跳首页。
@@ -178,8 +180,17 @@ internal fun MiuixSettingsScreen(
             AboutScreen()
         }
 
-        7 -> SettingsSubPage {
+        // 作用域页同样要走 topPadding：漏掉它内容会从顶栏下方 4dp 开始画，
+        // 一滚动就钻到「注入作用域」标题底下（实机反馈「顶部被遮挡，下拉才看得到」）。
+        7 -> SettingsSubPage(topPadding = topPadding) {
             MiuixScopeSelector(rememberScopeEditorState())
+        }
+
+        8 -> SettingsSubPage(topPadding = topPadding) {
+            StealthSection(
+                hideInRecents = state.hideInRecents,
+                onHideInRecentsChange = actions.onHideInRecentsChange,
+            )
         }
 
         else -> SettingsHome(
@@ -260,9 +271,19 @@ private fun SettingsHome(
                 onClick = { onOpenCategory(4) },
             )
             SettingsCategoryRow(
+                icon = Icons.Filled.VisibilityOff,
+                title = "隐身",
+                subtitle = "最近任务（多任务界面）不显示本应用",
+                modifier = categoryRowModifier(8),
+                onClick = { onOpenCategory(8) },
+            )
+            SettingsCategoryRow(
                 icon = Icons.Filled.Layers,
                 title = "注入作用域",
                 subtitle = "LSPosed 预设勾选、自定义包名与生效状态",
+                // 2026-12-07：这行之前漏了 navTransitionSource，点进去是硬切，
+                // 和其余分类行的无缝（Expansion）转场对不上。补回源声明即可。
+                modifier = categoryRowModifier(7),
                 onClick = { onOpenCategory(7) },
             )
             SettingsCategoryRow(
@@ -864,6 +885,41 @@ private fun WifiSection(
                         }
                     )
                 },
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 分类 8：隐身
+// ---------------------------------------------------------------------------
+
+/**
+ * 隐身：只控制「最近任务」里是否留卡片。
+ *
+ * 实现是 Activity 级的 `setExcludeFromRecents`（见 MainActivity），不需要额外权限；
+ * 通知栏、前台服务、模拟定位与计步都不受影响——这一点必须写在说明里，否则用户会以为
+ * 「隐身」连通知都能藏。
+ */
+@Composable
+private fun StealthSection(
+    hideInRecents: Boolean,
+    onHideInRecentsChange: (Boolean) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            SettingsSwitchRow(
+                title = "最近任务不显示",
+                subtitle = "多任务界面里看不到本应用；需要时从桌面图标重新打开",
+                checked = hideInRecents,
+                onCheckedChange = onHideInRecentsChange,
+            )
+            BasicComponent(
+                title = "说明",
+                summary = "只隐藏「最近任务」里的卡片：通知栏、模拟定位与计步都不受影响；" +
+                    "部分 ROM 的最近任务缓存需 1~2 秒才刷新。",
             )
         }
     }

@@ -355,17 +355,11 @@ class GhostRunModule : XposedModule() {
     companion object {
         private const val TAG = "GhostRunXposed"
 
-        /** 用户指定的核心目标包名：云职体育 / 云智体育 */
-        const val TARGET_YUNZHI = "com.yunzhi.tiyu"
+        /** 用户指定的核心目标包名：云职体育 / 云智体育（真源在 [PresetTargets]，app 侧不能直接读本类） */
+        const val TARGET_YUNZHI = PresetTargets.TARGET_YUNZHI
 
-        /** 预设常见运动打卡应用列表 */
-        val PRESET_TARGETS = listOf(
-            TARGET_YUNZHI,
-            "com.lptyu.tanke",      // 步道乐跑
-            "com.keep.keep",        // Keep
-            "com.yuedong.sport",    // 悦动圈
-            "com.codoon.gps",       // 咕咚
-        )
+        /** 预设常见运动打卡应用列表（转发 [PresetTargets.PRESET_TARGETS]） */
+        val PRESET_TARGETS = PresetTargets.PRESET_TARGETS
 
         fun isMotionSensor(sensor: Sensor): Boolean {
             return sensor.type == Sensor.TYPE_STEP_COUNTER ||

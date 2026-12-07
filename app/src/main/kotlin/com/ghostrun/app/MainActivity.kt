@@ -1,6 +1,7 @@
 package com.ghostrun.app
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -43,6 +44,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // 隐身：冷启动第一帧就应用，避免任务先在最近任务里露出、再被移掉。
+        applyRecentsVisibility(viewModel.uiState.value.hideInRecents)
+
         // #26：清理上次被划卡/强杀后残留的 TestProvider。
         // 判定在后台线程里做：只有 MockLocationService 确实不在运行时才清，
         // 墓碑重建 / 模拟运行中切回都不会误伤（见 LocationLeakGuard 的说明）。
@@ -58,6 +62,12 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+            // 隐身开关即时生效：excludeFromRecents 是任务级标记，运行期也能改。
+            // 关掉之后要等下一次进最近任务才恢复，不需要重建 Activity。
+            LaunchedEffect(state.hideInRecents) {
+                applyRecentsVisibility(state.hideInRecents)
+            }
 
             // 模拟启动时发现缺「身体活动」权限：ViewModel 发事件，Activity 负责拉起系统弹窗。
             LaunchedEffect(Unit) {
@@ -80,6 +90,8 @@ class MainActivity : ComponentActivity() {
         // 从设置页回来后重新检查权限，并同步后台服务最新进度
         viewModel.refreshPermissions()
         viewModel.syncProgressFromPrefs()
+        // 隐身：个别 ROM 在进程重启/任务重建后会丢任务级标记，回前台再兜一次。
+        applyRecentsVisibility(viewModel.uiState.value.hideInRecents)
     }
 
     /**
@@ -95,6 +107,25 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         viewModel.flushPendingConfig()
         super.onStop()
+    }
+
+    /**
+     * 隐身：把当前任务从「最近任务」里加上/去掉。
+     *
+     * 用 `ActivityManager.AppTask#setExcludeFromRecents`（公开 API 21+）而不是
+     * `Activity#setExcludeFromRecents`——后者在 android.jar 里是 @hide，编译期取不到，
+     * 别再改回去（改了会直接 `Unresolved reference`）。
+     *
+     * 按 `taskId` 精确匹配自己的任务：`getAppTasks()` 返回本应用的全部任务，
+     * 顺序不保证，取第一个会误伤。
+     */
+    private fun applyRecentsVisibility(hidden: Boolean) {
+        runCatching {
+            getSystemService(ActivityManager::class.java)
+                ?.appTasks
+                ?.firstOrNull { it.taskInfo?.taskId == taskId }
+                ?.setExcludeFromRecents(hidden)
+        }
     }
 
     private fun requestPermissions() {

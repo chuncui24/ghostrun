@@ -41,7 +41,7 @@ import com.ghostrun.app.home.EnvironmentChecker
 import com.ghostrun.app.home.HyperOsEntry
 import com.ghostrun.app.home.HyperOsSettings
 import com.ghostrun.app.root.RootChecker
-import com.ghostrun.app.xposed.GhostRunModule
+import com.ghostrun.app.xposed.PresetTargets
 import com.ghostrun.app.xposed.XposedManager
 import com.itos.coui.theme.CouiTheme
 
@@ -158,11 +158,11 @@ internal fun CouiPermissionGuideScreen(
             CouiDivider()
             CouiGuideItem(
                 icon = Icons.Filled.Layers,
-                title = "作用域（${GhostRunModule.TARGET_YUNZHI}）",
+                title = "作用域（${PresetTargets.TARGET_YUNZHI}）",
                 subtitle = "向 LSPosed 框架申请将目标应用（云职体育）加入注入作用域。",
                 status = statusOf(checks, EnvironmentChecker.ID_SCOPE),
                 actionText = "申请加入",
-                onAction = { XposedManager.requestScope(listOf(GhostRunModule.TARGET_YUNZHI)) { _, _ -> } },
+                onAction = { XposedManager.requestScope(listOf(PresetTargets.TARGET_YUNZHI)) { _, _ -> } },
             )
             CouiDivider()
             CouiGuideItem(

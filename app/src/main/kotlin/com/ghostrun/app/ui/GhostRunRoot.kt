@@ -1,14 +1,20 @@
 package com.ghostrun.app.ui
 
+import android.app.Activity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import com.ghostrun.app.MainUiActions
 import com.ghostrun.app.MainUiState
+import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.ui.coui.CouiMainScreen as CouiMainScreen
 import com.ghostrun.app.ui.m3e.MainScreen as M3eMainScreen
@@ -30,6 +36,10 @@ fun GhostRunRoot(
     onRequestMockPermission: () -> Unit,
 ) {
     GhostRunTheme {
+        // 状态栏/导航栏图标反色：App 一直是 edge-to-edge、系统栏透明，
+        // 图标颜色只能由我们按主题显式指定；不指定时在浅色页面上会保持白色（实机反馈「状态栏反色有问题」）。
+        // 用 themeMode 而不是 isSystemInDarkTheme 单独判断，是为了让「外观里强选浅色/深色」也立刻生效。
+        SyncSystemBarIcons(themeMode = state.themeMode)
         // OOBE 与主壳之间做淡入淡出，避免设置里「重新进入引导」时整屏硬切。
         AnimatedContent(
             targetState = state.showOobe,
@@ -79,6 +89,7 @@ fun GhostRunRoot(
                 monetEnabled = state.monetEnabled,
                 useSatelliteMap = state.useSatelliteMap,
                 wifiBlockMode = state.wifiBlockMode,
+                hideInRecents = state.hideInRecents,
                 recordingState = state.recordingState,
                 gpsProviderEnabled = state.gpsProviderEnabled,
                 mockPermission = state.mockPermission,
@@ -100,6 +111,7 @@ fun GhostRunRoot(
                 onMonetChange = actions::onMonetChange,
                 onUseSatelliteMapChange = actions::onUseSatelliteMapChange,
                 onWifiBlockModeChange = actions::onWifiBlockModeChange,
+                onHideInRecentsChange = actions::onHideInRecentsChange,
                 onStart = actions::onStart,
                 onPause = actions::onPause,
                 onResume = actions::onResume,
@@ -138,6 +150,7 @@ fun GhostRunRoot(
                 monetEnabled = state.monetEnabled,
                 useSatelliteMap = state.useSatelliteMap,
                 wifiBlockMode = state.wifiBlockMode,
+                hideInRecents = state.hideInRecents,
                 recordingState = state.recordingState,
                 gpsProviderEnabled = state.gpsProviderEnabled,
                 mockPermission = state.mockPermission,
@@ -159,6 +172,7 @@ fun GhostRunRoot(
                 onMonetChange = actions::onMonetChange,
                 onUseSatelliteMapChange = actions::onUseSatelliteMapChange,
                 onWifiBlockModeChange = actions::onWifiBlockModeChange,
+                onHideInRecentsChange = actions::onHideInRecentsChange,
                 onStart = actions::onStart,
                 onPause = actions::onPause,
                 onResume = actions::onResume,
@@ -197,6 +211,7 @@ fun GhostRunRoot(
                 monetEnabled = state.monetEnabled,
                 useSatelliteMap = state.useSatelliteMap,
                 wifiBlockMode = state.wifiBlockMode,
+                hideInRecents = state.hideInRecents,
                 recordingState = state.recordingState,
                 gpsProviderEnabled = state.gpsProviderEnabled,
                 mockPermission = state.mockPermission,
@@ -217,6 +232,7 @@ fun GhostRunRoot(
                 onMonetChange = actions::onMonetChange,
                 onUseSatelliteMapChange = actions::onUseSatelliteMapChange,
                 onWifiBlockModeChange = actions::onWifiBlockModeChange,
+                onHideInRecentsChange = actions::onHideInRecentsChange,
                 onStart = actions::onStart,
                 onPause = actions::onPause,
                 onResume = actions::onResume,
@@ -234,6 +250,31 @@ fun GhostRunRoot(
             )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 按当前主题把状态栏/导航栏图标切成深色或浅色。
+ *
+ * 只有两种状态：浅色背景 → 深色图标（isAppearanceLightStatusBars = true）；
+ * 深色背景 → 浅色图标。跟随 themeMode：SYSTEM 时看系统，LIGHT/DARK 时强制。
+ */
+@Composable
+private fun SyncSystemBarIcons(themeMode: AppThemeMode) {
+    val view = LocalView.current
+    val dark = when (themeMode) {
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
             }
         }
     }

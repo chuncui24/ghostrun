@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -41,6 +43,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.ProgressiveBlur
+import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassCardDefaults
@@ -320,9 +323,21 @@ internal fun MiuixOs4Pill(
         Row(
             modifier = Modifier
                 .fillMaxHeight()
+                // 纯文字胶囊（保存 / 标准图这类）要「最小宽度 + Center」才能真居中：
+                // 只靠 16dp 内边距时，文字贴着左边，右边留一大块空白（实机反馈「保存没居中」）。
+                // 注意不能用 `fillMaxWidth`——胶囊常在 Row 里当一个兄弟节点，
+                // fillMaxWidth 会吃到「剩余宽度」把整条顶栏撑满（实机截图里「保存」横跨半个屏幕、压住标题）。
+                // 带图标的胶囊保持「图标 + 文字」紧凑左对齐。
+                .then(
+                    if (icon == null && minWidth > 0.dp) {
+                        Modifier.defaultMinSize(minWidth = minWidth)
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = if (icon == null) Arrangement.Center else Arrangement.spacedBy(6.dp),
         ) {
             if (icon != null) {
                 Icon(
@@ -349,41 +364,66 @@ internal fun MiuixOs4Pill(
 /**
  * 页面内的 OS4 玻璃面板。
  *
- * `GlassCard` 本身只画一层很淡的 translucent fill，直接放在地图上几乎看不见；
- * 页面内又不能再复用 `LocalMiuixBackdrop`（会自采样递归）。这里在官方 `GlassCard`
- * 外补一层主题色半透明渐变 + 1dp 高光边 + 阴影，既保留 GlassCard 的内容语义，
- * 又能在全屏地图上形成可读的“磨砂玻璃”层。
+ * 地图页有个硬约束：底图是原生 View，Compose 的 layerBackdrop 采不到它的像素，
+ * 所以这里**做不了真背景模糊**，只能靠「半透明玻璃底色 + 高光边 + 投影」表达材质。
+ *
+ * 为什么不用官方 `GlassCard`：它内部会再画一层自己的玻璃面（矩形、不跟大圆角走），
+ * 在「没有 backdrop 可采样」的地图页上就退化成一块白方块 —— 实机截图上就是
+ * 「圆角框里套一个白色的长方形」（连续两轮反馈）。
+ * 这里改成等效的自绘玻璃：圆角裁切 + 74%→62% 的 surface 渐变 + 1dp 发丝高光边 + 投影，
+ * 地图只剩一层淡淡的明暗（有玻璃感），正文又不会被路名盖住。
  */
 @Composable
 internal fun MiuixGlassPanel(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 23.dp,
+    backdrop: Backdrop? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val surface = MiuixTheme.colorScheme.surface
-    GlassCard(
+    val blurEnabled = backdrop != null && isRuntimeShaderSupported()
+    Box(
         modifier = modifier
-            .shadow(10.dp, shape, clip = false)
+            .shadow(12.dp, shape, clip = false)
+            .clip(shape)
+            .then(
+                if (blurEnabled) {
+                    Modifier.textureBlur(
+                        backdrop = backdrop,
+                        shape = shape,
+                        blurRadius = 24f,
+                        noiseCoefficient = 0.08f,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        surface.copy(alpha = 0.92f),
-                        surface.copy(alpha = 0.78f),
-                    ),
-                ),
-                shape = shape,
+                brush = if (blurEnabled) {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            surface.copy(alpha = 0.50f),
+                            surface.copy(alpha = 0.40f),
+                        ),
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            surface.copy(alpha = 0.78f),
+                            surface.copy(alpha = 0.66f),
+                        ),
+                    )
+                },
             )
             .border(
                 width = 1.dp,
                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.10f),
                 shape = shape,
             ),
-        cornerRadius = cornerRadius,
-        insideMargin = PaddingValues(0.dp),
-        colors = GlassCardDefaults.colors(color = Color.Transparent),
-        content = content,
-    )
+    ) {
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
+    }
 }
 
 /**

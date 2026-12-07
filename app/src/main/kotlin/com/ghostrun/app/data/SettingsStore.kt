@@ -275,6 +275,18 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_SATELLITE_MAP, value).apply()
         }
 
+    /**
+     * 隐身：本应用是否从「最近任务（多任务界面）」里隐藏。
+     *
+     * 只控制 Activity 任务的 `excludeFromRecents`，由 [com.ghostrun.app.MainActivity] 在
+     * onCreate 与开关变化时调用 `setExcludeFromRecents` 应用；不影响通知栏与前台服务。
+     */
+    var hideInRecents: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_IN_RECENTS, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_HIDE_IN_RECENTS, value).apply()
+        }
+
     /** 是否启用 Monet 动态取色（跟随系统壁纸颜色）；默认启用。 */
     var monetEnabled: Boolean
         get() = prefs.getBoolean(KEY_MONET_ENABLED, true)
@@ -396,6 +408,7 @@ class SettingsStore(context: Context) {
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_UI_THEME = "ui_theme"
         const val KEY_SATELLITE_MAP = "use_satellite_map"
+        const val KEY_HIDE_IN_RECENTS = "hide_in_recents"
         private const val KEY_MONET_ENABLED = "monet_enabled"
         const val KEY_PATH_JITTER_SIDE = "path_jitter_side"
         const val KEY_WIFI_BLOCK_MODE = "wifi_block_mode"
