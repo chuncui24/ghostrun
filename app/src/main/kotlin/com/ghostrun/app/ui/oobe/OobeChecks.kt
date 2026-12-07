@@ -6,7 +6,8 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import com.ghostrun.app.home.EnvStatus
 import com.ghostrun.app.home.EnvironmentChecker
-import com.ghostrun.app.xposed.GhostRunModule
+import com.ghostrun.app.data.SettingsStore
+import com.ghostrun.app.xposed.ScopeTargets
 import com.ghostrun.app.xposed.XposedManager
 
 /**
@@ -35,7 +36,7 @@ object OobeChecks {
         return buildMap {
             fromEnv(EnvironmentChecker.ID_ROOT)?.let { put(OobeStepId.ROOT, it) }
 
-            put(OobeStepId.LSPOSED, lsposedCheck(fromEnv(EnvironmentChecker.ID_LSPOSED)))
+            put(OobeStepId.LSPOSED, lsposedCheck(context, fromEnv(EnvironmentChecker.ID_LSPOSED)))
 
             fromEnv(EnvironmentChecker.ID_MOCK_PERMISSION)?.let { put(OobeStepId.MOCK_LOCATION, it) }
             fromEnv(EnvironmentChecker.ID_LOCATION_PERMISSION)?.let { put(OobeStepId.LOCATION, it) }
@@ -90,13 +91,10 @@ object OobeChecks {
     }
 
     /**
-     * 作用域检查（兼容 #29 落地前的单目标模型）。
-     *
-     * #29 会把「预设 + 自定义」合并成 effectiveScopeTargets；落地后这里只需把 [targets]
-     * 换成 effectiveScopeTargets，状态判定逻辑不用改。
+     * 作用域检查：目标集合来自「预设勾选 + 自定义」（#29/#41），和设置页同一个口径。
      */
-    private fun lsposedCheck(lsposedEnv: OobeCheck?): OobeCheck {
-        val targets = listOf(GhostRunModule.TARGET_YUNZHI)
+    private fun lsposedCheck(context: Context, lsposedEnv: OobeCheck?): OobeCheck {
+        val targets = ScopeTargets.effective(SettingsStore(context))
         if (!XposedManager.isConnected) {
             return OobeCheck(
                 EnvStatus.WARN,
@@ -104,13 +102,25 @@ object OobeChecks {
                 lsposedEnv?.detail ?: "未连接到 LSPosed 框架；基础模拟定位不依赖它，可以跳过",
             )
         }
+        if (targets.isEmpty()) {
+            return OobeCheck(
+                EnvStatus.WARN,
+                "未选择目标",
+                "下方「注入作用域」还没有勾选任何目标，点选后再申请；当前不会注入任何 App",
+            )
+        }
         val scope = XposedManager.refreshScope()
         val covered = targets.filter { it in scope }
         return when {
-            covered.isNotEmpty() -> OobeCheck(
+            covered.size == targets.size -> OobeCheck(
                 EnvStatus.OK,
                 "已生效",
-                "模块已启用，作用域已包含 ${covered.joinToString("、")}",
+                "模块已启用，作用域已覆盖全部 ${targets.size} 个目标",
+            )
+            covered.isNotEmpty() -> OobeCheck(
+                EnvStatus.WARN,
+                "已覆盖 ${covered.size}/${targets.size}",
+                "未覆盖：" + (targets - covered.toSet()).joinToString("、"),
             )
             scope.isEmpty() -> OobeCheck(
                 EnvStatus.WARN,
