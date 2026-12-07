@@ -32,6 +32,37 @@ cd <仓库根目录>
 **File → Settings → Build Tools → Gradle → Gradle JVM**
 选你的 JDK 21 目录（示例：`D:\AndroidToolchain\jdk21`）。
 
+## worktree 里第一次构建（本机配置不跟过来）
+
+`local.properties` 在 `.gitignore` 里，`git worktree add` 建出来的新目录**不会带它**。第一次在新 worktree 里跑 `build.cmd` 会直接失败：
+
+```text
+> SDK location not found. Define a valid SDK location with an ANDROID_HOME environment variable
+  or by setting the sdk.dir path in your project's local properties file at
+  '<仓库>/.agents/worktrees/<短名>/local.properties'
+```
+
+补齐方式（从主检出复制即可，它同样被 gitignore，不会入库）：
+
+```powershell
+Copy-Item <仓库>/local.properties <仓库>/.agents/worktrees/<短名>/local.properties
+```
+
+另外几点：
+
+- `gradle.properties` 是**入库文件**，worktree 自带，不用复制。
+- 如果本机 `~/.gitconfig` 或仓库配置里的 `GIT_SSH_COMMAND` 用了**相对路径**（例如 `.ssh443-kit/config`），在 worktree 里 `git fetch` / `git push` 会失败，报 `Can't open user config file .ssh443-kit/config`。提交前显式给绝对路径：
+
+  ```bash
+  export GIT_SSH_COMMAND="ssh.exe -F '<仓库>/.ssh443-kit/config' -o StrictHostKeyChecking=accept-new"
+  ```
+
+- 每个 worktree 建议配独立的 `GRADLE_USER_HOME`（见 AGENTS.md §2.2.4）。注意两点副作用：
+  - 只在 worktree 里设 `GRADLE_USER_HOME` 时，Gradle wrapper 会和主缓存**各下一份发行版**（约 300MB）；沙箱环境下 `~/.gradle` 不可写，可以把主缓存里的 `wrapper/` 目录先复制过去。
+  - Gradle 本身还要写 `~/.gradle`（如 daemon 日志）和 `~/.android`（AGP 的 analytics 设置）。在受限沙箱里这两个目录不可写时，构建会在配置阶段卡住，此时在普通终端跑构建，或临时放宽该会话的文件策略。
+
+---
+
 ## 工具链
 
 一般装在某个固定目录（本机示例：`D:\AndroidToolchain\`，放在工作区外避免被沙箱回收；换成你自己的路径即可）：
