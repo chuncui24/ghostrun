@@ -4,7 +4,7 @@ import java.io.File
 import java.util.Properties
 
 /**
- * 启动器可调项：端口、开机自启、关闭行为。
+ * 启动器可调项：端口、开机自启、关闭行为、高德 Key。
  *
  * 端口是「起始端口」，被占时仍会自动往后找空闲端口（[LauncherBackend.findFreePort]）。
  */
@@ -14,6 +14,10 @@ data class LauncherSettings(
     val autoStart: Boolean = false,
     /** 默认关：点 ✕ 直接退出；想常驻托盘的用户自己在设置里打开。 */
     val closeToTray: Boolean = false,
+    /** 高德 Web 端（JS API）Key；为空时回退 local.properties 里的 AMAP_WEB_KEY。 */
+    val amapKey: String = "",
+    /** 高德安全密钥；为空时回退 local.properties 里的 AMAP_WEB_SECURITY_CODE。 */
+    val amapSecurityJsCode: String = "",
 ) {
     /** 夹到可用范围，并保证两个端口不相等。 */
     fun normalized(): LauncherSettings {
@@ -49,6 +53,8 @@ object LauncherSettingsStore {
                 webPort = p.getProperty("webPort")?.toIntOrNull() ?: LauncherBackend.DEFAULT_WEB_PORT,
                 autoStart = p.getProperty("autoStart")?.toBooleanStrictOrNull() ?: false,
                 closeToTray = p.getProperty("closeToTray")?.toBooleanStrictOrNull() ?: false,
+                amapKey = p.getProperty("amapKey").orEmpty(),
+                amapSecurityJsCode = p.getProperty("amapSecurityJsCode").orEmpty(),
             ).normalized()
         } catch (_: Throwable) {
             LauncherSettings()
@@ -62,6 +68,8 @@ object LauncherSettingsStore {
             p.setProperty("webPort", settings.webPort.toString())
             p.setProperty("autoStart", settings.autoStart.toString())
             p.setProperty("closeToTray", settings.closeToTray.toString())
+            p.setProperty("amapKey", settings.amapKey)
+            p.setProperty("amapSecurityJsCode", settings.amapSecurityJsCode)
             file().outputStream().use { p.store(it, "GhostRun 启动器设置") }
         }
     }

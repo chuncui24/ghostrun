@@ -33,6 +33,8 @@
   let placeSearch = null;    // 高德 POI 搜索插件实例
   let searchMarkers = [];    // 搜索结果标记（独立图层，不干扰轨迹）
   let searchResults = [];    // 最近一次搜索结果
+  let satelliteLayer = null; // 卫星图层（按需挂到地图上）
+  let satelliteOn = false;   // 当前是否显示卫星影像
 
   const $ = (id) => document.getElementById(id);
 
@@ -91,15 +93,74 @@
     }
     el.innerHTML = state.tracks.map(t => {
       const active = state.current && state.current.id === t.id ? ' active' : '';
-      return '<div class="track-item' + active + '" data-id="' + escapeHtml(t.id) + '">' +
+      const id = escapeHtml(t.id);
+      return '<div class="track-item' + active + '" data-id="' + id + '">' +
         '<div class="t-name">' + escapeHtml(t.name) + '</div>' +
         '<div class="t-meta">' + t.pointCount + ' 点 · ' + fmtLen(t.lengthMeters) + '</div>' +
+        '<div class="t-actions">' +
+          '<button class="t-act" data-act="rename" data-id="' + id + '" title="重命名" aria-label="重命名">' +
+            '<svg viewBox="0 0 24 24" width="14" height="14"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor"/></svg>' +
+          '</button>' +
+          '<button class="t-act danger" data-act="delete" data-id="' + id + '" title="删除" aria-label="删除">' +
+            '<svg viewBox="0 0 24 24" width="14" height="14"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" fill="currentColor"/></svg>' +
+          '</button>' +
+        '</div>' +
         '</div>';
     }).join('');
 
     el.querySelectorAll('.track-item').forEach(node => {
       node.addEventListener('click', () => loadTrack(node.dataset.id));
     });
+    // 行内操作按钮：阻止冒泡，避免点「删除」时顺带把这条路线载入
+    el.querySelectorAll('.t-act').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (btn.dataset.act === 'rename') renameTrack(btn.dataset.id);
+        else deleteTrack(btn.dataset.id);
+      });
+    });
+  }
+
+  async function renameTrack(id) {
+    const item = state.tracks.find(t => t.id === id);
+    const name = prompt('重命名路线', item ? item.name : '');
+    if (name == null) return;
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    try {
+      // PUT 需要整条路线：先取完整数据，只改 name 再写回，避免把点/闭环覆盖掉
+      const full = await api('GET', '/tracks/' + encodeURIComponent(id));
+      full.name = trimmed;
+      await api('PUT', '/tracks/' + encodeURIComponent(id), full);
+      if (state.current && state.current.id === id) {
+        state.current.name = trimmed;
+        syncPanel();
+      }
+      await refreshTracks();
+      msg('已重命名为「' + trimmed + '」');
+    } catch (e) {
+      msg('重命名失败：' + e.message, 'err');
+    }
+  }
+
+  async function deleteTrack(id) {
+    const item = state.tracks.find(t => t.id === id);
+    const label = item ? '「' + item.name + '」' : '';
+    if (!confirm('删除路线' + label + '？此操作不可撤销。')) return;
+    try {
+      await api('DELETE', '/tracks/' + encodeURIComponent(id));
+      if (state.current && state.current.id === id) {
+        state.current = null;
+        state.selected = -1;
+        state.dirty = false;
+        syncPanel();
+        drawTrack();
+      }
+      await refreshTracks();
+      msg('已删除路线' + label);
+    } catch (e) {
+      msg('删除失败：' + e.message, 'err');
+    }
   }
 
   function fmtLen(m) {
@@ -446,7 +507,11 @@
         zoom: 16, viewMode: '2D',
         center: [117.027707, 36.667662],   // GCJ-02，济南
         resizeEnable: true,
+        // 构造时就带上主题样式，避免首帧白底再切色
+        mapStyle: currentTheme() === 'dark' ? 'amap://styles/dark' : 'amap://styles/whitesmoke',
       });
+      satelliteLayer = new AMap.TileLayer.Satellite({ zIndex: 10 });
+      applyMapStyle();
 
       // 搜索插件：city 传"全国"做跨城市大范围模糊匹配
       placeSearch = new AMap.PlaceSearch({
@@ -461,6 +526,8 @@
         state.mapReady = true;
         setDot('dotMap', true, '就绪');
         msg('地图就绪 · 点击加点，滚轮缩放，右键平移');
+        // 底图样式必须等地图渲染完成后再套，提前 setMapStyle 会被忽略
+        applyMapStyle();
         // 画已有轨迹
         if (state.current) drawTrack();
       });
@@ -492,8 +559,60 @@
     });
   }
 
+  // ---------- 主题与地图样式 ----------
+  const THEME_KEY = 'ghostrun.theme';
+
+  const THEME_ICONS = {
+    // 图标表示「当前主题」：深色显示月亮，浅色显示太阳
+    dark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 9.79 9.79z"/></svg>',
+    light: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+  };
+
+  function currentTheme() {
+    return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+  }
+
+  function applyMapStyle() {
+    if (!map) return;
+    // 卫星影像上不能再叠加暗色底图样式，否则影像会发灰
+    if (satelliteOn) { map.setMapStyle('amap://styles/normal'); return; }
+    map.setMapStyle(currentTheme() === 'dark' ? 'amap://styles/dark' : 'amap://styles/whitesmoke');
+  }
+
+  function applyTheme(theme, persist) {
+    document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+    const btn = $('btnTheme');
+    if (btn) {
+      const dark = currentTheme() === 'dark';
+      btn.innerHTML = dark ? THEME_ICONS.dark : THEME_ICONS.light;
+      btn.title = dark ? '当前深色，点击切换浅色' : '当前浅色，点击切换深色';
+    }
+    applyMapStyle();
+    if (persist) {
+      try { localStorage.setItem(THEME_KEY, currentTheme()); } catch (_) { /* 忽略 */ }
+    }
+  }
+
+  function setSatellite(on) {
+    satelliteOn = !!on;
+    if (satelliteLayer) satelliteLayer.setMap(satelliteOn ? map : null);
+    document.querySelectorAll('#mapLayers button').forEach(b => {
+      b.classList.toggle('on', (b.dataset.layer === 'sat') === satelliteOn);
+    });
+    applyMapStyle();
+  }
+
   // ---------- 事件绑定 ----------
   function bind() {
+    // 主题：深色 / 浅色
+    $('btnTheme').addEventListener('click', () => {
+      applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', true);
+    });
+    // 地图图层：标准 / 卫星
+    document.querySelectorAll('#mapLayers button').forEach(btn => {
+      btn.addEventListener('click', () => setSatellite(btn.dataset.layer === 'sat'));
+    });
+
     // 模式切换
     document.querySelectorAll('button[data-mode]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -606,31 +725,43 @@
 
     $('fLoop').addEventListener('change', toggleLoop);
 
-    // 模拟参数：速度和步频联动
-    const syncSpeed = (fromCadence) => {
-      if (fromCadence) {
-        state.sim.speed = +(state.sim.cadence / 60 * state.sim.stride).toFixed(3);
-        $('fSpeed').value = state.sim.speed;
-      } else {
-        state.sim.cadence = Math.round(state.sim.speed / state.sim.stride * 60);
-        $('fCadence').value = state.sim.cadence;
-      }
+    // 模拟参数：步频是第一性变量（v = cadence/60 × stride），
+    // 所以调速度/步幅时步频保持不动，由步幅/速度互相推导。
+    const syncFromCadence = () => {
+      // 步频或步幅变了 → 重算速度
+      state.sim.speed = +(state.sim.cadence / 60 * state.sim.stride).toFixed(3);
+      $('fSpeed').value = state.sim.speed;
       $('vSpeed').textContent = state.sim.speed.toFixed(2) + ' m/s';
+    };
+    const syncFromSpeed = () => {
+      // 速度变了 → 步频固定，调步幅；超出步幅范围时夹住再回算速度
+      const stride = Math.min(1.3, Math.max(0.5, state.sim.speed / (state.sim.cadence / 60)));
+      state.sim.stride = +stride.toFixed(2);
+      $('fStride').value = state.sim.stride;
+      $('vStride').textContent = state.sim.stride.toFixed(2) + ' m';
+      state.sim.speed = +(state.sim.cadence / 60 * state.sim.stride).toFixed(3);
+      $('fSpeed').value = state.sim.speed;
+      $('vSpeed').textContent = state.sim.speed.toFixed(2) + ' m/s';
+    };
+
+    const syncCadenceView = () => {
+      $('fCadence').value = state.sim.cadence;
       $('vCadence').textContent = state.sim.cadence + ' spm';
     };
 
     $('fSpeed').addEventListener('input', () => {
       state.sim.speed = +$('fSpeed').value;
-      syncSpeed(false);
+      syncFromSpeed();
     });
     $('fCadence').addEventListener('input', () => {
       state.sim.cadence = +$('fCadence').value;
-      syncSpeed(true);
+      syncCadenceView();
+      syncFromCadence();
     });
     $('fStride').addEventListener('input', () => {
       state.sim.stride = +$('fStride').value;
       $('vStride').textContent = state.sim.stride.toFixed(2) + ' m';
-      syncSpeed(false);
+      syncFromCadence();
     });
     $('fMaxSpeed').addEventListener('input', () => {
       state.sim.maxSpeed = +$('fMaxSpeed').value;
@@ -648,6 +779,128 @@
       if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); saveTrack(); }
       if ((e.ctrlKey || e.metaKey) && e.key === 'n') { e.preventDefault(); newTrack(); }
     });
+  }
+
+  // ---------- 自绘右键菜单 ----------
+  const CTX_ICONS = {
+    cut: '<svg viewBox="0 0 24 24"><path d="M9.64 7.64c.23-.5.36-1.05.36-1.64a4 4 0 1 0-4 4c.59 0 1.14-.13 1.64-.36L10 12l-2.36 2.36A4 4 0 1 0 9.64 16.36L12 14l6 6h3v-.75L9.64 7.64zM6 8a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm0 12a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm6-7a1 1 0 1 1 0 2 1 1 0 0 1 0-2zm6 7h3v-.75l-3.75-3.75-1.5 1.5L18 20z" fill="currentColor"/></svg>',
+    copy: '<svg viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z" fill="currentColor"/></svg>',
+    paste: '<svg viewBox="0 0 24 24"><path d="M19 2h-4.18C14.4.62 13.32 0 12 0s-2.4.62-2.82 2H5a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-7 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2zm7 18H5V4h2v3h10V4h2v16z" fill="currentColor"/></svg>',
+    select: '<svg viewBox="0 0 24 24"><path d="M3 5h2V3c-1.1 0-2 .9-2 2zm0 8h2v-2H3v2zm4 8h2v-2H7v2zM3 9h2V7H3v2zm10-6h-2v2h2V3zm6 0v2h2c0-1.1-.9-2-2-2zM17 21h2c1.1 0 2-.9 2-2h-2v2zM3 21h2v-2H3v2zm0-4h2v-2H3v2zm10 4h2v-2h-2v2zm6-4v2h2c0-1.1-.9-2-2-2zm0-6h2V7h-2v2z" fill="currentColor"/></svg>',
+    open: '<svg viewBox="0 0 24 24"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" fill="currentColor"/></svg>',
+    rename: '<svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor"/></svg>',
+    delete: '<svg viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" fill="currentColor"/></svg>',
+  };
+
+  function initContextMenu() {
+    const menu = $('ctxMenu');
+    if (!menu) return;
+
+    const hide = () => { menu.hidden = true; menu.innerHTML = ''; };
+
+    function hasSelection(el) {
+      if (typeof el.selectionStart === 'number') return el.selectionEnd > el.selectionStart;
+      const s = window.getSelection();
+      return !!(s && s.toString().length);
+    }
+
+    function selectAll(el) {
+      if (typeof el.select === 'function' && typeof el.selectionStart === 'number') {
+        el.select();
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const s = window.getSelection();
+        s.removeAllRanges();
+        s.addRange(range);
+      }
+    }
+
+    async function pasteInto(el) {
+      el.focus();
+      try { if (document.execCommand('paste')) return; } catch (_) { /* 继续走剪贴板 API */ }
+      try {
+        const text = await navigator.clipboard.readText();
+        if (typeof el.selectionStart === 'number') {
+          const start = el.selectionStart;
+          const end = el.selectionEnd;
+          el.value = el.value.slice(0, start) + text + el.value.slice(end);
+          el.selectionStart = el.selectionEnd = start + text.length;
+        } else {
+          document.execCommand('insertText', false, text);
+        }
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      } catch (e) {
+        msg('当前环境不允许直接读取剪贴板，请按 Ctrl+V', 'err');
+      }
+    }
+
+    function show(x, y, items) {
+      menu.innerHTML = items.map((it, i) => {
+        if (it.sep) return '<div class="ctx-sep"></div>';
+        return '<button class="ctx-item' + (it.danger ? ' danger' : '') + '"' +
+          (it.disabled ? ' disabled' : '') + ' data-i="' + i + '">' +
+          '<span class="ctx-ico">' + (CTX_ICONS[it.icon] || '') + '</span>' +
+          '<span class="ctx-label">' + it.label + '</span>' +
+          (it.kbd ? '<span class="ctx-kbd">' + it.kbd + '</span>' : '') +
+          '</button>';
+      }).join('');
+      menu.hidden = false;
+      menu.style.left = '0px';
+      menu.style.top = '0px';
+      const r = menu.getBoundingClientRect();
+      const pad = 8;
+      menu.style.left = Math.max(pad, Math.min(x, innerWidth - r.width - pad)) + 'px';
+      menu.style.top = Math.max(pad, Math.min(y, innerHeight - r.height - pad)) + 'px';
+
+      menu.querySelectorAll('.ctx-item').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const it = items[+btn.dataset.i];
+          if (!it || it.disabled) return;
+          hide();
+          if (it.run) it.run();
+        });
+      });
+    }
+
+    document.addEventListener('contextmenu', (e) => {
+      const editable = e.target.closest('input, textarea, [contenteditable="true"]');
+      const track = e.target.closest('.track-item');
+      e.preventDefault();
+      if (!editable && !track) { hide(); return; }
+
+      const x = e.clientX;
+      const y = e.clientY;
+
+      if (editable) {
+        const sel = hasSelection(editable);
+        show(x, y, [
+          { icon: 'cut', label: '剪切', kbd: 'Ctrl+X', disabled: !sel,
+            run: () => { editable.focus(); try { document.execCommand('cut'); } catch (_) {} } },
+          { icon: 'copy', label: '复制', kbd: 'Ctrl+C', disabled: !sel,
+            run: () => { editable.focus(); try { document.execCommand('copy'); } catch (_) {} } },
+          { icon: 'paste', label: '粘贴', kbd: 'Ctrl+V', run: () => pasteInto(editable) },
+          { sep: true },
+          { icon: 'select', label: '全选', kbd: 'Ctrl+A', run: () => selectAll(editable) },
+        ]);
+        return;
+      }
+
+      const id = track.dataset.id;
+      const item = state.tracks.find(t => t.id === id);
+      show(x, y, [
+        { icon: 'open', label: '载入这条路线', run: () => loadTrack(id) },
+        { icon: 'rename', label: '重命名…', run: () => renameTrack(id) },
+        { sep: true },
+        { icon: 'delete', label: '删除「' + (item ? item.name : '这条路') + '」…', danger: true, run: () => deleteTrack(id) },
+      ]);
+    });
+
+    document.addEventListener('click', hide);
+    document.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
   }
 
   // ---------- 地址搜索 ----------
@@ -863,7 +1116,16 @@
     }
   }
   async function boot() {
+    let savedTheme = 'dark';
+    try { savedTheme = localStorage.getItem(THEME_KEY) || 'dark'; } catch (_) { /* 忽略 */ }
+    // 支持启动器 / 书签直接带 ?theme=light|dark 打开
+    try {
+      const urlTheme = new URLSearchParams(location.search).get('theme');
+      if (urlTheme === 'light' || urlTheme === 'dark') savedTheme = urlTheme;
+    } catch (_) { /* 忽略 */ }
+    applyTheme(savedTheme, false);
     bind();
+    initContextMenu();
 
     // 探测后端
     try {
