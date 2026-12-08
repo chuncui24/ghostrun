@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,6 +53,7 @@ internal fun CouiRouteListScreen(
     tracks: List<Track>,
     activeTrackId: String?,
     onCreateRoute: () -> Unit,
+    onImportClick: () -> Unit = {},
     onSelectTrack: (String) -> Unit,
     onOpenEditor: (String) -> Unit,
     onOpenSimulate: (String) -> Unit,
@@ -67,8 +69,13 @@ internal fun CouiRouteListScreen(
         title = "路径",
         large = true,
         actions = {
-            // 与 Miuix 路径页同序：先录制，再新建；两枚都是 COUI 官方顶栏按钮，
-            // 不再用正文的圆形 CouiIconButton 冒充顶栏动作。
+            // 与 Miuix / MD3E 同序：先导入，再录制，最后新建。
+            CouiTopBarAction(
+                icon = Icons.Filled.FileOpen,
+                contentDescription = "导入 GPX / TCX",
+                onClick = onImportClick,
+            )
+            Spacer(Modifier.width(10.dp))
             CouiTopBarAction(
                 icon = Icons.Filled.FiberManualRecord,
                 contentDescription = "录制轨迹",

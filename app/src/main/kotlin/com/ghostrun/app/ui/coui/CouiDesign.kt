@@ -616,6 +616,49 @@ internal fun CouiConfirmDialog(
 }
 
 /**
+ * 内容对话框：官方 `Dialog` + 自定义 `ColumnScope` 内容。
+ *
+ * 用于导入确认这类带开关 / 多行摘要的弹窗，仍沿用 COUI 的弹窗材质与按钮；
+ * [dismissLabel] 传 null 时只保留一个主按钮（如「知道了」）。
+ * 必须常驻调用，用 [visible] 控制显隐以保留退场动画。
+ */
+@Composable
+internal fun CouiContentDialog(
+    visible: Boolean,
+    title: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    dismissLabel: String? = "取消",
+    confirmEnabled: Boolean = true,
+    message: String? = null,
+    content: @Composable ColumnScope.() -> Unit = {},
+) {
+    val backdrop = rememberCouiWindowBackdrop()
+    val material = if (CouiDialogDefaults.isMaterialSupported() && backdrop != null) {
+        CouiDialogDefaults.material(CouiTheme.isDark)
+    } else {
+        null
+    }
+    Dialog(
+        visible = visible,
+        onDismissRequest = onDismiss,
+        title = title,
+        message = message,
+        dismissAction = dismissLabel?.let { CouiDialogAction(it, onDismiss) },
+        confirmAction = CouiDialogAction(
+            text = confirmLabel,
+            onClick = onConfirm,
+            enabled = confirmEnabled,
+            style = CouiButtonStyle.Primary,
+        ),
+        material = material,
+        backdrop = backdrop,
+        content = content,
+    )
+}
+
+/**
  * 单行输入对话框：官方 `InputDialog`（下划线输入框 + 键盘避让 + 弹窗材质）。
  * 必须常驻调用，用 [visible] 控制显隐。
  */

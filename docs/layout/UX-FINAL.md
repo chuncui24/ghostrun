@@ -1984,3 +1984,47 @@ Miuix 主题下，OOBE 五页之间切换时整屏先暗一下再亮回来：深
 
 - 设置选「小米超级岛」→ 开始录制，状态栏只出现岛卡片（头像 + 里程 + 点数 / 用时 + 暂停 / 停止）。
 - 录制中点「放弃退出」退回列表，再次进入录制页不再自动弹「退出路径录制？」。
+
+## 68. 路径页 GPX / TCX 导入（issue #72，2026-12-08）
+
+### 68.1 入口
+
+- MIUIX / MD3E / COUI 三套主题的路径页顶栏都新增「导入」图标，顺序统一为 **导入 → 录制 → 新建**：
+  - MIUIX：`GlassTopAppBar` 的第一个 `GlassIconButton`（`Icons.Filled.FileOpen`）；
+  - MD3E：`M3eLargeHeader` 的 `trailing` 第一个 `M3eIconButton`；
+  - COUI：`CouiPageScaffold` 的 `actions` 第一个 `CouiTopBarAction`。
+- 图标描述统一为「导入 GPX / TCX」，不写进正文按钮区，避免路径卡动作行继续变长。
+
+### 68.2 交互
+
+1. 点「导入」→ Storage Access Framework `OpenDocument`（`arrayOf("*/*")`，GPX 常被文件提供方报成 `application/octet-stream`，不能只筛 XML）；
+2. 读取显示名（`OpenableColumns.DISPLAY_NAME`）→ 按扩展名判定，扩展名不认识再按根元素嗅探；
+3. 解析在 `Dispatchers.IO`，主线程只收结果；
+4. 成功后弹确认框：路线名、文件内有效点数、长度；有效点 < 2 或长度 < 1 m 时给出错误色提示并禁用「导入」；
+5. 确认框内提供开关「写入当前全局模拟参数」（默认开）：把当前 `SimulationConfig` 的圈数 / 轨迹抖动 / 海拔抖动 / 卫星抖动写进 `Track.profile`；关掉则 `profile = null`，走全局设置；
+6. 确认后追加为新路线并选中，不覆盖当前路线。
+
+### 68.3 主题弹窗规范
+
+导入流程里的「确认框」和「导入失败」**不能三套主题共用 Material3 `AlertDialog`**（实机反馈：MIUIX / COUI 会弹成 Material 风格的居中卡片，不符合各自设计规范）。按当前主题分别渲染：
+
+- **MIUIX**：`MiuixTheme` + `GlassDialog`（标题居中、`MiuixDialogActions` 底部玻璃按钮，取消 tonal / 确认主色）；失败提示只保留「知道了」一个主按钮。`GlassDialog` 默认 `renderInRootScaffold`，弹窗必须组合在根 `Scaffold` 的 content 内（放在 `Scaffold` 外会拿不到 OS4 玻璃浮层容器，表现为「点了没弹窗」）。
+- **COUI**：官方 `com.itos.coui.dialog.Dialog`（COUI 弹窗材质 / API 33+ 模糊），自定义内容用 `ColumnScope` 插槽；确认框底部「取消 / 导入」，失败提示用单按钮「知道了」。
+- **MD3E**：保持 Material3 `AlertDialog`，并沿用 `M3eDialogs` 的圆角与标题字重规范。
+
+主题样式通过 `rememberTrackImportAction(..., dialogStyle = ...)` 显式传入，不靠全局主题猜测；后续新增主题必须补齐自己的弹窗实现。
+
+### 68.4 边界与错误
+
+- 文件 > 10MB 直接拒绝（读取时按真实字节数卡上限，`TrackImport.MAX_IMPORT_BYTES`）；
+- 畸形 XML 弹「导入失败」对话框并带原因，**绝不静默返回空路线**；错误文案带原始文件名，便于确认选错文件还是解析问题；
+- 部分手机 / 运动健康 App 导出的 UTF-8 GPX 带 BOM，解析前统一剥离，避免 SAX 报「prolog 中有非法内容」；
+- 空轨迹 / 单点返回不可用 `Track`，由确认框拒绝导入（与「解析失败」区分）；
+- GPX / TCX 一律 WGS-84 原样入库，不做转换；闭环由首尾距离 <= 10 m 推断，避免开环路线被模拟器补首点产生跳跃。
+
+### 68.5 验收
+
+- 三套主题路径页顶栏都能看到「导入」；选一个 .gpx / .tcx 能落成新路线并自动选中；
+- MIUIX / COUI 的确认框与失败提示必须分别呈现为 GlassDialog / 官方 COUI Dialog，不出现 Material3 AlertDialog；
+- 导入后 `TrackJsonCodec` 往返不丢点、不丢 `profile`；
+- 10MB 以上文件、畸形 XML、空轨迹分别给出对应错误，不出现兜底坐标。

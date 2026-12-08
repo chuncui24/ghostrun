@@ -52,6 +52,9 @@ import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.home.rememberEnvironmentChecksState
+import com.ghostrun.app.ui.import.TrackImportDialogStyle
+import com.ghostrun.app.ui.import.TrackImportDialogs
+import com.ghostrun.app.ui.import.rememberTrackImportController
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.core.geo.GeoPoint
@@ -147,6 +150,7 @@ fun CouiMainScreen(
     onResetRecording: () -> Unit = {},
     onStopRecording: () -> Unit = {},
     onSaveRecordedTrack: (Track) -> Unit = {},
+    onImportTrack: (Track) -> Unit = {},
     onRequestMockPermission: () -> Unit,
     onOpenOobe: () -> Unit = {},
     openSimulateTick: Int = 0,
@@ -204,6 +208,11 @@ fun CouiMainScreen(
     val routeScrollState = rememberScrollState()
     val permissionGuideScrollState = rememberScrollState()
     val settingsScrollState = rememberScrollState()
+
+    // GPX / TCX 导入（issue #72）：launcher 在主题壳外创建（路径页需要拿到它），
+    // 弹窗则由下方 CouiScope 内的 TrackImportDialogs 渲染，保证 COUI Dialog 规范。
+    val trackImport = rememberTrackImportController(onImportTrack = onImportTrack)
+    val launchTrackImport = trackImport::launch
 
     var pendingDraft by remember { mutableStateOf(false) }
     var draftTrackId by remember { mutableStateOf<String?>(null) }
@@ -303,6 +312,13 @@ fun CouiMainScreen(
     }
 
     CouiScope(dark = dark) {
+        // 导入弹窗必须在 CouiScope 内组合：官方 Dialog 才能拿到 COUI 材质与窗口背景源。
+        TrackImportDialogs(
+            controller = trackImport,
+            config = config,
+            dialogStyle = TrackImportDialogStyle.COUI,
+        )
+
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = CouiTheme.colorScheme.background,
@@ -444,6 +460,7 @@ fun CouiMainScreen(
                                     activeTrackId = activeTrackId,
                                     scrollState = routeScrollState,
                                     onCreateRoute = ::startNewRoute,
+                                    onImportClick = launchTrackImport,
                                     onSelectTrack = onSelectTrack,
                                     onOpenEditor = { id ->
                                         onSelectTrack(id)
