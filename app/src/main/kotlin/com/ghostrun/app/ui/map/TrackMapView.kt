@@ -80,6 +80,7 @@ private const val BRIDGE_NAME = "GhostRunBridge"
  * 坐标约定与原生版一致：Track 是 WGS-84，传给 JS 前转 GCJ-02；
  * JS 点击回的 GCJ-02 在 Kotlin 侧转回 WGS-84，路线落盘永远是 WGS-84。
  */
+@SuppressLint("JavascriptInterface")
 @Composable
 internal fun TrackMapView(
     track: Track,
