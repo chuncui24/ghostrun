@@ -55,15 +55,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
-import com.ghostrun.app.home.EnvCheck
-import com.ghostrun.app.home.EnvironmentChecker
+import com.ghostrun.app.home.rememberEnvironmentChecksState
 import com.ghostrun.app.ui.RouteEditorScreen
 import com.ghostrun.app.ui.RouteSimulateScreen
 import com.ghostrun.app.ui.settings.SettingsActions
@@ -79,9 +77,7 @@ import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.navigation.CouiNavigationItem
 import com.itos.coui.navigation.NavigationBar as CouiNavigationBar
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -168,8 +164,9 @@ fun MainScreen(
     /** 设计原语：MD3E 或 COUI（第三套 ColorOS 皮肤）。 */
     skin: M3eSkin = M3eSkin.MD3E,
 ) {
-    val context = LocalContext.current
-    var environmentChecks by remember { mutableStateOf(listOf<EnvCheck>()) }
+    // LSPosed 的服务是异步 bind 的：跟着连接状态自动重检，
+    // 冷启动不再需要用户点右上角刷新才能看到「已就绪」。
+    val environmentChecks = rememberEnvironmentChecksState()
 
     // 设置页共享模型（issue #23）：业务值与动作不再平铺成 14 个参数。
     val settingsState = SettingsState(
@@ -200,12 +197,6 @@ fun MainScreen(
         onHideInRecentsChange = onHideInRecentsChange,
         onOpenOobe = onOpenOobe,
     )
-
-    LaunchedEffect(Unit) {
-        environmentChecks = withContext(Dispatchers.IO) {
-            EnvironmentChecker(context).checkAll()
-        }
-    }
 
     var currentPage by remember { mutableIntStateOf(0) }
     // pathStage：0 = 路线列表；1 = 编辑；2 = 模拟；3 = 真实路径录制。
@@ -488,7 +479,7 @@ fun MainScreen(
                         )
 
                         showPermissionGuide -> M3ePermissionGuideScreen(
-                            checks = environmentChecks,
+                            checks = environmentChecks.checks,
                             scrollState = permissionGuideScrollState,
                             onBack = { showPermissionGuide = false },
                             onRequestLocation = onRequestPermission,
@@ -496,11 +487,9 @@ fun MainScreen(
                         )
 
                         page == 0 -> M3eHomeScreen(
-                            checks = environmentChecks,
+                            checks = environmentChecks.checks,
                             scrollState = homeScrollState,
-                            onRecheck = {
-                                environmentChecks = EnvironmentChecker(context).checkAll()
-                            },
+                            onRecheck = { environmentChecks.recheck() },
                             onOpenPermissionGuide = { showPermissionGuide = true },
                         )
 
