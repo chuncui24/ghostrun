@@ -23,6 +23,9 @@ dependencies {
     implementation(libs.miuix.ui.desktop)
     implementation(libs.miuix.icons.symbol.desktop)
 
+    // Win11 无边框窗口的 DWM 效果（圆角 / Mica / 深色边框）只能走 Win32，JNA 调用 dwmapi
+    implementation("net.java.dev.jna:jna:5.19.1")
+
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test.junit)
     testRuntimeOnly(libs.junit)

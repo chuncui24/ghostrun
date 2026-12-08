@@ -1,0 +1,851 @@
+package com.ghostrun.editor.launcher
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.window.WindowDraggableArea
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.FrameWindowScope
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowDecoration
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.isTraySupported
+import androidx.compose.ui.window.rememberWindowState
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.darkColorScheme
+import kotlinx.coroutines.delay
+
+// 与编辑器前端同一套暗色 token（editor/frontend/index.html 的 :root）。
+private val Bg = Color(0xFF12141A)
+private val Panel = Color(0xFF1B1E26)
+private val Field = Color(0xFF232732)
+private val PanelBorder = Color(0xFF2E3342)
+private val TextPrimary = Color(0xFFE6E9F0)
+private val Muted = Color(0xFF8B93A7)
+private val Accent = Color(0xFF4F8CFF)
+private val Good = Color(0xFF2ECC71)
+private val Warn = Color(0xFFF1C40F)
+private val Bad = Color(0xFFE74C3C)
+
+private val CaptionHeight = 44.dp
+private val WindowWidth = 420.dp
+private val WindowHeight = 500.dp
+private val ContentPadding = 20.dp
+private val WindowCorner = 12.dp
+
+/** Win11 Mica：透明窗口 + DWM 系统背景；非 Windows / 用户显式关闭时退回不透明暗色。 */
+private val MicaEnabled = System.getProperty("os.name").orEmpty().contains("Windows", ignoreCase = true) &&
+    System.getProperty("ghostrun.launcher.mica", "1") != "0"
+
+/** 桌面端版本号与手机端脱钩，从 1.0 起步。app 版本变了记得同步这里和 editor/build.gradle.kts。 */
+internal const val LAUNCHER_VERSION = "1.0.0"
+
+/**
+ * 窗口显隐：设置里打开「关窗收进托盘」后点 X 才隐藏、托盘菜单「显示启动器」/ 第二次启动唤起，都要跨 application 作用域共享。
+ */
+class LauncherVisibility {
+    var visible by mutableStateOf(true)
+    private var showSignal by mutableStateOf(0)
+
+    /** 从托盘/第二次启动唤起：确保可见，并请求窗口前置（已经可见时也要抬到最前）。 */
+    fun show() {
+        visible = true
+        showSignal++
+    }
+
+    internal val signal: Int get() = showSignal
+}
+
+/**
+ * 启动器窗口：420×520 固定、不可缩放；关窗直接退出，只有设置里打开「关窗收进托盘」才收进托盘。
+ *
+ * 这里用原生 Compose `Window` + 自绘标题栏，而不是 miuix 的窗口装饰：
+ * miuix 会无条件把 skiko 层设成 transparent（分层窗口），在 Windows 上曾导致
+ * 整个客户区收不到鼠标事件 —— 点按钮、点提示条全都没有反应。
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun LauncherWindow(
+    controller: LauncherController,
+    visibility: LauncherVisibility,
+    icon: Painter,
+    onQuit: () -> Unit,
+) {
+    val windowState = rememberWindowState(
+        size = DpSize(WindowWidth, WindowHeight),
+        position = WindowPosition(Alignment.Center),
+    )
+
+    LaunchedEffect(Unit) {
+        controller.bind(
+            onQuit = onQuit,
+            onShowWindow = { visibility.show() },
+        )
+        controller.start()
+    }
+
+    val close: () -> Unit = {
+        if (controller.settings.closeToTray && isTraySupported) {
+            visibility.visible = false
+        } else {
+            controller.quit()
+        }
+    }
+
+    Window(
+        onCloseRequest = close,
+        state = windowState,
+        visible = visibility.visible,
+        title = "GhostRun 路线编辑器",
+        icon = icon,
+        decoration = WindowDecoration.Undecorated(),
+        resizable = false,
+        transparent = MicaEnabled,
+    ) {
+        var micaActive by remember { mutableStateOf(false) }
+        // Win11 21H2+ 给无边框窗口加系统圆角 / Mica；窗口刚创建时 HWND 可能还没准备好，重试几次。
+        LaunchedEffect(window) {
+            repeat(5) {
+                withFrameNanos { }
+                if (!micaActive) micaActive = window.applyWindows11Mica()
+                if (!micaActive) window.applyWindows11RoundedCorners()
+                delay(180)
+            }
+        }
+        LaunchedEffect(visibility.signal) {
+            if (visibility.signal > 0) {
+                window.toFront()
+                window.requestFocus()
+            }
+        }
+        MiuixTheme(
+            colors = darkColorScheme(
+                primary = Accent,
+                primaryVariant = Color(0xFF3B70D8),
+                onPrimary = Color.White,
+                background = Bg,
+                onBackground = TextPrimary,
+                onBackgroundVariant = Muted,
+                surface = Panel,
+                onSurface = TextPrimary,
+                surfaceVariant = Field,
+                onSurfaceSecondary = TextPrimary,
+                onSurfaceVariantSummary = Muted,
+                onSurfaceVariantActions = Muted,
+                surfaceContainer = Panel,
+                onSurfaceContainer = TextPrimary,
+                surfaceContainerHigh = Field,
+                onSurfaceContainerHigh = TextPrimary,
+                outline = PanelBorder,
+                dividerLine = PanelBorder,
+                error = Bad,
+                onError = Color.White,
+            ),
+        ) {
+            LauncherContent(
+                controller = controller,
+                icon = icon,
+                window = window,
+                mica = micaActive,
+                onMinimize = { windowState.isMinimized = true },
+                onClose = close,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FrameWindowScope.LauncherContent(
+    controller: LauncherController,
+    icon: Painter,
+    window: java.awt.Window,
+    mica: Boolean,
+    onMinimize: () -> Unit,
+    onClose: () -> Unit,
+) {
+    // 提示 4 秒自动消失；复制成功 1.8 秒后恢复「复制」
+    LaunchedEffect(controller.notice) {
+        if (controller.notice != null) {
+            delay(4000)
+            controller.notice = null
+        }
+    }
+    LaunchedEffect(controller.copied) {
+        if (controller.copied) {
+            delay(1800)
+            controller.copied = false
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(WindowCorner))
+            .background(if (mica) Bg.copy(alpha = 0.72f) else MiuixTheme.colorScheme.background)
+            .border(1.dp, PanelBorder.copy(alpha = if (mica) 0.45f else 0.8f), RoundedCornerShape(WindowCorner)),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            CaptionBar(icon = icon, window = window, onMinimize = onMinimize, onClose = onClose)
+            HorizontalDivider(thickness = 1.dp, color = MiuixTheme.colorScheme.dividerLine)
+
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = ContentPadding),
+            ) {
+                when (controller.screen) {
+                    LauncherScreen.Main -> MainScreen(controller, icon)
+                    LauncherScreen.Settings -> SettingsScreen(controller)
+                }
+            }
+        }
+    }
+}
+
+// ---------------- 标题栏 ----------------
+
+@Composable
+private fun FrameWindowScope.CaptionBar(
+    icon: Painter,
+    window: java.awt.Window,
+    onMinimize: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(CaptionHeight),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WindowDraggableArea(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxSize()
+                .padding(start = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(painter = icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "GhostRun 路线编辑器",
+                    color = MiuixTheme.colorScheme.onSurface,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "v$LAUNCHER_VERSION",
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontSize = 11.sp,
+                )
+            }
+        }
+        CaptionButton(kind = CaptionKind.Minimize, onClick = onMinimize)
+        CaptionButton(kind = CaptionKind.Close, onClick = onClose)
+    }
+}
+
+private enum class CaptionKind { Minimize, Close }
+@Composable
+private fun CaptionButton(kind: CaptionKind, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val background = when {
+        kind == CaptionKind.Close && hovered -> Color(0xFFE81123)
+        hovered -> Color(0xFF262A34)
+        else -> Color.Transparent
+    }
+    val fg = if (kind == CaptionKind.Close && hovered) Color.White else MiuixTheme.colorScheme.onSurfaceVariantSummary
+
+    Box(
+        modifier = Modifier
+            .size(48.dp, CaptionHeight)
+            .background(background)
+            .hoverable(interaction)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(12.dp)) {
+            val stroke = 1.4.dp.toPx()
+            if (kind == CaptionKind.Minimize) {
+                drawLine(fg, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = stroke)
+            } else {
+                drawLine(fg, Offset(0f, 0f), Offset(size.width, size.height), strokeWidth = stroke)
+                drawLine(fg, Offset(size.width, 0f), Offset(0f, size.height), strokeWidth = stroke)
+            }
+        }
+    }
+}
+// ---------------- 主界面 ----------------
+
+@Composable
+private fun ColumnScope.MainScreen(controller: LauncherController, icon: Painter) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(top = 16.dp, bottom = 16.dp)
+            .weight(1f),
+    ) {
+        if (controller.showLogs) {
+            LogPanel(controller.logs, Modifier.weight(1f).fillMaxWidth())
+        } else {
+            ServiceCard(controller, icon)
+
+            if (controller.phase == LauncherPhase.Ready && !controller.keyConfigured) {
+                Spacer(Modifier.height(12.dp))
+                KeyWarningCard(onClick = controller::openKeyHelp)
+            }
+
+            controller.notice?.let {
+                Spacer(Modifier.height(12.dp))
+                Text(it, color = MiuixTheme.colorScheme.primary, fontSize = 12.sp, lineHeight = 16.sp)
+            }
+
+            Spacer(Modifier.weight(1f))
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        Button(
+            onClick = if (controller.phase == LauncherPhase.Failed) controller::restart else controller::openEditor,
+            enabled = controller.phase != LauncherPhase.Starting,
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 16.dp,
+            minHeight = 48.dp,
+            insideMargin = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            colors = ButtonDefaults.buttonColorsPrimary(),
+        ) {
+            Text(
+                text = when (controller.phase) {
+                    LauncherPhase.Starting -> "正在启动…"
+                    LauncherPhase.Ready -> "打开编辑器"
+                    LauncherPhase.Failed -> "重试"
+                },
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LinkButton(
+                text = if (controller.showLogs) "收起日志" else "查看日志",
+                onClick = { controller.showLogs = !controller.showLogs },
+            )
+            LinkButton(text = "设置", onClick = controller::openSettings)
+            LinkButton(
+                text = if (controller.phase == LauncherPhase.Failed) "重启服务" else "退出",
+                onClick = if (controller.phase == LauncherPhase.Failed) controller::restart else controller::quit,
+            )
+        }
+    }
+}
+
+/** 服务卡片：Miuix 里信息都收进圆角卡片，标题 + 副标题在左，动作在右。 */
+@Composable
+private fun ServiceCard(controller: LauncherController, icon: Painter) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 18.dp,
+        insideMargin = PaddingValues(16.dp),
+        colors = CardDefaults.defaultColors(),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Image(painter = icon, contentDescription = null, modifier = Modifier.size(40.dp))
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = "本地服务",
+                    color = MiuixTheme.colorScheme.onSurface,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 22.sp,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "编辑器与 API 跑在这台电脑上",
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(thickness = 1.dp, color = MiuixTheme.colorScheme.dividerLine)
+        Spacer(Modifier.height(12.dp))
+
+        StatusLine(controller)
+
+        Spacer(Modifier.height(6.dp))
+
+        if (controller.phase == LauncherPhase.Ready && controller.webUrl.isNotBlank()) {
+            Text(
+                text = controller.webUrl.removePrefix("http://").removeSuffix("/"),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = 13.sp,
+                fontFamily = FontFamily.Monospace,
+                lineHeight = 18.sp,
+            )
+            Spacer(Modifier.height(2.dp))
+        }
+
+        Text(
+            text = secondaryLine(controller),
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+        )
+    }
+}
+
+@Composable
+private fun StatusLine(controller: LauncherController) {
+    val dotColor = when (controller.phase) {
+        LauncherPhase.Starting -> Warn
+        LauncherPhase.Ready -> Good
+        LauncherPhase.Failed -> Bad
+    }
+    val statusText = when (controller.phase) {
+        LauncherPhase.Starting -> "正在启动服务…"
+        LauncherPhase.Ready -> "服务运行中"
+        LauncherPhase.Failed -> "启动失败"
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth().height(32.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = statusText,
+            color = MiuixTheme.colorScheme.onSurface,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Spacer(Modifier.weight(1f))
+        if (controller.phase == LauncherPhase.Ready && controller.webUrl.isNotBlank()) {
+            LinkButton(
+                text = if (controller.copied) "已复制" else "复制链接",
+                onClick = controller::copyUrl,
+            )
+        }
+    }
+}
+
+private fun secondaryLine(controller: LauncherController): String = when (controller.phase) {
+    LauncherPhase.Starting -> "正在准备本地服务…"
+    LauncherPhase.Ready -> buildString {
+        append("API 127.0.0.1:${controller.apiPort}")
+        if (controller.portShifted) append(" · 端口被占，已自动换端口")
+    }
+    LauncherPhase.Failed -> controller.errorMessage ?: "未知错误"
+}
+
+/** 未配置 Key 的提示卡：仍是一张卡片，只是文字用警告色。 */
+@Composable
+private fun KeyWarningCard(onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        cornerRadius = 16.dp,
+        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        colors = CardDefaults.defaultColors(color = Color(0xFF2A2417)),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(Warn))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "未配置高德 Key，地图不可用",
+                color = Warn,
+                fontSize = 13.sp,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "查看说明 ›",
+                color = Warn,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+// ---------------- 设置页 ----------------
+
+@Composable
+private fun ColumnScope.SettingsScreen(controller: LauncherController) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(top = 8.dp, bottom = 16.dp)
+            .weight(1f),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(44.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BackButton(onClick = controller::closeSettings)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "设置",
+                color = MiuixTheme.colorScheme.onSurface,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(Modifier.weight(1f))
+            if (controller.portsDirty) {
+                Text("端口待生效", color = Warn, fontSize = 12.sp)
+            }
+        }
+
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+        ) {
+            SmallTitle(
+                text = "服务端口",
+                textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                insideMargin = PaddingValues(start = 4.dp, top = 12.dp, bottom = 6.dp),
+            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                insideMargin = PaddingValues(0.dp),
+                colors = CardDefaults.defaultColors(),
+            ) {
+                SettingRow(label = "API 端口") {
+                    PortField(controller.settings.apiPort, controller::updateApiPort)
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 16.dp),
+                    thickness = 1.dp,
+                    color = MiuixTheme.colorScheme.dividerLine,
+                )
+                SettingRow(label = "Web 端口") {
+                    PortField(controller.settings.webPort, controller::updateWebPort)
+                }
+            }
+
+            SmallTitle(
+                text = "启动与关闭",
+                textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
+            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                insideMargin = PaddingValues(0.dp),
+                colors = CardDefaults.defaultColors(),
+            ) {
+                SwitchRow(
+                    title = "开机自启",
+                    description = if (AutoStart.isSupported) {
+                        "登录 Windows 后自动启动启动器"
+                    } else {
+                        "仅安装版可用，开发模式下不可开启"
+                    },
+                    checked = controller.settings.autoStart,
+                    enabled = AutoStart.isSupported,
+                    onCheckedChange = controller::setAutoStart,
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 16.dp),
+                    thickness = 1.dp,
+                    color = MiuixTheme.colorScheme.dividerLine,
+                )
+                SwitchRow(
+                    title = "关窗收进托盘",
+                    description = "关闭窗口时收进托盘，而不是退出进程",
+                    checked = controller.settings.closeToTray,
+                    enabled = isTraySupported,
+                    onCheckedChange = controller::setCloseToTray,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "端口被占用时自动往后找空闲端口；开机自启仅在安装版可用。",
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+
+            controller.notice?.let {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = it,
+                    color = MiuixTheme.colorScheme.primary,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LinkButton(text = "重启服务", onClick = controller::restart)
+            LinkButton(
+                text = "查看日志",
+                onClick = {
+                    controller.showLogs = true
+                    controller.closeSettings()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(label: String, content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = MiuixTheme.colorScheme.onSurface,
+            fontSize = 15.sp,
+            modifier = Modifier.weight(1f),
+        )
+        content()
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = MiuixTheme.colorScheme.onSurface,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = description,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+        )
+    }
+}
+
+/** 端口输入框：Miuix 风格的填充式小方框，圆角 12、surfaceVariant 底色。 */
+@Composable
+private fun PortField(value: Int, onValue: (Int) -> Unit) {
+    var text by remember(value) { mutableStateOf(value.toString()) }
+    Box(
+        modifier = Modifier
+            .width(96.dp)
+            .height(38.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MiuixTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MiuixTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        BasicTextField(
+            value = text,
+            onValueChange = { raw ->
+                val digits = raw.filter { it.isDigit() }.take(5)
+                text = digits
+                digits.toIntOrNull()?.takeIf { it in 1024..65535 }?.let(onValue)
+            },
+            singleLine = true,
+            textStyle = TextStyle(
+                color = MiuixTheme.colorScheme.onSurface,
+                fontSize = 14.sp,
+                textAlign = TextAlign.End,
+            ),
+            cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun BackButton(onClick: () -> Unit) {
+    val fg = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    IconButton(
+        onClick = onClick,
+        minWidth = 32.dp,
+        minHeight = 32.dp,
+        cornerRadius = 16.dp,
+        backgroundColor = Color.Transparent,
+    ) {
+        Canvas(Modifier.size(16.dp)) {
+            val stroke = 1.6.dp.toPx()
+            drawLine(fg, Offset(size.width, 2f), Offset(4f, size.height / 2), strokeWidth = stroke)
+            drawLine(fg, Offset(4f, size.height / 2), Offset(size.width, size.height - 2f), strokeWidth = stroke)
+        }
+    }
+}
+
+// ---------------- 共用小件 ----------------
+
+/** Miuix 文字按钮：默认 40dp 高，这里压到 36dp 并清掉灰底。 */
+@Composable
+private fun LinkButton(text: String, onClick: () -> Unit) {
+    TextButton(
+        text = text,
+        onClick = onClick,
+        minWidth = 0.dp,
+        minHeight = 36.dp,
+        cornerRadius = 10.dp,
+        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        colors = ButtonDefaults.textButtonColors(color = Color.Transparent, textColor = Accent),
+        textStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+    )
+}
+
+@Composable
+private fun LogPanel(logs: List<String>, modifier: Modifier = Modifier) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(logs.size) { scroll.scrollTo(scroll.maxValue) }
+    Column(
+        modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(MiuixTheme.colorScheme.surfaceContainer)
+            .padding(14.dp)
+            .verticalScroll(scroll),
+    ) {
+        Text(
+            text = "运行日志",
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Spacer(Modifier.height(8.dp))
+        logs.takeLast(80).forEach { line ->
+            Text(
+                text = line,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = 10.sp,
+                lineHeight = 14.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+    }
+}
+
+/** 托盘 / 窗口图标：资源里的手机端图标，读不到时退回自绘。 */
+fun launcherIconPainter(): Painter {
+    iconFromResources()?.let { return BitmapPainter(it) }
+    val size = 64
+    val bitmap = ImageBitmap(size, size)
+    val canvas = androidx.compose.ui.graphics.Canvas(bitmap)
+    CanvasDrawScope().draw(
+        density = Density(1f),
+        layoutDirection = LayoutDirection.Ltr,
+        canvas = canvas,
+        size = Size(size.toFloat(), size.toFloat()),
+    ) {
+        drawRoundRect(color = Accent, cornerRadius = CornerRadius(16f, 16f))
+        drawCircle(color = Color.White, radius = 17f, center = Offset(32f, 32f), style = Stroke(width = 7f))
+        drawLine(color = Color.White, start = Offset(32f, 32f), end = Offset(49f, 32f), strokeWidth = 7f)
+    }
+    return BitmapPainter(bitmap)
+}
+
+private fun iconFromResources(): ImageBitmap? = runCatching {
+    val bytes = LauncherVisibility::class.java
+        .getResourceAsStream("/icon/ghostrun-256.png")
+        ?.use { it.readBytes() }
+        ?: return null
+    org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
+}.getOrNull()
