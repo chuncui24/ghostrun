@@ -176,14 +176,14 @@ internal fun MiuixSimulateScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         val (statusText, statusColor) = when {
-                            running -> "运行中" to MiuixTheme.colorScheme.primary
+                            running -> "运行中" to miuixGlassAccent()
                             paused -> "已暂停" to GhostStatusColors.warning
-                            else -> "未启动" to MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            else -> "未启动" to miuixGlassSecondary()
                         }
                         Text(
                             text = track.name.ifBlank { "未命名路线" } + " · " + statusText,
                             color = statusColor,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
@@ -541,14 +541,14 @@ private fun SpeedCurveStrip(
         ) {
             Text(
                 text = "速度变化曲线",
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                fontSize = 11.sp,
+                color = miuixGlassSecondary(),
+                fontSize = 12.sp,
             )
             Text(
                 text = rightSummary,
-                color = if (running) primaryColor else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
+                color = if (running) miuixGlassAccent() else miuixGlassSecondary(),
+                fontSize = 12.sp,
+                fontWeight = if (running) FontWeight.SemiBold else FontWeight.Medium,
             )
         }
 
@@ -651,8 +651,8 @@ private fun SpeedCurveStrip(
             if (speedHistory.isEmpty()) {
                 Text(
                     text = "开始模拟后实时绘制速度曲线",
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    fontSize = 11.sp,
+                    color = miuixGlassSecondary(),
+                    fontSize = 12.sp,
                 )
             }
         }
@@ -740,8 +740,8 @@ private fun FloatingStat(label: String, value: String, modifier: Modifier = Modi
         )
         Text(
             text = label,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            fontSize = 11.sp,
+            color = miuixGlassSecondary(),
+            fontSize = 12.sp,
         )
     }
 }
@@ -759,7 +759,12 @@ private fun FloatingParam(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(text = title, color = MiuixTheme.colorScheme.onBackground)
-            Text(text = valueText, color = MiuixTheme.colorScheme.primary)
+            Text(
+                text = valueText,
+                color = miuixGlassAccent(),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
         }
         Slider(
             value = fraction.toFloat().coerceIn(0f, 1f),

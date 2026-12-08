@@ -564,7 +564,7 @@ internal fun MiuixRouteEditorScreen(
                         val undoHint = if (current.undoable && undoStack.isNotEmpty()) "，可撤销" else ""
                         Text(
                             text = current.text + undoHint,
-                            color = MiuixTheme.colorScheme.primary,
+                            color = miuixGlassAccent(),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 2,
@@ -666,7 +666,7 @@ internal fun MiuixRouteEditorScreen(
                             }
                             withStyle(
                                 SpanStyle(
-                                    color = MiuixTheme.colorScheme.primary,
+                                    color = miuixGlassAccent(),
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 ),
@@ -678,7 +678,7 @@ internal fun MiuixRouteEditorScreen(
                             }
                             withStyle(
                                 SpanStyle(
-                                    color = MiuixTheme.colorScheme.primary,
+                                    color = miuixGlassAccent(),
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 ),
@@ -702,7 +702,7 @@ internal fun MiuixRouteEditorScreen(
                         color = if (previewTrack != null) {
                             MiuixTheme.colorScheme.onSurface
                         } else {
-                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            miuixGlassSecondary()
                         },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
@@ -749,7 +749,7 @@ internal fun MapLayerTogglePill(
             MiuixTheme.colorScheme.surfaceContainerHigh
         },
         contentColor = if (satelliteMap) {
-            MiuixTheme.colorScheme.primary
+            miuixGlassAccent()
         } else {
             MiuixTheme.colorScheme.onSurface
         },
