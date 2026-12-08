@@ -1,7 +1,9 @@
-# GhostRun 发版助手：打 tag 并推送，触发 GitHub Actions 自动建 Release。
+# GhostRun 发版助手：打一个统一 tag（vX.Y.Z）并推送，触发 GitHub Actions 统一发版。
 #
-#   .\scripts\release.ps1 android 0.6.1
-#   .\scripts\release.ps1 windows 1.0.1
+#   .\scripts\release.ps1 0.6.5
+#
+# 一个 tag 出一个 GitHub Release：Android APK + Windows 编辑器 zip + SHA256SUMS，
+# 发版成功后 release workflow 还会把 README 的版本号回写成这个版本。
 #
 # 可选：
 #   -DryRun        只检查并打印要做什么，不打 tag
@@ -9,12 +11,9 @@
 #   -AllowNonMain  允许在非 main 分支打 tag（hotfix / 预览用，慎用）
 #
 # 约定：tag 必须打在 main 上，且工作区没有未提交的已跟踪改动。
+# 版本只能前进：新版本必须大于本地已有的最新 v* 正式 tag。
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
-    [ValidateSet('android', 'windows')]
-    [string]$Platform,
-
     [Parameter(Mandatory = $true)]
     [string]$Version,
 
@@ -31,7 +30,17 @@ if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$') {
     throw "版本格式必须是 X.Y.Z 或 X.Y.Z-后缀：$Version"
 }
 
-$tag = "$Platform-v$Version"
+$tag = "v$Version"
+$newCore = [version](($Version -split '-')[0])
+
+# 统一版本线：不允许倒退（tag 重名下面还会再拦一次）。
+$latest = & git tag --list 'v*' |
+    Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } |
+    Sort-Object { [version]($_.Substring(1)) } |
+    Select-Object -Last 1
+if ($latest -and $newCore -lt [version]($latest.Substring(1))) {
+    throw "版本不能倒退：本地最新是 $latest，这次是 $tag"
+}
 
 # 本地 tag 不能重名
 $existing = & git tag --list $tag
@@ -67,11 +76,11 @@ if (-not $AllowNonMain) {
 }
 
 if ($DryRun) {
-    Write-Host "[DryRun] 将创建并推送 tag：$tag"
+    Write-Host "[DryRun] 将创建并推送 tag：$tag（Android + Windows 同一个 Release）"
     return
 }
 
-& git tag -a $tag -m "GhostRun $Platform $Version"
+& git tag -a $tag -m "GhostRun $Version"
 if ($LASTEXITCODE -ne 0) { throw "git tag 创建失败：$tag" }
 
 if (-not $NoPush) {

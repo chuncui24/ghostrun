@@ -1,0 +1,321 @@
+# GhostRun —— 统一发版：同一个 Release 里同时出 Android APK 与 Windows 编辑器
+#
+# 用法：
+#   git tag v0.6.5 && git push origin v0.6.5
+#   或 Actions → Release → Run workflow（可填 tag）；auto-release.yml 也会自动 dispatch。
+#
+# 产物（同一个 GitHub Release）：
+#   GhostRun-<version>-arm64-v8a.apk
+#   GhostRunEditor-<version>-win-x64.zip
+#   SHA256SUMS.txt
+#
+# 版本号唯一来源是 tag：vX.Y.Z（允许 -beta.1 之类的预发布后缀）
+#   APK   versionName = X.Y.Z，versionCode = major*10000 + minor*100 + patch
+#   编辑器 jpackage version = X.Y.Z（预发布后缀先剥掉）
+#
+# 发版成功后 publish job 会把 README 的版本徽章与「当前版本」行回写成同一版本，
+# 让 README 始终跟着最新 Release，不需要手改。
+name: Release
+
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的 tag（vX.Y.Z）；留空则使用当前 ref"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    name: Resolve version from tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      core: ${{ steps.version.outputs.core }}
+      vcode: ${{ steps.version.outputs.vcode }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - name: Resolve version from tag
+        id: version
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then TAG="${GITHUB_REF_NAME}"; fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo "::error::tag 必须是 vX.Y.Z（可带 -beta.1 之类的预发布后缀）：$TAG"
+            exit 1
+          fi
+
+          VERSION="${TAG#v}"
+          CORE="${VERSION%%-*}"
+          VCODE=$(echo "$CORE" | awk -F. '{printf "%d", $1*10000+$2*100+$3}')
+          if [[ "$VERSION" == *-* ]]; then PRERELEASE=true; else PRERELEASE=false; fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "core=$CORE" >> "$GITHUB_OUTPUT"
+          echo "vcode=$VCODE" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Release: $TAG (versionName=$VERSION, versionCode=$VCODE, prerelease=$PRERELEASE)"
+
+  android:
+    name: Build Android APK (arm64-v8a)
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Prepare Android SDK + local.properties
+        run: |
+          SDK_ROOT="/usr/local/lib/android/sdk"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          echo "sdk.dir=$SDK_ROOT" > local.properties
+          echo "AMAP_KEY=${{ secrets.AMAP_KEY }}" >> local.properties
+          echo "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" >> local.properties
+          echo "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" >> local.properties
+
+          if ls -d "$SDK_ROOT"/platforms/android-37* >/dev/null 2>&1 \
+             && [ -f "$SDK_ROOT/build-tools/36.1.0/source.properties" ]; then
+            echo "android-37.x + build-tools 36.1.0 already present, skip sdkmanager"
+          else
+            SDKM=$(ls -d "$SDK_ROOT"/cmdline-tools/*/bin 2>/dev/null | head -1)
+            yes | "$SDKM/sdkmanager" --licenses >/dev/null 2>&1 || true
+            "$SDKM/sdkmanager" "platforms;android-37.0" "build-tools;36.1.0" || true
+          fi
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Build release APK + collect artifact
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          VCODE: ${{ needs.meta.outputs.vcode }}
+        run: |
+          BUILD_TIME=$(date '+%Y-%m-%d %H:%M:%S')
+          ./gradlew :app:assembleRelease \
+            --console=plain \
+            -Pghostrun.repos=central \
+            -Pghostrun.abi=arm64-v8a \
+            -Pghostrun.versionName="$VERSION" \
+            -Pghostrun.versionCode="$VCODE" \
+            "-Pghostrun.buildTime=$BUILD_TIME" \
+            -Dorg.gradle.java.home="$JAVA_HOME" \
+            -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8"
+
+          APK=$(ls app/build/outputs/apk/release/*arm64-v8a*.apk)
+          mkdir -p dist
+          cp "$APK" "dist/GhostRun-${VERSION}-arm64-v8a.apk"
+          ls -la dist
+
+      - name: Verify signature
+        run: |
+          BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)
+          APK=$(ls dist/*arm64-v8a*.apk)
+          echo "build-tools: $BT"
+          "$BT/apksigner" verify --print-certs "$APK"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ghostrun-android-release
+          path: dist/*.apk
+          if-no-files-found: error
+
+  windows:
+    name: Build Windows editor app-image
+    needs: meta
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Prepare local.properties (sdk.dir + AMap web keys from Secrets)
+        shell: pwsh
+        run: |
+          "sdk.dir=$env:ANDROID_SDK_ROOT" | Out-File -Encoding ascii local.properties
+          "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" | Out-File -Encoding ascii -Append local.properties
+          "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" | Out-File -Encoding ascii -Append local.properties
+
+      - name: Package app-image + zip
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          APP_VERSION: ${{ needs.meta.outputs.core }}
+        run: |
+          ./gradlew :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editor.version=$env:APP_VERSION" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+
+          $src = "editor/build/jpackage/GhostRunEditor"
+          if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
+
+          $name = "GhostRunEditor-$env:VERSION-win-x64"
+          $dist = Join-Path (Get-Location) "dist"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+
+          $target = Join-Path $dist $name
+          if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+          Copy-Item -LiteralPath $src -Destination $target -Recurse
+
+          Compress-Archive -LiteralPath $target -DestinationPath (Join-Path $dist "$name.zip") -CompressionLevel Optimal
+          Remove-Item -Recurse -Force $target
+
+          Get-ChildItem -LiteralPath $dist | Select-Object Name, Length
+
+      - name: Upload editor artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ghostrun-windows-release
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release + sync README
+    needs: [ meta, android, windows ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main (for README + tags)
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download Android artifact
+        uses: actions/download-artifact@v6
+        with:
+          name: ghostrun-android-release
+          path: dist
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v6
+        with:
+          name: ghostrun-windows-release
+          path: dist
+
+      - name: Checksums
+        run: |
+          cd dist
+          ls -la
+          sha256sum GhostRun-*.apk GhostRunEditor-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+        run: |
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "release $TAG already exists, upload assets with --clobber"
+            gh release upload "$TAG" dist/* --clobber
+            exit 0
+          fi
+
+          # 上一个统一 tag（按版本排序取当前 tag 的前一个）；首个统一版本没有。
+          PREV=$(git tag --list 'v*' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V \
+            | awk -v cur="$TAG" '$0 == cur { print prev } { prev = $0 }')
+
+          ARGS=("$TAG" --title "GhostRun ${VERSION}" --verify-tag)
+          if [ -n "$PREV" ]; then
+            ARGS+=(--generate-notes --notes-start-tag "$PREV")
+          else
+            ARGS+=(--notes "GhostRun ${VERSION}：Android APK + Windows 编辑器")
+          fi
+          if [ "$PRERELEASE" = "true" ]; then
+            ARGS+=(--prerelease)
+          fi
+          ARGS+=(dist/*.apk dist/*.zip dist/SHA256SUMS.txt)
+
+          gh release create "${ARGS[@]}"
+
+      - name: Sync README version
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          latest_tag() {
+            git tag --list 'v*' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sort -V | tail -1
+          }
+
+          sync_once() {
+            python3 scripts/update-readme-version.py "$VERSION" || return 1
+            if git diff --quiet -- README.md; then
+              echo "README already up to date"
+              return 0
+            fi
+            git add README.md
+            git commit -m "chore(readme): 版本号同步到 $VERSION"
+          }
+
+          # 只有「当前最新」的正式 tag 才回写 README，避免重跑旧版本把版本号改回去。
+          LATEST=$(latest_tag)
+          if [ "$LATEST" != "$TAG" ]; then
+            echo "not the latest release ($LATEST != $TAG), skip README sync"
+            exit 0
+          fi
+
+          sync_once || exit $?
+
+          # main 可能在发布期间被别的合入推进。推送失败就回到最新 main 重新生成，
+          # 而不是 rebase 同一行——两个版本并发发布时 rebase 会冲突。
+          # 注意：GITHUB_TOKEN 推送的提交不会再触发 workflow，因此不会循环发版。
+          for i in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "README synced to $VERSION"
+              exit 0
+            fi
+
+            echo "push rejected (attempt $i), retry on latest main"
+            git fetch origin main --tags
+            git reset --hard origin/main
+
+            LATEST=$(latest_tag)
+            if [ "$LATEST" != "$TAG" ]; then
+              echo "not the latest release anymore ($LATEST != $TAG), skip README sync"
+              exit 0
+            fi
+            sync_once || exit $?
+          done
+          echo "::error::README 同步推送失败（检查 main 分支保护是否允许 GitHub Actions 推送）"
+          exit 1

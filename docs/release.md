@@ -1,14 +1,16 @@
-# 发版说明（Android / Windows）
+# 发版说明（Android + Windows 同一个 Release）
 
-GhostRun 是单仓库、单 Gradle 多模块工程：
+GhostRun 是单仓库、单 Gradle 多模块工程，但发版只走**一条版本线**：一个 `vX.Y.Z` tag → 一个 GitHub Release，里面同时有 Android APK 和 Windows 编辑器。
 
-| 模块 | 端 | 构建产物 | 发布 tag |
+| 模块 | 端 | 构建产物 | 进哪个 Release |
 |---|---|---|---|
-| `app` | Android | `app-arm64-v8a-release.apk` | `android-v*` |
-| `editor` | Windows 桌面编辑器 | `GhostRunEditor.exe`（jpackage app-image） | `windows-v*` |
+| `app` | Android | `GhostRun-X.Y.Z-arm64-v8a.apk` | `vX.Y.Z` |
+| `editor` | Windows 桌面编辑器 | `GhostRunEditor-X.Y.Z-win-x64.zip`（解压即用） | 同一个 `vX.Y.Z` |
 | `core` | 两端共用 | 无独立产物 | — |
 
-不拆成两个仓库的原因：`editor` 直接依赖 `:core`（路线、坐标系、TrackLibrary 都在这里）。拆仓库要么复制一份 core 造成漂移，要么上 composite build / 私有 Maven，维护成本比收益高。**隔离放在 CI 和发布通道上，而不是目录上。**
+不拆成两个仓库的原因：`editor` 直接依赖 `:core`（路线、坐标系、TrackLibrary 都在这里）。拆仓库要么复制一份 core 造成漂移，要么上 composite build / 私有 Maven，维护成本比收益高。**隔离放在 CI 编译任务上，发布通道合并成一条。**
+
+Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本（此前 `windows-v1.0.x` 是独立线，历史 Release 与 tag 保留不迁移）。旧 tag `android-v0.6.x` / `windows-v1.0.x` 也不重命名，只作为历史记录。
 
 ## 一、CI 怎么分开
 
@@ -24,45 +26,44 @@ GhostRun 是单仓库、单 Gradle 多模块工程：
 
 ## 二、发版前的一次性配置
 
-1. 仓库 Settings → Actions → General：确认 Actions 允许运行；Workflow permissions 选 **Read and write**（`auto-release` 要推 tag、dispatch release workflow，release workflow 要建 Release）。
+1. 仓库 Settings → Actions → General：确认 Actions 允许运行；Workflow permissions 选 **Read and write**（`auto-release` 要推 tag、dispatch release workflow；`release` 要建 Release，并把 README 版本号回写推到 `main`）。
 2. Secrets 里配好三个高德 Key：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`。不配也能构建，只是地图不可用。
 3. Android 签名：私有阶段 `keystore/ghostrun.jks` 与口令文件随仓库带，CI 零配置即可签名。**转公开前必须按 [OPEN-SOURCE-CHECKLIST](./OPEN-SOURCE-CHECKLIST.md) 删除并换 key**，否则任何人都能签你的包。
 4. Windows 打包用 JDK 21 自带的 jpackage，不需要 WiX（默认只出 app-image）。
+5. 如果给 `main` 开了分支保护（要求 PR / 禁止直接 push），要给 GitHub Actions 留 bypass，否则 `release.yml` 的 README 版本回写会推送失败；其余发版步骤不受影响。个人项目默认不开保护。
 
-## 三、发版：PR 合入 main 自动出货
+## 三、发版：一个 tag、一个 Release
 
 默认不需要手动打 tag。PR 合入 main（即 push main）后，`auto-release.yml` 会：
 
 1. 用 `github.event.before..after` 算出这次合入改了哪些文件；
-2. 按路径决定发哪一端；
-3. 取该端**最新的正式 tag**，patch 号 +1；
-4. 创建并推送新 tag；
-5. 显式 dispatch 现有的 `android-release.yml` / `windows-release.yml`；
-6. release workflow 构建、验签、生成 `SHA256SUMS.txt`、创建 GitHub Release。
+2. 只要有可发版的改动就发一次，**Android 与 Windows 一起**，不再按端拆；
+3. 取该线**最新的 `v*` 正式 tag**，patch 号 +1；还没有 `v*` 时以最新 `android-v*` 为迁移基线；
+4. 创建并推送 `vX.Y.Z` tag；
+5. 显式 dispatch `release.yml`；
+6. `release.yml` 的 android / windows 两个 job 分别构建，publish job 合成**一个** GitHub Release（APK + 编辑器 zip + `SHA256SUMS.txt`），成功后把 README 的版本徽章和「当前版本」行回写成该版本。
 
-哪端会发版：
+哪些改动会发版：
 
-| 改动路径 | 发版端 |
+| 改动路径 | 是否发版 |
 |---|---|
-| `app/**`、`keystore/**` | Android |
-| `editor/**` | Windows |
-| `core/**`、`gradle/**`、`gradlew`、`settings.gradle.kts`、根 `build.gradle.kts`、`gradle.properties` | 两端都发 |
+| `app/**`、`editor/**`、`core/**`、`keystore/**` | 发 |
+| `gradle/**`、`gradlew`、`settings.gradle.kts`、根 `build.gradle.kts`、`gradle.properties` | 发 |
 | `docs/**`、`.github/**`、`scripts/**`、README 等 | 不发 |
 
-纯文档、纯 CI 的 PR 不会产生 Release；改 `core` 会同时影响两端，所以两端都会发。连续合并多个 PR 时 `auto-release` 排队执行，后一个 run 能读到前一个刚推的 tag，不会撞版本。
+纯文档、纯 CI 的 PR 不会产生 Release；连续合并多个 PR 时 `auto-release` 排队执行，后一个 run 能读到前一个刚推的 tag，不会撞版本。
 
 版本示例：
 
-- Android 上一个正式 tag 是 `android-v0.6.1` → 这次自动发 `android-v0.6.2`
-- Windows 上一个正式 tag 是 `windows-v1.0.1` → 这次自动发 `windows-v1.0.2`
+- 迁移起点：最新 Android 线是 `android-v0.6.4` → 第一个统一版本是 `v0.6.5`（与上一个 Android patch 衔接）
+- 之后：上一个统一 tag 是 `v0.6.5` → 这一次自动发 `v0.6.6`
 
 ### 手动补发 / 热修
 
 自动发版失败、需要重发、或者要跳过排队立刻发某个版本时，仍然用脚本：
 
 ```powershell
-.\scripts\release.ps1 android 0.6.3
-.\scripts\release.ps1 windows 1.0.3
+.\scripts\release.ps1 0.6.6
 ```
 
 脚本等价于：
@@ -70,30 +71,30 @@ GhostRun 是单仓库、单 Gradle 多模块工程：
 ```powershell
 git switch main
 git pull
-git tag -a android-v0.6.3 -m "GhostRun Android 0.6.3"
-git push origin android-v0.6.3
+git tag -a v0.6.6 -m "GhostRun 0.6.6"
+git push origin v0.6.6
 ```
 
-手动 tag 推上去后，`android-release.yml` / `windows-release.yml` 会由 tag push 事件直接触发，和自动发版走同一套构建逻辑。
+手动 tag 推上去后，`release.yml` 会由 tag push 事件直接触发；它会把两端都构建一遍，和自动发版走同一套逻辑。
 
 发版不需要改 `app/build.gradle.kts` 或 `editor/build.gradle.kts` 的版本号：workflow 会把 tag 解析成 `-Pghostrun.versionName` / `-Pghostrun.versionCode` / `-Pghostrun.editor.version` 注入。本机构建仍用文件里的默认值，tag 才是发版版本的唯一来源。
 
 ### tag 规则
 
-| 端 | tag 例子 | versionName | versionCode |
-|---|---|---|---|
-| Android | `android-v0.6.1` | `0.6.1` | `0*10000 + 6*100 + 1 = 601` |
-| Android 预发布 | `android-v0.6.1-beta.1` | `0.6.1-beta.1` | `601`（只取横线前的数字） |
-| Windows | `windows-v1.0.1` | `1.0.1`（jpackage） | — |
-| Windows 预发布 | `windows-v1.0.1-beta.1` | jpackage 用 `1.0.1`，Release 标记 prerelease | — |
+| 场景 | tag 例子 | APK versionName | versionCode | 编辑器 jpackage 版本 |
+|---|---|---|---|---|
+| 正式 | `v0.6.5` | `0.6.5` | `0*10000 + 6*100 + 5 = 605` | `0.6.5` |
+| 预发布 | `v0.6.5-beta.1` | `0.6.5-beta.1` | `605`（只取横线前的数字） | `0.6.5`，Release 标记 prerelease |
 
-`versionCode` 必须单调递增才能覆盖安装。`0.6.0` 的旧包是 6，新方案 `0.6.1` 是 601，升级方向没问题；之后不要回退到小号。
+`versionCode` 必须单调递增才能覆盖安装。历史包 `0.6.0` 是 6，`0.6.1` 是 601，之后不要回退到小号。
 
 ### 发布产物命名
 
-- Android：`GhostRun-0.6.1-arm64-v8a.apk`
-- Windows：`GhostRunEditor-1.0.1-win-x64.zip`（解压得到 `GhostRunEditor.exe` 和裁剪 JRE）
-- 两端都带 `SHA256SUMS.txt`
+同一次 Release 的三个附件：
+
+- `GhostRun-0.6.5-arm64-v8a.apk`
+- `GhostRunEditor-0.6.5-win-x64.zip`（解压得到 `GhostRunEditor.exe` 和裁剪 JRE）
+- `SHA256SUMS.txt`
 
 Windows 默认只出绿色版 app-image。要 exe/msi 安装包，本机跑：
 
@@ -108,18 +109,17 @@ build.cmd :editor:packageEditor -Pghostrun.jpackage.type=exe -Pghostrun.jpackage
 - 发错了：删掉 GitHub Release 和远端 tag，重新打 tag 再推。已经发出去的包收不回来，正式版尽量先用 `-beta.1` 预发布验证。
 
 ```powershell
-git push origin :android-v0.6.1     # 删远端 tag
-git tag -d android-v0.6.1           # 删本地 tag
+gh release delete v0.6.5 --yes       # 删远端 Release
+git push origin :v0.6.5              # 删远端 tag
+git tag -d v0.6.5                    # 删本地 tag
 ```
 
-## 五、一个必须知道的坑
+## 五、版本号与 README
 
-单仓库双端时，GitHub 的 `GET /repos/{owner}/{repo}/releases/latest` 返回的是**最近发布的那个 Release**，可能是另一端的。任何 App 内更新检查都不要用它，改成拉 `/releases?per_page=20`，按 `tag_name` 前缀筛：
-
-- Android 只看 `android-v*`
-- Windows 只看 `windows-v*`
-
-再按 `prerelease` 字段决定要不要提示预发布版本。
+- README 的版本号不用手改：`release.yml` 发版成功后会把徽章和「当前版本 `X.Y.Z`（versionCode N）」回写成最新 Release。只有「当前最新」的正式 tag 才会回写，重跑旧版本不会把版本号改回去；回写 commit 由 `GITHUB_TOKEN` 推送，不会再触发 workflow，不会循环发版。
+- 本机也可以手动跑：`python scripts/update-readme-version.py 0.6.5`。两处都按固定格式匹配，找不到就报错退出，避免 README 改版后静默漏更新。
+- 仓库目前是私有的，shields.io 的动态徽章读不到私有 Release，所以用「静态徽章 + 发版后回写」的方式；转公开后可以换成 `img.shields.io/github/v/release/...` 动态徽章。
+- App 内更新检查：统一 tag 后 `GET /releases/latest` 就是整个项目的最近正式 Release，可以直接用；要包含预发布就拉 `/releases?per_page=20`，按 `tag_name` 前缀 `v` 过滤并看 `prerelease` 字段。
 
 ## 六、本地构建不变
 
