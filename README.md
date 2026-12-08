@@ -102,10 +102,11 @@ build.cmd :editor:packageEditor   # jpackage 出 Windows app-image（GhostRunEdi
 |---|---|---|---|
 | `android-build.yml` | `app/**`、`keystore/**` 或 Android 相关 Gradle 改动 | `:core:manualTest` + `:app:assembleRelease` | `ghostrun-release-arm64` |
 | `desktop-build.yml` | `editor/**` 或 Windows 相关 Gradle 改动 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor` | `ghostrun-editor-windows` |
+| `auto-release.yml` | PR 合入 `main` | 判断改动端、patch 版本 +1、推 tag、dispatch release workflow | GitHub Release |
 
-`core/**` 与根 Gradle 配置两端共用，改动时两个 workflow 都会跑。纯文档改动（`*.md`、`docs/`、`study/`）不触发编译。高德 Key 从仓库 Secrets 注入：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`；未配置时为空字符串，构建照常、地图不可用。
+`core/**` 与根 Gradle 配置两端共用，改动时两个 workflow 都会跑。纯文档改动（`*.md`、`docs/`、`study/`）不触发编译，也不会发版。高德 Key 从仓库 Secrets 注入：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`；未配置时为空字符串，构建照常、地图不可用。
 
-发版：推 `android-v*` / `windows-v*` tag，对应 release workflow 自动构建并创建 GitHub Release。完整流程、tag 规则和一次性配置见 [docs/release.md](./docs/release.md)。
+发版默认自动：PR 合入 `main` 后，改到哪端就自动发哪端的 patch 版本（`android-v0.6.1` → `0.6.2`、`windows-v1.0.1` → `1.0.2`），并创建 GitHub Release。手动补发用 `scripts/release.ps1`。完整流程、tag 规则和一次性配置见 [docs/release.md](./docs/release.md)。
 
 ## 模块
 
