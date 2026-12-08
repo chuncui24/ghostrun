@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
@@ -116,7 +117,8 @@ import androidx.compose.foundation.layout.width
  * - stage 6 = 关于（应用名称、版本、说明与相关入口）
  * - stage 7 = 注入作用域（LSPosed 预设勾选 + 自定义包名，#41）
  * - stage 8 = 隐身（最近任务里隐藏本应用）
- * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观、6 关于、7 注入作用域、8 隐身
+ * - stage 9 = 日志与 WebDAV（模拟日志归档、上传与同步）
+ * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观、6 关于、7 注入作用域、8 隐身、9 日志
  *
  * stage 由 MainScreen 持有：系统手势返回与子页左上角按钮都通过
  * onStageChange(0) 退回设置主页，避免手势返回绕过子页层级直接跳首页。
@@ -204,6 +206,10 @@ internal fun MiuixSettingsScreen(
                 hideInRecents = state.hideInRecents,
                 onHideInRecentsChange = actions.onHideInRecentsChange,
             )
+        }
+
+        9 -> SettingsSubPage(topPadding = topPadding) {
+            MiuixLogSyncSection()
         }
 
         else -> SettingsHome(
@@ -305,6 +311,13 @@ private fun SettingsHome(
                 subtitle = "界面风格、主题色、配色风格与色彩标准",
                 modifier = categoryRowModifier(5),
                 onClick = { onOpenCategory(5) },
+            )
+            SettingsCategoryRow(
+                icon = Icons.Filled.CloudUpload,
+                title = "日志与 WebDAV",
+                subtitle = "模拟日志归档、WebDAV 上传与同步",
+                modifier = categoryRowModifier(9),
+                onClick = { onOpenCategory(9) },
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.Info,
@@ -1033,11 +1046,6 @@ private fun AppearanceSection(
             BasicComponent(
                 title = "AMOLED 纯黑",
                 summary = "Miuix 跟随官方 Dark 色板，不提供纯黑；需要纯黑请切到 MD3E 主题。",
-            )
-
-            BasicComponent(
-                title = "日志 WebDAV 上传（规划中）",
-                summary = "后续将支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
             )
         }
     }

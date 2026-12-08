@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
@@ -170,6 +171,10 @@ internal fun M3eSettingsScreen(
             )
         }
 
+        9 -> M3eSubPage(title = "日志与 WebDAV", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+            M3eLogSyncSection()
+        }
+
         else -> M3eSettingsHome(
             onOpenCategory = onStageChange,
             onOpenOobe = actions.onOpenOobe,
@@ -257,7 +262,7 @@ private fun M3eSettingsHome(
             }
         }
         M3eSegmentedGroup {
-            M3eSegment(index = 0, count = 2) {
+            M3eSegment(index = 0, count = 3) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Info,
                     title = "关于",
@@ -265,7 +270,15 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(6) },
                 )
             }
-            M3eSegment(index = 1, count = 2) {
+            M3eSegment(index = 1, count = 3) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.CloudUpload,
+                    title = "日志与 WebDAV",
+                    subtitle = "模拟日志归档、WebDAV 上传与同步",
+                    onClick = { onOpenCategory(9) },
+                )
+            }
+            M3eSegment(index = 2, count = 3) {
                 M3eCategoryRow(
                     icon = Icons.Filled.RocketLaunch,
                     title = "首次启动引导",
@@ -851,12 +864,6 @@ private fun M3eAppearanceSection(
 
     Spacer(modifier = Modifier.height(M3eSpace.d10))
 
-    M3eCard {
-        M3eRow(
-            title = "日志 WebDAV 上传（规划中）",
-            subtitle = "后续将支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
-        )
-    }
 }
 
 // ---------------------------------------------------------------------------

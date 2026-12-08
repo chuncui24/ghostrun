@@ -112,6 +112,7 @@ class MockLocationService : Service() {
                 showProviderToast("模拟定位已就绪（gps + network）")
             } else {
                 android.util.Log.e(TAG, "failed to register test provider — mock location permission not granted?")
+                com.ghostrun.core.log.SimLog.e(TAG, "register test provider failed")
                 // 报忧：注册失败用户必须知道，否则会以为在跑但实际没注入
                 showProviderToast("模拟位置权限未授予，无法注入定位")
             }
@@ -235,6 +236,12 @@ class MockLocationService : Service() {
                     saveProgress()
                     startLoop()
                     broadcastState()
+                    // 模拟日志：记录启动参数，归档后能直接看出这次是按什么配置跑的
+                    com.ghostrun.core.log.SimLog.event(
+                        TAG,
+                        "simulation_start",
+                        "mode=${config.pacingMode} speed=${config.targetSpeedMps} loops=${config.loopCount}",
+                    )
                 } catch (t: Throwable) {
                     android.util.Log.e(TAG, "failed to start simulation", t)
                     stopSelf()
@@ -529,6 +536,11 @@ class MockLocationService : Service() {
 
     private fun stopLoop(resetProgress: Boolean = false) {
         val wasActive = running || paused
+        if (wasActive) {
+            // 模拟日志：一次模拟的结束点。自动上传也挂在这里，正常停止与异常中止都会走到。
+            com.ghostrun.core.log.SimLog.event(TAG, "simulation_stop", "reset=$resetProgress")
+            com.ghostrun.app.log.LogSyncController.onSimulationStopped()
+        }
         running = false
         paused = false
         startedByUser = false

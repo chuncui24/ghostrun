@@ -352,6 +352,42 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_OOBE_COMPLETED, value).apply()
         }
 
+    // ── 日志 WebDAV 上传 ───────────────────────────────────────────────────
+    // 配置只存本地 SharedPreferences；上传时由 LogSyncController 读出来组装 WebDavConfig。
+
+    /** WebDAV 服务器地址，例如 `https://dav.example.com/remote.php/dav/files/user`。 */
+    var webDavUrl: String
+        get() = prefs.getString(KEY_WEBDAV_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_WEBDAV_URL, value.trim()).apply()
+
+    var webDavUsername: String
+        get() = prefs.getString(KEY_WEBDAV_USERNAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_WEBDAV_USERNAME, value.trim()).apply()
+
+    var webDavPassword: String
+        get() = prefs.getString(KEY_WEBDAV_PASSWORD, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_WEBDAV_PASSWORD, value).apply()
+
+    /** 远端目录（相对服务器地址）；空串表示直接放服务器根目录。 */
+    var webDavRemotePath: String
+        get() = prefs.getString(KEY_WEBDAV_REMOTE_PATH, DEFAULT_WEBDAV_REMOTE_PATH) ?: DEFAULT_WEBDAV_REMOTE_PATH
+        set(value) = prefs.edit().putString(KEY_WEBDAV_REMOTE_PATH, value.trim()).apply()
+
+    /** 模拟结束后是否自动归档并上传一次。 */
+    var webDavAutoUpload: Boolean
+        get() = prefs.getBoolean(KEY_WEBDAV_AUTO_UPLOAD, false)
+        set(value) = prefs.edit().putBoolean(KEY_WEBDAV_AUTO_UPLOAD, value).apply()
+
+    /** 最近一次成功上传的时间戳（0 = 从未上传）。 */
+    var webDavLastSyncAt: Long
+        get() = prefs.getLong(KEY_WEBDAV_LAST_SYNC_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_WEBDAV_LAST_SYNC_AT, value).apply()
+
+    /** 最近一次操作结果文案（重启后仍能看到上次的结果）。 */
+    var webDavLastMessage: String
+        get() = prefs.getString(KEY_WEBDAV_LAST_MESSAGE, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_WEBDAV_LAST_MESSAGE, value).apply()
+
     /**
      * 组装一份 [SimulationConfig]，与 [com.ghostrun.app.service.MockLocationService] 共用同一份持久化字段。
      */
@@ -418,6 +454,14 @@ class SettingsStore(context: Context) {
         const val KEY_TRACKS_JSON = "tracks_json"
         const val KEY_ACTIVE_TRACK_ID = "active_track_id"
         const val KEY_OOBE_COMPLETED = "oobe_completed"
+        const val KEY_WEBDAV_URL = "webdav_url"
+        const val KEY_WEBDAV_USERNAME = "webdav_username"
+        const val KEY_WEBDAV_PASSWORD = "webdav_password"
+        const val KEY_WEBDAV_REMOTE_PATH = "webdav_remote_path"
+        const val KEY_WEBDAV_AUTO_UPLOAD = "webdav_auto_upload"
+        const val KEY_WEBDAV_LAST_SYNC_AT = "webdav_last_sync_at"
+        const val KEY_WEBDAV_LAST_MESSAGE = "webdav_last_message"
+        const val DEFAULT_WEBDAV_REMOTE_PATH = "GhostRun/logs"
         const val KEY_SCOPE_CONFIGURED = "scope_configured"
         const val KEY_SCOPE_PRESET_TARGETS = "scope_preset_targets"
         const val KEY_SCOPE_CUSTOM_TARGETS = "scope_custom_targets"

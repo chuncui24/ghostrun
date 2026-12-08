@@ -59,6 +59,10 @@ val manualTest by tasks.registering(JavaExec::class) {
         "com.ghostrun.core.route.TrackRecorderTest",
         "com.ghostrun.core.route.TrackLibraryTest",
         "com.ghostrun.core.route.TrackProfileTest",
+        "com.ghostrun.core.net.WebDavClientTest",
+        "com.ghostrun.core.log.SimLogTest",
+        "com.ghostrun.core.log.LogArchiverTest",
+        "com.ghostrun.core.log.LogSyncTest",
     )
 
     // 必须先编译测试类，否则 class 目录是空的

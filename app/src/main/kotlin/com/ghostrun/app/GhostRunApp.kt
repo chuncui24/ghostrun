@@ -15,6 +15,8 @@ class GhostRunApp : Application() {
     override fun onCreate() {
         super.onCreate()
         com.ghostrun.app.xposed.XposedManager.init(this)
+        // 日志落盘目录 + WebDAV 上传状态要先于任何界面就绪（设置页直接读它的 StateFlow）
+        com.ghostrun.app.log.LogSyncController.init(this)
         initAmap()
     }
 

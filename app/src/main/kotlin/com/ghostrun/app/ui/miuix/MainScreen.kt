@@ -219,6 +219,7 @@ private val ghostRunExpansionRadius = GhostShapes.control
     6 -> "关于"
     7 -> "注入作用域"
     8 -> "隐身"
+    9 -> "日志与 WebDAV"
     else -> "设置"
 }
 

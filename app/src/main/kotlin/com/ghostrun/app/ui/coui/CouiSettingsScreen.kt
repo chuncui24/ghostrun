@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
@@ -84,6 +85,7 @@ internal const val COUI_SETTINGS_STAGE_APPEARANCE = 5
 internal const val COUI_SETTINGS_STAGE_ABOUT = 6
 internal const val COUI_SETTINGS_STAGE_SCOPE = 7
 internal const val COUI_SETTINGS_STAGE_STEALTH = 8
+internal const val COUI_SETTINGS_STAGE_LOG_SYNC = 9
 
 @Composable
 internal fun CouiSettingsScreen(
@@ -124,6 +126,10 @@ internal fun CouiSettingsScreen(
 
         COUI_SETTINGS_STAGE_STEALTH -> CouiSettingsSubPage("隐身", onBack = { onStageChange(0) }) {
             CouiStealthSection(state, actions)
+        }
+
+        COUI_SETTINGS_STAGE_LOG_SYNC -> CouiSettingsSubPage("日志与 WebDAV", onBack = { onStageChange(0) }) {
+            CouiLogSyncSection()
         }
 
         else -> CouiSettingsHome(state, actions, onStageChange, scrollState)
@@ -198,6 +204,13 @@ private fun CouiSettingsHome(
                 summary = "界面风格、主题明暗配色",
                 icon = Icons.Filled.Palette,
                 onClick = { onStageChange(COUI_SETTINGS_STAGE_APPEARANCE) },
+            )
+            CouiDivider()
+            CouiCategoryRow(
+                title = "日志与 WebDAV",
+                summary = "模拟日志归档、WebDAV 上传与同步",
+                icon = Icons.Filled.CloudUpload,
+                onClick = { onStageChange(COUI_SETTINGS_STAGE_LOG_SYNC) },
             )
             CouiDivider()
             CouiCategoryRow(
@@ -639,11 +652,6 @@ private fun CouiAppearanceSection(state: SettingsState, actions: SettingsActions
             title = "主题色 / 配色风格 / 色彩标准",
             summary = "COUI 固定使用 ColorOS 强调色，不参与 Material You 取色；这三个选项只在 MD3E 与 Miuix 生效。",
         )
-        CouiDivider()
-        CouiRow(
-            title = "日志 WebDAV 上传（规划中）",
-            summary = "后续支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
-        )
     }
 }
 
@@ -841,7 +849,7 @@ private fun CouiScopeSection() {
 }
 
 @Composable
-private fun CouiChevron() {
+internal fun CouiChevron() {
     Icon(
         imageVector = Icons.Filled.ChevronRight,
         contentDescription = null,
