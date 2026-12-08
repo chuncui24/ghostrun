@@ -174,7 +174,9 @@ internal object TrackImportXml {
 
     fun parseXml(text: String, handler: DefaultHandler) {
         try {
-            newSaxParser().parse(InputSource(StringReader(text)), handler)
+            // 手机 / 运动健康 App 导出的 UTF-8 文件可能带 BOM；StringReader 不会像
+            // 字节流那样自动识别 BOM，Xerces 会把它当成 prolog 里的非法内容。
+            newSaxParser().parse(InputSource(StringReader(text.trimStart('\uFEFF'))), handler)
         } catch (e: TrackImportException) {
             throw e
         } catch (e: Exception) {

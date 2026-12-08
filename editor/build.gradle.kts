@@ -209,6 +209,7 @@ val manualTest by tasks.registering(JavaExec::class) {
     mainClass.set("org.junit.runner.JUnitCore")
     args(
         "com.ghostrun.editor.map.WebMercatorTest",
+        "com.ghostrun.editor.server.EditorApiHandlerTest",
     )
 
     dependsOn(tasks.named("compileTestKotlin"), tasks.named("compileKotlin"))

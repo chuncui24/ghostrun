@@ -106,14 +106,14 @@ Copy-Item <仓库>/local.properties <仓库>/.agents/worktrees/<短名>/local.pr
 
 | 模块 | 类型 | 职责 | 测试 |
 |---|---|---|---|
-| `core` | 纯 JVM Kotlin | 几何、坐标转换、路线（`Track` / `TrackLibrary` / 录制 / 校验）、模拟引擎（含 LINKED 真实步频联动）、心率模型、JSON 编解码 | **191**（13 个测试类） |
-| `editor` | JVM | 路线编辑器 HTTP 后端（API + 静态前端，用系统浏览器访问） | 9 |
+| `core` | 纯 JVM Kotlin | 几何、坐标转换、路线（`Track` / `TrackLibrary` / 录制 / 校验）、模拟引擎（含 LINKED 真实步频联动）、心率模型、JSON 编解码、GPX / TCX 导入 | **256**（18 个测试类） |
+| `editor` | JVM | 路线编辑器 HTTP 后端（API + 静态前端，用系统浏览器访问） | 14 |
 | `app` | Android | Miuix + MD3E 双主题（`app/src/main/.../ui/{miuix,m3e}`）+ Compose + 高德 SDK + 模拟定位 / 录制前台服务 + LSPosed 模块 | 0（依赖真机/Robolectric） |
 
 `core` 是两端共享的：Android 和桌面用同一套轨迹/坐标/模拟逻辑，避免格式漂移。
 
-> 测试数量以源码为准：`grep -c "@Test"` 统计 `core/src/test` 为 191、`editor/src/test` 为 9；
-> 历史交接文档里出现过的 112 / 121 / 143 / 170 / 186 都是各轮次当时的数字，已过时。
+> 测试数量以源码为准：`grep -c "@Test"` 统计 `core/src/test` 为 256、`editor/src/test` 为 14；
+> 历史交接文档里出现过的 112 / 121 / 143 / 170 / 186 / 191 / 9 都是各轮次当时的数字，已过时。
 
 ## UI 主题与构建变体（2026-12-06 起）
 
@@ -236,6 +236,13 @@ build.cmd :editor:packageEditor -Dghostrun.jpackage.dest=D:\build\ghostrun-edito
   - 手输「纬度/经度」后按 **Enter** 或点「应用坐标」精确改点（`PUT /api/tracks/{id}/points/{index}`）；
   - 点「在其后插点」在选中点之后插入新点（初值取相邻两点中点，`POST /api/tracks/{id}/points/{index}`）；
   - 删除点、绘制追加点、移动模式拖动顶点（均已支持，拖动会保留原点海拔）。
+
+### 编辑器：导入 GPX / TCX（issue #72，PR #73）
+
+- 顶栏「导入 GPX / TCX」打开系统文件选择器；前端先按 `file.size` 卡 10MB，再把 UTF-8 文本发到 `POST /api/import`（body `{fileName, content}`）。
+- 服务端统一走 `core.io.TrackImport`，和 App 端同一套规则：扩展名优先、再按根元素嗅探；WGS-84 原样落盘，返回前端时转 GCJ-02；非法坐标剔除、空轨迹 / 单点 / 畸形 XML / 超大文件都返回 400 + 可读错误；UTF-8 BOM 在解析前剥离（部分运动健康 App 导出会带）。
+- 导入成功后自动刷新左侧路线列表、选中新路线并「适应窗口」；不覆盖当前路线。
+- 端点测试在 `editor/src/test/kotlin/com/ghostrun/editor/server/EditorApiHandlerTest.kt`，已登记到 `editor/build.gradle.kts` 的 `manualTest args(...)`。
 
 ## Debian 移植
 

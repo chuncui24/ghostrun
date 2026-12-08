@@ -277,7 +277,8 @@
   <div class="brand">Ghost<span>Run</span> 路线编辑器</div>
   <div class="sep"></div>
   <button id="btnNew" title="新建空白路线">新建</button>
-  <button id="btnOpen" title="从文件导入">导入</button>
+  <button id="btnOpen" title="从 GPX / TCX 文件导入路线">导入 GPX / TCX</button>
+  <input type="file" id="fileImport" accept=".gpx,.tcx,application/gpx+xml,application/vnd.garmin.tcx+xml,application/xml,text/xml" style="display:none">
   <button id="btnSave" class="primary" title="保存当前路线">保存</button>
   <button id="btnSaveAs" title="另存为">另存为</button>
   <button id="btnExportAll" title="导出全部路线为 GhostRun JSON（可与 App 互通）">导出全部</button>

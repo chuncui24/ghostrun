@@ -339,6 +339,36 @@
     } catch (e) { msg('插入失败：' + e.message, 'err'); }
   }
 
+  // ---------- 导入 GPX / TCX ----------
+  const IMPORT_MAX_BYTES = 10 * 1024 * 1024;
+
+  async function importTrackFile(file) {
+    if (!file) return;
+    if (file.size > IMPORT_MAX_BYTES) {
+      msg('导入失败：文件超过 10MB，已拒绝。', 'err');
+      return;
+    }
+
+    msg('正在导入 ' + file.name + '…');
+    let text;
+    try {
+      text = await file.text();
+    } catch (e) {
+      msg('读取文件失败：' + (e.message || e), 'err');
+      return;
+    }
+
+    try {
+      const t = await api('POST', '/import', { fileName: file.name, content: text });
+      await refreshTracks();
+      await loadTrack(t.id);
+      fitView();
+      msg('已导入「' + t.name + '」· ' + t.points.length + ' 点 · ' + fmtLen(t.lengthMeters));
+    } catch (e) {
+      msg('导入失败：' + e.message, 'err');
+    }
+  }
+
   // ---------- 顶栏操作 ----------
   async function newTrack() {
     try {
@@ -480,7 +510,15 @@
     $('btnSaveAs').addEventListener('click', saveTrack);
     $('btnFit').addEventListener('click', fitView);
     $('btnLoop').addEventListener('click', toggleLoop);
-    $('btnOpen').addEventListener('click', () => msg('导入功能稍后接入', 'err'));
+    $('btnOpen').addEventListener('click', () => {
+      const input = $('fileImport');
+      input.value = '';   // 允许再次选择同一个文件
+      input.click();
+    });
+    $('fileImport').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      importTrackFile(file);
+    });
 
     // ---- 轨迹处理 ----
     $('btnSmooth').addEventListener('click', () => applyGeometry('smooth'));

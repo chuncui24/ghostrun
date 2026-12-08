@@ -76,6 +76,15 @@ class TrackImportTest {
     }
 
     @Test
+    fun `accepts utf8 bom exported by some devices`() {
+        // 部分手机 / 运动健康 App 导出的 UTF-8 GPX 会带 BOM；嗅探已经处理了，
+        // XML 解析前也必须剥掉，否则 SAX 会报 "Content is not allowed in prolog"。
+        val track = TrackImport.parse("\uFEFF$gpx", fileName = "小米运动健康.gpx")
+        assertEquals(3, track.points.size)
+        assertEquals("导入的 GPX", track.name)
+    }
+
+    @Test
     fun `unknown format throws`() {
         val error = assertFailsWith<TrackImportException> {
             TrackImport.parse("""{"points":[]}""", fileName = "route.json")

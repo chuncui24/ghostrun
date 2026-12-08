@@ -2,6 +2,8 @@ package com.ghostrun.editor.server
 
 import com.ghostrun.core.geo.CoordTransform
 import com.ghostrun.core.geo.GeoPoint
+import com.ghostrun.core.io.TrackImport
+import com.ghostrun.core.io.TrackImportException
 import com.ghostrun.core.io.TrackJsonCodec
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackLibrary
@@ -23,6 +25,7 @@ import java.io.File
  *   GET    /api/config              前端需要的配置（key 是否就绪等）
  *   GET    /api/tracks              路线列表
  *   POST   /api/tracks              新建路线
+ *   POST   /api/import              导入 GPX / TCX（body: {fileName, content}）
  *   GET    /api/tracks/{id}         取一条路线
  *   PUT    /api/tracks/{id}         更新路线
  *   DELETE /api/tracks/{id}         删除路线
@@ -54,6 +57,10 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
 
                 method == "POST" && path == "tracks" ->
                     handleCreateTrack(body)
+
+                // POST /api/import  GPX / TCX 导入（issue #72）
+                method == "POST" && path == "import" ->
+                    handleImport(body)
 
                 segs.size >= 2 && segs[0] == "tracks" && segs[1] == "demo" && method == "GET" ->
                     handleDemo()
@@ -342,6 +349,37 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
         else org.json.JSONTokener(body).nextValue() as? JSONObject ?: JSONObject()
     } catch (_: Exception) {
         JSONObject()
+    }
+
+    // ---------- 导入 GPX / TCX ----------
+
+    /**
+     * body: `{"fileName":"晨跑.gpx","content":"<?xml ..."}`
+     *
+     * 前端把文件读成文本再发过来；解析统一走 core 的 [TrackImport]，
+     * 和 App 端同一套规则（WGS-84 原样入库、非法坐标剔除、10MB 上限）。
+     */
+    private fun handleImport(body: String): ApiResponse {
+        val src = parseBody(body)
+        val fileName = src.optString("fileName").trim().ifBlank { "GPX/TCX" }
+        val content = src.optString("content")
+        val imported = try {
+            TrackImport.parse(content, fileName = fileName)
+        } catch (e: TrackImportException) {
+            return ApiResponse.badRequest(e.message ?: "导入失败")
+        }
+
+        if (!imported.isUsable()) {
+            return ApiResponse.badRequest(
+                "「" + imported.name + "」有效点不足 2 个，或轨迹长度不足 1 米，无法导入。",
+            )
+        }
+
+        // 导入文件里的 id 可能和现有路线重名；统一换成本地新 id 再落盘。
+        val track = imported.copy(id = Track.defaultId())
+        saveTrackFile(sanitizeFileName(track.id), track)
+        // 存盘是 WGS-84，回给前端显示用 GCJ-02。
+        return ApiResponse.created(trackJson(toDisplay(track)))
     }
 
     // ---------- 新建 / 示例 ----------
