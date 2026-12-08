@@ -106,11 +106,12 @@ internal fun MiuixRouteListScreen(
     var deleteTarget by remember { mutableStateOf<Track?>(null) }
     // 与列表 Arrangement.spacedBy(12.dp) 保持一致，让位距离才准确。
     val reorder = rememberRouteReorderState(
-        itemCount = tracks.size,
+        tracks = tracks,
         onMove = onMoveTrack,
         spacing = 12.dp,
         scrollState = scrollState,
     )
+    val displayTracks = reorder.items
 
     Column(
         modifier = Modifier
@@ -129,7 +130,7 @@ internal fun MiuixRouteListScreen(
             .padding(top = topPadding + 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (tracks.isEmpty()) {
+        if (displayTracks.isEmpty()) {
             Card(modifier = Modifier.fillMaxWidth().then(createRouteModifier)) {
                 BasicComponent(
                     title = "还没有路线",
@@ -140,7 +141,7 @@ internal fun MiuixRouteListScreen(
             }
         }
 
-        tracks.forEachIndexed { index, track ->
+        displayTracks.forEachIndexed { index, track ->
             val selected = track.id == activeTrackId
             // 卡片本身不再挂转场源：整卡按下会盖住按钮的源，
             // 编辑页就会「从整张卡」而不是「从编辑按钮」展开（实机反馈动画和模拟页不一致）。

@@ -65,11 +65,12 @@ internal fun M3eRouteListScreen(
     var deleteTarget by remember { mutableStateOf<Track?>(null) }
     // 与列表 Arrangement.spacedBy(M3eSpace.d10) 保持一致，让位距离才准确。
     val reorder = rememberRouteReorderState(
-        itemCount = tracks.size,
+        tracks = tracks,
         onMove = onMoveTrack,
         spacing = M3eSpace.d10,
         scrollState = scrollState,
     )
+    val displayTracks = reorder.items
 
     Column(
         modifier = Modifier
@@ -82,7 +83,7 @@ internal fun M3eRouteListScreen(
     ) {
         M3eLargeHeader(
             title = "路径",
-            subtitle = if (tracks.isEmpty()) "还没有路线" else "共 ${tracks.size} 条路线",
+            subtitle = if (displayTracks.isEmpty()) "还没有路线" else "共 ${displayTracks.size} 条路线",
             trailing = {
                 M3eIconButton(
                     icon = Icons.Filled.FileOpen,
@@ -102,7 +103,7 @@ internal fun M3eRouteListScreen(
             },
         )
 
-        if (tracks.isEmpty()) {
+        if (displayTracks.isEmpty()) {
             M3eCard {
                 M3eRow(
                     title = "还没有路线",
@@ -111,7 +112,7 @@ internal fun M3eRouteListScreen(
             }
         }
 
-        tracks.forEachIndexed { index, track ->
+        displayTracks.forEachIndexed { index, track ->
             val selected = track.id == activeTrackId
             M3eCard(
                 modifier = Modifier.routeReorderItem(reorder, index),

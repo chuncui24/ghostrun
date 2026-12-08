@@ -71,11 +71,12 @@ internal fun CouiRouteListScreen(
     var deleteTarget by remember { mutableStateOf<Track?>(null) }
     // COUI 的路线 Group 直接相邻，没有 Arrangement.spacedBy；间距按 0 计。
     val reorder = rememberRouteReorderState(
-        itemCount = tracks.size,
+        tracks = tracks,
         onMove = onMoveTrack,
         spacing = 0.dp,
         scrollState = scrollState,
     )
+    val displayTracks = reorder.items
 
     CouiPageScaffold(
         title = "路径",
@@ -109,7 +110,7 @@ internal fun CouiRouteListScreen(
                 .routeReorderContainer(reorder)
                 .padding(bottom = 112.dp),
         ) {
-            if (tracks.isEmpty()) {
+            if (displayTracks.isEmpty()) {
                 Group(footer = "点右上角「新建路线」手绘一条，或点录制按钮采集真实 GPS 轨迹。") {
                     Item(
                         onClick = onCreateRoute,
@@ -125,7 +126,7 @@ internal fun CouiRouteListScreen(
                     )
                 }
             } else {
-                tracks.forEachIndexed { index, track ->
+                displayTracks.forEachIndexed { index, track ->
                     val selected = track.id == activeTrackId
                     Group(modifier = Modifier.routeReorderItem(reorder, index)) {
                         Item(
