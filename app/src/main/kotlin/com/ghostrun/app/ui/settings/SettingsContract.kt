@@ -3,6 +3,7 @@ package com.ghostrun.app.ui.settings
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
+import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.core.sim.SimulationConfig
 
@@ -27,6 +28,8 @@ data class SettingsState(
     val wifiBlockMode: WifiBlockMode,
     /** 隐身：从「最近任务」里隐藏本应用。 */
     val hideInRecents: Boolean = false,
+    /** 通知样式：实况通知 / 小米超级岛二选一。 */
+    val notificationStyle: NotificationStyle = NotificationStyle.LIVE_UPDATE,
 )
 
 /**
@@ -47,6 +50,7 @@ class SettingsActions(
     val onUseSatelliteMapChange: (Boolean) -> Unit,
     val onWifiBlockModeChange: (WifiBlockMode) -> Unit,
     val onHideInRecentsChange: (Boolean) -> Unit = {},
+    val onNotificationStyleChange: (NotificationStyle) -> Unit = {},
     /** 重新进入首次启动引导（issue #30）；只重放引导，不改配置。 */
     val onOpenOobe: () -> Unit = {},
 )

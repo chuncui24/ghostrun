@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  超级岛操作按钮：停止。
+  形态对齐系统秒表的停止键：品牌蓝圆底 + 白色圆角方块。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF3482FF"
+        android:pathData="M12,1a11,11 0 0 1 0,22a11,11 0 0 1 0,-22z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M9.5,7.5h5a2,2 0 0 1 2,2v5a2,2 0 0 1 -2,2h-5a2,2 0 0 1 -2,-2v-5a2,2 0 0 1 2,-2z" />
+</vector>

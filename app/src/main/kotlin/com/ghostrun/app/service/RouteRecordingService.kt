@@ -26,6 +26,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.ghostrun.app.MainActivity
 import com.ghostrun.app.R
+import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.location.TestProviderManager
 import com.ghostrun.core.route.RecordedLocationSample
@@ -35,6 +36,7 @@ import com.ghostrun.core.route.TrackRecorderState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * 真实路径录制前台服务。
@@ -58,6 +60,9 @@ class RouteRecordingService : Service() {
     private var liveUpdateSupported = false
     /** 上次发快照时的点数，用来避免每个 GPS 点都拷一遍整份列表。 */
     private var lastPublishedPointCount = -1
+    private lateinit var settingsStore: SettingsStore
+    /** 当前通知样式：实况通知 / 小米超级岛二选一，录制期间跟随设置。 */
+    private var notificationStyle = NotificationStyle.LIVE_UPDATE
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -97,6 +102,8 @@ class RouteRecordingService : Service() {
         handler = Handler(handlerThread.looper)
 
         createNotificationChannel()
+        settingsStore = SettingsStore(this)
+        notificationStyle = settingsStore.notificationStyle
         liveUpdateSupported = LiveUpdate.isSupported(this)
         startForeground(NOTIFICATION_ID, buildNotification("准备录制（已关闭位置注入）"))
         acquireWakeLock()
@@ -202,6 +209,7 @@ class RouteRecordingService : Service() {
         lastPublishedPointCount = -1
         _isServiceActive.value = false
         publishState()
+        HyperIsland.cancel(this)
         // 收尾：确保模拟服务停止、TestProvider 注销，并把 running/paused 落盘复位
         ensureNoMockInjection()
         resetSimPersistedFlags()
@@ -398,6 +406,7 @@ class RouteRecordingService : Service() {
     private fun buildNotification(text: String, promote: Boolean = false): Notification {
         val phase = _state.value.phase
         val live = promote && liveUpdateSupported &&
+            notificationStyle == NotificationStyle.LIVE_UPDATE &&
             (phase == RecordingPhase.RECORDING || phase == RecordingPhase.PAUSED)
 
         // setRequestPromotedOngoing 是 API 36.1 才有的方法：36.0 只有普通进度样式。
@@ -470,6 +479,7 @@ class RouteRecordingService : Service() {
     }
 
     private fun updateNotification(text: String) {
+        notificationStyle = settingsStore.notificationStyle
         val nm = getSystemService(NotificationManager::class.java)
         val phase = _state.value.phase
         nm.notify(
@@ -479,6 +489,59 @@ class RouteRecordingService : Service() {
                 promote = phase == RecordingPhase.RECORDING || phase == RecordingPhase.PAUSED,
             ),
         )
+        syncIsland(phase, text)
+    }
+
+    /** 选了超级岛时把录制状态也推上岛；选实况通知（或还没开始录）就撤岛。 */
+    private fun syncIsland(phase: RecordingPhase, shadeText: String) {
+        if (notificationStyle != NotificationStyle.HYPER_ISLAND) {
+            HyperIsland.cancel(this)
+            return
+        }
+        val snap = _state.value
+        val paused = phase == RecordingPhase.PAUSED
+        val preparing = phase == RecordingPhase.IDLE
+        val state = when (phase) {
+            RecordingPhase.PAUSED -> "已暂停"
+            RecordingPhase.IDLE -> "准备中"
+            else -> "录制中"
+        }
+        val distance = formatDistance(snap.totalDistanceMeters)
+        val detail = if (preparing) {
+            if (shadeText.contains("关闭位置")) "位置服务未开启" else "搜星定位中·仅真实定位"
+        } else {
+            "${snap.points.size}点·${formatElapsed(snap.activeElapsedMillis)}"
+        }
+        HyperIsland.updateRecording(
+            context = this,
+            title = "$state·$distance",
+            content = detail,
+            capsuleTitle = if (preparing) "路径录制" else state,
+            capsuleContent = if (preparing) "准备中" else distance,
+            aodTitle = state,
+            paused = paused,
+            shadeText = shadeText,
+            startable = preparing,
+        )
+    }
+
+    private fun formatDistance(meters: Double): String =
+        if (meters < 1000.0) {
+            "${meters.roundToInt()}m"
+        } else {
+            String.format(Locale.US, "%.2fkm", meters / 1000.0)
+        }
+
+    private fun formatElapsed(millis: Long): String {
+        val totalSeconds = (millis / 1000L).coerceAtLeast(0L)
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        }
     }
 
     private fun acquireWakeLock() {

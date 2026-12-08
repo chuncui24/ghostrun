@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
@@ -64,6 +65,7 @@ import com.ghostrun.app.R
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
+import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.scope.ScopePresets
 import com.ghostrun.app.ui.scope.rememberScopeEditorState
@@ -103,6 +105,7 @@ internal const val COUI_SETTINGS_STAGE_APPEARANCE = 5
 internal const val COUI_SETTINGS_STAGE_ABOUT = 6
 internal const val COUI_SETTINGS_STAGE_SCOPE = 7
 internal const val COUI_SETTINGS_STAGE_STEALTH = 8
+internal const val COUI_SETTINGS_STAGE_NOTIFICATION = 9
 
 @Composable
 internal fun CouiSettingsScreen(
@@ -149,6 +152,10 @@ internal fun CouiSettingsScreen(
             CouiStealthSection(state, actions)
         }
 
+        COUI_SETTINGS_STAGE_NOTIFICATION -> CouiSettingsSubPage("通知", onBack = { onStageChange(0) }) {
+            CouiNotificationSection(state, actions)
+        }
+
         else -> CouiSettingsHome(actions, onStageChange, scrollState)
     }
 }
@@ -184,6 +191,10 @@ private fun CouiSettingsHome(
                 Divider()
                 CouiCategoryRow("反检测（WiFi）", "模拟运行时的 WiFi 处理策略", Icons.Filled.Wifi) {
                     onStageChange(COUI_SETTINGS_STAGE_WIFI)
+                }
+                Divider()
+                CouiCategoryRow("通知", "实况通知 / 小米超级岛二选一", Icons.Filled.Notifications) {
+                    onStageChange(COUI_SETTINGS_STAGE_NOTIFICATION)
                 }
                 Divider()
                 CouiCategoryRow("隐身", "最近任务（多任务界面）不显示本应用", Icons.Filled.VisibilityOff) {
@@ -529,6 +540,33 @@ private fun CouiWifiSection(state: SettingsState, actions: SettingsActions) {
                         1 -> WifiBlockMode.SYSTEM_OFF
                         else -> WifiBlockMode.HOOK_TARGET
                     },
+                )
+            },
+        )
+    }
+}
+
+// ---------------------------------------------------------------- 通知
+
+@Composable
+private fun CouiNotificationSection(state: SettingsState, actions: SettingsActions) {
+    Group(
+        footer = "「实况通知」由系统绘制；「小米超级岛」走焦点通知模板，可显示步频 / 步幅 / 速度 / 里程。" +
+            "系统不支持时都退回普通常驻通知。",
+    ) {
+        CouiPickerRow(
+            title = "通知样式",
+            selectedLabel = when (state.notificationStyle) {
+                NotificationStyle.LIVE_UPDATE -> "实况通知"
+                NotificationStyle.HYPER_ISLAND -> "小米超级岛"
+            },
+            options = listOf(
+                "实况通知" to "系统原生进度卡片（HyperOS 4 实况通知）",
+                "小米超级岛" to "HyperOS 3 焦点通知模板（指标更全）",
+            ),
+            onSelect = { idx ->
+                actions.onNotificationStyleChange(
+                    if (idx == 0) NotificationStyle.LIVE_UPDATE else NotificationStyle.HYPER_ISLAND,
                 )
             },
         )

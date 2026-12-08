@@ -60,6 +60,21 @@ enum class AppUiTheme {
 }
 
 /**
+ * 通知样式：实况通知 / 小米超级岛二选一（设置页「通知」）。
+ *
+ * - [LIVE_UPDATE]：Android 16 QPR2+ 的 ProgressStyle 实况通知，卡片由系统绘制；
+ *   系统不支持（或用户关闭了实况通知）时退化为普通常驻通知。
+ * - [HYPER_ISLAND]：小米焦点通知 / 超级岛（`miui.focus.param`），卡片由系统按模板排版；
+ *   需要 HyperOS 3+ 与焦点通知权限，不支持时同样退化为普通常驻通知。
+ *
+ * 两条通知互斥：同一时间只发一种，避免两张岛卡片互相打架。
+ */
+enum class NotificationStyle {
+    LIVE_UPDATE,
+    HYPER_ISLAND,
+}
+
+/**
  * 设置持久化。
  *
  * 关键约束（HANDOFF round3 §3.5）：
@@ -290,6 +305,17 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_HIDE_IN_RECENTS, value).apply()
         }
 
+    /** 通知样式：实况通知（默认）/ 小米超级岛，二选一。 */
+    var notificationStyle: NotificationStyle
+        get() = runCatching {
+            NotificationStyle.valueOf(
+                prefs.getString(KEY_NOTIFICATION_STYLE, NotificationStyle.LIVE_UPDATE.name)!!,
+            )
+        }.getOrDefault(NotificationStyle.LIVE_UPDATE)
+        set(value) {
+            prefs.edit().putString(KEY_NOTIFICATION_STYLE, value.name).apply()
+        }
+
     /** 是否启用 Monet 动态取色（跟随系统壁纸颜色）；默认关闭，走设计好的固定配色。 */
     var monetEnabled: Boolean
         get() = prefs.getBoolean(KEY_MONET_ENABLED, false)
@@ -417,6 +443,7 @@ class SettingsStore(context: Context) {
         const val KEY_TRACK_JSON = "track_json"
         const val KEY_TRACKS_JSON = "tracks_json"
         const val KEY_ACTIVE_TRACK_ID = "active_track_id"
+        const val KEY_NOTIFICATION_STYLE = "notification_style"
         const val KEY_OOBE_COMPLETED = "oobe_completed"
         const val KEY_SCOPE_CONFIGURED = "scope_configured"
         const val KEY_SCOPE_PRESET_TARGETS = "scope_preset_targets"

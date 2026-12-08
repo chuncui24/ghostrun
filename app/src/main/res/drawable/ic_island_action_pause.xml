@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  超级岛操作按钮：暂停（运行中）。
+  形态对齐系统秒表的普通按钮：深灰圆底 + 白色双竖条。
+  系统会把 actions[] 里的 Notification.Action 图标整块放大绘制，所以圆形底色必须画进图标里，
+  只缩小字形只会得到「一块更大的空白」。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF4D4D4D"
+        android:pathData="M12,1a11,11 0 0 1 0,22a11,11 0 0 1 0,-22z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.9,7h2.2v10h-2.2zM12.9,7h2.2v10h-2.2z" />
+</vector>
