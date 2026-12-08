@@ -21,7 +21,6 @@ dependencies {
     implementation(libs.compose.desktop.foundation)
     implementation(libs.compose.desktop.runtime)
     implementation(libs.miuix.ui.desktop)
-    implementation(libs.miuix.window.desktop)
     implementation(libs.miuix.icons.symbol.desktop)
 
     testImplementation(libs.junit)
@@ -99,13 +98,15 @@ configurations.named("runtimeClasspath") {
     exclude(mapOf("group" to "org.jetbrains.androidx.navigationevent"))
 }
 
-// 打包：用 JDK 自带 jpackage 出 Windows app-image（零第三方依赖，VentoyPlugson 式）。
-// 产物默认：editor/build/jpackage/GhostRunEditor/（内含 GhostRunEditor.exe）。
+// 打包：用 JDK 自带 jpackage 出 Windows 安装包（零第三方依赖，VentoyPlugson 式）。
+// 默认 app-image：editor/build/jpackage/GhostRunEditor/（内含 GhostRunEditor.exe，绿色免安装）。
+// 传 -Pghostrun.jpackage.type=exe 出安装包（需要 WiX 3 的 candle/light 在 PATH 里，
+//   可用 -Pghostrun.jpackage.wix=<WiX bin 目录> 指定）。
 // 已知限制：jpackage 在非 ASCII 路径（本工作区含「折腾」）下报「目标目录不可写」，
 //   此类环境请设 -Dghostrun.jpackage.dest=<ASCII 目录>，或在纯 ASCII 路径的检出/CI 上打包。
 val packageEditor by tasks.registering(Exec::class) {
     group = "distribution"
-    description = "Builds a Windows app-image with jpackage (zero third-party deps)."
+    description = "Builds the Windows app-image / installer with jpackage (zero third-party deps)."
 
     // doFirst/doLast 里捕获了 script 对象（destRoot/appName 等），无法序列化进配置缓存。
     // 显式声明不兼容，Gradle 会在执行该任务时自动跳过配置缓存，而不是报错退出。
@@ -119,6 +120,13 @@ val packageEditor by tasks.registering(Exec::class) {
     // 允许用 -Dghostrun.jpackage.dest 覆盖到 ASCII 目录
     val destRoot: File = (project.findProperty("ghostrun.jpackage.dest") as String?)?.let { File(it) } ?: defaultOut
     val appName = "GhostRunEditor"
+    val appVersion = "0.6.0"
+    // app-image（默认）/ exe / msi；只有可安装类型才支持快捷方式、菜单、安装目录选择
+    val packageType: String = ((project.findProperty("ghostrun.jpackage.type") as String?) ?: "app-image").lowercase()
+    val installer = packageType != "app-image"
+    // WiX 3 的 bin 目录（candle.exe / light.exe 所在）；不传则依赖 PATH 里的默认安装
+    val wixBin: String? = (project.findProperty("ghostrun.jpackage.wix") as String?)?.takeIf { it.isNotBlank() }
+    val iconFile = File(rootProject.projectDir, "editor/packaging/app-icon.ico")
 
     doFirst {
         if (!destRoot.absolutePath.all { it.code < 128 }) {
@@ -126,6 +134,9 @@ val packageEditor by tasks.registering(Exec::class) {
                 "jpackage 无法在非 ASCII 路径下打包：" + destRoot.absolutePath + "\n" +
                     "请设置 -Dghostrun.jpackage.dest=<ASCII 目录> 后重试，或在纯 ASCII 路径的检出/CI 上打包。",
             )
+        }
+        if (!iconFile.isFile) {
+            throw GradleException("缺少应用图标：" + iconFile.absolutePath)
         }
         // 准备 --input 目录：把前端/数据/本地配置拷进 installDist 的 lib（jpackage 会整包收进 app 目录）
         fun copyDir(src: File, dst: File) {
@@ -139,24 +150,42 @@ val packageEditor by tasks.registering(Exec::class) {
         // jpackage 要求 --dest 不存在或为空
         destRoot.deleteRecursively()
         destRoot.mkdirs()
-        // jpackage 要求 dest 目录已存在时可写且为空；保留空目录即可
     }
 
-    commandLine(
+    val jpackageArgs = mutableListOf(
         "${System.getProperty("java.home")}/bin/jpackage",
-        "--type", "app-image",
+        "--type", packageType,
         "--name", appName,
+        "--app-version", appVersion,
+        "--vendor", "GhostRun",
+        "--description", "GhostRun 路线编辑器启动器",
+        "--icon", iconFile.absolutePath,
         "--dest", destRoot.absolutePath,
         "--input", libDir.absolutePath,
         "--main-jar", "editor.jar",
         "--main-class", "com.ghostrun.editor.LauncherKt",
-        "--java-options", "-Dghostrun.home=\$APPDIR",
         // 启动器现在是 Compose Desktop 窗口 + 托盘，不再需要控制台窗口；
         // 去掉 --win-console（带 console 时关掉黑框会连带杀掉进程）。
+        "--java-options", "-Dghostrun.home=\$APPDIR",
     )
+    if (installer) {
+        // 每用户安装（不需要管理员）：装到 %LOCALAPPDATA%\GhostRun Editor，开始菜单 + 桌面快捷方式
+        jpackageArgs += listOf(
+            "--win-per-user-install",
+            "--install-dir", "GhostRun Editor",
+            "--win-shortcut",
+            "--win-menu",
+            "--win-menu-group", "GhostRun",
+            "--win-dir-chooser",
+        )
+    }
+    commandLine(jpackageArgs)
+    if (wixBin != null) {
+        environment("PATH", wixBin + ";" + (System.getenv("PATH") ?: ""))
+    }
 
     doLast {
-        println("app-image: " + File(destRoot, appName).absolutePath)
+        destRoot.listFiles()?.forEach { println("产物: " + it.absolutePath) }
     }
 }
 

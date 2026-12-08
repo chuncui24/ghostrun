@@ -67,9 +67,10 @@ compose-desktop-ui = { group = "org.jetbrains.compose.ui", name = "ui-desktop", 
 compose-desktop-foundation = { group = "org.jetbrains.compose.foundation", name = "foundation-desktop", version.ref = "composeMultiplatform" }
 compose-desktop-runtime = { group = "org.jetbrains.compose.runtime", name = "runtime-desktop", version.ref = "composeMultiplatform" }
 
-# Miuix 桌面端：ui 组件 + window（自绘标题栏/窗口样式）+ Symbol 图标。
+# Miuix 桌面端：ui 组件 + Symbol 图标。
+# 窗口装饰不再用 miuix-window（它的 skiko transparency hack 在 Windows 上会让客户区收不到鼠标事件），
+# 改由 Compose 原生 Window + 自绘标题栏实现。
 miuix-ui-desktop = { group = "top.yukonga.miuix.kmp", name = "miuix-ui-desktop", version.ref = "miuix" }
-miuix-window-desktop = { group = "top.yukonga.miuix.kmp", name = "miuix-window-desktop", version.ref = "miuix" }
 miuix-icons-symbol-desktop = { group = "top.yukonga.miuix.kmp", name = "miuix-icons-symbol-desktop", version.ref = "miuix" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
