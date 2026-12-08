@@ -212,6 +212,24 @@ class LauncherController {
         notice = if (value) "已开启开机自启" else "已关闭开机自启"
     }
 
+    /** 高德 Web Key：即时落盘，重启服务后注入前端。 */
+    fun updateAmapKey(value: String) {
+        val next = settings.copy(amapKey = value)
+        if (next == settings) return
+        settings = next
+        LauncherSettingsStore.save(next)
+        notice = "高德 Key 已保存，重启服务后生效"
+    }
+
+    /** 高德安全密钥（securityJsCode）：和 Key 一起用，缺一个地图都白屏。 */
+    fun updateAmapSecurityJsCode(value: String) {
+        val next = settings.copy(amapSecurityJsCode = value)
+        if (next == settings) return
+        settings = next
+        LauncherSettingsStore.save(next)
+        notice = "安全密钥已保存，重启服务后生效"
+    }
+
     /** 把启动器窗口唤到前台（托盘左键 / 菜单「显示启动器」用）。 */
     fun showLauncher() {
         onShowWindow?.invoke()

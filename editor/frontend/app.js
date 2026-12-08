@@ -91,15 +91,74 @@
     }
     el.innerHTML = state.tracks.map(t => {
       const active = state.current && state.current.id === t.id ? ' active' : '';
-      return '<div class="track-item' + active + '" data-id="' + escapeHtml(t.id) + '">' +
+      const id = escapeHtml(t.id);
+      return '<div class="track-item' + active + '" data-id="' + id + '">' +
         '<div class="t-name">' + escapeHtml(t.name) + '</div>' +
         '<div class="t-meta">' + t.pointCount + ' 点 · ' + fmtLen(t.lengthMeters) + '</div>' +
+        '<div class="t-actions">' +
+          '<button class="t-act" data-act="rename" data-id="' + id + '" title="重命名" aria-label="重命名">' +
+            '<svg viewBox="0 0 24 24" width="14" height="14"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor"/></svg>' +
+          '</button>' +
+          '<button class="t-act danger" data-act="delete" data-id="' + id + '" title="删除" aria-label="删除">' +
+            '<svg viewBox="0 0 24 24" width="14" height="14"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" fill="currentColor"/></svg>' +
+          '</button>' +
+        '</div>' +
         '</div>';
     }).join('');
 
     el.querySelectorAll('.track-item').forEach(node => {
       node.addEventListener('click', () => loadTrack(node.dataset.id));
     });
+    // 行内操作按钮：阻止冒泡，避免点「删除」时顺带把这条路线载入
+    el.querySelectorAll('.t-act').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (btn.dataset.act === 'rename') renameTrack(btn.dataset.id);
+        else deleteTrack(btn.dataset.id);
+      });
+    });
+  }
+
+  async function renameTrack(id) {
+    const item = state.tracks.find(t => t.id === id);
+    const name = prompt('重命名路线', item ? item.name : '');
+    if (name == null) return;
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    try {
+      // PUT 需要整条路线：先取完整数据，只改 name 再写回，避免把点/闭环覆盖掉
+      const full = await api('GET', '/tracks/' + encodeURIComponent(id));
+      full.name = trimmed;
+      await api('PUT', '/tracks/' + encodeURIComponent(id), full);
+      if (state.current && state.current.id === id) {
+        state.current.name = trimmed;
+        syncPanel();
+      }
+      await refreshTracks();
+      msg('已重命名为「' + trimmed + '」');
+    } catch (e) {
+      msg('重命名失败：' + e.message, 'err');
+    }
+  }
+
+  async function deleteTrack(id) {
+    const item = state.tracks.find(t => t.id === id);
+    const label = item ? '「' + item.name + '」' : '';
+    if (!confirm('删除路线' + label + '？此操作不可撤销。')) return;
+    try {
+      await api('DELETE', '/tracks/' + encodeURIComponent(id));
+      if (state.current && state.current.id === id) {
+        state.current = null;
+        state.selected = -1;
+        state.dirty = false;
+        syncPanel();
+        drawTrack();
+      }
+      await refreshTracks();
+      msg('已删除路线' + label);
+    } catch (e) {
+      msg('删除失败：' + e.message, 'err');
+    }
   }
 
   function fmtLen(m) {
@@ -606,31 +665,43 @@
 
     $('fLoop').addEventListener('change', toggleLoop);
 
-    // 模拟参数：速度和步频联动
-    const syncSpeed = (fromCadence) => {
-      if (fromCadence) {
-        state.sim.speed = +(state.sim.cadence / 60 * state.sim.stride).toFixed(3);
-        $('fSpeed').value = state.sim.speed;
-      } else {
-        state.sim.cadence = Math.round(state.sim.speed / state.sim.stride * 60);
-        $('fCadence').value = state.sim.cadence;
-      }
+    // 模拟参数：步频是第一性变量（v = cadence/60 × stride），
+    // 所以调速度/步幅时步频保持不动，由步幅/速度互相推导。
+    const syncFromCadence = () => {
+      // 步频或步幅变了 → 重算速度
+      state.sim.speed = +(state.sim.cadence / 60 * state.sim.stride).toFixed(3);
+      $('fSpeed').value = state.sim.speed;
       $('vSpeed').textContent = state.sim.speed.toFixed(2) + ' m/s';
+    };
+    const syncFromSpeed = () => {
+      // 速度变了 → 步频固定，调步幅；超出步幅范围时夹住再回算速度
+      const stride = Math.min(1.3, Math.max(0.5, state.sim.speed / (state.sim.cadence / 60)));
+      state.sim.stride = +stride.toFixed(2);
+      $('fStride').value = state.sim.stride;
+      $('vStride').textContent = state.sim.stride.toFixed(2) + ' m';
+      state.sim.speed = +(state.sim.cadence / 60 * state.sim.stride).toFixed(3);
+      $('fSpeed').value = state.sim.speed;
+      $('vSpeed').textContent = state.sim.speed.toFixed(2) + ' m/s';
+    };
+
+    const syncCadenceView = () => {
+      $('fCadence').value = state.sim.cadence;
       $('vCadence').textContent = state.sim.cadence + ' spm';
     };
 
     $('fSpeed').addEventListener('input', () => {
       state.sim.speed = +$('fSpeed').value;
-      syncSpeed(false);
+      syncFromSpeed();
     });
     $('fCadence').addEventListener('input', () => {
       state.sim.cadence = +$('fCadence').value;
-      syncSpeed(true);
+      syncCadenceView();
+      syncFromCadence();
     });
     $('fStride').addEventListener('input', () => {
       state.sim.stride = +$('fStride').value;
       $('vStride').textContent = state.sim.stride.toFixed(2) + ' m';
-      syncSpeed(false);
+      syncFromCadence();
     });
     $('fMaxSpeed').addEventListener('input', () => {
       state.sim.maxSpeed = +$('fMaxSpeed').value;

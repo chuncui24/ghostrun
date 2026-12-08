@@ -102,7 +102,7 @@ private val MicaEnabled = System.getProperty("os.name").orEmpty().contains("Wind
     System.getProperty("ghostrun.launcher.mica", "1") != "0"
 
 /** 桌面端版本号与手机端脱钩，从 1.0 起步。app 版本变了记得同步这里和 editor/build.gradle.kts。 */
-internal const val LAUNCHER_VERSION = "1.0.0"
+internal const val LAUNCHER_VERSION = "1.0.2"
 
 /**
  * 窗口显隐：设置里打开「关窗收进托盘」后点 X 才隐藏、托盘菜单「显示启动器」/ 第二次启动唤起，都要跨 application 作用域共享。
@@ -358,7 +358,7 @@ private fun ColumnScope.MainScreen(controller: LauncherController, icon: Painter
 
             if (controller.phase == LauncherPhase.Ready && !controller.keyConfigured) {
                 Spacer(Modifier.height(12.dp))
-                KeyWarningCard(onClick = controller::openKeyHelp)
+                KeyWarningCard(onClick = controller::openSettings)
             }
 
             controller.notice?.let {
@@ -396,18 +396,24 @@ private fun ColumnScope.MainScreen(controller: LauncherController, icon: Painter
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LinkButton(
-                text = if (controller.showLogs) "收起日志" else "查看日志",
-                onClick = { controller.showLogs = !controller.showLogs },
-            )
-            LinkButton(text = "设置", onClick = controller::openSettings)
-            LinkButton(
-                text = if (controller.phase == LauncherPhase.Failed) "重启服务" else "退出",
-                onClick = if (controller.phase == LauncherPhase.Failed) controller::restart else controller::quit,
-            )
+            // 三栏等宽，保证「设置」严格落在窗口正中，而不是被两边文案长度带偏。
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                LinkButton(
+                    text = if (controller.showLogs) "收起日志" else "查看日志",
+                    onClick = { controller.showLogs = !controller.showLogs },
+                )
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                LinkButton(text = "设置", onClick = controller::openSettings)
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                LinkButton(
+                    text = if (controller.phase == LauncherPhase.Failed) "重启服务" else "退出",
+                    onClick = if (controller.phase == LauncherPhase.Failed) controller::restart else controller::quit,
+                )
+            }
         }
     }
 }
@@ -534,7 +540,7 @@ private fun KeyWarningCard(onClick: () -> Unit) {
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "查看说明 ›",
+                text = "去设置 ›",
                 color = Warn,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
@@ -550,24 +556,30 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController) {
     Column(
         Modifier
             .fillMaxSize()
-            .padding(top = 8.dp, bottom = 16.dp)
+            .padding(top = 0.dp, bottom = 16.dp)
             .weight(1f),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(44.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // Miuix TopAppBar：标题居中，返回键贴左，端口提示贴右。
+        Box(
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            BackButton(onClick = controller::closeSettings)
-            Spacer(Modifier.width(10.dp))
             Text(
                 text = "设置",
                 color = MiuixTheme.colorScheme.onSurface,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Medium,
             )
-            Spacer(Modifier.weight(1f))
+            Box(Modifier.align(Alignment.CenterStart)) {
+                BackButton(onClick = controller::closeSettings)
+            }
             if (controller.portsDirty) {
-                Text("端口待生效", color = Warn, fontSize = 12.sp)
+                Text(
+                    "端口待生效",
+                    color = Warn,
+                    fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 6.dp),
+                )
             }
         }
 
@@ -634,6 +646,43 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController) {
                 )
             }
 
+            SmallTitle(
+                text = "高德地图",
+                textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
+            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                insideMargin = PaddingValues(0.dp),
+                colors = CardDefaults.defaultColors(),
+            ) {
+                KeyField(
+                    label = "Web Key",
+                    value = controller.settings.amapKey,
+                    placeholder = "高德 Web端(JS API) Key",
+                    onValue = controller::updateAmapKey,
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 16.dp),
+                    thickness = 1.dp,
+                    color = MiuixTheme.colorScheme.dividerLine,
+                )
+                KeyField(
+                    label = "安全密钥",
+                    value = controller.settings.amapSecurityJsCode,
+                    placeholder = "securityJsCode",
+                    onValue = controller::updateAmapSecurityJsCode,
+                )
+            }
+            Text(
+                text = "在高德开放平台创建「Web端(JS API)」类型 Key，两项都填完保存后重启服务生效；地图必须联网。",
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            )
+
             Spacer(Modifier.height(10.dp))
             Text(
                 text = "端口被占用时自动往后找空闲端口；开机自启仅在安装版可用。",
@@ -658,10 +707,11 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController) {
         Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LinkButton(text = "重启服务", onClick = controller::restart)
+            Spacer(Modifier.width(28.dp))
             LinkButton(
                 text = "查看日志",
                 onClick = {
@@ -758,6 +808,56 @@ private fun PortField(value: Int, onValue: (Int) -> Unit) {
     }
 }
 
+/** 文本输入行：标签在左，输入框占满剩余宽度；空值时显示占位文案。 */
+@Composable
+private fun KeyField(
+    label: String,
+    value: String,
+    placeholder: String,
+    onValue: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = MiuixTheme.colorScheme.onSurface,
+            fontSize = 15.sp,
+            modifier = Modifier.width(76.dp),
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MiuixTheme.colorScheme.surfaceVariant)
+                .border(1.dp, MiuixTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontSize = 12.sp,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValue,
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = MiuixTheme.colorScheme.onSurface,
+                    fontSize = 13.sp,
+                ),
+                cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
 @Composable
 private fun BackButton(onClick: () -> Unit) {
     val fg = MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -800,24 +900,26 @@ private fun LogPanel(logs: List<String>, modifier: Modifier = Modifier) {
     Column(
         modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(MiuixTheme.colorScheme.surfaceContainer)
-            .padding(14.dp)
+            .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+            .padding(16.dp)
             .verticalScroll(scroll),
     ) {
         Text(
             text = "运行日志",
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onSurfaceSecondary,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         logs.takeLast(80).forEach { line ->
             Text(
                 text = line,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                fontSize = 10.sp,
-                lineHeight = 14.sp,
-                fontFamily = FontFamily.Monospace,
+                // 日志里多是路径：用系统 UI 字体（MiSans）比 Consolas 小号更好读，
+                // 行高放宽到 18，颜色提到 80% 白。
+                color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                fontSize = 11.5.sp,
+                lineHeight = 18.sp,
+                fontFamily = FontFamily.Default,
             )
         }
     }
