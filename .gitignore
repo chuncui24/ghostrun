@@ -39,6 +39,9 @@ _mcp-readme.md
 *.log
 *.err
 
+# ---- 发版临时产物（scripts/release-notes.py 默认输出）----
+RELEASE_NOTES.md
+
 # ---- 签名与凭证 ----
 # 【私有阶段例外 · 开源前必须回退】
 # 目前私有库为方便 CI/他人零配置构建，临时纳入 keystore/ghostrun.jks 与其口令文件

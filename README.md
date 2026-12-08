@@ -104,7 +104,7 @@ build.cmd :editor:packageEditor   # jpackage 出 Windows app-image（GhostRunEdi
 | `android-build.yml` | `app/**`、`keystore/**` 或 Android 相关 Gradle 改动 | `:core:manualTest` + `:app:assembleRelease` | `ghostrun-release-arm64` |
 | `desktop-build.yml` | `editor/**` 或 Windows 相关 Gradle 改动 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor` | `ghostrun-editor-windows` |
 | `auto-release.yml` | PR 合入 `main` | 判断是否有可发版改动、patch +1、推 `vX.Y.Z` tag、dispatch `release.yml` | — |
-| `release.yml` | `v*` tag 或手动 dispatch | 构建 Android APK + Windows 编辑器，合成**一个** GitHub Release，并把 README 版本号回写成该版本 | GitHub Release |
+| `release.yml` | `v*` tag 或手动 dispatch | 构建 Android APK + Windows 编辑器，合成**一个** GitHub Release；更新日志按 Android / Windows 分开，并把 README 版本号回写成该版本 | GitHub Release |
 
 `core/**` 与根 Gradle 配置两端共用，改动时两个编译 workflow 都会跑。纯文档改动（`*.md`、`docs/`、`study/`）不触发编译，也不会发版。高德 Key 从仓库 Secrets 注入：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`；未配置时为空字符串，构建照常、地图不可用。
 

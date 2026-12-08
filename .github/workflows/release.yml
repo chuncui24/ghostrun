@@ -13,8 +13,10 @@
 #   APK   versionName = X.Y.Z，versionCode = major*10000 + minor*100 + patch
 #   编辑器 jpackage version = X.Y.Z（预发布后缀先剥掉）
 #
-# 发版成功后 publish job 会把 README 的版本徽章与「当前版本」行回写成同一版本，
-# 让 README 始终跟着最新 Release，不需要手改。
+# 发版成功后 publish job 会：
+#   1. 生成 Android / Windows 分开的更新日志（scripts/release-notes.py）；
+#   2. 把 README 的版本徽章与「当前版本」行回写成同一版本。
+# 让 Release 说明和 README 都跟着最新版本走，不需要手改。
 name: Release
 
 on:
@@ -232,6 +234,40 @@ jobs:
           sha256sum GhostRun-*.apk GhostRunEditor-*.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Generate release notes (Android / Windows split)
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          # 上一个统一 tag（按版本排序取当前 tag 的前一个）；首个统一版本没有。
+          PREV=$(git tag --list 'v*' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V \
+            | awk -v cur="$TAG" '$0 == cur { print prev } { prev = $0 }')
+
+          if [ -n "$PREV" ]; then
+            # 已经统一发版：两端都从上一个统一版本算起。
+            ANDROID_BASE="$PREV"
+            WINDOWS_BASE="$PREV"
+          else
+            # 首个统一版本：各自回到上一次平台发布，迁移时不丢改动。
+            ANDROID_BASE=$(git tag --list 'android-v*' \
+              | grep -E '^android-v[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sort -V | tail -1)
+            WINDOWS_BASE=$(git tag --list 'windows-v*' \
+              | grep -E '^windows-v[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sort -V | tail -1)
+          fi
+
+          echo "Android base: ${ANDROID_BASE:-（首个版本）}"
+          echo "Windows base: ${WINDOWS_BASE:-（首个版本）}"
+          python3 scripts/release-notes.py \
+            --tag "$TAG" \
+            --android-base "$ANDROID_BASE" \
+            --windows-base "$WINDOWS_BASE" \
+            --repo "${{ github.repository }}" \
+            --output RELEASE_NOTES.md
+          cat RELEASE_NOTES.md
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -241,22 +277,22 @@ jobs:
         run: |
           if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
             echo "release $TAG already exists, upload assets with --clobber"
-            gh release upload "$TAG" dist/* --clobber
+            gh release upload "$TAG" dist/*.apk dist/*.zip dist/SHA256SUMS.txt --clobber
+
+            # 重跑最新版本时把更新日志也刷新；重跑旧版本保留已经发布的说明。
+            LATEST_FORMAL=$(git tag --list 'v*' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sort -V | tail -1)
+            if [ "$TAG" = "$LATEST_FORMAL" ] || [[ "$TAG" == *-* ]]; then
+              gh release edit "$TAG" -R "${{ github.repository }}" --notes-file RELEASE_NOTES.md
+            else
+              echo "older release re-run, keep existing notes"
+            fi
             exit 0
           fi
 
-          # 上一个统一 tag（按版本排序取当前 tag 的前一个）；首个统一版本没有。
-          PREV=$(git tag --list 'v*' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-            | sort -V \
-            | awk -v cur="$TAG" '$0 == cur { print prev } { prev = $0 }')
-
           ARGS=("$TAG" --title "GhostRun ${VERSION}" --verify-tag)
-          if [ -n "$PREV" ]; then
-            ARGS+=(--generate-notes --notes-start-tag "$PREV")
-          else
-            ARGS+=(--notes "GhostRun ${VERSION}：Android APK + Windows 编辑器")
-          fi
+          ARGS+=(--notes-file RELEASE_NOTES.md)
           if [ "$PRERELEASE" = "true" ]; then
             ARGS+=(--prerelease)
           fi
