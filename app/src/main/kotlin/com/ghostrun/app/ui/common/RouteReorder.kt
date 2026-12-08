@@ -80,6 +80,10 @@ internal class RouteReorderState(
     var spacingPx by mutableFloatStateOf(0f)
         internal set
 
+    /** 换位判定的回滞距离：手指在落点附近抖动时不再反复换目标。 */
+    var hysteresisPx by mutableFloatStateOf(0f)
+        internal set
+
     private val heights = mutableStateMapOf<Int, Float>()
     private val tops = mutableStateMapOf<Int, Float>()
 
@@ -203,13 +207,21 @@ internal class RouteReorderState(
             return
         }
         val currentTop = frozenTops[from] + dragOffset
-        var best = from
-        var bestDistance = abs(dragOffset)
+        // 以当前目标为基准，只有明显更近的落点才换目标；否则临界处会来回闪。
+        // 首次离开原位不设回滞，避免把「下滑要拖很远」的老问题又带回来。
+        val current = if (targetIndex in items.indices) targetIndex else from
+        val margin = if (current == from) 0f else hysteresisPx
+        var best = current
+        var bestDistance = if (current == from) {
+            abs(dragOffset)
+        } else {
+            abs(currentTop - landingTop(from, current))
+        }
         for (to in items.indices) {
-            if (to == from) continue
+            if (to == best) continue
             val landingTop = landingTop(from, to)
             val distance = abs(currentTop - landingTop)
-            if (distance < bestDistance - 0.5f) {
+            if (distance < bestDistance - margin) {
                 best = to
                 bestDistance = distance
             }
@@ -289,6 +301,7 @@ internal fun rememberRouteReorderState(
         }
     }
     state.spacingPx = with(density) { spacing.toPx() }
+    state.hysteresisPx = with(density) { 14.dp.toPx() }
     LaunchedEffect(tracks) {
         state.replaceItems(tracks)
     }
