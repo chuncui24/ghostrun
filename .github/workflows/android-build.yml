@@ -1,47 +1,49 @@
-# GhostRun —— GitHub Actions 云编译（编译 + core/editor 单测 + Release APK + 桌面编辑器）
+# GhostRun —— Android 端 CI（只编译 Android，不碰 Windows 桌面包）
 #
-# 【速度优化】检查内容与产物一项没少，只是换了跑法：
-#   1) 合并 job：编译 / 单测 / Release APK 放进同一个 Ubuntu job。
-#      原来三个 job 各 checkout、各装 JDK、各恢复一遍 Gradle 缓存、各配一次 SDK；
-#      APK job 还要从零再编一遍 :core/:editor。合并后只做一次，单测编出来的类直接被 APK 复用。
-#      单测失败 → job 变红 → 验签与上传都不执行，门禁效果与拆成两个 job 时一致。
-#   2) Gradle 缓存交给 gradle/actions/setup-gradle：它会把 caches/build-cache-1 一起缓存，
-#      R8 / Kotlin 编译产物才有机会跨 run 命中；旧方案 actions/cache 的 key 只看构建脚本，
-#      构建脚本不变就永远命中同一份旧缓存，build-cache 内容停在第一次。
-#   3) 去掉必然失败的 sdkmanager 调用：Google 仓库里没有 platforms;android-37（只有 37.0/37.1/37.2），
-#      而 runner 镜像自带 android-37.x 与 build-tools 36.1.0。旧写法每个 job 都要白起三次 JVM
-#      （--licenses + 必然失败的 android-37 + build-tools），现在只在真缺时才装。
-#   4) concurrency：同一个 PR 连续推提交时取消上一次 run，不用排队等旧结果。
-#   5) Release APK 只打 arm64-v8a（-Pghostrun.abi=arm64-v8a，见 app/build.gradle.kts 的 abiFilter），
-#      不再顺带打一份没人用的 v7a（原来 v7a 编完就扔，从不上传）。
-#   6) 桌面编辑器 job 去掉 needs，与 Android job 同时开跑；它本来只有 6 分钟，不该等单测。
-#      注意：单测红了桌面产物仍会产出，但 required check 仍是红的，PR 合不进去。
+# 拆分原则：两端的改动互不触发对方。
+#   - 只改 app/** 或 Android 相关文件：只跑本 workflow。
+#   - 只改 editor/**：只跑 desktop-build.yml。
+#   - 改 core/**、gradle/**、根 Gradle 配置：两端共用，两个 workflow 都会跑。
 #
-# 其它约定保持不变：
-#   - 不走 build.cmd（Windows 入口，内含本机 JDK / SDK 路径），直接用 ./gradlew，
-#     并用 -Dorg.gradle.java.home 覆盖 gradle.properties 里钉死的 Windows JDK。
-#   - 单测用自定义 manualTest 任务（Gradle 内置 :test 在 Kotlin 2.4.x 有 classpath bug）。
-#   - 签名 keystore 随仓库带，CI 无需 secret；AMAP_KEY 来自 Secrets。
-#   - 开源前请删除 keystore 并关闭 Actions（见 docs/OPEN-SOURCE-CHECKLIST.md）。
+# 发版：android-v* tag 触发 android-release.yml，见 docs/release.md。
 #
-# 合并后检查项从 3 个变成 2 个（android / desktop-editor），若仓库设了 required status checks，
-# 记得把分支保护里的检查名同步过去，否则 PR 会一直等一个不存在的检查。
+# 速度约定（沿用原合并 job 的做法）：
+#   1) 编译 / 单测 / Release APK 放在同一个 Ubuntu job，checkout、JDK、Gradle 缓存只做一次。
+#   2) 单测失败 → job 变红 → 验签与上传都不执行，门禁效果不变。
+#   3) Release APK 只打 arm64-v8a（-Pghostrun.abi=arm64-v8a）。
+#   4) 不走 build.cmd（Windows 入口，内含本机 JDK / SDK 路径），直接用 ./gradlew，
+#      并用 -Dorg.gradle.java.home 覆盖 gradle.properties 里钉死的 Windows JDK。
+#   5) 签名 keystore 随仓库带，CI 无需 secret；AMAP_KEY 来自 Secrets。
 name: Android Build
 
 on:
   pull_request:
-    # 纯文档改动不跑编译（改几个字不用等几分钟 CI）。
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
-      - "study/**"
-      - ".github/ISSUE_TEMPLATE/**"
+    paths:
+      - "app/**"
+      - "core/**"
+      - "gradle/**"
+      - "gradlew"
+      - "gradlew.bat"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - "keystore/**"
+      - "local.properties.example"
+      - ".github/workflows/android-build.yml"
   push:
     branches: [ main ]
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
-      - "study/**"
+    paths:
+      - "app/**"
+      - "core/**"
+      - "gradle/**"
+      - "gradlew"
+      - "gradlew.bat"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - "keystore/**"
+      - "local.properties.example"
+      - ".github/workflows/android-build.yml"
   workflow_dispatch:
 
 permissions:
@@ -67,8 +69,7 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      # 依赖 / transforms / build-cache 一起缓存。默认只在 main 上写缓存，PR 只读：
-      # PR 不必花时间打包缓存，下一次 PR 也能读到 main 上的最新一份。
+      # 依赖 / transforms / build-cache 一起缓存。默认只在 main 上写缓存，PR 只读。
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
@@ -96,12 +97,11 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      # 单测和 APK 同一次 Gradle 调用：单测编好的 :core/:editor 直接复用；org.gradle.parallel=true
-      # 让两个模块的单测与 app 的编译/R8 并行。堆从 3G 抬到 4G：单测和 R8 现在挤在同一个 daemon 里，
-      # 留点余量避免 OOM（只影响内存，不影响产物）。
+      # core 单测和 APK 同一次 Gradle 调用：单测编好的 :core 直接复用；org.gradle.parallel=true
+      # 让 core 单测与 app 的编译/R8 并行。
       - name: Unit tests + release APK
         run: |
-          ./gradlew :core:manualTest :editor:manualTest :app:assembleRelease \
+          ./gradlew :core:manualTest :app:assembleRelease \
             --console=plain \
             -Pghostrun.repos=central \
             -Pghostrun.abi=arm64-v8a \
@@ -123,48 +123,3 @@ jobs:
           name: ghostrun-release-arm64
           path: app/build/outputs/apk/release/*arm64-v8a*.apk
           if-no-files-found: error
-
-  desktop-editor:
-    name: Package desktop editor (Windows app-image)
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-
-      - name: Prepare local.properties (sdk.dir + AMap web keys from Secrets)
-        shell: pwsh
-        run: |
-          "sdk.dir=$env:ANDROID_SDK_ROOT" | Out-File -Encoding ascii local.properties
-          "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" | Out-File -Encoding ascii -Append local.properties
-          "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" | Out-File -Encoding ascii -Append local.properties
-
-      - name: Build desktop editor app-image (jpackage)
-        # packageEditor 是 Exec 任务，捕获了 script 对象，无法写入配置缓存；关掉配置缓存避免其序列化报错
-        run: ./gradlew :editor:packageEditor "-Pghostrun.repos=central" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
-
-      - name: Check app-image exists
-        shell: pwsh
-        run: |
-          $src = "editor/build/jpackage/GhostRunEditor"
-          if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
-          Get-ChildItem $src | Select-Object -First 5 Name
-
-      # 旧版先 Compress-Archive 再让 upload-artifact 再压一遍，Windows 上那份 PowerShell 压缩要一两分钟。
-      # 直接上传目录：artifact 解压即得 GhostRunEditor/，少一次完整压缩。
-      - name: Upload desktop editor artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: ghostrun-editor-windows
-          path: editor/build/jpackage/GhostRunEditor
-          if-no-files-found: error
-          compression-level: 1
