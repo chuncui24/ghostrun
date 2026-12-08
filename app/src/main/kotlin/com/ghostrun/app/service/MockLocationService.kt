@@ -88,6 +88,10 @@ class MockLocationService : Service() {
     private var liveUpdateSupported = false
     /** 实况通知进度刷新节流，避免 1Hz 通知刷新把 SystemUI 打满。 */
     private var lastNotificationUpdateAt = 0L
+    /** 小米超级岛（HyperOS 3）是否可用：只在开机探测一次，反射不便宜。 */
+    private var islandSupported = false
+    /** 岛的刷新节流：比实况通知更慢，避免岛在状态栏反复重排。 */
+    private var lastIslandUpdateAt = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -125,6 +129,11 @@ class MockLocationService : Service() {
 
         createNotificationChannel()
         liveUpdateSupported = LiveUpdate.isSupported(this)
+        islandSupported = HyperIsland.isSupported()
+        if (islandSupported) {
+            // 只查协议版本；canShowFocus 是 ContentProvider 调用，别在主线程碰。
+            android.util.Log.i(TAG, "hyper island supported: protocol=${HyperIsland.focusProtocol(this)}")
+        }
         startForeground(NOTIFICATION_ID, buildNotification("准备中"))
 
         acquireWakeLock()
@@ -398,6 +407,8 @@ class MockLocationService : Service() {
     override fun onDestroy() {
         // 统一收尾（幂等）：停引擎 + unregister(gps+network) + 落盘复位 + 还原 WiFi
         shutdownInternal()
+        // 服务没了，岛也不该继续挂在前台（cancel 对不存在的通知是 no-op）
+        HyperIsland.cancel(this)
         releaseWakeLock()
         handlerThread.quitSafely()
         super.onDestroy()
@@ -490,7 +501,9 @@ class MockLocationService : Service() {
         paused = false
         lastTickAt = 0L
         lastNotificationUpdateAt = 0L
+        lastIslandUpdateAt = 0L
         updateNotification(runningText())
+        pushIsland()
         handler.post(tickRunnable)
         publishProgress()
     }
@@ -508,6 +521,7 @@ class MockLocationService : Service() {
             .putBoolean(KEY_PAUSED, true)
             .apply()
         updateNotification(pausedText())
+        pushIsland()
         publishProgress()
         broadcastState()
     }
@@ -568,6 +582,7 @@ class MockLocationService : Service() {
                 .apply()
         }
         updateNotification("已停止")
+        HyperIsland.cancel(this)
         publishProgress()
         if (wasActive || resetProgress) broadcastState()
     }
@@ -641,6 +656,12 @@ class MockLocationService : Service() {
                 updateNotification(runningText())
             }
 
+            // 超级岛单独节流：岛在状态栏会重排整行，2s 一次比实况通知再慢一点。
+            if (islandSupported && now - lastIslandUpdateAt >= ISLAND_UPDATE_INTERVAL_MS) {
+                lastIslandUpdateAt = now
+                pushIsland()
+            }
+
             // 联动/速度遥测：每 ~2s 一条，便于 logfox 验证速度步频是否随强度变化
             val telemetryNow = SystemClock.elapsedRealtime()
             if (telemetryNow - lastLinkTelemetryAt >= 2000L) {
@@ -666,6 +687,7 @@ class MockLocationService : Service() {
                 lastTickAt = 0L
                 _currentLocation.value = null
                 updateNotification("已完成")
+                HyperIsland.cancel(this@MockLocationService)
                 lastGlobalWriteAt = 0L
                 saveProgress()
                 publishProgress()
@@ -985,6 +1007,41 @@ class MockLocationService : Service() {
         nm.notify(NOTIFICATION_ID, buildNotification(text, promote = running || paused))
     }
 
+    /**
+     * 把当前模拟进度推成一条小米超级岛通知。
+     *
+     * 岛和常驻通知是两条通知（不同 id）：系统支持 HyperOS 3 的岛时，这条会以
+     * 「摘要态胶囊 / 展开卡片」出现；不支持时 [HyperIsland.update] 内部直接返回，
+     * 不影响原有实况通知。
+     */
+    private fun pushIsland() {
+        if (!islandSupported) return
+        val sim = simulator ?: return
+        val meters = sim.currentTotalDistance
+        val distance = if (meters < 1000.0) {
+            "${meters.roundToInt()}m"
+        } else {
+            String.format(Locale.US, "%.2fkm", meters / 1000.0)
+        }
+        val cadence = sim.currentCadence.roundToInt()
+        HyperIsland.update(
+            this,
+            HyperIsland.Snapshot(
+                title = "GhostRun 模拟定位",
+                content = if (paused) {
+                    "已暂停 · $distance"
+                } else {
+                    "模拟中 · $distance · $cadence 步/分"
+                },
+                stateLabel = if (paused) "已暂停" else "模拟中",
+                distanceLabel = distance,
+                paceLabel = "$cadence 步/分",
+                aodLabel = if (paused) "已暂停" else distance,
+                paused = paused,
+            ),
+        )
+    }
+
     // ---------- 电源 ----------
 
     private fun acquireWakeLock() {
@@ -1027,6 +1084,7 @@ class MockLocationService : Service() {
         /** Android 16（API 36）起支持进度型实况通知。 */
         /** 实况通知进度刷新间隔。 */
         private const val LIVE_UPDATE_INTERVAL_MS = 3_000L
+    private const val ISLAND_UPDATE_INTERVAL_MS = 2_000L
         /** ProgressStyle 的进度满值（系统固定 0..1000）。 */
         private const val PROGRESS_MAX = 1000
         /** 通知操作按钮的 PendingIntent requestCode。 */
