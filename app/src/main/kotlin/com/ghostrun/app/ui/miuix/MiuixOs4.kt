@@ -28,6 +28,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -293,7 +295,9 @@ internal fun MiuixOs4IconPill(
     val content = if (active) {
         MiuixTheme.colorScheme.onSurface
     } else {
-        MiuixTheme.colorScheme.onSurfaceVariantSummary
+        // 次级图标也别用 onSurfaceVariantSummary：它和 surfaceContainerHigh 的对比度太接近，
+        // 地图玻璃上一眼看上去像「图标没画出来」（撤销/清空实机反馈）。
+        MiuixTheme.colorScheme.onSurface.copy(alpha = 0.9f)
     }
     val disabledContent = MiuixTheme.colorScheme.disabledOnSecondaryVariant
     Button(
@@ -415,6 +419,33 @@ internal fun MiuixOs4Pill(
 }
 
 /**
+ * 玻璃面板上的次级文字色。
+ *
+ * `onSurfaceVariantSummary` 是「低强调」色，原本给不透明卡片用；叠在半透明玻璃 + 地图上，
+ * 实测对比度只有 2 左右（实机截图反馈「运行中 / 速度变化曲线看不清」）。
+ * 玻璃没有固定底色可依赖，统一改用 onSurface 的 72%：深色主题得到灰白、浅色主题得到深灰，
+ * 两种主题在面板提亮/压深后都能保持在 4.5:1 以上。
+ */
+@Composable
+internal fun miuixGlassSecondary(): Color =
+    MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+
+/**
+ * 玻璃面板上的主题色文字（状态、数值、提示）。
+ *
+ * 主题色是为实心按钮 / 图标设计的：深色主题的 primary 是饱和蓝，落在中灰玻璃上对比度不足 2:1，
+ * 小字几乎糊成一片。这里按 surface 明暗把主题色向 onSurface 混合 ——
+ * 深色主题提亮、浅色主题压深，色相保持不变，只把明度拉到可读区间。
+ */
+@Composable
+internal fun miuixGlassAccent(): Color {
+    val primary = MiuixTheme.colorScheme.primary
+    val onSurface = MiuixTheme.colorScheme.onSurface
+    val darkSurface = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    return lerp(primary, onSurface, if (darkSurface) 0.62f else 0.45f)
+}
+
+/**
  * 页面内的 OS4 玻璃面板。
  *
  * 地图页有个硬约束：底图是原生 View，Compose 的 layerBackdrop 采不到它的像素，
@@ -423,8 +454,13 @@ internal fun MiuixOs4Pill(
  * 为什么不用官方 `GlassCard`：它内部会再画一层自己的玻璃面（矩形、不跟大圆角走），
  * 在「没有 backdrop 可采样」的地图页上就退化成一块白方块 —— 实机截图上就是
  * 「圆角框里套一个白色的长方形」（连续两轮反馈）。
- * 这里改成等效的自绘玻璃：圆角裁切 + 74%→62% 的 surface 渐变 + 1dp 发丝高光边 + 投影，
+ * 这里改成等效的自绘玻璃：圆角裁切 + surface 渐变 + 1dp 发丝高光边 + 投影，
  * 地图只剩一层淡淡的明暗（有玻璃感），正文又不会被路名盖住。
+ *
+ * 不透明度（2026-12-08 第三十轮）：原 50%→40%（模糊分支）在夜间地图上会把面板混成中灰，
+ * 白字掉到 3.5:1、主题色小字掉到 2:1 以下（截图圈出的正是这些字）。面板必须先有
+ * 稳定的明暗面，文字颜色才有意义：模糊分支提到 72%→60%，无模糊分支 88%→78%，
+ * 地图仍能透出来，但面板已经明确落在 surface 一侧。
  */
 @Composable
 internal fun MiuixGlassPanel(
@@ -456,15 +492,15 @@ internal fun MiuixGlassPanel(
                 brush = if (blurEnabled) {
                     Brush.verticalGradient(
                         colors = listOf(
-                            surface.copy(alpha = 0.50f),
-                            surface.copy(alpha = 0.40f),
+                            surface.copy(alpha = 0.72f),
+                            surface.copy(alpha = 0.60f),
                         ),
                     )
                 } else {
                     Brush.verticalGradient(
                         colors = listOf(
+                            surface.copy(alpha = 0.88f),
                             surface.copy(alpha = 0.78f),
-                            surface.copy(alpha = 0.66f),
                         ),
                     )
                 },

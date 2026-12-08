@@ -300,6 +300,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         saveLibraryState()
     }
 
+    /** 长按拖拽排序：只改顺序，选中项跟着 id 走，不改当前路线。 */
+    override fun onMoveTrack(fromIndex: Int, toIndex: Int) {
+        val state = _uiState.value
+        val lib = TrackLibrary(state.tracks, state.activeTrackId).move(fromIndex, toIndex)
+        if (lib.tracks == state.tracks) return
+        _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
+        saveLibraryState()
+    }
+
     /**
      * 加一个点。
      *

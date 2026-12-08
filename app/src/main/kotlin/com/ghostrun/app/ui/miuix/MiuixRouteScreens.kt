@@ -46,6 +46,9 @@ import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackGeometry
 import com.ghostrun.app.ui.currentEditorCenter
+import com.ghostrun.app.ui.common.rememberRouteReorderState
+import com.ghostrun.app.ui.common.routeReorderContainer
+import com.ghostrun.app.ui.common.routeReorderItem
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -86,6 +89,8 @@ internal fun MiuixRouteListScreen(
     onOpenSimulate: (String) -> Unit,
     onRenameTrack: (String, String) -> Unit,
     onDeleteTrack: (String) -> Unit,
+    /** 长按拖拽排序：把第 from 条移到第 to 条（移动后的下标）。 */
+    onMoveTrack: (Int, Int) -> Unit = { _, _ -> },
     scrollConnection: NestedScrollConnection? = null,
     scrollState: ScrollState = rememberScrollState(),
     topPadding: Dp = 0.dp,
@@ -99,6 +104,14 @@ internal fun MiuixRouteListScreen(
 ) {
     var renameTarget by remember { mutableStateOf<Track?>(null) }
     var deleteTarget by remember { mutableStateOf<Track?>(null) }
+    // 与列表 Arrangement.spacedBy(12.dp) 保持一致，让位距离才准确。
+    val reorder = rememberRouteReorderState(
+        tracks = tracks,
+        onMove = onMoveTrack,
+        spacing = 12.dp,
+        scrollState = scrollState,
+    )
+    val displayTracks = reorder.items
 
     Column(
         modifier = Modifier
@@ -112,11 +125,12 @@ internal fun MiuixRouteListScreen(
             )
             .miuixScrollEndHaptic()
             .miuixPageVerticalScroll(scrollState)
+            .routeReorderContainer(reorder)
             .padding(horizontal = 16.dp)
             .padding(top = topPadding + 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (tracks.isEmpty()) {
+        if (displayTracks.isEmpty()) {
             Card(modifier = Modifier.fillMaxWidth().then(createRouteModifier)) {
                 BasicComponent(
                     title = "还没有路线",
@@ -127,11 +141,15 @@ internal fun MiuixRouteListScreen(
             }
         }
 
-        for (track in tracks) {
+        displayTracks.forEachIndexed { index, track ->
             val selected = track.id == activeTrackId
             // 卡片本身不再挂转场源：整卡按下会盖住按钮的源，
             // 编辑页就会「从整张卡」而不是「从编辑按钮」展开（实机反馈动画和模拟页不一致）。
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .routeReorderItem(reorder, index),
+            ) {
                 BasicComponent(
                     title = track.name.ifBlank { "未命名路线" },
                     summary = buildString {
@@ -201,7 +219,7 @@ internal fun MiuixRouteListScreen(
         }
 
         Text(
-            text = "点卡片切换当前路线；选中后可编辑、模拟、重命名或删除。录制会追加为新路线，不再覆盖旧路线。",
+            text = "长按卡片可拖动排序；点卡片切换当前路线，选中后可编辑、模拟、重命名或删除。录制会追加为新路线，不再覆盖旧路线。",
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             fontSize = MiuixTheme.textStyles.footnote1.fontSize,
             modifier = Modifier.padding(horizontal = 4.dp),
@@ -564,7 +582,7 @@ internal fun MiuixRouteEditorScreen(
                         val undoHint = if (current.undoable && undoStack.isNotEmpty()) "，可撤销" else ""
                         Text(
                             text = current.text + undoHint,
-                            color = MiuixTheme.colorScheme.primary,
+                            color = miuixGlassAccent(),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 2,
@@ -666,7 +684,7 @@ internal fun MiuixRouteEditorScreen(
                             }
                             withStyle(
                                 SpanStyle(
-                                    color = MiuixTheme.colorScheme.primary,
+                                    color = miuixGlassAccent(),
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 ),
@@ -678,7 +696,7 @@ internal fun MiuixRouteEditorScreen(
                             }
                             withStyle(
                                 SpanStyle(
-                                    color = MiuixTheme.colorScheme.primary,
+                                    color = miuixGlassAccent(),
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 ),
@@ -702,7 +720,7 @@ internal fun MiuixRouteEditorScreen(
                         color = if (previewTrack != null) {
                             MiuixTheme.colorScheme.onSurface
                         } else {
-                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            miuixGlassSecondary()
                         },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
@@ -749,7 +767,7 @@ internal fun MapLayerTogglePill(
             MiuixTheme.colorScheme.surfaceContainerHigh
         },
         contentColor = if (satelliteMap) {
-            MiuixTheme.colorScheme.primary
+            miuixGlassAccent()
         } else {
             MiuixTheme.colorScheme.onSurface
         },

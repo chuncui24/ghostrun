@@ -26,6 +26,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.ghostrun.core.route.Track
+import com.ghostrun.app.ui.common.rememberRouteReorderState
+import com.ghostrun.app.ui.common.routeReorderContainer
+import com.ghostrun.app.ui.common.routeReorderItem
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.icons.CouiIcons
@@ -60,10 +63,20 @@ internal fun CouiRouteListScreen(
     onOpenRecord: () -> Unit,
     onRenameTrack: (String, String) -> Unit,
     onDeleteTrack: (String) -> Unit,
+    /** 长按拖拽排序：把第 from 条移到第 to 条（移动后的下标）。 */
+    onMoveTrack: (Int, Int) -> Unit = { _, _ -> },
     scrollState: ScrollState = rememberScrollState(),
 ) {
     var renameTarget by remember { mutableStateOf<Track?>(null) }
     var deleteTarget by remember { mutableStateOf<Track?>(null) }
+    // COUI 的路线 Group 直接相邻，没有 Arrangement.spacedBy；间距按 0 计。
+    val reorder = rememberRouteReorderState(
+        tracks = tracks,
+        onMove = onMoveTrack,
+        spacing = 0.dp,
+        scrollState = scrollState,
+    )
+    val displayTracks = reorder.items
 
     CouiPageScaffold(
         title = "路径",
@@ -94,9 +107,10 @@ internal fun CouiRouteListScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .couiVerticalScroll(scrollState)
+                .routeReorderContainer(reorder)
                 .padding(bottom = 112.dp),
         ) {
-            if (tracks.isEmpty()) {
+            if (displayTracks.isEmpty()) {
                 Group(footer = "点右上角「新建路线」手绘一条，或点录制按钮采集真实 GPS 轨迹。") {
                     Item(
                         onClick = onCreateRoute,
@@ -112,9 +126,9 @@ internal fun CouiRouteListScreen(
                     )
                 }
             } else {
-                tracks.forEach { track ->
+                displayTracks.forEachIndexed { index, track ->
                     val selected = track.id == activeTrackId
-                    Group {
+                    Group(modifier = Modifier.routeReorderItem(reorder, index)) {
                         Item(
                             onClick = { onSelectTrack(track.id) },
                             icon = if (selected) {
@@ -203,7 +217,7 @@ internal fun CouiRouteListScreen(
 
             Spacer(Modifier.height(12.dp))
             CouiText(
-                text = "点卡片切换当前路线；选中后可编辑、模拟、重命名或删除。录制会追加为新路线，不覆盖旧路线。",
+                text = "长按卡片可拖动排序；点卡片切换当前路线，选中后可编辑、模拟、重命名或删除。录制会追加为新路线，不覆盖旧路线。",
                 kind = CouiTextKind.GroupFooter,
                 color = CouiTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),

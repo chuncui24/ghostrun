@@ -197,18 +197,18 @@ internal fun MiuixRouteRecordScreen(
                             !permissionGranted -> "未授予定位权限" to GhostStatusColors.danger
                             !gpsProviderEnabled -> "系统 GPS 未开启" to GhostStatusColors.warning
                             recordingState.phase == RecordingPhase.RECORDING ->
-                                "录制中 · 已关闭模拟注入" to MiuixTheme.colorScheme.primary
+                                "录制中 · 已关闭模拟注入" to miuixGlassAccent()
                             recordingState.phase == RecordingPhase.PAUSED ->
                                 "已暂停 · 已关闭模拟注入" to GhostStatusColors.warning
                             recordingState.currentLocation != null ->
                                 "GPS 就绪 · 仅真实定位" to GhostStatusColors.success
                             else ->
-                                "搜星定位中 · 仅真实定位" to MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                "搜星定位中 · 仅真实定位" to miuixGlassSecondary()
                         }
                         Text(
                             text = statusText,
                             color = statusColor,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                         )
                     }
                 }
@@ -297,7 +297,7 @@ internal fun MiuixRouteRecordScreen(
                     }
                     Text(
                         text = hintText,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        color = miuixGlassSecondary(),
                         fontSize = 12.sp,
                     )
                 }
@@ -440,7 +440,7 @@ internal fun FollowLocationPill(
             MiuixTheme.colorScheme.surfaceContainerHigh
         },
         contentColor = if (following) {
-            MiuixTheme.colorScheme.primary
+            miuixGlassAccent()
         } else {
             MiuixTheme.colorScheme.onSurface
         },
@@ -458,8 +458,8 @@ private fun RecordStatCell(label: String, value: String, modifier: Modifier = Mo
         )
         Text(
             text = label,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            fontSize = 11.sp,
+            color = miuixGlassSecondary(),
+            fontSize = 12.sp,
         )
     }
 }

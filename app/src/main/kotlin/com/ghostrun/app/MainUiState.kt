@@ -124,6 +124,9 @@ interface MainUiActions {
     fun onSelectTrack(id: String)
     fun onRenameTrack(id: String, name: String)
     fun onDeleteTrack(id: String)
+
+    /** 长按拖拽排序：把第 [fromIndex] 条路线移到 [toIndex]（移动后的下标）。 */
+    fun onMoveTrack(fromIndex: Int, toIndex: Int)
     fun onCreateTrack()
     fun onSaveRecordedTrack(track: Track)
 
