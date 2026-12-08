@@ -41,7 +41,7 @@ Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本
 3. 取该线**最新的 `v*` 正式 tag**，patch 号 +1；还没有 `v*` 时以最新 `android-v*` 为迁移基线；
 4. 创建并推送 `vX.Y.Z` tag；
 5. 显式 dispatch `release.yml`；
-6. `release.yml` 的 android / windows 两个 job 分别构建，publish job 合成**一个** GitHub Release（APK + 编辑器 zip + `SHA256SUMS.txt`），成功后把 README 的版本徽章和「当前版本」行回写成该版本。
+6. `release.yml` 的 android / windows 两个 job 分别构建，publish job 生成 **Android / Windows 分开的更新日志**，合成**一个** GitHub Release（APK + 编辑器 zip + `SHA256SUMS.txt`），成功后把 README 的版本徽章和「当前版本」行回写成该版本。
 
 哪些改动会发版：
 
@@ -52,6 +52,23 @@ Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本
 | `docs/**`、`.github/**`、`scripts/**`、README 等 | 不发 |
 
 纯文档、纯 CI 的 PR 不会产生 Release；连续合并多个 PR 时 `auto-release` 排队执行，后一个 run 能读到前一个刚推的 tag，不会撞版本。
+
+### 更新日志怎么分端
+
+Release 正文由 `scripts/release-notes.py` 生成，固定两段：
+
+- **Android 更新日志**：`base..tag` 里改到 `app/`、`core/`、`gradle/`、根构建文件的非 merge 提交；
+- **Windows 更新日志**：改到 `editor/`、`core/`、`gradle/`、根构建文件的提交。
+
+`core/` 与根 Gradle 配置两端共用，改了两端都会列；`docs/`、`.github/`、`scripts/` 以及 `ci / docs / test / style` 类型的提交（只影响开发流程）不进日志。
+
+基线怎么取：
+
+- 已经有统一 `v*` tag：两端都从上一个统一 tag 算起（如 `v0.6.5...v0.6.6`）；
+- 首个统一版本：Android 回到 `android-v*`、Windows 回到 `windows-v*`，迁移时不丢改动；
+- 每个分段末尾附该平台的完整 compare 链接。
+
+重跑某个已发布版本时：最新正式 tag 会刷新 Release 正文，旧版本只覆盖附件、保留原说明。
 
 版本示例：
 
