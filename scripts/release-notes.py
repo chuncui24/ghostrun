@@ -103,12 +103,12 @@ def render_section(
         else:
             lines.append("- 首个版本，暂无对比基线。")
         lines.append("")
-        return lines
+    else:
+        for sha, subject in commits:
+            url = f"https://github.com/{repo}/commit/{sha}"
+            lines.append(f"- {subject}（[{sha[:7]}]({url})）")
+        lines.append("")
 
-    for sha, subject in commits:
-        url = f"https://github.com/{repo}/commit/{sha}"
-        lines.append(f"- {subject}（[{sha[:7]}]({url})）")
-    lines.append("")
     if base:
         compare = f"https://github.com/{repo}/compare/{base}...{tag}"
         lines.append(f"**完整对比**：[{base}...{tag}]({compare})")
