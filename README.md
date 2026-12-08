@@ -145,6 +145,7 @@ build.cmd :editor:packageEditor   # jpackage 出 Windows app-image（GhostRunEdi
 | [docs/editor-dejfx-migration.md](./docs/editor-dejfx-migration.md) | 编辑器去 JavaFX、改浏览器前端的方案 |
 | [docs/research-fuckschoolrun.md](./docs/research-fuckschoolrun.md) | 原工具的问题调研（为什么重写） |
 | [docs/research-health-connect-heart-rate.md](./docs/research-health-connect-heart-rate.md) | 心率拦截方案调研 |
+| [docs/research-mock-gnss-compass.md](./docs/research-mock-gnss-compass.md) | 模拟定位下 GNSS 信号为空 / 罗盘不跟随的原因剖析（#75） |
 | [study/apk-size/](./study/apk-size) | APK 体积拆解 |
 | [CONTRIBUTORS.md](./CONTRIBUTORS.md) | 主要贡献者与负责范围 |
 
