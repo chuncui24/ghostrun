@@ -120,8 +120,10 @@ val packageEditor by tasks.registering(Exec::class) {
     // 允许用 -Dghostrun.jpackage.dest 覆盖到 ASCII 目录
     val destRoot: File = (project.findProperty("ghostrun.jpackage.dest") as String?)?.let { File(it) } ?: defaultOut
     val appName = "GhostRunEditor"
-    // 桌面端版本号与手机端脱钩，从 1.0 起步；改这里要同步 LauncherUi.VERSION
-    val appVersion = "1.0.0"
+    // 桌面端版本号与手机端脱钩，从 1.0 起步。
+    // 发版由 CI 从 windows-v* tag 注入（-Pghostrun.editor.version）；
+    // jpackage 只接受数字版本，预发布后缀在 workflow 里会先剥掉。
+    val appVersion = (project.findProperty("ghostrun.editor.version") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0"
     // app-image（默认）/ exe / msi；只有可安装类型才支持快捷方式、菜单、安装目录选择
     val packageType: String = ((project.findProperty("ghostrun.jpackage.type") as String?) ?: "app-image").lowercase()
     val installer = packageType != "app-image"

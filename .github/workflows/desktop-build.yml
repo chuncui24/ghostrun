@@ -1,0 +1,93 @@
+# GhostRun —— Windows 桌面编辑器 CI（只打 editor，不碰 Android APK）
+#
+# 触发范围：
+#   - editor/** 改动：只跑本 workflow。
+#   - core/**、gradle/**、根 Gradle 配置：Android 与桌面共用，本 workflow 与 android-build.yml 都会跑。
+#   - app/** 改动不会触发本 workflow。
+#
+# 发版：windows-v* tag 触发 windows-release.yml，见 docs/release.md。
+#
+# 说明：
+#   - :editor:packageEditor 是 jpackage Exec 任务，默认出 Windows app-image（绿色免安装目录）。
+#   - packageEditor 捕获了 script 对象，无法写入配置缓存，因此显式 --no-configuration-cache。
+#   - jpackage 在非 ASCII 路径下会报「目标目录不可写」；GitHub runner 路径是 ASCII，不受影响。
+name: Desktop Editor Build
+
+on:
+  pull_request:
+    paths:
+      - "editor/**"
+      - "core/**"
+      - "gradle/**"
+      - "gradlew"
+      - "gradlew.bat"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - "local.properties.example"
+      - ".github/workflows/desktop-build.yml"
+  push:
+    branches: [ main ]
+    paths:
+      - "editor/**"
+      - "core/**"
+      - "gradle/**"
+      - "gradlew"
+      - "gradlew.bat"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - "local.properties.example"
+      - ".github/workflows/desktop-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  desktop-editor:
+    name: Package desktop editor (Windows app-image)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Prepare local.properties (sdk.dir + AMap web keys from Secrets)
+        shell: pwsh
+        run: |
+          "sdk.dir=$env:ANDROID_SDK_ROOT" | Out-File -Encoding ascii local.properties
+          "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" | Out-File -Encoding ascii -Append local.properties
+          "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" | Out-File -Encoding ascii -Append local.properties
+
+      - name: Unit tests + build app-image (jpackage)
+        run: ./gradlew :core:manualTest :editor:manualTest :editor:packageEditor "-Pghostrun.repos=central" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+
+      - name: Check app-image exists
+        shell: pwsh
+        run: |
+          $src = "editor/build/jpackage/GhostRunEditor"
+          if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
+          Get-ChildItem $src | Select-Object -First 5 Name
+
+      # 直接上传目录：artifact 解压即得 GhostRunEditor/，少一次完整压缩。
+      - name: Upload desktop editor artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ghostrun-editor-windows
+          path: editor/build/jpackage/GhostRunEditor
+          if-no-files-found: error
+          compression-level: 1

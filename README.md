@@ -96,15 +96,16 @@ build.cmd :editor:packageEditor   # jpackage 出 Windows app-image（GhostRunEdi
 
 ## 云编译
 
-`.github/workflows/android-build.yml` 三个 job：
+两端拆成独立 workflow，改动互不触发：
 
-| Job | 内容 | 产物 |
-|---|---|---|
-| Compile + unit tests | `:core:manualTest` + `:editor:manualTest` | — |
-| Assemble release APK | `:app:assembleRelease` + `apksigner verify` | `ghostrun-release-arm64` |
-| Package desktop editor | `:editor:packageEditor` | `ghostrun-editor-windows` |
+| Workflow | 触发 | 内容 | 产物 |
+|---|---|---|---|
+| `android-build.yml` | `app/**`、`keystore/**` 或 Android 相关 Gradle 改动 | `:core:manualTest` + `:app:assembleRelease` | `ghostrun-release-arm64` |
+| `desktop-build.yml` | `editor/**` 或 Windows 相关 Gradle 改动 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor` | `ghostrun-editor-windows` |
 
-高德 Key 从仓库 Secrets 注入：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`；未配置时为空字符串，构建照常、地图不可用。纯文档改动（`*.md`、`docs/`、`study/`）不触发编译。
+`core/**` 与根 Gradle 配置两端共用，改动时两个 workflow 都会跑。纯文档改动（`*.md`、`docs/`、`study/`）不触发编译。高德 Key 从仓库 Secrets 注入：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`；未配置时为空字符串，构建照常、地图不可用。
+
+发版：推 `android-v*` / `windows-v*` tag，对应 release workflow 自动构建并创建 GitHub Release。完整流程、tag 规则和一次性配置见 [docs/release.md](./docs/release.md)。
 
 ## 模块
 

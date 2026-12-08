@@ -5,9 +5,11 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// 版本号：每次发布把 minor 递增（0.1 → 0.2 → …），versionCode 同步 +1。
-val appVersionName = "0.6.0"
-val appVersionCode = 6
+// 版本号：本机默认 0.6.0 / versionCode 6。
+// 发版由 CI 从 android-v* tag 注入（-Pghostrun.versionName / -Pghostrun.versionCode），
+// 不再需要为每次发版手改这个文件；本机直接构建仍走下面的默认值。
+val appVersionName = providers.gradleProperty("ghostrun.versionName").orNull ?: "0.6.0"
+val appVersionCode = providers.gradleProperty("ghostrun.versionCode").orNull?.toIntOrNull() ?: 6
 
 // 编译时间戳：写入 versionName 后缀与 BuildConfig，方便在 APK / 应用信息里辨认构建产物。
 //
