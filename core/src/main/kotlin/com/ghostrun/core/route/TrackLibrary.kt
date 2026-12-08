@@ -55,6 +55,21 @@ data class TrackLibrary(
     fun select(id: String): TrackLibrary =
         if (tracks.any { it.id == id }) copy(activeTrackId = id) else this
 
+    /**
+     * 长按拖拽排序：把 [fromIndex] 的路线移动到 [toIndex]。
+     *
+     * [toIndex] 按「移动后」的列表下标计（与拖拽落点看到的顺序一致）；
+     * 越界或原地不动时原样返回，[activeTrackId] 不受影响。
+     */
+    fun move(fromIndex: Int, toIndex: Int): TrackLibrary {
+        if (fromIndex !in tracks.indices || toIndex !in tracks.indices) return this
+        if (fromIndex == toIndex) return this
+        val next = tracks.toMutableList()
+        val moved = next.removeAt(fromIndex)
+        next.add(toIndex, moved)
+        return copy(tracks = next)
+    }
+
     /** 重命名；name 去空白后为空则用「未命名路线」。 */
     fun rename(id: String, name: String): TrackLibrary {
         val safe = name.trim().ifBlank { "未命名路线" }

@@ -32,6 +32,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.ghostrun.core.route.Track
+import com.ghostrun.app.ui.common.rememberRouteReorderState
+import com.ghostrun.app.ui.common.routeReorderContainer
+import com.ghostrun.app.ui.common.routeReorderItem
 import java.util.Locale
 
 /**
@@ -54,15 +57,25 @@ internal fun M3eRouteListScreen(
     onOpenRecord: () -> Unit,
     onRenameTrack: (String, String) -> Unit,
     onDeleteTrack: (String) -> Unit,
+    /** 长按拖拽排序：把第 from 条移到第 to 条（移动后的下标）。 */
+    onMoveTrack: (Int, Int) -> Unit = { _, _ -> },
     scrollState: ScrollState,
 ) {
     var renameTarget by remember { mutableStateOf<Track?>(null) }
     var deleteTarget by remember { mutableStateOf<Track?>(null) }
+    // 与列表 Arrangement.spacedBy(M3eSpace.d10) 保持一致，让位距离才准确。
+    val reorder = rememberRouteReorderState(
+        itemCount = tracks.size,
+        onMove = onMoveTrack,
+        spacing = M3eSpace.d10,
+        scrollState = scrollState,
+    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
+            .routeReorderContainer(reorder)
             .padding(horizontal = M3eSpace.d20)
             .padding(top = M3eSpace.d16, bottom = M3eSpace.d24),
         verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
@@ -98,9 +111,12 @@ internal fun M3eRouteListScreen(
             }
         }
 
-        tracks.forEach { track ->
+        tracks.forEachIndexed { index, track ->
             val selected = track.id == activeTrackId
-            M3eCard(onClick = { onSelectTrack(track.id) }) {
+            M3eCard(
+                modifier = Modifier.routeReorderItem(reorder, index),
+                onClick = { onSelectTrack(track.id) },
+            ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(M3eSpace.d18),
                     verticalArrangement = Arrangement.spacedBy(M3eSpace.d8),
@@ -187,7 +203,7 @@ internal fun M3eRouteListScreen(
         }
 
         Text(
-            text = "点卡片切换当前路线；选中后可编辑、模拟、重命名或删除。",
+            text = "长按卡片可拖动排序；点卡片切换当前路线，选中后可编辑、模拟、重命名或删除。",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = LocalTextStyle.current.merge(M3eType.caption),
             modifier = Modifier.padding(horizontal = M3eSpace.d4),

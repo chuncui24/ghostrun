@@ -126,6 +126,8 @@ fun CouiMainScreen(
     onSelectTrack: (String) -> Unit = {},
     onRenameTrack: (String, String) -> Unit = { _, _ -> },
     onDeleteTrack: (String) -> Unit = {},
+    /** 长按拖拽排序：把第 from 条移到第 to 条（移动后的下标）。 */
+    onMoveTrack: (Int, Int) -> Unit = { _, _ -> },
     onCreateTrack: () -> Unit = {},
     onConfigChange: (SimulationConfig) -> Unit,
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit = {},
@@ -478,6 +480,7 @@ fun CouiMainScreen(
                                     },
                                     onRenameTrack = onRenameTrack,
                                     onDeleteTrack = onDeleteTrack,
+                                    onMoveTrack = onMoveTrack,
                                 )
     
                                 else -> CouiSettingsScreen(
