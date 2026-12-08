@@ -1921,3 +1921,66 @@ Miuix 主题下，OOBE 五页之间切换时整屏先暗一下再亮回来：深
 - 根因：`openSimulateTick` 是全局一次性事件计数。OOBE 显示时主壳没有组合，没有消费者；通知入口已经把 tick +1，等 `showOobe` 变 false，三套主壳的 `LaunchedEffect(openSimulateTick)` 在首次组合时把历史 tick 当新事件消费。
 - 修复：`MainViewModel.handleIntent` 在 `showOobe` 为 true 时只清掉 `EXTRA_OPEN_SIMULATE`、不累加 tick；`onOpenOobe` 与 `onFinishOobe` 都把 tick 清零。OOBE 期间的通知入口被吞掉，引导结束一定落在首页；非 OOBE 场景点通知仍会进路线模拟。
 - 同步补充 `MainUiState.openSimulateTick` 的语义注释，避免后续主壳再把「首次组合时的旧 tick」当事件。
+
+## 65. 通知样式二选一：实况通知 / 小米超级岛（2026-12-08 第二十七轮）
+
+### 65.1 设置入口
+
+- 设置首页新增「通知」分类（stage 9），三套 UI（Miuix / MD3E / COUI）同层级；子页只有一项「通知样式」。
+- `SettingsStore.notificationStyle` 落盘（`notification_style`，默认 `LIVE_UPDATE`），`MainUiState` / `SettingsState` / `SettingsActions` 全链路透传（与 `hideInRecents` 同一条管线）。
+- 选「实况通知」：走 Android 16 QPR2+ `Notification.ProgressStyle`（系统绘制卡片）；系统不支持或用户关闭了实况通知时退化为普通常驻通知。
+- 选「小米超级岛」：走 `miui.focus.param` 焦点通知；`pushIsland()` 在非超级岛模式下会主动 `HyperIsland.cancel()`，返回时不再残留上一轮的岛卡片。
+- 运行中切换样式：设置页发一次 `ACTION_UPDATE_CONFIG`，Service 读到 `notificationStyle` 变化后立刻重发通知（`syncNotificationMode()`），不等下一次 tick；其余配置更新不会反复重发，避免滑条拖动时刷屏。
+
+### 65.2 超级岛卡片对齐实况通知
+
+- 标题统一为 `GhostRun`，正文改成「`模拟中 · 0.02km · 步幅 1.15m`」，与实况通知「应用名 + 一行状态」的层级一致；不再用「GhostRun 模拟定位」这种把状态写进标题的写法。
+- 底部两列提示从「状态 / 里程」改成「步频 / 速度」；加上正文里的里程、步幅，四类指标（步频、步幅、速度、里程）在岛卡片上全部可见。实况通知卡片由系统排版，正文只保留「状态 · 里程 · 步频」，步幅 / 速度不硬塞。
+- 暂停 / 停止按钮图标按系统操作键的视觉重量重画：暂停条 2.6dp 宽 × 12dp 高，停止方块 9.6dp（2dp 圆角）。旧版 4×14 白条与 12×12 实心方块在岛卡片里会被放大成巨型白块。
+- 速度口径与模拟器一致：`clampSpeed(speedForCadence(cadence) * linkRatio)`，LINKED 模式才乘联动比例。
+
+### 65.3 验收
+
+- `build.cmd check` 全绿。
+- 真机：切到「小米超级岛」后状态栏只出现一张岛卡片，正文四类指标齐全，按钮与录音卡片同尺寸；切回「实况通知」后岛立即消失，恢复系统实况卡片。
+
+## 66. 超级岛按钮对齐系统秒表 + 卡片品牌图标（2026-12-08 第二十八轮）
+
+### 66.1 按钮改成「圆底 + 白色图形」
+
+- 实机反馈：上一轮把字形缩到 2.6dp，系统仍按按钮控件尺寸整块放大，最后得到「大块白」——说明系统把 `actions[]` 引用的 Notification.Action 图标当作完整按钮素材绘制，图标里没画底色就没有按钮边界。
+- 现在在图标里直接画圆形底：暂停 / 继续是深灰圆底（`#4D4D4D`）+ 白色双竖条 / 三角，停止是品牌蓝圆底（`#3482FF`）+ 白色圆角方块，形态与系统秒表卡片一致。
+- 仍走方式一（`miui.focus.actions` Bundle + Notification.Action），不改 `actionIntent`，不引入 exported Receiver/Service，点击链路保持 `PendingIntent.getService`。
+
+### 66.2 展开卡片换成秒表同款模板（头像在左上角）
+
+- 之前卡片是模板 9（文本组件 2 + 识别图形组件 1 + 按钮组件 2）：识别图形的槽位在右上角、只有 24dp，左上角天然是空的，塞不进品牌图标。
+- 现在改用模板 12「IM 图文组件 + 按钮组件 1」：左侧 48dp 圆头像（`chatInfo.picProfile`，映射 `R.mipmap.ic_launcher`），右侧圆形按钮，和系统秒表卡片同一结构。
+- 四类指标重新分配：标题 =「模拟中 · 74步/分」，副标题 =「5m · 3.8km/h · 步幅85cm」；`hintInfo` 两列与 `baseInfo` 一起移除，避免旧版模板的槽位干扰。
+- 第一版把四个数值塞进一行，实机在「3.7km/h」后被系统截断；按钮两侧的文字区只有约 150dp，所以拆成「状态+步频」「里程+速度+步幅」，步幅改用 cm 省宽度。
+
+### 66.3 验收
+
+- 真机：展开卡片左侧出现 GhostRun 品牌图标；暂停 / 停止为灰 / 蓝圆形按钮，与秒表卡片同一视觉语言。
+- 点击继续 / 暂停 / 停止仍能正常驱动 Service。
+
+## 67. 路径录制接入超级岛 + 退出确认重复弹出（2026-12-08 第二十九轮）
+
+### 67.1 录制也尊从「通知样式」
+
+- `RouteRecordingService` 以前无条件走 `Notification.ProgressStyle` 实况通知，设置里选「小米超级岛」对录制不生效。
+- 现在 `buildNotification` 的 `live` 增加 `notificationStyle == LIVE_UPDATE` 门控；`updateNotification` 每次重读设置并调用 `syncIsland()`：
+  - 选超级岛且处于录制 / 暂停：前台保留普通常驻通知（系统要求），另发 id=2001 的岛卡片；
+  - 其余情况：`HyperIsland.cancel()`，不残留上一轮的岛。
+- 岛卡片沿用模板 12：头像 + 「录制中 · 420m」+「128点 · 12:34」，按钮打 `RouteRecordingService` 的暂停 / 停止；停止或销毁时撤岛。
+- `HyperIsland` 内部抽成通用 `Card`，模拟与录制共用 `post()` / `buildParams()`，不再各写一套 JSON。
+
+### 67.2 退出录制确认框重复弹出
+
+- 根因：`MiuixRouteRecordScreen` 的 `LaunchedEffect(exitPromptTick)` 只看 `tick > 0`；外层计数退出后不归零，第二次进入录制页首次组合就弹框。
+- 改为记录 `lastPromptTick`，只在计数「变化」时弹（MD3E / COUI 已是此写法）。
+
+### 67.3 验收
+
+- 设置选「小米超级岛」→ 开始录制，状态栏只出现岛卡片（头像 + 里程 + 点数 / 用时 + 暂停 / 停止）。
+- 录制中点「放弃退出」退回列表，再次进入录制页不再自动弹「退出路径录制？」。

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
@@ -75,6 +76,7 @@ import com.ghostrun.app.R
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
+import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
@@ -170,6 +172,10 @@ internal fun M3eSettingsScreen(
             )
         }
 
+        9 -> M3eSubPage(title = "通知", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+            M3eNotificationSection(state, actions)
+        }
+
         else -> M3eSettingsHome(
             onOpenCategory = onStageChange,
             onOpenOobe = actions.onOpenOobe,
@@ -199,7 +205,7 @@ private fun M3eSettingsHome(
         // SukiSU Nova 的 MD3E 设置首页：每一类是一段独立 Surface，
         // 外层 24dp、内层 6dp 圆角 + 2dp 缝，比「一张大卡 + 分隔线」更像一摞胶囊。
         M3eSegmentedGroup {
-            M3eSegment(index = 0, count = 7) {
+            M3eSegment(index = 0, count = 8) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Speed,
                     title = "配速",
@@ -207,7 +213,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(1) },
                 )
             }
-            M3eSegment(index = 1, count = 7) {
+            M3eSegment(index = 1, count = 8) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Favorite,
                     title = "心率",
@@ -215,7 +221,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(2) },
                 )
             }
-            M3eSegment(index = 2, count = 7) {
+            M3eSegment(index = 2, count = 8) {
                 M3eCategoryRow(
                     icon = Icons.Filled.GpsFixed,
                     title = "GNSS 仿真噪声",
@@ -223,7 +229,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(3) },
                 )
             }
-            M3eSegment(index = 3, count = 7) {
+            M3eSegment(index = 3, count = 8) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Wifi,
                     title = "反检测（WiFi）",
@@ -231,7 +237,15 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(4) },
                 )
             }
-            M3eSegment(index = 4, count = 7) {
+            M3eSegment(index = 4, count = 8) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Notifications,
+                    title = "通知",
+                    subtitle = "实况通知 / 小米超级岛二选一",
+                    onClick = { onOpenCategory(9) },
+                )
+            }
+            M3eSegment(index = 5, count = 8) {
                 M3eCategoryRow(
                     icon = Icons.Filled.VisibilityOff,
                     title = "隐身",
@@ -239,7 +253,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(8) },
                 )
             }
-            M3eSegment(index = 5, count = 7) {
+            M3eSegment(index = 6, count = 8) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Layers,
                     title = "注入作用域",
@@ -247,7 +261,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(7) },
                 )
             }
-            M3eSegment(index = 6, count = 7) {
+            M3eSegment(index = 7, count = 8) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Palette,
                     title = "主题设置",
@@ -620,6 +634,33 @@ private fun M3eWifiSection(
                         1 -> WifiBlockMode.SYSTEM_OFF
                         else -> WifiBlockMode.HOOK_TARGET
                     },
+                )
+            },
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 分类 9：通知
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun M3eNotificationSection(state: SettingsState, actions: SettingsActions) {
+    M3eCard {
+        M3ePickerRow(
+            title = "通知样式",
+            selectedLabel = when (state.notificationStyle) {
+                NotificationStyle.LIVE_UPDATE -> "实况通知"
+                NotificationStyle.HYPER_ISLAND -> "小米超级岛"
+            },
+            subtitle = "二选一：同一时间只发一种岛卡片",
+            options = listOf(
+                "实况通知" to "系统原生进度卡片，排版由 HyperOS 决定",
+                "小米超级岛" to "焦点通知模板，可显示步频 / 步幅 / 速度 / 里程",
+            ),
+            onSelect = { idx ->
+                actions.onNotificationStyleChange(
+                    if (idx == 0) NotificationStyle.LIVE_UPDATE else NotificationStyle.HYPER_ISLAND,
                 )
             },
         )

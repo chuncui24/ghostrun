@@ -3,6 +3,7 @@ package com.ghostrun.app
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
+import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsState
@@ -51,6 +52,8 @@ data class MainUiState(
     val wifiBlockMode: WifiBlockMode = WifiBlockMode.OFF,
     /** 隐身：从「最近任务」里隐藏本应用（Activity 任务级，不影响通知栏）。 */
     val hideInRecents: Boolean = false,
+    /** 通知样式：实况通知 / 小米超级岛二选一。 */
+    val notificationStyle: NotificationStyle = NotificationStyle.LIVE_UPDATE,
     val recordingState: TrackRecorderState = TrackRecorderState(),
     val gpsProviderEnabled: Boolean = true,
     val simPoint: GeoPoint? = null,
@@ -106,6 +109,7 @@ data class MainUiState(
         useSatelliteMap = useSatelliteMap,
         wifiBlockMode = wifiBlockMode,
         hideInRecents = hideInRecents,
+        notificationStyle = notificationStyle,
     )
 }
 
@@ -136,6 +140,9 @@ interface MainUiActions {
 
     /** 隐身：最近任务里是否隐藏本应用。 */
     fun onHideInRecentsChange(enabled: Boolean)
+
+    /** 通知样式：实况通知 / 小米超级岛二选一。 */
+    fun onNotificationStyleChange(style: NotificationStyle)
 
     /** 重新进入首次启动引导（issue #30）。 */
     fun onOpenOobe()

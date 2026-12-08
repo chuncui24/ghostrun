@@ -17,6 +17,7 @@ import androidx.lifecycle.viewModelScope
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
+import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.location.MockLocationPermission
@@ -67,6 +68,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
             useSatelliteMap = settings.useSatelliteMap,
             wifiBlockMode = settings.wifiBlockMode,
             hideInRecents = settings.hideInRecents,
+            notificationStyle = settings.notificationStyle,
             // 首次启动（或升级到本版本后第一次启动）主动弹一次引导，完成即落盘（issue #30）。
             showOobe = !settings.oobeCompleted,
         ),
@@ -654,6 +656,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     override fun onHideInRecentsChange(enabled: Boolean) {
         _uiState.update { it.copy(hideInRecents = enabled) }
         settings.hideInRecents = enabled
+    }
+
+    override fun onNotificationStyleChange(style: NotificationStyle) {
+        _uiState.update { it.copy(notificationStyle = style) }
+        settings.notificationStyle = style
+        val state = _uiState.value
+        if (state.running || state.paused) {
+            // 运行中切换：立刻让 Service 重发通知 / 撤掉另一种卡片，不等下一次 tick。
+            val context = getApplication<Application>()
+            val intent = Intent(context, MockLocationService::class.java).apply {
+                action = MockLocationService.ACTION_UPDATE_CONFIG
+                putSimulationConfigExtras(state.config)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
     }
 
     override fun onOpenOobe() {

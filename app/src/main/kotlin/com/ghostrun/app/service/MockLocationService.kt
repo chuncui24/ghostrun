@@ -23,6 +23,7 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.ghostrun.app.MainActivity
 import com.ghostrun.app.R
+import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.util.WifiRootController
 import com.ghostrun.core.geo.GeoPoint
@@ -68,6 +69,8 @@ class MockLocationService : Service() {
 
     private var simulator: TrackSimulator? = null
     private var config: SimulationConfig = SimulationConfig()
+    /** 通知样式：实况通知 / 小米超级岛二选一（设置页「通知」）。 */
+    private var notificationStyle: NotificationStyle = NotificationStyle.LIVE_UPDATE
     private var latestHeartRateBpm: Int = 0
     private var running = false
     private var paused = false
@@ -130,6 +133,7 @@ class MockLocationService : Service() {
         createNotificationChannel()
         liveUpdateSupported = LiveUpdate.isSupported(this)
         islandSupported = HyperIsland.isSupported()
+        notificationStyle = settingsStore.notificationStyle
         if (islandSupported) {
             // 只查协议版本；canShowFocus 是 ContentProvider 调用，别在主线程碰。
             android.util.Log.i(TAG, "hyper island supported: protocol=${HyperIsland.focusProtocol(this)}")
@@ -157,6 +161,8 @@ class MockLocationService : Service() {
                 saveProgress()
                 publishProgress()
                 broadcastState()
+                // 设置页改了通知样式时立刻换卡片；其余配置更新不动通知，避免滑条拖动时反复重发。
+                if (refreshNotificationStyle()) syncNotificationMode()
             }
 
             ACTION_START -> {
@@ -408,7 +414,7 @@ class MockLocationService : Service() {
         // 统一收尾（幂等）：停引擎 + unregister(gps+network) + 落盘复位 + 还原 WiFi
         shutdownInternal()
         // 服务没了，岛也不该继续挂在前台（cancel 对不存在的通知是 no-op）
-        HyperIsland.cancel(this)
+        cancelIslandIfAlone()
         releaseWakeLock()
         handlerThread.quitSafely()
         super.onDestroy()
@@ -582,7 +588,7 @@ class MockLocationService : Service() {
                 .apply()
         }
         updateNotification("已停止")
-        HyperIsland.cancel(this)
+        cancelIslandIfAlone()
         publishProgress()
         if (wasActive || resetProgress) broadcastState()
     }
@@ -687,7 +693,7 @@ class MockLocationService : Service() {
                 lastTickAt = 0L
                 _currentLocation.value = null
                 updateNotification("已完成")
-                HyperIsland.cancel(this@MockLocationService)
+                cancelIslandIfAlone()
                 lastGlobalWriteAt = 0L
                 saveProgress()
                 publishProgress()
@@ -887,7 +893,8 @@ class MockLocationService : Service() {
     @SuppressLint("NewApi")
     private fun buildNotification(text: String, promote: Boolean = false): Notification {
         val sim = simulator
-        val live = promote && liveUpdateSupported && sim != null
+        val live = promote && liveUpdateSupported && sim != null &&
+            notificationStyle == NotificationStyle.LIVE_UPDATE
         val progress = sim?.let {
             (it.progressInLoop * PROGRESS_MAX).roundToInt().coerceIn(0, PROGRESS_MAX)
         } ?: 0
@@ -1014,32 +1021,93 @@ class MockLocationService : Service() {
      * 「摘要态胶囊 / 展开卡片」出现；不支持时 [HyperIsland.update] 内部直接返回，
      * 不影响原有实况通知。
      */
+    /**
+     * 模拟服务退出时撤掉自己的岛。录制服务可能已接手同一张岛卡片（id 相同），
+     * 此时不能撤，否则录制岛会被模拟服务的 onDestroy 顺手清掉。
+     */
+    private fun cancelIslandIfAlone() {
+        if (!RouteRecordingService.isServiceActive.value) {
+            HyperIsland.cancel(this)
+        }
+    }
+
     private fun pushIsland() {
         if (!islandSupported) return
-        val sim = simulator ?: return
-        val meters = sim.currentTotalDistance
-        val distance = if (meters < 1000.0) {
-            "${meters.roundToInt()}m"
-        } else {
-            String.format(Locale.US, "%.2fkm", meters / 1000.0)
+        if (notificationStyle != NotificationStyle.HYPER_ISLAND) {
+            // 选了实况通知：把上一轮留下的岛撤掉，避免两张卡片同时出现。
+            cancelIslandIfAlone()
+            return
         }
+        val sim = simulator ?: return
+        val distance = formatDistance(sim.currentTotalDistance)
         val cadence = sim.currentCadence.roundToInt()
+        val stride = formatStride()
+        val speed = formatSpeed(sim.currentCadence)
         HyperIsland.update(
             this,
             HyperIsland.Snapshot(
-                title = "GhostRun 模拟定位",
+                // 正文与实况通知同层级：状态 · 里程 · 步幅；步频/速度放进底部两列。
                 content = if (paused) {
-                    "已暂停 · $distance"
+                    "已暂停 · $distance · 步幅 $stride"
                 } else {
-                    "模拟中 · $distance · $cadence 步/分"
+                    "模拟中 · $distance · 步幅 $stride"
                 },
                 stateLabel = if (paused) "已暂停" else "模拟中",
                 distanceLabel = distance,
-                paceLabel = "$cadence 步/分",
+                cadenceLabel = "${cadence}步/分",
+                speedLabel = speed,
+                strideLabel = stride,
                 aodLabel = if (paused) "已暂停" else distance,
                 paused = paused,
             ),
         )
+    }
+
+    /** 与服务里实时速度同一口径：[SimulationConfig.clampSpeed] 之后的 m/s。 */
+    private fun currentSpeedMps(cadenceSpm: Double): Double {
+        val linkedScale = if (config.pacingMode == com.ghostrun.core.sim.PacingMode.LINKED) {
+            config.linkRatio
+        } else {
+            1.0
+        }
+        return config.clampSpeed(config.speedForCadence(cadenceSpm) * linkedScale)
+    }
+
+    private fun formatDistance(meters: Double): String =
+        if (meters < 1000.0) {
+            "${meters.roundToInt()}m"
+        } else {
+            String.format(Locale.US, "%.2fkm", meters / 1000.0)
+        }
+
+    // 步幅用厘米：卡片文字区只有 ~150dp，「步幅0.85m」放不下，85cm 能完整显示。
+    private fun formatStride(): String = String.format(Locale.US, "%.0fcm", config.strideMeters * 100)
+
+    private fun formatSpeed(cadenceSpm: Double): String =
+        String.format(Locale.US, "%.1fkm/h", currentSpeedMps(cadenceSpm) * 3.6)
+
+    /** 重新读一次设置里的通知样式；返回是否发生变化。 */
+    private fun refreshNotificationStyle(): Boolean {
+        val latest = settingsStore.notificationStyle
+        if (latest == notificationStyle) return false
+        notificationStyle = latest
+        return true
+    }
+
+    /** 样式切换后立刻重发通知 / 撤岛，不必等下一次 tick。 */
+    private fun syncNotificationMode() {
+        val text = when {
+            running -> runningText()
+            paused -> pausedText()
+            else -> "准备中"
+        }
+        updateNotification(text)
+        if (notificationStyle == NotificationStyle.HYPER_ISLAND && (running || paused)) {
+            pushIsland()
+        } else {
+            // 切回实况通知后上一轮的岛还在系统里，这里立刻撤掉，不等下一次 tick。
+            cancelIslandIfAlone()
+        }
     }
 
     // ---------- 电源 ----------

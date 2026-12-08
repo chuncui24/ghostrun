@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
@@ -65,6 +66,7 @@ import kotlin.math.sin
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
+import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
@@ -116,7 +118,8 @@ import androidx.compose.foundation.layout.width
  * - stage 6 = 关于（应用名称、版本、说明与相关入口）
  * - stage 7 = 注入作用域（LSPosed 预设勾选 + 自定义包名，#41）
  * - stage 8 = 隐身（最近任务里隐藏本应用）
- * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观、6 关于、7 注入作用域、8 隐身
+ * - stage 9 = 通知（实况通知 / 小米超级岛二选一）
+ * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观、6 关于、7 注入作用域、8 隐身、9 通知
  *
  * stage 由 MainScreen 持有：系统手势返回与子页左上角按钮都通过
  * onStageChange(0) 退回设置主页，避免手势返回绕过子页层级直接跳首页。
@@ -206,6 +209,13 @@ internal fun MiuixSettingsScreen(
             )
         }
 
+        9 -> SettingsSubPage(topPadding = topPadding) {
+            NotificationSection(
+                notificationStyle = state.notificationStyle,
+                onNotificationStyleChange = actions.onNotificationStyleChange,
+            )
+        }
+
         else -> SettingsHome(
             onOpenCategory = onStageChange,
             onOpenAbout = onOpenAbout,
@@ -282,6 +292,13 @@ private fun SettingsHome(
                 subtitle = "模拟运行时的 WiFi 处理策略",
                 modifier = categoryRowModifier(4),
                 onClick = { onOpenCategory(4) },
+            )
+            SettingsCategoryRow(
+                icon = Icons.Filled.Notifications,
+                title = "通知",
+                subtitle = "实况通知 / 小米超级岛二选一",
+                modifier = categoryRowModifier(9),
+                onClick = { onOpenCategory(9) },
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.VisibilityOff,
@@ -898,6 +915,50 @@ private fun WifiSection(
                         }
                     )
                 },
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 分类 9：通知
+// ---------------------------------------------------------------------------
+
+/**
+ * 通知样式：实况通知 / 小米超级岛二选一。
+ *
+ * 两条通知不能同时开：实况通知由系统画卡片，超级岛走小米模板；同时发会出现两张岛卡片。
+ * 这里只决定「发哪一张」，系统不支持时两边都会退回普通常驻通知。
+ */
+@Composable
+private fun NotificationSection(
+    notificationStyle: NotificationStyle,
+    onNotificationStyleChange: (NotificationStyle) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            SettingsPickerRow(
+                title = "通知样式",
+                selectedLabel = when (notificationStyle) {
+                    NotificationStyle.LIVE_UPDATE -> "实况通知"
+                    NotificationStyle.HYPER_ISLAND -> "小米超级岛"
+                },
+                subtitle = "二选一：同一时间只发一种岛卡片，避免两张卡片互相打架",
+                options = listOf(
+                    "实况通知" to "系统原生进度卡片（Android 16 QPR2+），排版由 HyperOS 决定",
+                    "小米超级岛" to "HyperOS 3 焦点通知模板，可显示步频 / 步幅 / 速度 / 里程",
+                ),
+                onSelect = { idx ->
+                    onNotificationStyleChange(
+                        if (idx == 0) NotificationStyle.LIVE_UPDATE else NotificationStyle.HYPER_ISLAND,
+                    )
+                },
+            )
+            BasicComponent(
+                title = "说明",
+                summary = "「实况通知」的进度条、胶囊与暂停/停止按钮由系统绘制；" +
+                    "「小米超级岛」走 miui.focus.param 模板，指标更全，但需要 HyperOS 3+ 与焦点通知权限。" +
+                    "系统不支持时都退回普通常驻通知，不影响模拟与计步。",
             )
         }
     }

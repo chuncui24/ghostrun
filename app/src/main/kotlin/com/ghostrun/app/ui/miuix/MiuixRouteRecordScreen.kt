@@ -99,8 +99,13 @@ internal fun MiuixRouteRecordScreen(
         }
     }
 
+    // 只对「计数的变化」作出反应，而不是「计数 > 0」：
+    // 外层 recordExitPromptTick 退出录制页后不会归零，若只看 > 0，
+    // 第二次进入录制页会在 LaunchedEffect 首次执行时立刻弹出「退出路径录制？」。
+    var lastPromptTick by remember { mutableStateOf(exitPromptTick) }
     LaunchedEffect(exitPromptTick) {
-        if (exitPromptTick > 0) {
+        if (exitPromptTick != lastPromptTick && exitPromptTick > 0) {
+            lastPromptTick = exitPromptTick
             showDiscardDialog = true
         }
     }

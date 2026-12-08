@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  通知操作按钮：继续。
+  与暂停同一套视觉重量：三角形收到 6.6×12，不再顶满 24dp 画板。
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -6,5 +10,5 @@
     android:viewportHeight="24">
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M8,5v14l11,-7z" />
+        android:pathData="M9.2,6v12l6.6,-6z" />
 </vector>

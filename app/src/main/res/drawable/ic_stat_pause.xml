@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  通知操作按钮：暂停。
+  实机反馈「按钮太大」：旧版两条 4×14 的实心白条在岛卡片里被系统放大后像一整块白板。
+  这里把字形收到 2.6×12，并整体内缩，按钮视觉重量接近系统录音卡片的暂停键。
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -6,5 +11,5 @@
     android:viewportHeight="24">
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M6,19h4V5H6v14zM14,5v14h4V5h-4z" />
+        android:pathData="M7.7,6h2.6v12h-2.6zM13.7,6h2.6v12h-2.6z" />
 </vector>

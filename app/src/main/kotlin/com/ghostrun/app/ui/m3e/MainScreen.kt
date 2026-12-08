@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
+import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.home.rememberEnvironmentChecksState
@@ -120,6 +121,8 @@ fun MainScreen(
     wifiBlockMode: com.ghostrun.app.data.WifiBlockMode = com.ghostrun.app.data.WifiBlockMode.OFF,
     /** 隐身：最近任务里是否隐藏本应用。 */
     hideInRecents: Boolean = false,
+    /** 通知样式：实况通知 / 小米超级岛二选一。 */
+    notificationStyle: NotificationStyle = NotificationStyle.LIVE_UPDATE,
     recordingState: TrackRecorderState = TrackRecorderState(),
     gpsProviderEnabled: Boolean = true,
     mockPermission: Boolean,
@@ -145,6 +148,7 @@ fun MainScreen(
     onUseSatelliteMapChange: (Boolean) -> Unit = {},
     onWifiBlockModeChange: (com.ghostrun.app.data.WifiBlockMode) -> Unit = {},
     onHideInRecentsChange: (Boolean) -> Unit = {},
+    onNotificationStyleChange: (NotificationStyle) -> Unit = {},
     onStart: () -> Unit,
     onPause: () -> Unit = {},
     onResume: () -> Unit = {},
@@ -182,6 +186,7 @@ fun MainScreen(
         useSatelliteMap = useSatelliteMap,
         wifiBlockMode = wifiBlockMode,
         hideInRecents = hideInRecents,
+        notificationStyle = notificationStyle,
     )
     val settingsActions = SettingsActions(
         onConfigChange = onConfigChange,
@@ -195,6 +200,7 @@ fun MainScreen(
         onUseSatelliteMapChange = onUseSatelliteMapChange,
         onWifiBlockModeChange = onWifiBlockModeChange,
         onHideInRecentsChange = onHideInRecentsChange,
+        onNotificationStyleChange = onNotificationStyleChange,
         onOpenOobe = onOpenOobe,
     )
 

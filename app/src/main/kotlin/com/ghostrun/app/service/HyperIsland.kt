@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
@@ -21,20 +22,23 @@ import java.util.concurrent.atomic.AtomicLong
  * 实现形式抄自 NexioSchedule 的 `IslandNotificationHelper`：超级岛不是新的通知类型，
  * 而是一条带 `miui.focus.param` 扩展参数的原生通知——参数里按《小米超级岛模板库》
  * 拼 `param_v2`（通知属性 / 岛属性 / 大岛 / 小岛 / 焦点通知卡片），系统拿到后自己
- * 排版、自己做展开收起动画。这里只负责把「模拟中 / 已暂停 + 里程」翻译成这套 JSON。
+ * 排版、自己做展开收起动画。
  *
- * 几个从 NexioSchedule 抄来的关键细节：
+ * 卡片固定用模板 12（IM 图文组件 + 按钮组件 1）：左侧 48dp 圆头像、右侧圆形按钮，
+ * 和系统秒表卡片同一结构。模拟与路径录制共用这套模板，只是文案与按钮指向的服务不同。
+ *
+ * 几个关键细节：
  * 1. `islandFirstFloat = true` 首次出现就展开；`enableFloat = false` 后续更新不反复弹。
  * 2. `updatable = true` + `reopen = reopen`，同 id 的多次更新才会原地替换而不是被丢弃。
- * 3. `sequence` 递增，防止高频更新乱序（模拟是 1Hz 上下的刷新，很容易乱）。
- * 4. 小岛图标走 `miui.focus.pics` Bundle 里的 `miui.focus.pic_small`，不是 JSON 里给 URL。
- * 5. 暂停/停止按钮走 `miui.focus.actions` Bundle + `actions[]` 引用，避免自定义 Receiver
+ * 3. `sequence` 递增，防止高频更新乱序。
+ * 4. 头像走 `miui.focus.pics` Bundle 里的 `miui.focus.pic_card`，不是 JSON 里给 URL。
+ * 5. 按钮走 `miui.focus.actions` Bundle + `actions[]` 引用，避免自定义 Receiver
  *    带来的 `exported` 与厂商白名单问题。
  */
 internal object HyperIsland {
 
     private const val CHANNEL_ID = "ghostrun_island"
-    private const val CHANNEL_NAME = "超级岛 · 模拟定位"
+    private const val CHANNEL_NAME = "超级岛 · 模拟与录制"
     private const val BUSINESS_TAG = "ghostrun_sim"
     private const val NOTIFICATION_ID = 2001
 
@@ -42,17 +46,33 @@ internal object HyperIsland {
     private val sequenceCounter = AtomicLong(System.currentTimeMillis() / 1000L)
 
     /**
-     * 岛内容快照。只带「岛需要的那几个字」——摘要态每格只有十几个半角宽，
+     * 模拟进度快照。只带「岛需要的那几个字」——摘要态每格只有十几个半角宽，
      * 传长文案会被系统从尾部截断。
      */
     data class Snapshot(
-        val title: String,
         val content: String,
         val stateLabel: String,
         val distanceLabel: String,
-        val paceLabel: String,
+        val cadenceLabel: String,
+        val speedLabel: String,
+        val strideLabel: String,
         val aodLabel: String,
         val paused: Boolean,
+    )
+
+    /** 一张焦点通知卡片的全部内容：模拟与录制只是填不同的值、挂不同的按钮。 */
+    private class Card(
+        val notificationTitle: String,
+        val shadeText: String,
+        val smallIconRes: Int,
+        val title: String,
+        val content: String,
+        val capsuleTitle: String,
+        val capsuleContent: String,
+        val aodTitle: String,
+        val paused: Boolean,
+        val toggleIntent: PendingIntent,
+        val stopIntent: PendingIntent,
     )
 
     // ---------- 能力探测 ----------
@@ -92,7 +112,85 @@ internal object HyperIsland {
 
     // ---------- 发送 ----------
 
+    /**
+     * 模拟定位卡片：标题 = 状态 · 步频，正文 = 里程 · 速度 · 步幅（cm）。
+     * 卡片文字区在两只圆按钮之间只有 ~150dp，四个数值必须拆成「状态+步频」「里程+速度+步幅」两行，
+     * 挤在同一行会被系统从尾部截断（实机反馈「3.7km/h …」）。
+     */
     fun update(context: Context, snapshot: Snapshot) {
+        post(
+            context,
+            Card(
+                notificationTitle = "GhostRun",
+                shadeText = snapshot.content,
+                smallIconRes = R.drawable.ic_stat_run,
+                title = "${snapshot.stateLabel}·${snapshot.cadenceLabel}",
+                content = "${snapshot.distanceLabel}·${snapshot.speedLabel}·${snapshot.strideLabel}",
+                capsuleTitle = snapshot.stateLabel,
+                capsuleContent = snapshot.distanceLabel,
+                aodTitle = snapshot.aodLabel,
+                paused = snapshot.paused,
+                toggleIntent = serviceAction(
+                    context,
+                    MockLocationService::class.java,
+                    if (snapshot.paused) MockLocationService.ACTION_RESUME else MockLocationService.ACTION_PAUSE,
+                    REQ_TOGGLE,
+                ),
+                stopIntent = serviceAction(
+                    context,
+                    MockLocationService::class.java,
+                    MockLocationService.ACTION_STOP,
+                    REQ_STOP,
+                ),
+            ),
+        )
+    }
+
+    /** 路径录制卡片：状态 · 里程 / 点数 · 用时；按钮打到 [RouteRecordingService]。 */
+    fun updateRecording(
+        context: Context,
+        title: String,
+        content: String,
+        capsuleTitle: String,
+        capsuleContent: String,
+        aodTitle: String,
+        paused: Boolean,
+        shadeText: String,
+        startable: Boolean = false,
+    ) {
+        post(
+            context,
+            Card(
+                notificationTitle = "GhostRun 路径录制",
+                shadeText = shadeText,
+                smallIconRes = R.drawable.ic_stat_record,
+                title = title,
+                content = content,
+                capsuleTitle = capsuleTitle,
+                capsuleContent = capsuleContent,
+                aodTitle = aodTitle,
+                paused = paused || startable,
+                toggleIntent = serviceAction(
+                    context,
+                    RouteRecordingService::class.java,
+                    when {
+                        startable -> RouteRecordingService.ACTION_START
+                        paused -> RouteRecordingService.ACTION_RESUME
+                        else -> RouteRecordingService.ACTION_PAUSE
+                    },
+                    REQ_TOGGLE,
+                ),
+                stopIntent = serviceAction(
+                    context,
+                    RouteRecordingService::class.java,
+                    RouteRecordingService.ACTION_STOP,
+                    REQ_STOP,
+                ),
+            ),
+        )
+    }
+
+    private fun post(context: Context, card: Card) {
         if (!isSupported()) return
         ensureChannel(context)
 
@@ -100,16 +198,19 @@ internal object HyperIsland {
         val pics = Bundle().apply {
             putParcelable("miui.focus.pic_small", appIcon)
             putParcelable("miui.focus.pic_small_dark", appIcon)
+            // 展开卡片左上角的品牌图标（识别图形组件：建议 224×224 的大图）。
+            putParcelable("miui.focus.pic_card", appIcon)
+            putParcelable("miui.focus.pic_card_dark", appIcon)
         }
         val actions = Bundle().apply {
-            putParcelable("miui.focus.action_toggle", toggleAction(context, snapshot.paused))
-            putParcelable("miui.focus.action_stop", stopAction(context))
+            putParcelable("miui.focus.action_toggle", toggleAction(context, card.paused, card.toggleIntent))
+            putParcelable("miui.focus.action_stop", stopAction(context, card.stopIntent))
         }
 
         val builder = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_run)
-            .setContentTitle(snapshot.title)
-            .setContentText(snapshot.content)
+            .setSmallIcon(card.smallIconRes)
+            .setContentTitle(card.notificationTitle)
+            .setContentText(card.shadeText)
             .setContentIntent(contentIntent(context))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -122,7 +223,7 @@ internal object HyperIsland {
             )
 
         val notification = builder.build()
-        notification.extras.putString("miui.focus.param", buildParams(snapshot))
+        notification.extras.putString("miui.focus.param", buildParams(card))
 
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.notify(NOTIFICATION_ID, notification)
@@ -136,13 +237,21 @@ internal object HyperIsland {
 
     private fun ensureChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        val existing = manager.getNotificationChannel(CHANNEL_ID)
+        if (existing != null) {
+            // 早期版本把频道写成「模拟定位」，现在录制也会用同一张卡。
+            if (existing.name != CHANNEL_NAME) {
+                existing.setName(CHANNEL_NAME)
+                manager.createNotificationChannel(existing)
+            }
+            return
+        }
         val channel = NotificationChannel(
             CHANNEL_ID,
             CHANNEL_NAME,
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "模拟定位进度（小米超级岛 / 焦点通知）"
+            description = "模拟定位 / 路径录制状态（小米超级岛 / 焦点通知）"
             setShowBadge(true)
             // 开「勿扰」时实况类通知仍需可见，否则模拟中的岛会被一并屏蔽。
             setBypassDnd(true)
@@ -163,105 +272,67 @@ internal object HyperIsland {
         )
     }
 
-    private fun toggleAction(context: Context, paused: Boolean): Notification.Action =
+    private fun toggleAction(
+        context: Context,
+        paused: Boolean,
+        intent: PendingIntent,
+    ): Notification.Action =
         Notification.Action.Builder(
             Icon.createWithResource(
                 context,
-                if (paused) R.drawable.ic_stat_play else R.drawable.ic_stat_pause,
+                if (paused) R.drawable.ic_island_action_play else R.drawable.ic_island_action_pause,
             ),
             if (paused) "继续" else "暂停",
-            serviceAction(
-                context,
-                if (paused) MockLocationService.ACTION_RESUME else MockLocationService.ACTION_PAUSE,
-                REQ_TOGGLE,
-            ),
+            intent,
         ).build()
 
-    private fun stopAction(context: Context): Notification.Action =
+    private fun stopAction(context: Context, intent: PendingIntent): Notification.Action =
         Notification.Action.Builder(
-            Icon.createWithResource(context, R.drawable.ic_stat_stop),
+            Icon.createWithResource(context, R.drawable.ic_island_action_stop),
             "停止",
-            serviceAction(context, MockLocationService.ACTION_STOP, REQ_STOP),
+            intent,
         ).build()
 
-    private fun serviceAction(context: Context, action: String, requestCode: Int): PendingIntent =
-        PendingIntent.getService(
-            context,
-            requestCode,
-            Intent(context, MockLocationService::class.java).setAction(action),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+    private fun serviceAction(
+        context: Context,
+        service: Class<out Service>,
+        action: String,
+        requestCode: Int,
+    ): PendingIntent = PendingIntent.getService(
+        context,
+        requestCode,
+        Intent(context, service).setAction(action),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
     /**
-     * `param_v2`：结构照抄 NexioSchedule 的 `buildIslandParamsJson`，
-     * 只把「课程」换成「模拟定位」，模板仍用同一套 templateNo = 2（文本 A 区 + 文本 B 区）。
+     * `param_v2`：焦点通知卡片用模板 12（IM 图文组件 + 按钮组件 1），
+     * 摘要态胶囊仍用 templateNo = 2（文本 A 区 + 文本 B 区）。
      */
-    private fun buildParams(snapshot: Snapshot): String {
+    private fun buildParams(card: Card): String {
         val paramV2 = JSONObject().apply {
             put("business", BUSINESS_TAG)
             put("protocol", 1)
             put("islandFirstFloat", true)
-            // 模拟进度每 2s 更新一次，绝不能让每次更新都自动展开。
+            // 进度每 1~2s 更新一次，绝不能让每次更新都自动展开。
             put("enableFloat", false)
             put("updatable", true)
             put("reopen", "reopen")
             put("sequence", sequenceCounter.incrementAndGet())
-            put("aodTitle", snapshot.aodLabel)
+            put("aodTitle", card.aodTitle)
 
+            // 模板 12：IM 图文组件 + 按钮组件 1。头像在左上角，标题/副标题两行。
             put(
-                "baseInfo",
+                "chatInfo",
                 JSONObject().apply {
-                    put("type", 2)
-                    put("title", snapshot.title)
-                    put("content", snapshot.content)
-                    put("subTitle", "")
-                    put("extraTitle", "")
-                    put("specialTitle", "")
-                    put("subContent", "")
-                    put("picFunction", "")
-                    put("showDivider", true)
-                    put("showContentDivider", false)
+                    put("picProfile", "miui.focus.pic_card")
+                    put("picProfileDark", "miui.focus.pic_card_dark")
+                    put("title", card.title)
+                    put("content", card.content)
                     put("colorTitle", "#111111")
                     put("colorTitleDark", "#ffffff")
-                    put("colorContent", "#333333")
-                    put("colorContentDark", "#cccccc")
-                },
-            )
-
-            put(
-                "picInfo",
-                JSONObject().apply {
-                    put("type", 1)
-                    put("pic", "")
-                },
-            )
-
-            put(
-                "hintInfo",
-                JSONObject().apply {
-                    put("type", 2)
-                    put("content", snapshot.stateLabel)
-                    put("title", snapshot.paceLabel)
-                    // 静态展示，不用倒计时/正计时：模拟进度由 App 每 2s 自己推。
-                    put(
-                        "timerInfo",
-                        JSONObject().apply {
-                            put("timerType", 0)
-                            put("timerWhen", 0L)
-                            put("timerTotal", 0L)
-                            put("timerSystemCurrent", 0L)
-                        },
-                    )
-                    put("subContent", "里程")
-                    put("subTitle", snapshot.distanceLabel)
                     put("colorContent", "#666666")
                     put("colorContentDark", "#aaaaaa")
-                    put("colorTitle", "#222222")
-                    put("colorTitleDark", "#eeeeee")
-                    put("colorSubContent", "#666666")
-                    put("colorSubContentDark", "#aaaaaa")
-                    put("colorSubTitle", "#222222")
-                    put("colorSubTitleDark", "#eeeeee")
                 },
             )
 
@@ -289,7 +360,7 @@ internal object HyperIsland {
                                     put(
                                         "textInfo",
                                         JSONObject().apply {
-                                            put("title", snapshot.stateLabel)
+                                            put("title", card.capsuleTitle)
                                             put("content", "")
                                             put("showHighlightColor", false)
                                             put("narrowFont", true)
@@ -301,7 +372,7 @@ internal object HyperIsland {
                                 "textInfo",
                                 JSONObject().apply {
                                     put("frontTitle", "")
-                                    put("title", snapshot.distanceLabel)
+                                    put("title", card.capsuleContent)
                                     put("content", "")
                                     put("showHighlightColor", false)
                                     put("narrowFont", false)
