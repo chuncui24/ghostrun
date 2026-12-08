@@ -1,9 +1,6 @@
 package com.ghostrun.app.ui.coui
 
-import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,32 +11,35 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.ScrollState
 import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.home.EnvCheck
 import com.ghostrun.app.home.EnvStatus
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.Divider
+import com.itos.coui.layout.Group
+import com.itos.coui.layout.Item
+import com.itos.coui.scroll.couiVerticalScroll
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text as CouiText
 import com.itos.coui.theme.CouiTheme
 
 /**
- * COUI 首页：ColorOS 的「大标题 + 状态卡 + 分组清单」。
+ * COUI 首页：LargeTopAppBar 的「GhostRun」大标题 + 状态结论卡 + 自检分组。
  *
- * 与 MD3E 首页的区别不是换色：MD3E 是 tonal 大色块 + 28dp 卡片 + 分区标签，
- * 这里是白卡分组 + 12sp 分组标题 + 行内状态点，信息密度和层级都按 ColorOS 走。
+ * 版式全部交给 COUI-Kit：`Scaffold` 负责顶栏采样与安全区，`Group` / `Item` 负责卡片与行，
+ * 页面自己不再算圆角、内边距和按压反馈。
  */
 @Composable
 internal fun CouiHomeScreen(
@@ -72,124 +72,109 @@ internal fun CouiHomeScreen(
     }
     val okCount = requiredChecks.count { it.status == EnvStatus.OK }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
-        CouiPageTitle(
-            title = "GhostRun",
-            subtitle = "运行环境",
-            trailing = {
-                CouiIconButton(
-                    icon = Icons.Filled.Refresh,
-                    contentDescription = "重新检测",
-                    onClick = onRecheck,
-                )
-            },
-        )
-
-        // 状态大卡：ColorOS 用「浅强调色底 + 状态点 + 一句话结论」，不是整块深色 tonal。
+    CouiPageScaffold(
+        title = "GhostRun",
+        large = true,
+        actions = {
+            CouiTopBarAction(Icons.Filled.Refresh, "重新检测", onRecheck)
+        },
+    ) { padding ->
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = CouiDimen.pagePadding)
-                .padding(top = 16.dp)
-                .background(
-                    color = statusColor.copy(alpha = if (CouiDark.current) 0.18f else 0.10f),
-                    shape = RoundedCornerShape(CouiDimen.cardRadius),
-                )
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .fillMaxSize()
+                .padding(padding)
+                .couiVerticalScroll(scrollState)
+                .padding(bottom = 112.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
+            Group(footer = "GhostRun ${BuildConfig.VERSION_NAME} · $okCount / ${requiredChecks.size} 项通过") {
+                Column(
                     modifier = Modifier
-                        .size(10.dp)
-                        .background(statusColor, CircleShape),
-                )
-                Spacer(modifier = Modifier.size(8.dp))
-                Text(
-                    text = heroTitle,
-                    style = CouiType.hero,
-                    color = CouiTheme.colorScheme.onSurface,
-                )
+                        .fillMaxWidth()
+                        .padding(horizontal = CouiPageDefaults.rowPadding, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Icon(
+                            imageVector = when (summary) {
+                                EnvStatus.OK -> Icons.Filled.CheckCircle
+                                EnvStatus.ERROR -> Icons.Filled.Error
+                                else -> Icons.Filled.Warning
+                            },
+                            contentDescription = null,
+                            tint = statusColor,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        CouiText(
+                            text = heroTitle,
+                            kind = CouiTextKind.SheetTitle,
+                            color = CouiTheme.colorScheme.onSurface,
+                        )
+                    }
+                    CouiText(
+                        text = heroDesc,
+                        kind = CouiTextKind.ItemSummary,
+                        color = CouiTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            Text(
-                text = heroDesc,
-                style = CouiType.itemSummary,
-                color = CouiTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "$okCount / ${requiredChecks.size} 项通过",
-                    style = CouiType.caption,
-                    color = CouiTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "GhostRun ${BuildConfig.VERSION_NAME}",
-                    style = CouiType.caption,
-                    color = CouiTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                )
-            }
-            CouiPrimaryButton(
-                text = "申请权限",
-                onClick = onOpenPermissionGuide,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
 
-        CouiGroup(title = "自检结果") {
-            requiredChecks.forEachIndexed { index, check ->
-                if (index > 0) CouiDivider()
-                CouiRow(
-                    title = check.label,
-                    summary = check.value,
-                    trailing = {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .background(check.status.couiColor, CircleShape),
+            Spacer(Modifier.height(8.dp))
+            CouiPrimaryButton(
+                text = "权限引导",
+                onClick = onOpenPermissionGuide,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = CouiPageDefaults.horizontalMargin),
+            )
+
+            Group(title = "自检结果") {
+                if (requiredChecks.isEmpty()) {
+                    Item(title = { CouiText(text = "正在检测…", kind = CouiTextKind.ItemTitle) })
+                } else {
+                    requiredChecks.forEachIndexed { index, check ->
+                        if (index > 0) Divider()
+                        Item(
+                            title = { CouiText(text = check.label, kind = CouiTextKind.ItemTitle) },
+                            summary = { CouiText(text = check.value, kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
+                            trailing = {
+                                CouiItemValue(
+                                    text = when (check.status) {
+                                        EnvStatus.OK -> "通过"
+                                        EnvStatus.ERROR -> "异常"
+                                        EnvStatus.WARN -> "建议处理"
+                                        EnvStatus.PENDING -> "待检测"
+                                    },
+                                    color = check.status.couiColor,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+
+            Group {
+                Item(
+                    icon = {
+                        androidx.compose.material3.Icon(
+                            imageVector = Icons.Filled.Security,
+                            contentDescription = null,
+                            tint = CouiTheme.colorScheme.accent,
+                            modifier = Modifier.size(CouiPageDefaults.iconSize),
                         )
                     },
+                    title = { CouiText(text = "权限与环境", kind = CouiTextKind.ItemTitle) },
+                    summary = { CouiText(text = "按顺序完成定位、模拟位置与框架授权", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
+                    trailing = { CouiChevron() },
+                    onClick = onOpenPermissionGuide,
                 )
             }
-            if (requiredChecks.isEmpty()) {
-                CouiRow(title = "正在检测…", summary = "读取权限、root 与框架状态")
-            }
-        }
 
-        CouiGroup {
-            CouiRow(
-                title = "权限引导",
-                summary = "按顺序完成定位、模拟位置与框架授权",
-                icon = Icons.Filled.Security,
-                onClick = onOpenPermissionGuide,
-                trailing = {
-                    Icon(
-                        imageVector = Icons.Filled.ChevronRight,
-                        contentDescription = null,
-                        tint = CouiTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                        modifier = Modifier.size(16.dp),
-                    )
-                },
+            CouiText(
+                text = "GhostRun 需要定位、悬浮窗与 LSPosed 框架才能完成位置模拟；本页只做环境结论与入口，诊断细节在设置页。",
+                kind = CouiTextKind.GroupFooter,
+                color = CouiTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
             )
         }
-
-        Spacer(modifier = Modifier.height(CouiDimen.sectionGap))
-        CouiText(
-            text = "GhostRun 需要定位、悬浮窗与 LSPosed 框架才能完成位置模拟；本页只做环境结论与入口，诊断细节在设置页。",
-            kind = CouiTextKind.GroupFooter,
-            color = CouiTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = CouiDimen.pagePadding + 16.dp),
-        )
-        Spacer(modifier = Modifier.height(96.dp))
     }
 }
 

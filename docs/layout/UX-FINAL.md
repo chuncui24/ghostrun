@@ -1785,3 +1785,139 @@ Miuix 主题下，OOBE 五页之间切换时整屏先暗一下再亮回来：深
 
 - 模拟器重新录屏：欢迎页 → 权限页改为一整块不透明页从右推入，左侧背景亮度 227 →（一帧）→ 25，没有中间灰阶；点「开始使用」退场全程背景亮度恒定 21，没有塌陷。
 - `build.cmd check` 通过（编译 + 单测 + lint）；`build.cmd release-v8a` 产出 `0.6.0-build.20261208-0127`，28.44 MB，仅 arm64-v8a。
+
+## 60. COUI 全面回归 COUI-Kit 标准（2026-12-08 第二十四轮）
+
+### 60.1 问题定位
+
+上一版 `ui/coui` 是「COUI 配色 + M3 布局」的近似实现：自定义 `CouiType` / `CouiDimen` / `CouiGroup` / `CouiRow` / `CouiDivider` / `CouiChip` / `CouiDialogPanel`，圆角、行高、字阶、按压反馈全部手写；没有 `ProvideCouiMenuBackdrop`，所以 Dialog / BottomSheet 永远拿不到 COUI 模糊材质；地图浮层用 `CouiTheme.colorScheme.card`（深色模式为 10% 白）当底色，在真实地图上就是半透明，截图里的「步频 / 步幅 / 联动」和底栏按钮看起来像没有背景。
+
+### 60.2 本轮结构（全部改为官方组件）
+
+- **页面骨架**：`CouiPageScaffold` = COUI `Scaffold` + `TopAppBar` / `LargeTopAppBar`。首页、路径、设置一级页用大标题；二级页、权限引导、OOBE 用普通顶栏 + 返回。正文只消费 `padding`，不再自己算状态栏。
+- **列表与设置**：`ui/coui` 的自定义卡片/行全部删除，统一 `Group` / `Item` / `Divider` / `Footer`。设置分类页用 `CouiCategoryRow`（官方 `Item` + 24dp 图标 + 右侧 `CouiChevron`）；开关用 `CouiSwitchRow`（`Item` + 官方 `Switch` + `couiButtonFeedback` 整行点击），滑条用 `CouiSliderRow`（官方 `Slider`），枚举用 `CouiPickerRow`（官方 `BottomSheet` + `Item` + 勾选）。
+- **路径列表**：每条路线只留一行 `Item` 摘要；点击弹出官方 `BottomSheet`，里面用「模拟这条路线」主按钮 + `Group`（编辑 / 重命名 / 删除）。不再在卡片里塞四个按钮。
+- **弹窗**：`CouiConfirmDialog` 用官方 `Dialog`（`visible` 常驻、材质 + 窗口源）；重命名用官方 `InputDialog`（`TextFieldState`、下划线输入、键盘避让）；选择用 `SingleChoiceDialog` / `BottomSheet`。所有弹窗都在 `CouiScope` 的 `ProvideCouiMenuBackdrop` 下，API 33+ 自动获取模糊材质。
+- **地图三页**：顶部统一 `CouiMapTopBar`（返回 / 标题 / 状态副标题 / 行尾动作）；底部统一 `CouiMapPanel`。`CouiMapPanel` 底色改为不透明的 `colorScheme.surface`，API 34+ 用 `couiShadow`，31–33 用普通 `shadow`；外圈加 0.6dp 凝光描边。搜索改为 COUI 面板 + 官方 `UnderlinedTextField`；处理方式和模拟参数用 `CouiSegmentedControl`（API 34+ 官方 `SegmentedControl`，31–33 回退同语言胶囊按钮组）；滑条、开关全部官方组件。
+- **录制保存**：保存不再是三按钮弹窗，改为官方 `BottomSheet`：名称 `UnderlinedTextField`、闭环官方 `Switch`、「保存」在面板头、「保存并进入编辑」为面板内的次按钮。退出确认也用 `BottomSheet`（去保存 / 继续录制 / 放弃退出）。
+
+### 60.3 从 FusionUpdater 2.4.0 学到的 COUI 细节
+
+- 其 `CouiStrokeParams` 的凝光参数：`edgeAlpha` 深色 0.22 / 浅色 0.20，`edgeWidth` 约 1.9–2.0 px，`shadowFadeIn` 0.02 / 0.10，并额外绘制随光照方向的细描边；`FusionDialogCouiScaleX` 用弹性缩放而不是 Material 的淡入。
+- 结论：浮层不能只靠「半透明 card + 大阴影」，必须有**不透明底 + 细描边 + 足够柔和的投影**。本轮 `CouiMapPanel` 按这个结论重做；官方 Dialog / BottomSheet 的弹性与材质直接交给 COUI-Kit，不再复制 FusionUpdater 的私有动画类。
+- 低版本（API 31–33）不强行上 RuntimeShader：`SegmentedControl`、`TopAppBarButton`、`NavigationBar`、`Fab` 全部门控，31–33 用同语言的填色/胶囊回退；避免在低版本用反射调私有渲染器。
+
+### 60.4 涉及文件
+
+- 重写：`ui/coui/CouiDesign.kt`、`CouiHomeScreen.kt`、`CouiRouteListScreen.kt`、`CouiRouteEditorScreen.kt`、`CouiRouteSimulateScreen.kt`、`CouiRouteRecordScreen.kt`、`CouiSettingsScreen.kt`、`CouiPermissionGuideScreen.kt`、`CouiOobeContent.kt`。
+- 保留：`CouiMainScreen.kt` 的页面路由、预测性返回、COUI `NavigationBar`（API 34+）；仅去掉页面级 `statusBarsPadding`，低版本胶囊底栏底色改 `surface`。
+
+### 60.5 验收口径
+
+- `build.cmd check`：编译 + 单测 + lint 全绿。
+- `build.cmd release-v8a`：`app-arm64-v8a-release.apk`。
+- 真机截图复核项：深色模式地图页按钮不再透出地图；ScrollView 顶部不被大标题遮挡；Dialog / BottomSheet 在 API 33+ 有模糊、31–32 为实色；底栏切换时页面内容不被底部安全区裁切。
+
+### 60.6 视觉验收修正（2026-12-08 深夜，底栏与路径列表方案已被 §61 修正）
+
+- 大标题顶栏接入 `exitUntilCollapsedScrollBehavior`，正文改为「先让出 Scaffold 内边距、再滚动」，避免滚动时正文透到 40sp 大标题后面；`useCouiBlur=false` + 顶栏背板，收起后为实心 18sp 紧凑栏。
+- ~~官方 `NavigationBar` 在本项目窗口源下会算成黑玻璃，改用同视觉语言的实心胶囊底栏~~：黑玻璃的真因是底栏没有放进 COUI `Scaffold` 的 `bottomBar` 槽位，拿不到 `LocalCouiBackdrop`；§57 已改回官方底栏。
+- 顶栏动作/返回图标显式使用 `onSurface` 着色，修复深色模式下图标不可见。
+- 路线列表移除与主按钮重复的顶栏「录制/新建」图标；编辑器保存从 68dp 实心按钮改为无底色文字动作，副标题压缩为「名称 · 点数 · 距离」，搜索底部面板增加「卫星底图」开关。
+- 首页状态卡标题从 40sp 降为 18sp，并把圆点换成 24dp 状态图标；OOBE 步骤标题降为 18sp，退出/跳过改为无底色文字动作。
+
+## 61. COUI 官方底栏、权限按钮与三套 OOBE/路径对齐（2026-12-08 第二十六轮）
+
+### 61.1 用户反馈
+
+- 权限引导右侧仍是「已完成 / 去授予」上下两行裸文字，没有按钮容器，操作感不成立。
+- COUI 底栏是自定义胶囊，不是 COUI 自己的 `NavigationBar`。
+- COUI 与 MD3E 的 OOBE、路径页要和 Miuix 用同一套页面结构与交互，不再各写一套近似布局。
+
+### 61.2 底栏
+
+- 在 `CouiMainScreen` 最外层加 COUI `Scaffold`，底栏放进 `bottomBar` 槽位；官方 `Scaffold` 会在栏位内注入 `ProvideCouiBackdrop`，这是 `NavigationBar` 不变成黑玻璃的前提。
+- API 34+ 直接使用官方 `NavigationBar` + `CouiFloatingRenderer` + `CouiIcons`，不再自绘白/灰胶囊；API 31–33 因为 `RuntimeShader` 不可用才保留同结构的实色兜底。
+- 新增 `io.github.itoseo:coui-icons:17.0.0` 依赖；底栏图标改用 `CouiIcons.Filled.Grid / Location / Setting`。
+
+### 61.3 权限引导
+
+- `CouiGuideItem` 改为 `Item` + `title / summary / trailing`：说明和状态留在左侧 summary，trailing 放真正的 COUI `Button`。
+- 必需项用 `Primary`，可选项用 `Secondary`；行尾不再是裸文字。
+- 状态行带图标与语义色，整行不再承担点击，避免「文字像按钮、按钮却不存在」。
+
+### 61.4 路径页
+
+- COUI 和 MD3E 都改成 Miuix 的结构：标题栏只放「新建 / 录制」图标动作；每条路线一张卡；点击卡片只切换当前路线；仅当前路线在卡内展开「编辑 / 模拟 + 重命名 / 删除」。
+- 删除 COUI 原本的路线操作 `BottomSheet`，也删除 MD3E 每张卡都常驻的四段连接式按钮组。
+
+### 61.5 OOBE
+
+- COUI 与 MD3E 的 OOBE 都从「10 个步骤逐页翻」改成与 Miuix 相同的五页：启动 → 权限设置 → 注入作用域 → 协议与声明 → 完成。
+- 权限页把基础权限和增强能力分组展示，点行执行对应系统动作，返回后自动 `refresh`；作用域页复用 `ScopeEditorState`，COUI 侧新增 `CouiScopeSelector`（预设目标 `Switch` 行 + 自定义包名 `Item` + 申请按钮）。
+- 页面转场改为同 Miuix 的不透明横向位移，不做跨页 alpha，避免整屏闪黑。
+
+### 61.6 真机闪退修复
+
+- 用户反馈 COUI 引导点「下一步」进入作用域页、以及打开路径页时闪退。
+- 根因是正文误用了只能放在顶栏作用域内的 `TopAppBarButton`：`CouiTopBarAction` 内部就是它，组合时会执行 `checkNotNull(LocalCouiToolbarBackdrop.current ?: LocalCouiBackdrop.current)`，正文位置没有顶栏 backdrop，直接抛异常。
+- 影响点：路径卡展开后的「重命名 / 删除」、`CouiScopeSelector` 分组标题的「+」与自定义目标删除。
+- 修复：这些正文动作统一改用 `CouiIconButton`（40dp 圆形、不依赖 backdrop）；`CouiTopBarAction` 只保留在 `CouiHomeScreen` 的顶栏动作槽，`CouiDesign.kt` 只保留定义。
+- 规则：`TopAppBarButton` / `CouiTopBarAction` 只能出现在 `TopAppBar` 或 COUI `Scaffold` 的顶栏槽位；正文、卡片、分组头一律用 `CouiIconButton` 或带 `backdrop` 的显式组件。
+
+### 61.7 验收
+
+- `build.cmd check` 全绿。
+- `build.cmd release-v8a` 产出 `app-arm64-v8a-release.apk`，28.48 MB，仅 arm64-v8a。
+- 为避免再次把本机拖到卡死，本轮未反复启动模拟器；底栏结构按官方 Demo `Scaffold` + `NavigationBar` 源码对齐，发布前仍建议在真机复查底栏玻璃、权限按钮宽度与 OOBE 五页滚动。
+
+
+## 62. COUI 全量标准审计（路径顶栏、正文动作、模拟页）
+
+### 62.1 路径页顶栏
+
+- 右上角不再用正文的 `CouiIconButton` 冒充顶栏动作，改为 API 34+ 官方 `TopAppBarButton`（项目封装 `CouiTopBarAction`），低版本才回退 40dp 圆形按钮。
+- 动作顺序与 Miuix 对齐：先「录制轨迹」，间隔 10dp，再「新建路线」。
+- 从路径页进入录制前，如果模拟正在运行或暂停，先 `onStop()`；否则模拟服务会和真实 GPS 录制抢会话。这一条与 Miuix 路径页一致。
+- 空状态卡片整行可点，直接进入新建路线；不再只是说明文字。
+- 卡内「重命名 / 删除」改用 COUI 官方 `Pen / Delete` 图标，继续使用正文安全的 `CouiIconButton`。
+
+### 62.2 正文动作
+
+- 删除自定义 `CouiTopBarTextAction`：它只是一个可点击 `Box`，没有官方按钮的按压反馈、语义和最小触控区。
+- 路线编辑页「保存」改为面板内 `CouiPrimaryButton`，最小宽度 76dp，与 Miuix 主色胶囊一致。
+- OOBE「跳过」改为官方透明 `Button`（`CouiTextButton`）。
+- 行尾箭头、返回、添加、删除、重命名统一改用 `CouiIcons` 官方图标；COUI 图标库确实没有的领域图标（如录制圆点、地图/卫星、心率、电池）才保留 Material 图标。
+- `CouiPageScaffold` 不再给顶栏垫整块不透明背景，也不再强制 `useCouiBlur = false`；顶栏重新走 COUI `Scaffold` 的默认容器色与原生渐进模糊，大标题滚动时才有 ColorOS 的玻璃渐变。
+
+### 62.3 模拟页补齐
+
+- 增加「跟随当前位置」状态：默认跟随，地图手势拖动后自动关闭；与 Miuix 的 `followLocation` 行为一致。
+- 开始模拟前执行 `SimulationPrecheck`：无问题时直接启动；有警告时弹出 COUI 官方 Dialog，说明「仍要启动 / 返回调整」；有阻塞错误时只能返回调整。
+- 顶部面板同时保留底图切换与跟随按钮，两个动作都在右上角，不再只有底图切换。
+
+### 62.4 编辑页行为对齐
+
+- 地图点击闭环条件改为 Miuix 的规则：未闭环、点到首点 12m 内、且距末点超过 25m 才闭合；已闭环时再点首点不会误触解除闭环。
+- 撤销、清空、示例、闭环等几何变更后清空当前处理段选择，避免预览停留在旧线段。
+- 顶栏副标题补上「闭环」标记，和 Miuix 的路线摘要字段一致。
+
+### 62.5 验收
+
+- `build.cmd check` 全绿。
+- 规则：顶栏动作只用 `CouiTopBarAction` / 官方 `TopAppBarButton`；正文动作不得复用顶栏按钮；正文图标按钮继续用不依赖 backdrop 的 `CouiIconButton`。
+
+## 63. 关于页按 COUI Demo 重做
+
+- 结构改为 Demo About 的「品牌 Hero + 版本信息 Group」：顶部 248dp 大圆角品牌卡，内部是白色应用图标块、34sp `GhostRun` 字标、`校园跑辅助 · ColorOS 17` 副标、版本胶囊。
+- Demo 的 Hero 用 MediaPlayer 播放品牌动画；GhostRun 没有对应视频资产，因此用 COUI 原生 `Canvas` 画淡色跑道虚线、`CouiShape(28dp, 3f)` 裁切、蓝色渐变背景，保持同层级但不伪造品牌素材。
+- Hero 下方新增「版本信息」Group，使用 `Item + CouiItemValue` 的非可点击偏好行：应用版本、COUI 组件、设计基线、构建时间、应用包名。对应 Demo 里的 `DemoPreference`。
+- 原有功能全部保留，并拆成「应用」「开源与反馈」两个 Group：应用信息、开源许可、LSPosed、GitHub 源码、问题反馈，均继续可点。
+- 关于页不再追加「本页只做设置」的通用脚注；`CouiSettingsSubPage` 增加 `showFooterNote` 开关，只对关于页关闭。
+
+## 64. 修复 OOBE 结束误跳路线模拟
+
+- 现象：曾经从实况通知进入过路线模拟后，重新走 OOBE，点「开始使用」主壳第一次组合就跳到路线模拟。
+- 根因：`openSimulateTick` 是全局一次性事件计数。OOBE 显示时主壳没有组合，没有消费者；通知入口已经把 tick +1，等 `showOobe` 变 false，三套主壳的 `LaunchedEffect(openSimulateTick)` 在首次组合时把历史 tick 当新事件消费。
+- 修复：`MainViewModel.handleIntent` 在 `showOobe` 为 true 时只清掉 `EXTRA_OPEN_SIMULATE`、不累加 tick；`onOpenOobe` 与 `onFinishOobe` 都把 tick 清零。OOBE 期间的通知入口被吞掉，引导结束一定落在首页；非 OOBE 场景点通知仍会进路线模拟。
+- 同步补充 `MainUiState.openSimulateTick` 的语义注释，避免后续主壳再把「首次组合时的旧 tick」当事件。

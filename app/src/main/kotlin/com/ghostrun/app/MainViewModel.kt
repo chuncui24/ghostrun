@@ -181,6 +181,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         if (intent.getBooleanExtra(MainActivity.EXTRA_OPEN_SIMULATE, false)) {
             // 同一个 Intent 会被 Activity 复用，消费后清掉，旋转重建不重复触发。
             intent.removeExtra(MainActivity.EXTRA_OPEN_SIMULATE)
+            // OOBE 还没完成时通知不能把人从引导里拽去模拟页；先吞掉这次事件。
+            // 否则 openSimulateTick 会一直挂在 uiState 里，等 OOBE 一结束、
+            // 主壳第一次组合时立刻消费，表现为「点开始使用后莫名跳路线模拟」。
+            if (_uiState.value.showOobe) return
             // 通知可能在服务刚起、进度还没同步时点进来：先补一次，主壳才能判断有无路线。
             syncProgressFromPrefs()
             _uiState.update { it.copy(openSimulateTick = it.openSimulateTick + 1) }
@@ -653,12 +657,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     }
 
     override fun onOpenOobe() {
-        _uiState.update { it.copy(showOobe = true) }
+        // 进 OOBE 前丢掉尚未消费的通知跳转，避免退出引导时补跳。
+        _uiState.update { it.copy(showOobe = true, openSimulateTick = 0) }
     }
 
     override fun onFinishOobe() {
         settings.oobeCompleted = true
-        _uiState.update { it.copy(showOobe = false) }
+        // 兜底：OOBE 期间可能残留过 tick，主壳第一次组合不能拿旧事件导航。
+        _uiState.update { it.copy(showOobe = false, openSimulateTick = 0) }
     }
 
     companion object {

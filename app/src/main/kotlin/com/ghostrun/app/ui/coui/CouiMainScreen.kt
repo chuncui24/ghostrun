@@ -2,6 +2,7 @@ package com.ghostrun.app.ui.coui
 
 import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.animate
@@ -14,7 +15,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -23,19 +23,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Map
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -67,12 +60,13 @@ import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackRecorderState
 import com.ghostrun.core.sim.SimulationConfig
-import com.itos.coui.backdrop.ProvideCouiBackdrop
-import com.itos.coui.backdrop.couiBackdrop
-import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.effect.CouiFloatingRenderer
+import com.itos.coui.icons.CouiIcons
+import com.itos.coui.layout.Scaffold
 import com.itos.coui.navigation.CouiNavigationItem
-import com.itos.coui.navigation.NavigationBar as CouiNavigationBar
+import com.itos.coui.navigation.NavigationBar
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text as CouiText
 import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -304,27 +298,30 @@ fun CouiMainScreen(
         }
     }
 
-    val navBackdrop = rememberCouiBackdrop(diagnosticName = "coui-nav")
-    val couiNavRenderer = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            runCatching { CouiFloatingRenderer() }.getOrNull()
-        } else {
-            null
-        }
+    val selectPage: (Int) -> Unit = { index ->
+        currentPage = index
+        pathStage = 0
+        settingsStage = 0
+        showPermissionGuide = false
     }
 
     CouiScope(dark = dark) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(CouiTheme.colorScheme.background)
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = CouiTheme.colorScheme.background,
+            bottomBar = {
+                if (!isDetail) {
+                    CouiBottomBar(selected = currentPage, onSelect = selectPage)
+                }
+            },
         ) {
-            // 背景模糊的「采样源」只包页面内容：把采样它的浮层（底栏）也包进来，
-            // HyperOS 的 MI 背景模糊会在 RenderThread 递归 prepareTree 直到栈溢出（signal 11）。
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .couiBackdrop(navBackdrop),
+                    .background(CouiTheme.colorScheme.background)
+            ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
             ) {
                 AnimatedContent(
                     targetState = Triple(currentPage, pathStage, showPermissionGuide),
@@ -370,7 +367,6 @@ fun CouiMainScreen(
                                 .widthIn(max = 840.dp)
                                 .fillMaxSize()
                                 .background(CouiTheme.colorScheme.background)
-                                .then(if (path == 1 || path == 2 || path == 3) Modifier else Modifier.statusBarsPadding())
                                 .padding(bottom = navBarSpace),
                         ) {
                             when {
@@ -462,7 +458,12 @@ fun CouiMainScreen(
                                         onSelectTrack(id)
                                         pathStage = 2
                                     },
-                                    onOpenRecord = { pathStage = 3 },
+                                    onOpenRecord = {
+                                        // 与 Miuix 一致：进入录制前先结束正在运行/暂停的模拟，
+                                        // 避免模拟服务与真实 GPS 录制同时占着会话。
+                                        if (running || paused) onStop()
+                                        pathStage = 3
+                                    },
                                     onRenameTrack = onRenameTrack,
                                     onDeleteTrack = onDeleteTrack,
                                 )
@@ -479,102 +480,100 @@ fun CouiMainScreen(
                     }
                 }
             }
-
-            if (!isDetail) {
-                val selectPage: (Int) -> Unit = { index ->
-                    currentPage = index
-                    pathStage = 0
-                    settingsStage = 0
-                    showPermissionGuide = false
-                }
-                if (Build.VERSION.SDK_INT >= 34 && couiNavRenderer != null) {
-                    Box(modifier = Modifier.align(Alignment.BottomCenter)) {
-                        ProvideCouiBackdrop(navBackdrop) {
-                            CouiNavigationBar(
-                                renderer = couiNavRenderer,
-                                items = CouiNavItems,
-                                selectedIndex = currentPage,
-                                onSelection = selectPage,
-                            )
-                        }
-                    }
-                } else {
-                    CouiFloatingNavBar(
-                        selected = currentPage,
-                        onSelect = selectPage,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(
-                                start = 24.dp,
-                                end = 24.dp,
-                                bottom = navBarSpace + 12.dp,
-                            ),
-                    )
-                }
-            }
+        }
         }
     }
 }
 
-/** COUI 底栏条目：未选中 Outlined，选中 Filled。 */
-private val CouiNavItems = listOf(
-    CouiNavigationItem(title = "首页", icon = Icons.Outlined.Home, selectedIcon = Icons.Filled.Home),
-    CouiNavigationItem(title = "路径", icon = Icons.Outlined.Map, selectedIcon = Icons.Filled.Map),
-    CouiNavigationItem(title = "设置", icon = Icons.Outlined.Settings, selectedIcon = Icons.Filled.Settings),
-)
-
-/** 低版本（31–33）的 COUI 胶囊底栏：与 COUI NavigationBar 同一套视觉语言。 */
+/**
+ * COUI 官方底栏。
+ *
+ * 必须放在 COUI [Scaffold] 的 `bottomBar` 槽位里：
+ * 官方 [NavigationBar] 依赖 Scaffold 注入的 `LocalCouiBackdrop`，
+ * 自己在外面裸挂会退化成黑玻璃。API 34 以下没有 RuntimeShader，
+ * 用同色实心胶囊兜底；Android 14+ 全部走官方三主体浮层。
+ */
 @Composable
-private fun CouiFloatingNavBar(
+private fun CouiBottomBar(
     selected: Int,
     onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    val labels = listOf("首页", "路径", "设置")
-    val icons = listOf(Icons.Outlined.Home, Icons.Outlined.Map, Icons.Outlined.Settings)
-    val selectedIcons = listOf(Icons.Filled.Home, Icons.Filled.Map, Icons.Filled.Settings)
+    if (Build.VERSION.SDK_INT >= 34) {
+        CouiBottomBar34(selected = selected, onSelect = onSelect)
+    } else {
+        CouiPlainBottomBar(selected = selected, onSelect = onSelect)
+    }
+}
 
+@RequiresApi(34)
+@Composable
+private fun CouiBottomBar34(
+    selected: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val renderer = remember { runCatching { CouiFloatingRenderer() }.getOrNull() }
+    if (renderer == null) {
+        CouiPlainBottomBar(selected = selected, onSelect = onSelect)
+        return
+    }
+    val items = listOf(
+        CouiNavigationItem(title = "首页", icon = CouiIcons.Filled.Grid),
+        CouiNavigationItem(title = "路径", icon = CouiIcons.Filled.Location),
+        CouiNavigationItem(title = "设置", icon = CouiIcons.Filled.Setting),
+    )
+    NavigationBar(
+        items = items,
+        selectedIndex = selected,
+        renderer = renderer,
+        dark = CouiTheme.isDark,
+        onSelection = onSelect,
+    )
+}
+
+/** API 31–33 兜底底栏：结构与官方一致（图标 + 10sp 标签），仅没有玻璃材质。 */
+@Composable
+private fun CouiPlainBottomBar(
+    selected: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val items = listOf(
+        CouiIcons.Filled.Grid to "首页",
+        CouiIcons.Filled.Location to "路径",
+        CouiIcons.Filled.Setting to "设置",
+    )
     Row(
-        modifier = modifier
-            .widthIn(max = 560.dp)
+        modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(30.dp))
-            .background(CouiTheme.colorScheme.card)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .background(CouiTheme.colorScheme.surface)
+            .navigationBarsPadding()
+            .height(64.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        labels.forEachIndexed { index, label ->
+        items.forEachIndexed { index, (icon, title) ->
             val active = index == selected
+            val color = if (active) CouiTheme.colorScheme.accent
+            else CouiTheme.colorScheme.onSurfaceVariant
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(46.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(
-                        if (active) CouiTheme.colorScheme.accent.copy(alpha = 0.14f)
-                        else CouiTheme.colorScheme.card,
-                    )
+                    .height(56.dp)
                     .clickable { onSelect(index) },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = if (active) selectedIcons[index] else icons[index],
-                    contentDescription = label,
-                    tint = if (active) CouiTheme.colorScheme.accent else CouiTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp),
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = color,
+                    modifier = Modifier.size(24.dp),
                 )
-                if (active) {
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text(
-                        text = label,
-                        style = CouiType.navLabel,
-                        color = CouiTheme.colorScheme.accent,
-                    )
-                }
+                Spacer(Modifier.size(4.dp))
+                CouiText(
+                    text = title,
+                    kind = CouiTextKind.ItemSummary,
+                    color = color,
+                )
             }
         }
     }
 }
-

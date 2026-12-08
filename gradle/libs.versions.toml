@@ -51,6 +51,7 @@ material-color-utilities = { group = "com.materialkolor", name = "material-color
 
 # COUI-Kit：ColorOS 风格组件（Scaffold / 顶栏 / 底栏 / Group / Item / Button / Switch / Slider）。
 coui = { group = "io.github.itoseo", name = "coui", version.ref = "coui" }
+coui-icons = { group = "io.github.itoseo", name = "coui-icons", version.ref = "coui" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 kotlin-test-junit = { group = "org.jetbrains.kotlin", name = "kotlin-test-junit", version.ref = "kotlin" }

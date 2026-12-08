@@ -150,6 +150,27 @@ Copy-Item <仓库>/local.properties <仓库>/.agents/worktrees/<短名>/local.pr
 4. **`signingConfigs` 必须在 `buildTypes` 之前**声明，且不能 `create("debug")`（AGP 9 已自动创建）。
 5. **Gradle 内置 `:test` 在 Kotlin 2.4.x 下有 classpath bug**（`ClassNotFoundException`，class 文件完好）。`core` 和 `editor` 都用自定义 `manualTest` 任务绕开，**新增测试类要手动追加到 `args(...)`**。
 
+### R8 Kotlin metadata 警告（issue #57，2026-12-08 已修）
+
+release 的 `:app:minifyReleaseWithR8` 曾固定刷 **70 条**
+`WARNING: R8: An error occurred when parsing kotlin metadata...`。
+
+- **不是本项目的 Kotlin 版本问题**：本项目类的 metadata 是 `mv=[2,4,0]`（Kotlin 2.4.21），
+  AGP 9.1.1 自带 R8 9.1.31 的 kotlin-metadata-jvm 正好支持到 **2.4.0**。
+- **真正来源是 miuix 0.9.5-rc04/rc05**：它用 **Kotlin 2.5.0** 编译，`mv=[2,5,0]`，
+  R8 逐类解析失败：`Provided Metadata instance has version 2.5.0, while maximum supported version is 2.4.0`。
+  默认控制台的 WARNING 不带类名，加 `--info` 才能看到
+  `Class top.yukonga.miuix... has malformed kotlin.metadata()` 这种带类名的 INFO 诊断。
+- **为什么 `android.r8.version` 无效**：AGP 9.1.1 把 R8 直接 shade 进 `builder-9.1.1.jar`，
+  既没有 `android.r8.version`，也没有更高版本的 `SettingsR8`；而 R8 9.2.x / 9.3.x 仍只支持 metadata 2.4.0。
+- **修法**：根 `build.gradle.kts` 用 `buildscript { dependencies { classpath("com.android.tools:r8:9.4.38") } }`
+  把独立 R8 顶到 classpath 最前，覆盖内置的 9.1.31。9.4.38 的 kotlin-metadata-jvm 已支持 2.5.0，
+  70 条警告归零，metadata 能正常改写而不是被 R8 丢掉。
+- **校验**：`app/build/outputs/mapping/release/mapping.txt` 头部应显示 `# compiler_version: 9.4.38`；
+  `assembleRelease` 不再出现 metadata 警告。
+- **体积**：与 R8 9.1.31 基线相比，三条 ABI 产物大小不变（28.44 / 26.10 / 15.29 MB）。
+- 若未来 AGP 自带的 R8 已支持 Kotlin 2.5，删掉这段 buildscript 即可。
+
 ### JavaFX 类（已移除，2026-12-06 去 JFX 化）
 
 > editor 的 JavaFX 桌面壳（`EditorApp`/`AmapBridge`/`MapPageHtml`/`MapHttpServer`/`TrackPainter`/`DiagMap`）

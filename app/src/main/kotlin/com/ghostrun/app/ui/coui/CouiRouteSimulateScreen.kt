@@ -5,19 +5,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -28,20 +28,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ghostrun.app.ui.miuix.AMapTrackView
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.sim.PacingMode
+import com.ghostrun.core.sim.PrecheckSeverity
 import com.ghostrun.core.sim.SimulationConfig
+import com.ghostrun.core.sim.SimulationPrecheck
+import com.ghostrun.core.sim.SimulationPrecheckReport
+import com.itos.coui.layout.Divider
+import com.itos.coui.segmentbutton.SegmentedControl
 import com.itos.coui.slider.Slider
 import com.itos.coui.switch.Switch
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text as CouiText
 import com.itos.coui.theme.CouiTheme
 import java.util.Locale
 
 /**
- * COUI 路线模拟页：与编辑页同一套「顶部卡 + 底部卡」，但数据区是 ColorOS 的
- * 五格统计 + 细线速度曲线 + 胶囊分段 + COUI 滑条。
+ * COUI 路线模拟页：与编辑页同一套浮层语言。
+ *
+ * - 顶部：官方 `CouiMapTopBar`（返回 / 路线与运行状态 / 地图样式）；
+ * - 底部：COUI 卡片里放五格统计、速度曲线、官方 `SegmentedControl`、官方 `Slider`；
+ * - 开始/暂停/停止是 COUI 胶囊按钮，参数区随分段切换，不再自绘药丸 Chip。
  */
 @Composable
 internal fun CouiRouteSimulateScreen(
@@ -68,7 +77,20 @@ internal fun CouiRouteSimulateScreen(
     onRequestMockPermission: () -> Unit,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    var followLocation by remember { mutableStateOf(true) }
+    var precheckReport by remember { mutableStateOf<SimulationPrecheckReport?>(null) }
+    var precheckVisible by remember { mutableStateOf(false) }
     val tabs = listOf("速度", "步频", "步幅", "联动")
+
+    fun requestStart() {
+        val report = SimulationPrecheck.inspect(track, config)
+        if (report.isClean) {
+            onStart()
+        } else {
+            precheckReport = report
+            precheckVisible = true
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -79,54 +101,43 @@ internal fun CouiRouteSimulateScreen(
             track = track,
             currentLocation = currentLocation,
             satelliteMap = satelliteMap,
+            followTarget = if (followLocation) currentLocation else null,
+            onUserInteract = { followLocation = false },
             modifier = Modifier.fillMaxSize(),
         )
 
-        CouiMapPanel(
+        CouiMapTopBar(
+            title = "路线模拟",
+            subtitle = track.name.ifBlank { "未命名路线" } + " · " + when {
+                running -> "运行中"
+                paused -> "已暂停"
+                else -> "未启动"
+            },
+            subtitleColor = when {
+                running -> CouiStatus.success
+                paused -> CouiStatus.warning
+                else -> CouiTheme.colorScheme.onSurfaceVariant
+            },
+            onBack = onBack,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .padding(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            trailing = {
                 CouiIconButton(
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回",
-                    onClick = onBack,
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "路线模拟",
-                        style = CouiType.hero.copy(fontSize = 20.sp, lineHeight = 26.sp),
-                        color = CouiTheme.colorScheme.onSurface,
-                    )
-                    val statusText = when {
-                        running -> "运行中"
-                        paused -> "已暂停"
-                        else -> "未启动"
-                    }
-                    Text(
-                        text = track.name.ifBlank { "未命名路线" } + " · " + statusText,
-                        style = CouiType.caption,
-                        color = when {
-                            running -> CouiStatus.success
-                            paused -> CouiStatus.warning
-                            else -> CouiTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                    )
-                }
-                CouiChip(
-                    text = if (satelliteMap) "卫星" else "标准",
-                    active = satelliteMap,
+                    icon = if (satelliteMap) Icons.Filled.SatelliteAlt else Icons.Filled.Map,
+                    contentDescription = if (satelliteMap) "切换标准地图" else "切换卫星地图",
                     onClick = onToggleSatelliteMap,
+                    tint = if (satelliteMap) CouiTheme.colorScheme.accent else CouiTheme.colorScheme.onSurface,
                 )
-            }
-        }
+                CouiIconButton(
+                    icon = Icons.Filled.MyLocation,
+                    contentDescription = if (followLocation) "停止跟随" else "跟随当前位置",
+                    onClick = { followLocation = !followLocation },
+                    tint = if (followLocation) CouiTheme.colorScheme.accent else CouiTheme.colorScheme.onSurface,
+                )
+            },
+        )
 
         CouiMapPanel(
             modifier = Modifier
@@ -161,26 +172,18 @@ internal fun CouiRouteSimulateScreen(
                 CouiStatCell("圈数", loopText, Modifier.weight(1f))
             }
 
-            CouiDivider()
-
+            Divider()
             CouiSpeedCurve(
                 speedHistory = speedHistory,
                 targetSpeedMps = config.targetSpeedMps,
             )
 
-            Row(
+            CouiSegmentedControl(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                tabs.forEachIndexed { index, label ->
-                    CouiChip(
-                        text = label,
-                        active = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
+                labels = tabs,
+                selectedIndex = selectedTab,
+                onSelected = { selectedTab = it },
+            )
 
             when (selectedTab) {
                 0 -> CouiParamSlider(
@@ -197,6 +200,7 @@ internal fun CouiRouteSimulateScreen(
                         ),
                     )
                 }
+
                 1 -> CouiParamSlider(
                     title = "步频",
                     valueText = String.format(Locale.US, "%.0f 步/分", config.baseCadenceSpm),
@@ -211,6 +215,7 @@ internal fun CouiRouteSimulateScreen(
                         ),
                     )
                 }
+
                 2 -> CouiParamSlider(
                     title = "步幅",
                     valueText = String.format(Locale.US, "%.2f m", config.strideMeters),
@@ -224,20 +229,21 @@ internal fun CouiRouteSimulateScreen(
                         ),
                     )
                 }
+
                 else -> Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
+                        CouiText(
                             text = "真实跑步联动",
-                            style = CouiType.itemTitle,
+                            kind = CouiTextKind.ItemTitle,
                             color = CouiTheme.colorScheme.onSurface,
                         )
-                        Text(
+                        CouiText(
                             text = "按手机真实步频驱动虚拟跑步；需授予「身体活动」权限。",
-                            style = CouiType.caption,
+                            kind = CouiTextKind.ItemSummary,
                             color = CouiTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -260,9 +266,9 @@ internal fun CouiRouteSimulateScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
+                    CouiText(
                         text = "模拟位置未授权",
-                        style = CouiType.caption,
+                        kind = CouiTextKind.ItemSummary,
                         color = CouiStatus.error,
                         modifier = Modifier.weight(1f),
                     )
@@ -290,7 +296,7 @@ internal fun CouiRouteSimulateScreen(
                         when {
                             running -> onPause()
                             paused -> onResume()
-                            else -> onStart()
+                            else -> requestStart()
                         }
                     },
                     enabled = primaryEnabled,
@@ -305,6 +311,33 @@ internal fun CouiRouteSimulateScreen(
             }
         }
     }
+
+    precheckReport?.let { report ->
+        CouiConfirmDialog(
+            visible = precheckVisible,
+            title = if (report.hasBlockingErrors) "无法启动模拟" else "模拟前检查提醒",
+            message = buildString {
+                append("路线 ")
+                append(report.trackReport.pointCount)
+                append(" 点 · 总长 ")
+                append(String.format(Locale.US, "%.1f m", report.trackReport.lengthMeters))
+                report.issues.forEach { issue ->
+                    append("\n\n")
+                    append(if (issue.severity == PrecheckSeverity.ERROR) "错误" else "提醒")
+                    append(" · ")
+                    append(issue.title)
+                    append("\n")
+                    append(issue.detail)
+                }
+            },
+            confirmLabel = if (report.hasBlockingErrors) "返回调整" else "仍要启动",
+            onConfirm = {
+                precheckVisible = false
+                if (!report.hasBlockingErrors) onStart()
+            },
+            onDismiss = { precheckVisible = false },
+        )
+    }
 }
 
 @Composable
@@ -313,16 +346,17 @@ private fun CouiStatCell(label: String, value: String, modifier: Modifier = Modi
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
+        CouiText(
             text = value,
-            style = CouiType.value.copy(fontSize = 16.sp),
+            kind = CouiTextKind.ItemTitle,
             color = CouiTheme.colorScheme.onSurface,
             maxLines = 1,
         )
-        Text(
+        CouiText(
             text = label,
-            style = CouiType.caption,
+            kind = CouiTextKind.GroupFooter,
             color = CouiTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
         )
     }
 }
@@ -340,14 +374,14 @@ private fun CouiParamSlider(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
+            CouiText(
                 text = title,
-                style = CouiType.itemTitle,
+                kind = CouiTextKind.ItemTitle,
                 color = CouiTheme.colorScheme.onSurface,
             )
-            Text(
+            CouiText(
                 text = valueText,
-                style = CouiType.value,
+                kind = CouiTextKind.ItemValue,
                 color = CouiTheme.colorScheme.accent,
             )
         }

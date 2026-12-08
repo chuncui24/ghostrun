@@ -1,12 +1,24 @@
 package com.ghostrun.app.ui.oobe
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,32 +29,47 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
-// 图标扩展属性必须逐个 import，全限定名（Icons.Filled.Xxx）在 Kotlin 里解析不到。
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import com.ghostrun.app.R
 import com.ghostrun.app.home.EnvStatus
 import com.ghostrun.app.ui.m3e.M3eCard
+import com.ghostrun.app.ui.m3e.M3eDivider
+import com.ghostrun.app.ui.m3e.M3eIconButton
 import com.ghostrun.app.ui.m3e.M3ePillButton
 import com.ghostrun.app.ui.m3e.M3eRadius
+import com.ghostrun.app.ui.m3e.M3eRow
 import com.ghostrun.app.ui.m3e.M3eSpace
 import com.ghostrun.app.ui.m3e.M3eStatus
 import com.ghostrun.app.ui.m3e.M3eType
@@ -50,269 +77,350 @@ import com.ghostrun.app.ui.scope.M3eScopeSelector
 import com.ghostrun.app.ui.scope.rememberScopeEditorState
 
 /**
- * MD3E 版引导页。
+ * MD3E 首次启动引导，页序与 Miuix 完全一致：
+ * 启动 → 权限 → 作用域 → 声明 → 完成。
  *
- * 与 Miuix 版结构一致（进度 → 标题 → 状态卡 → 要点 → 上一步/下一步），
- * 但使用 MD3E 自己的卡片/药丸按钮/token，不做「换皮」式中途混用。
+ * 权限合并到一页，作用域单独一页；不再按 10 个步骤逐页翻。
+ * 视觉是 Material 3 Expressive：24dp 卡片、药丸按钮、圆形图标动作。
  */
 @Composable
-internal fun M3eOobeContent(model: OobeUiModel, actions: OobeActions) {
-    val step = model.step
+internal fun M3eOobeContent(
+    model: OobeUiModel,
+    actions: OobeActions,
+) {
+    var page by rememberSaveable { mutableIntStateOf(PAGE_WELCOME) }
+    var agreed by rememberSaveable { mutableStateOf(false) }
+    val scopeEditor = rememberScopeEditorState(onChanged = actions.refresh)
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+    OobeSystemBars(dark = dark)
+
+    BackHandler(enabled = page in PAGE_PERMISSIONS..PAGE_NOTICE) {
+        page -= 1
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentAlignment = Alignment.TopCenter,
+    ) {
+        AnimatedContent(
+            targetState = page,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                val goingForward = targetState > initialState
+                val spec = tween<androidx.compose.ui.unit.IntOffset>(
+                    durationMillis = if (goingForward) 260 else 240,
+                )
+                if (goingForward) {
+                    ContentTransform(
+                        targetContentEnter = slideInHorizontally(spec) { it },
+                        initialContentExit = slideOutHorizontally(spec) { 1 },
+                        targetContentZIndex = 1f,
+                        sizeTransform = null,
+                    )
+                } else {
+                    ContentTransform(
+                        targetContentEnter = slideInHorizontally(spec) { 1 },
+                        initialContentExit = slideOutHorizontally(spec) { it },
+                        targetContentZIndex = -1f,
+                        sizeTransform = null,
+                    )
+                }
+            },
+            label = "m3e_oobe_page",
+        ) { current ->
+            when (current) {
+                PAGE_WELCOME -> WelcomePage(onNext = { page = PAGE_PERMISSIONS })
+                PAGE_PERMISSIONS -> PermissionPage(
+                    model = model,
+                    actions = actions,
+                    onBack = { page = PAGE_WELCOME },
+                    onNext = { page = PAGE_SCOPE },
+                    onScope = { page = PAGE_SCOPE },
+                )
+                PAGE_SCOPE -> ScopePage(
+                    model = model,
+                    actions = actions,
+                    scopeEditor = scopeEditor,
+                    onBack = { page = PAGE_PERMISSIONS },
+                    onNext = { page = PAGE_NOTICE },
+                )
+                PAGE_NOTICE -> NoticePage(
+                    agreed = agreed,
+                    onAgreedChange = { agreed = it },
+                    onBack = { page = PAGE_SCOPE },
+                    onNext = { page = PAGE_FINISH },
+                )
+                PAGE_FINISH -> FinishPage(model = model, actions = actions)
+            }
+        }
+    }
+}
+
+private const val PAGE_WELCOME = 0
+private const val PAGE_PERMISSIONS = 1
+private const val PAGE_SCOPE = 2
+private const val PAGE_NOTICE = 3
+private const val PAGE_FINISH = 4
+
+@Composable
+private fun WelcomePage(onNext: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
     ) {
         Column(
             modifier = Modifier
                 .widthIn(max = 560.dp)
-                .fillMaxSize()
+                .fillMaxHeight()
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = M3eSpace.d20),
+                .padding(horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = M3eSpace.d10),
-                verticalAlignment = Alignment.CenterVertically,
+            Spacer(Modifier.weight(0.30f))
+            BrandLogo(size = 104.dp)
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "GhostRun",
+                color = MaterialTheme.colorScheme.onSurface,
+                style = M3eType.display,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "校园跑辅助",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = M3eType.body,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Column(
+                modifier = Modifier
+                    .weight(0.40f)
+                    .fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Spacer(Modifier.weight(1f))
+                M3ePillButton(
+                    text = "开始配置",
+                    onClick = onNext,
+                    primary = true,
+                    modifier = Modifier
+                        .widthIn(max = 336.dp)
+                        .fillMaxWidth(),
+                )
+            }
+            Spacer(Modifier.weight(0.20f))
+        }
+    }
+}
+
+@Composable
+private fun PermissionPage(
+    model: OobeUiModel,
+    actions: OobeActions,
+    onBack: () -> Unit,
+    onNext: () -> Unit,
+    onScope: () -> Unit,
+) {
+    DetailPage(
+        title = "权限设置",
+        subtitle = "您可以稍后设置下列必要权限",
+        icon = Icons.Filled.CheckCircle,
+        onBack = onBack,
+        primaryText = "下一步",
+        onPrimary = onNext,
+        onSkip = onNext,
+    ) {
+        PermissionGroup(
+            title = "基础权限",
+            ids = listOf(OobeStepId.MOCK_LOCATION, OobeStepId.LOCATION, OobeStepId.FOREGROUND),
+            model = model,
+            actions = actions,
+            onScope = onScope,
+        )
+        PermissionGroup(
+            title = "增强能力",
+            ids = listOf(
+                OobeStepId.ROOT,
+                OobeStepId.LSPOSED,
+                OobeStepId.ACTIVITY_RECOGNITION,
+                OobeStepId.WRITE_SECURE,
+            ),
+            model = model,
+            actions = actions,
+            onScope = onScope,
+        )
+        Text(
+            text = "轻触条目可前往系统处理；返回本页会自动重新检测。",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = LocalTextStyle.current.merge(M3eType.caption),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun PermissionGroup(
+    title: String,
+    ids: List<OobeStepId>,
+    model: OobeUiModel,
+    actions: OobeActions,
+    onScope: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(M3eSpace.d8)) {
+        Text(
+            text = title,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = LocalTextStyle.current.merge(M3eType.label),
+            modifier = Modifier.padding(start = M3eSpace.d4),
+        )
+        M3eCard {
+            ids.forEachIndexed { index, id ->
+                val step = stepOf(id)
+                val check = model.summary.firstOrNull { it.first.id == id }?.second
+                val status = check?.status ?: EnvStatus.PENDING
+                val hasAction = id == OobeStepId.LSPOSED ||
+                    step.primaryAction != OobeActionKind.NONE ||
+                    step.secondaryAction != OobeActionKind.NONE
+                if (index > 0) M3eDivider()
+                M3eRow(
+                    title = step.title,
+                    subtitle = check?.value?.takeIf { it.isNotBlank() },
+                    icon = step.icon,
+                    onClick = if (hasAction) {
+                        {
+                            when {
+                                id == OobeStepId.LSPOSED -> onScope()
+                                step.primaryAction != OobeActionKind.NONE ->
+                                    actions.runAction(step.primaryAction)
+                                step.secondaryAction != OobeActionKind.NONE ->
+                                    actions.runAction(step.secondaryAction)
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    trailing = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(M3eSpace.d6),
+                        ) {
+                            Icon(
+                                imageVector = oobeStatusGlyph(status),
+                                contentDescription = null,
+                                tint = oobeStatusColor(status),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = when (status) {
+                                    EnvStatus.OK -> "已完成"
+                                    EnvStatus.ERROR -> "待处理"
+                                    EnvStatus.WARN -> "建议处理"
+                                    EnvStatus.PENDING -> "待检测"
+                                },
+                                color = oobeStatusColor(status),
+                                style = LocalTextStyle.current.merge(M3eType.caption),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScopePage(
+    model: OobeUiModel,
+    actions: OobeActions,
+    scopeEditor: com.ghostrun.app.ui.scope.ScopeEditorState,
+    onBack: () -> Unit,
+    onNext: () -> Unit,
+) {
+    DetailPage(
+        title = "注入作用域",
+        subtitle = "选择需要注入的目标 App；不选也能用基础模拟定位",
+        icon = stepOf(OobeStepId.LSPOSED).icon,
+        onBack = onBack,
+        primaryText = "下一步",
+        onPrimary = {
+            actions.refresh()
+            onNext()
+        },
+        onSkip = onNext,
+    ) {
+        M3eScopeSelector(
+            editor = scopeEditor,
+            showRequestButton = true,
+        )
+        Text(
+            text = "LSPosed 作用域只影响步频/传感器注入；基础模拟定位不需要它。",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = LocalTextStyle.current.merge(M3eType.caption),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun NoticePage(
+    agreed: Boolean,
+    onAgreedChange: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onNext: () -> Unit,
+) {
+    val step = stepOf(OobeStepId.LEAK_NOTICE)
+    DetailPage(
+        title = "协议与声明",
+        subtitle = "请阅读并确认以下说明",
+        icon = step.icon,
+        onBack = onBack,
+        primaryText = "下一步",
+        onPrimary = onNext,
+        primaryEnabled = agreed,
+        onSkip = onNext,
+    ) {
+        M3eCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(M3eSpace.d18),
+                verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
             ) {
                 Text(
-                    text = "首次启动引导",
+                    text = "数据与定位说明",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = LocalTextStyle.current.merge(M3eType.label),
+                )
+                Text(
+                    text = "GhostRun 的所有授权都在 Android 系统内完成，应用不会上传任何数据。",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = LocalTextStyle.current.merge(M3eType.body),
+                )
+                Text(
+                    text = step.subtitle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = LocalTextStyle.current.merge(M3eType.bodySmall),
                 )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = "跳过引导",
-                    color = MaterialTheme.colorScheme.primary,
-                    style = LocalTextStyle.current.merge(M3eType.bodySmall),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { actions.quit() }
-                        .padding(horizontal = M3eSpace.d10, vertical = M3eSpace.d6),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(M3eSpace.d12))
-            M3eProgressHeader(model)
-            Spacer(modifier = Modifier.height(M3eSpace.d18))
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(M3eSpace.d12),
-            ) {
-                StepHeader(model)
-
-                if (step.id == OobeStepId.FINISH) {
-                    FinishSummary(model, actions)
-                }
-
-                if (step.checkTitle != null) {
-                    StepStatusCard(model, actions)
-                }
-
-                if (step.id == OobeStepId.LSPOSED) {
-                    // #41：作用域选择直接嵌在这一步里，用户勾完就能点「申请作用域」。
-                    // 勾选/申请后重新跑一遍环境检查，状态卡不会停在上一次结论。
-                    M3eScopeSelector(
-                        editor = rememberScopeEditorState(onChanged = actions.refresh),
-                        // 本步底部已经有「申请作用域」主按钮，选择器里不再重复一个。
-                        showRequestButton = false,
-                    )
-                }
-
-                if (step.bullets.isNotEmpty()) {
-                    BulletsCard(step.bullets)
-                }
-
-                if (step.secondaryAction != OobeActionKind.NONE && step.secondaryLabel != null) {
-                    M3ePillButton(
-                        text = step.secondaryLabel,
-                        onClick = actions.secondary,
+                step.bullets.forEach { line ->
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(M3eSpace.d4))
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = M3eSpace.d12),
-                horizontalArrangement = Arrangement.spacedBy(M3eSpace.d10),
-            ) {
-                if (model.index > 0) {
-                    M3ePillButton(
-                        text = "上一步",
-                        onClick = actions.back,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                M3ePillButton(
-                    text = step.nextLabel ?: "下一步",
-                    onClick = actions.next,
-                    modifier = Modifier.weight(if (model.index > 0) 1.3f else 1f),
-                    primary = true,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun M3eProgressHeader(model: OobeUiModel) {
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(M3eSpace.d8)) {
-        Text(
-            text = "第 ${model.index + 1} / ${model.total} 步" +
-                if (model.step.required) " · 必需项" else "",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = LocalTextStyle.current.merge(M3eType.caption),
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(M3eSpace.d4),
-        ) {
-            repeat(model.total) { i ->
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(
-                            if (i <= model.index) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
-                            },
-                        ),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StepHeader(model: OobeUiModel) {
-    val step = model.step
-    Column(verticalArrangement = Arrangement.spacedBy(M3eSpace.d12)) {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = step.icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(28.dp),
-            )
-        }
-        Text(
-            text = step.title,
-            color = MaterialTheme.colorScheme.onSurface,
-            style = LocalTextStyle.current.merge(M3eType.title),
-        )
-        Text(
-            text = step.subtitle,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = LocalTextStyle.current.merge(M3eType.body),
-        )
-    }
-}
-
-@Composable
-private fun StepStatusCard(model: OobeUiModel, actions: OobeActions) {
-    val step = model.step
-    val check = model.check
-    M3eCard {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(M3eSpace.d18),
-            verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(M3eSpace.d8),
-            ) {
-                if (check == null) {
-                    Text(
-                        text = if (model.refreshing) "正在检测…" else "尚未检测",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = LocalTextStyle.current.merge(M3eType.body),
-                    )
-                } else {
-                    Icon(
-                        imageVector = statusGlyph(check.status),
-                        contentDescription = null,
-                        tint = statusColor(check.status),
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = check.value,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = LocalTextStyle.current.merge(M3eType.rowTitle),
-                    )
-                    if (model.skipped && check.status != EnvStatus.OK) {
-                        Text(
-                            text = "已跳过",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = LocalTextStyle.current.merge(M3eType.caption),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 7.dp)
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
                         )
-                    }
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                if (step.primaryAction != OobeActionKind.NONE && step.primaryLabel != null) {
-                    M3ePillButton(
-                        text = step.primaryLabel,
-                        onClick = actions.primary,
-                        primary = true,
-                        horizontalPadding = M3eSpace.d14,
-                    )
-                }
-            }
-            Text(
-                text = check?.detail ?: step.checkTitle.orEmpty(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = LocalTextStyle.current.merge(M3eType.captionLoose),
-            )
-        }
-    }
-}
-
-@Composable
-private fun BulletsCard(bullets: List<String>) {
-    M3eCard {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(M3eSpace.d18),
-            verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
-        ) {
-            bullets.forEach { line ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(M3eSpace.d8),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 7.dp)
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
-                    if (line.startsWith("adb ")) {
-                        BasicText(
-                            text = line,
-                            style = TextStyle(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                        )
-                    } else {
                         Text(
                             text = line,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -322,72 +430,198 @@ private fun BulletsCard(bullets: List<String>) {
                 }
             }
         }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Checkbox) { onAgreedChange(!agreed) }
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(M3eSpace.d10),
+        ) {
+            Checkbox(checked = agreed, onCheckedChange = onAgreedChange)
+            Text(
+                text = "我已阅读并理解上述说明",
+                color = MaterialTheme.colorScheme.onSurface,
+                style = LocalTextStyle.current.merge(M3eType.body),
+            )
+        }
     }
 }
 
 @Composable
-private fun FinishSummary(model: OobeUiModel, actions: OobeActions) {
-    // 与 Miuix 侧同一判定：第一次检测结果回来前不给「未完成」结论。
+private fun FinishPage(model: OobeUiModel, actions: OobeActions) {
     val loading = model.refreshing && model.summary.isEmpty()
     val headline = when {
         loading -> "正在检测运行环境…"
-        model.requiredMissing == 0 -> "必需项已全部就绪"
+        model.requiredMissing == 0 -> "配置完成"
         else -> "还有 ${model.requiredMissing} 项必需配置未完成"
     }
     val headlineColor = when {
         loading -> MaterialTheme.colorScheme.onSurfaceVariant
         model.requiredMissing == 0 -> M3eStatus.success
-        else -> M3eStatus.error
+        else -> MaterialTheme.colorScheme.error
     }
-    M3eCard {
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(M3eSpace.d18),
-            verticalArrangement = Arrangement.spacedBy(M3eSpace.d12),
+            modifier = Modifier
+                .widthIn(max = 560.dp)
+                .fillMaxHeight()
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = headline,
-                    color = headlineColor,
-                    style = LocalTextStyle.current.merge(M3eType.bodyEmphasis),
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = if (model.refreshing) "检测中…" else "重新检测",
-                    color = MaterialTheme.colorScheme.primary,
-                    style = LocalTextStyle.current.merge(M3eType.bodySmall),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = !model.refreshing) { actions.refresh() }
-                        .padding(horizontal = M3eSpace.d8, vertical = M3eSpace.d4),
-                )
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            model.summary.forEach { (step, check) ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(M3eSpace.d8),
-                ) {
-                    Icon(
-                        imageVector = statusGlyph(check.status),
-                        contentDescription = null,
-                        tint = statusColor(check.status),
-                        modifier = Modifier.size(16.dp),
-                    )
+            Spacer(Modifier.weight(1f))
+            BrandLogo(size = 96.dp)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "GhostRun",
+                color = MaterialTheme.colorScheme.onSurface,
+                style = M3eType.display,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(20.dp))
+            Text(
+                text = headline,
+                color = headlineColor,
+                style = M3eType.title,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = if (model.requiredMissing == 0) {
+                    "基础模拟定位已就绪，可以开始使用"
+                } else {
+                    "仍可进入，稍后可在设置 → 首次启动引导补齐"
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = M3eType.body,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.weight(1f))
+            M3ePillButton(
+                text = "开始使用",
+                onClick = actions.quit,
+                primary = true,
+                modifier = Modifier
+                    .widthIn(max = 336.dp)
+                    .fillMaxWidth(),
+            )
+            Spacer(Modifier.height(40.dp))
+        }
+    }
+}
+
+@Composable
+private fun DetailPage(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onBack: () -> Unit,
+    primaryText: String,
+    onPrimary: () -> Unit,
+    primaryEnabled: Boolean = true,
+    onSkip: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .widthIn(max = 560.dp)
+            .fillMaxHeight()
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+                .padding(horizontal = 16.dp)
+                .height(56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            M3eIconButton(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "上一步",
+                onClick = onBack,
+            )
+            Spacer(Modifier.weight(1f))
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(70.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = title,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = M3eType.title,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 15.dp),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = subtitle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = M3eType.body,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 15.dp),
+            )
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = M3eSpace.d12, vertical = M3eSpace.d4),
+            verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
+            content = content,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            M3ePillButton(
+                text = primaryText,
+                onClick = onPrimary,
+                enabled = primaryEnabled,
+                primary = true,
+                modifier = Modifier
+                    .widthIn(max = 336.dp)
+                    .fillMaxWidth(),
+            )
+            if (onSkip != null) {
+                TextButton(onClick = onSkip) {
                     Text(
-                        text = step.title,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = "跳过",
+                        color = MaterialTheme.colorScheme.primary,
                         style = LocalTextStyle.current.merge(M3eType.body),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = check.value,
-                        color = if (check.status == EnvStatus.OK) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            statusColor(check.status)
-                        },
-                        style = LocalTextStyle.current.merge(M3eType.caption),
                     )
                 }
             }
@@ -396,14 +630,44 @@ private fun FinishSummary(model: OobeUiModel, actions: OobeActions) {
 }
 
 @Composable
-private fun statusColor(status: EnvStatus): Color = when (status) {
-    EnvStatus.OK -> M3eStatus.success
-    EnvStatus.WARN, EnvStatus.PENDING -> M3eStatus.warning
-    EnvStatus.ERROR -> M3eStatus.error
+private fun BrandLogo(size: androidx.compose.ui.unit.Dp) {
+    Image(
+        painter = painterResource(R.drawable.ic_launcher_foreground),
+        contentDescription = null,
+        modifier = Modifier.size(size),
+    )
 }
 
-private fun statusGlyph(status: EnvStatus) = when (status) {
+private fun stepOf(id: OobeStepId): OobeStep = OobeSteps.all.first { it.id == id }
+
+@Composable
+private fun oobeStatusColor(status: EnvStatus): Color = when (status) {
+    EnvStatus.OK -> M3eStatus.success
+    EnvStatus.ERROR -> M3eStatus.error
+    EnvStatus.WARN, EnvStatus.PENDING -> M3eStatus.warning
+}
+
+private fun oobeStatusGlyph(status: EnvStatus): ImageVector = when (status) {
     EnvStatus.OK -> Icons.Filled.CheckCircle
     EnvStatus.ERROR -> Icons.Filled.Close
     EnvStatus.WARN, EnvStatus.PENDING -> Icons.Filled.WarningAmber
+}
+
+@Composable
+private fun OobeSystemBars(dark: Boolean) {
+    val view = LocalView.current
+    val context = LocalContext.current
+    SideEffect {
+        val activity = context.findActivity() ?: return@SideEffect
+        WindowCompat.getInsetsController(activity.window, view).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+}
+
+private fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
