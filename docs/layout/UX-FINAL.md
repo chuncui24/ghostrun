@@ -2008,7 +2008,7 @@ Miuix 主题下，OOBE 五页之间切换时整屏先暗一下再亮回来：深
 
 导入流程里的「确认框」和「导入失败」**不能三套主题共用 Material3 `AlertDialog`**（实机反馈：MIUIX / COUI 会弹成 Material 风格的居中卡片，不符合各自设计规范）。按当前主题分别渲染：
 
-- **MIUIX**：`MiuixTheme` + `GlassDialog`（标题居中、`MiuixDialogActions` 底部玻璃按钮，取消 tonal / 确认主色）；失败提示只保留「知道了」一个主按钮。
+- **MIUIX**：`MiuixTheme` + `GlassDialog`（标题居中、`MiuixDialogActions` 底部玻璃按钮，取消 tonal / 确认主色）；失败提示只保留「知道了」一个主按钮。`GlassDialog` 默认 `renderInRootScaffold`，弹窗必须组合在根 `Scaffold` 的 content 内（放在 `Scaffold` 外会拿不到 OS4 玻璃浮层容器，表现为「点了没弹窗」）。
 - **COUI**：官方 `com.itos.coui.dialog.Dialog`（COUI 弹窗材质 / API 33+ 模糊），自定义内容用 `ColumnScope` 插槽；确认框底部「取消 / 导入」，失败提示用单按钮「知道了」。
 - **MD3E**：保持 Material3 `AlertDialog`，并沿用 `M3eDialogs` 的圆角与标题字重规范。
 

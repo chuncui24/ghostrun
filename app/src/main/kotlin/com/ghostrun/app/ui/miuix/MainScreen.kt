@@ -895,13 +895,6 @@ fun MainScreen(
             // 和 Gallery 的「Enable Squircle Shapes」同一条路径。
             LocalSquircleEnabled provides true,
         ) {
-            // 导入弹窗必须在这个主题壳内组合：GlassDialog 的 OS4 配色、圆角、玻璃按钮。
-            TrackImportDialogs(
-                controller = trackImport,
-                config = config,
-                dialogStyle = TrackImportDialogStyle.MIUIX,
-            )
-
             Scaffold(
             containerColor = MiuixTheme.colorScheme.surface,
             bottomBar = {
@@ -1007,6 +1000,15 @@ fun MainScreen(
                     recordExitPromptTick++
                 }
                 BackHandler(enabled = backToHomeTab) { selectTopTab(0) }
+
+                // GPX / TCX 导入弹窗：必须放在根 Scaffold 的 content 内。
+                // GlassDialog 默认 renderInRootScaffold，用 Scaffold 提供的 overlay 容器做进出场；
+                // 放在 Scaffold 外面（哪怕还在 MiuixTheme 内）会拿不到容器，结果就是「点了没弹窗」。
+                TrackImportDialogs(
+                    controller = trackImport,
+                    config = config,
+                    dialogStyle = TrackImportDialogStyle.MIUIX,
+                )
             }
         }
         }
