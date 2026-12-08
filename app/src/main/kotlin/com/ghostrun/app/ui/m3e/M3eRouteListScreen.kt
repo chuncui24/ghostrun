@@ -1,9 +1,7 @@
 package com.ghostrun.app.ui.m3e
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,16 +10,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DriveFileRenameOutline
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FiberManualRecord
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -33,16 +29,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.ghostrun.core.route.Track
 import java.util.Locale
 
 /**
- * MD3E 路径列表：多路线卡片 + 新建/编辑/模拟/重命名/删除。
+ * MD3E 路径页，结构对齐 Miuix：
+ * - 顶栏放大标题，右侧「新建 / 录制」两个图标动作；
+ * - 每条路线一张卡片，点击切换当前路线；
+ * - 只有当前路线展开操作行：编辑、模拟为实心药丸，重命名 / 删除为图标按钮。
  *
- * 之前 m3e 的路径页只有一个 track，多路线能力只在 Miuix 侧有；
- * 这里补齐同样的功能，但样式完全是 Material 3（卡片 24dp 圆角、药丸按钮、行内文字按钮）。
+ * 不再把四个动作塞进所有卡片（旧版的连接式按钮组会让列表看起来像一排控制台）。
  */
 @Composable
 internal fun M3eRouteListScreen(
@@ -71,31 +68,25 @@ internal fun M3eRouteListScreen(
         M3eLargeHeader(
             title = "路径",
             subtitle = if (tracks.isEmpty()) "还没有路线" else "共 ${tracks.size} 条路线",
+            trailing = {
+                M3eIconButton(
+                    icon = Icons.Filled.Add,
+                    contentDescription = "新建路线",
+                    onClick = onCreateRoute,
+                )
+                M3eIconButton(
+                    icon = Icons.Filled.FiberManualRecord,
+                    contentDescription = "录制轨迹",
+                    onClick = onOpenRecord,
+                )
+            },
         )
-
-        Spacer(modifier = Modifier.height(M3eSpace.d6))
-
-        Row(horizontalArrangement = Arrangement.spacedBy(M3eSpace.d10)) {
-            M3ePillButton(
-                text = "新建路线",
-                icon = Icons.Filled.Add,
-                onClick = onCreateRoute,
-                primary = true,
-                modifier = Modifier.weight(1f),
-            )
-            M3ePillButton(
-                text = "录制轨迹",
-                icon = Icons.Filled.FiberManualRecord,
-                onClick = onOpenRecord,
-                modifier = Modifier.weight(1f),
-            )
-        }
 
         if (tracks.isEmpty()) {
             M3eCard {
                 M3eRow(
                     title = "还没有路线",
-                    subtitle = "点上面的「新建路线」手绘一条，或用「录制轨迹」采集真实 GPS 轨迹。",
+                    subtitle = "点右上角「+」手绘一条，或点录制按钮走一段真实 GPS 轨迹。",
                 )
             }
         }
@@ -125,11 +116,13 @@ internal fun M3eRouteListScreen(
                             style = LocalTextStyle.current.merge(M3eType.subtitle),
                             modifier = Modifier.weight(1f),
                         )
-                        Text(
-                            text = String.format(Locale.US, "%.1f m", track.lengthMeters()),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = LocalTextStyle.current.merge(M3eType.bodySmall),
-                        )
+                        if (selected) {
+                            Text(
+                                text = "当前",
+                                color = MaterialTheme.colorScheme.primary,
+                                style = LocalTextStyle.current.merge(M3eType.bodySmall),
+                            )
+                        }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -141,37 +134,47 @@ internal fun M3eRouteListScreen(
                             style = LocalTextStyle.current.merge(M3eType.bodySmall),
                             modifier = Modifier.weight(1f),
                         )
-                        if (selected) M3eCurrentBadge()
+                        Text(
+                            text = String.format(Locale.US, "%.1f m", track.lengthMeters()),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = LocalTextStyle.current.merge(M3eType.bodySmall),
+                        )
                     }
-                    // M3 表达性的连接式按钮组：编辑 / 模拟 / 重命名 / 删除 连成一条分段胶囊。
-                    // 模拟是主操作（primary 实心），删除走 errorContainer，其余为 filled tonal。
-                    M3eConnectedActions(
-                        actions = listOf(
-                            M3eActionButton(
-                                label = "编辑",
-                                icon = Icons.Filled.Edit,
+                    if (selected) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = M3eSpace.d2),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(M3eSpace.d8),
+                        ) {
+                            M3ePillButton(
+                                text = "编辑",
                                 onClick = { onOpenEditor(track.id) },
-                            ),
-                            M3eActionButton(
-                                label = "模拟",
-                                icon = Icons.Filled.PlayArrow,
-                                emphasis = M3eActionEmphasis.Filled,
-                                enabled = track.isUsable(),
+                                primary = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            M3ePillButton(
+                                text = "模拟",
                                 onClick = { onOpenSimulate(track.id) },
-                            ),
-                            M3eActionButton(
-                                label = "重命名",
-                                icon = Icons.Filled.DriveFileRenameOutline,
+                                enabled = track.isUsable(),
+                                modifier = Modifier.weight(1f),
+                            )
+                            M3eIconButton(
+                                icon = Icons.Filled.Edit,
+                                contentDescription = "重命名",
                                 onClick = { renameTarget = track },
-                            ),
-                            M3eActionButton(
-                                label = "删除",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            M3eIconButton(
                                 icon = Icons.Filled.Delete,
-                                emphasis = M3eActionEmphasis.Danger,
+                                contentDescription = "删除",
                                 onClick = { deleteTarget = track },
-                            ),
-                        ),
-                    )
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -211,22 +214,6 @@ internal fun M3eRouteListScreen(
                 deleteTarget = null
             },
             onDismiss = { deleteTarget = null },
-        )
-    }
-}
-
-@Composable
-private fun M3eCurrentBadge() {
-    Box(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primaryContainer)
-            .padding(horizontal = 10.dp, vertical = 3.dp),
-    ) {
-        Text(
-            text = "当前",
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            style = LocalTextStyle.current.merge(M3eType.caption),
         )
     }
 }

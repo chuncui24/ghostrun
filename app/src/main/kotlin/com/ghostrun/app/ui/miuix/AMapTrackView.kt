@@ -201,12 +201,6 @@ private fun MiuixMapZoomControl(
                     modifier = Modifier.size(18.dp),
                 )
             }
-            Box(
-                modifier = Modifier
-                    .width(18.dp)
-                    .height(1.dp)
-                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
-            )
             IconButton(
                 onClick = onZoomOut,
                 modifier = Modifier.size(46.dp),

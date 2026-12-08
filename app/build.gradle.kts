@@ -176,6 +176,7 @@ dependencies {
     // COUI-Kit：第三套界面（ColorOS 17 风格）。与 Miuix / MD3E 同包共存，
     // 只在 AppUiTheme.COUI 下走 COUI 原语，不替换 Material3 的全局策略。
     implementation(libs.coui)
+    implementation(libs.coui.icons)
 
     // AndroidX
     implementation(libs.androidx.core.ktx)

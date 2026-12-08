@@ -1,21 +1,17 @@
 package com.ghostrun.app.ui.coui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ghostrun.app.ui.miuix.AMapTrackView
 import com.ghostrun.app.ui.miuix.defaultRecordedTrackName
 import com.ghostrun.app.ui.miuix.formatDuration
@@ -34,13 +29,21 @@ import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackRecorderState
+import com.itos.coui.layout.Divider
+import com.itos.coui.layout.Group
+import com.itos.coui.layout.Item
+import com.itos.coui.switch.Switch
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text as CouiText
+import com.itos.coui.textfield.UnderlinedTextField
 import com.itos.coui.theme.CouiTheme
 import java.util.Locale
 
 /**
- * COUI 路径录制页：COUI 的顶部信息卡 + 底部控制卡，状态色走 CouiStatus。
+ * COUI 路径录制页：COUI 浮层顶栏 + 底部控制卡。
  *
- * 业务调用链与 Miuix / MD3E 完全一致，页面只负责画状态和转发点击。
+ * 保存路径改为官方 `BottomSheet`：名称用 `UnderlinedTextField`，闭环用官方 `Switch`，
+ * 主次动作分两档；退出确认也用面板而不是三按钮弹窗，符合 ColorOS 的多选项处理。
  */
 @Composable
 internal fun CouiRouteRecordScreen(
@@ -62,8 +65,10 @@ internal fun CouiRouteRecordScreen(
     var followLocation by remember { mutableStateOf(true) }
     var initialCameraTarget by remember { mutableStateOf<GeoPoint?>(null) }
     var initialCentered by remember { mutableStateOf(false) }
-    var showSaveDialog by remember { mutableStateOf(false) }
-    var showDiscardDialog by remember { mutableStateOf(false) }
+    val saveSheetVisible = remember { mutableStateOf(false) }
+    val discardSheetVisible = remember { mutableStateOf(false) }
+    var draftName by remember { mutableStateOf("") }
+    var draftLoop by remember { mutableStateOf(false) }
 
     LaunchedEffect(permissionGranted) {
         if (permissionGranted) onPrepareRecording()
@@ -81,13 +86,19 @@ internal fun CouiRouteRecordScreen(
     LaunchedEffect(exitPromptTick) {
         if (exitPromptTick != lastPromptTick && exitPromptTick > 0) {
             lastPromptTick = exitPromptTick
-            showDiscardDialog = true
+            discardSheetVisible.value = true
         }
     }
 
     fun handleBackClick() {
         val hasProgress = recordingState.phase != RecordingPhase.IDLE || recordingState.points.isNotEmpty()
-        if (hasProgress) showDiscardDialog = true else onDiscardAndBack()
+        if (hasProgress) discardSheetVisible.value = true else onDiscardAndBack()
+    }
+
+    fun openSaveSheet() {
+        draftName = defaultRecordedTrackName()
+        draftLoop = recordingState.suggestLoop
+        saveSheetVisible.value = true
     }
 
     fun saveWith(name: String, loop: Boolean, goToEditor: Boolean) {
@@ -98,7 +109,7 @@ internal fun CouiRouteRecordScreen(
             loop = loop,
             createdAt = System.currentTimeMillis(),
         )
-        showSaveDialog = false
+        saveSheetVisible.value = false
         onSaveTrack(track, goToEditor)
     }
 
@@ -131,61 +142,47 @@ internal fun CouiRouteRecordScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        CouiMapPanel(
+        val statusText = when {
+            !permissionGranted -> "未授予定位权限"
+            !gpsProviderEnabled -> "系统 GPS 未开启"
+            recordingState.phase == RecordingPhase.RECORDING -> "录制中 · 已关闭模拟注入"
+            recordingState.phase == RecordingPhase.PAUSED -> "已暂停 · 已关闭模拟注入"
+            recordingState.currentLocation != null -> "GPS 就绪 · 仅真实定位"
+            else -> "搜星定位中 · 仅真实定位"
+        }
+        val statusColor = when {
+            !permissionGranted -> CouiStatus.error
+            !gpsProviderEnabled -> CouiStatus.warning
+            recordingState.phase == RecordingPhase.RECORDING -> CouiStatus.success
+            recordingState.phase == RecordingPhase.PAUSED -> CouiStatus.warning
+            recordingState.currentLocation != null -> CouiStatus.success
+            else -> CouiTheme.colorScheme.onSurfaceVariant
+        }
+
+        CouiMapTopBar(
+            title = "路径录制",
+            subtitle = statusText,
+            subtitleColor = statusColor,
+            onBack = ::handleBackClick,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .padding(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            trailing = {
                 CouiIconButton(
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回",
-                    onClick = ::handleBackClick,
+                    icon = if (satelliteMap) Icons.Filled.SatelliteAlt else Icons.Filled.Map,
+                    contentDescription = if (satelliteMap) "切换标准地图" else "切换卫星地图",
+                    onClick = onToggleSatelliteMap,
+                    tint = if (satelliteMap) CouiTheme.colorScheme.accent else CouiTheme.colorScheme.onSurface,
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "路径录制",
-                        style = CouiType.hero.copy(fontSize = 20.sp, lineHeight = 26.sp),
-                        color = CouiTheme.colorScheme.onSurface,
-                    )
-                    val (statusText, statusColor) = when {
-                        !permissionGranted -> "未授予定位权限" to CouiStatus.error
-                        !gpsProviderEnabled -> "系统 GPS 未开启" to CouiStatus.warning
-                        recordingState.phase == RecordingPhase.RECORDING ->
-                            "录制中 · 已关闭模拟注入" to CouiStatus.success
-                        recordingState.phase == RecordingPhase.PAUSED ->
-                            "已暂停 · 已关闭模拟注入" to CouiStatus.warning
-                        recordingState.currentLocation != null ->
-                            "GPS 就绪 · 仅真实定位" to CouiStatus.success
-                        else ->
-                            "搜星定位中 · 仅真实定位" to CouiTheme.colorScheme.onSurfaceVariant
-                    }
-                    Text(
-                        text = statusText,
-                        style = CouiType.caption,
-                        color = statusColor,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CouiChip(
-                        text = if (satelliteMap) "卫星" else "标准",
-                        active = satelliteMap,
-                        onClick = onToggleSatelliteMap,
-                    )
-                    CouiChip(
-                        text = if (followLocation) "跟随" else "自由",
-                        active = followLocation,
-                        icon = Icons.Filled.MyLocation,
-                        onClick = { followLocation = !followLocation },
-                    )
-                }
-            }
-        }
+                CouiIconButton(
+                    icon = Icons.Filled.MyLocation,
+                    contentDescription = if (followLocation) "停止跟随" else "跟随当前位置",
+                    onClick = { followLocation = !followLocation },
+                    tint = if (followLocation) CouiTheme.colorScheme.accent else CouiTheme.colorScheme.onSurface,
+                )
+            },
+        )
 
         CouiMapPanel(
             modifier = Modifier
@@ -211,22 +208,11 @@ internal fun CouiRouteRecordScreen(
                 CouiRecordStat("精度", accText, Modifier.weight(1f))
             }
 
-            if (recordingState.rejectedMockCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(CouiStatus.error.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text = "已过滤 ${recordingState.rejectedMockCount} 个模拟定位点，请关闭外部模拟位置应用。",
-                        style = CouiType.caption,
-                        color = CouiStatus.error,
-                    )
-                }
-            } else {
-                Text(
-                    text = when {
+            CouiText(
+                text = if (recordingState.rejectedMockCount > 0) {
+                    "已过滤 ${recordingState.rejectedMockCount} 个模拟定位点，请关闭外部模拟位置应用。"
+                } else {
+                    when {
                         !permissionGranted -> "需要精确位置权限才可采集真实 GPS 轨迹。"
                         !gpsProviderEnabled -> "请在系统设置中开启位置信息（GPS）开关。"
                         recordingState.phase == RecordingPhase.IDLE ->
@@ -240,13 +226,14 @@ internal fun CouiRouteRecordScreen(
                                 recordingState.currentSpeedMps,
                                 recordingState.rejectedLowAccuracyCount + recordingState.rejectedJumpCount,
                             )
-                    },
-                    style = CouiType.caption,
-                    color = CouiTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+                    }
+                },
+                kind = CouiTextKind.ItemSummary,
+                color = if (recordingState.rejectedMockCount > 0) CouiStatus.error
+                else CouiTheme.colorScheme.onSurfaceVariant,
+            )
 
-            CouiDivider()
+            Divider()
 
             if (!permissionGranted) {
                 CouiPrimaryButton(
@@ -279,7 +266,7 @@ internal fun CouiRouteRecordScreen(
                                 text = "完成保存",
                                 onClick = {
                                     onPauseRecording()
-                                    showSaveDialog = true
+                                    openSaveSheet()
                                 },
                                 enabled = recordingState.points.size >= 2,
                                 modifier = Modifier.weight(1f),
@@ -305,7 +292,7 @@ internal fun CouiRouteRecordScreen(
                             )
                             CouiSecondaryButton(
                                 text = "保存",
-                                onClick = { showSaveDialog = true },
+                                onClick = { openSaveSheet() },
                                 enabled = recordingState.points.size >= 2,
                                 modifier = Modifier.weight(1f),
                             )
@@ -316,86 +303,110 @@ internal fun CouiRouteRecordScreen(
         }
     }
 
-    if (showSaveDialog) {
-        var loop by remember(recordingState.suggestLoop) { mutableStateOf(recordingState.suggestLoop) }
-        CouiInputDialog(
-            title = "保存录制路径",
-            label = "路线名称",
-            initialValue = defaultRecordedTrackName(),
-            confirmLabel = "保存",
-            extraActionLabel = "存并编辑",
-            confirmEnabled = { it.isNotBlank() },
-            onConfirm = { name -> saveWith(name, loop, goToEditor = false) },
-            onExtraAction = { name -> saveWith(name, loop, goToEditor = true) },
-            onDismiss = { showSaveDialog = false },
-            extraContent = {
-                CouiSwitchRow(
-                    title = "闭环路线",
-                    summary = if (recordingState.suggestLoop) {
+    CouiActionSheet(
+        visible = saveSheetVisible,
+        title = "保存录制路径",
+        confirmLabel = "保存",
+        confirmEnabled = draftName.isNotBlank(),
+        onConfirm = { saveWith(draftName, draftLoop, goToEditor = false) },
+    ) {
+        UnderlinedTextField(
+            value = draftName,
+            onValueChange = { draftName = it },
+            title = "路线名称",
+            placeholder = "给这条路线起个名字",
+            clearable = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                CouiText(
+                    text = "闭环路线",
+                    kind = CouiTextKind.ItemTitle,
+                    color = CouiTheme.colorScheme.onSurface,
+                )
+                CouiText(
+                    text = if (recordingState.suggestLoop) {
                         "起终点接近，建议作为操场/环线闭环"
                     } else {
                         "关闭则按起终点往返或单向开环保存"
                     },
-                    checked = loop,
-                    onCheckedChange = { loop = it },
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiTheme.colorScheme.onSurfaceVariant,
                 )
-            },
+            }
+            Switch(checked = draftLoop, onCheckedChange = { draftLoop = it })
+        }
+        CouiSecondaryButton(
+            text = "保存并进入编辑",
+            onClick = { saveWith(draftName, draftLoop, goToEditor = true) },
+            enabled = draftName.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 
-    if (showDiscardDialog) {
-        CouiDialogPanel(
-            title = "退出路径录制？",
-            message = if (recordingState.points.size >= 2) {
+    CouiActionSheet(
+        visible = discardSheetVisible,
+        title = "退出路径录制？",
+    ) {
+        CouiText(
+            text = if (recordingState.points.size >= 2) {
                 "当前已有已采集轨迹，直接退出将丢弃本次录制数据。"
             } else {
                 "当前有效轨迹点不足 2 个，退出将清空本次录制状态。"
             },
-            onDismissRequest = { showDiscardDialog = false },
-            buttons = {
-                CouiSecondaryButton(
-                    text = "继续录制",
-                    onClick = { showDiscardDialog = false },
-                    modifier = Modifier.weight(1f),
-                )
-                if (recordingState.points.size >= 2) {
-                    CouiTextButton(
-                        text = "去保存",
-                        onClick = {
-                            showDiscardDialog = false
-                            if (recordingState.phase == RecordingPhase.RECORDING) onPauseRecording()
-                            showSaveDialog = true
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                CouiTextButton(
-                    text = "放弃退出",
-                    onClick = {
-                        showDiscardDialog = false
-                        onDiscardAndBack()
-                    },
-                    danger = true,
-                    modifier = Modifier.weight(1f),
-                )
-            },
+            kind = CouiTextKind.ItemSummary,
+            color = CouiTheme.colorScheme.onSurfaceVariant,
         )
+        Group {
+            if (recordingState.points.size >= 2) {
+                Item(
+                    onClick = {
+                        discardSheetVisible.value = false
+                        if (recordingState.phase == RecordingPhase.RECORDING) onPauseRecording()
+                        openSaveSheet()
+                    },
+                    title = { CouiText(text = "去保存", kind = CouiTextKind.ItemTitle, color = CouiTheme.colorScheme.accent) },
+                    trailing = { CouiChevron() },
+                )
+                Divider()
+            }
+            Item(
+                onClick = { discardSheetVisible.value = false },
+                title = { CouiText(text = "继续录制", kind = CouiTextKind.ItemTitle) },
+                trailing = { CouiChevron() },
+            )
+            Divider()
+            Item(
+                onClick = {
+                    discardSheetVisible.value = false
+                    onDiscardAndBack()
+                },
+                title = { CouiText(text = "放弃退出", kind = CouiTextKind.ItemTitle, color = CouiStatus.error) },
+            )
+        }
     }
 }
 
 @Composable
 private fun CouiRecordStat(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
+        CouiText(
             text = value,
-            style = CouiType.value.copy(fontSize = 16.sp),
+            kind = CouiTextKind.ItemTitle,
             color = CouiTheme.colorScheme.onSurface,
             maxLines = 1,
         )
-        Text(
+        CouiText(
             text = label,
-            style = CouiType.caption,
+            kind = CouiTextKind.GroupFooter,
             color = CouiTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
         )
     }
 }

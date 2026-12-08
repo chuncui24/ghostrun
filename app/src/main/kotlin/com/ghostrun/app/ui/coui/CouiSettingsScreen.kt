@@ -3,10 +3,13 @@ package com.ghostrun.app.ui.coui
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,10 +18,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
@@ -30,10 +32,9 @@ import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -43,12 +44,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ghostrun.app.BuildConfig
+import com.ghostrun.app.R
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
@@ -65,16 +77,23 @@ import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.PathJitterSide
 import com.ghostrun.core.sim.SettingsMath
 import com.ghostrun.core.sim.SimulationConfig
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.Divider
+import com.itos.coui.layout.Group
+import com.itos.coui.layout.Item
+import com.itos.coui.scroll.couiVerticalScroll
+import com.itos.coui.shape.CouiShape
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text as CouiText
 import com.itos.coui.theme.CouiTheme
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * COUI 设置页：**结构与 Miuix 对齐** —— 一级页只有分类入口，具体开关在二级子页里。
+ * COUI 设置页：LargeTopAppBar 的「设置」+ 官方 Group / Item 分类列表。
  *
- * stage 口径和三套主题统一（1 配速 / 2 心率 / 3 GNSS / 4 反检测 / 5 外观 / 6 关于 / 7 注入作用域），
- * 这样同一个入口名字、同一组分类顺序在三套皮肤下完全一致；0 = 设置主页。
- * 之前「一页到底」的写法已经废弃：分类多起来之后一屏之内找不到目标项。
+ * 一级页只有分类入口，具体开关在二级页；三级结构由 `TopAppBar` 的返回按钮承接，
+ * 版式、卡片圆角、行高、按压反馈不再自己维护。
  */
 internal const val COUI_SETTINGS_STAGE_PACING = 1
 internal const val COUI_SETTINGS_STAGE_HEART_RATE = 2
@@ -114,7 +133,11 @@ internal fun CouiSettingsScreen(
             CouiAppearanceSection(state, actions)
         }
 
-        COUI_SETTINGS_STAGE_ABOUT -> CouiSettingsSubPage("关于", onBack = { onStageChange(0) }) {
+        COUI_SETTINGS_STAGE_ABOUT -> CouiSettingsSubPage(
+            title = "关于",
+            onBack = { onStageChange(0) },
+            showFooterNote = false,
+        ) {
             CouiAboutSection()
         }
 
@@ -126,7 +149,7 @@ internal fun CouiSettingsScreen(
             CouiStealthSection(state, actions)
         }
 
-        else -> CouiSettingsHome(state, actions, onStageChange, scrollState)
+        else -> CouiSettingsHome(actions, onStageChange, scrollState)
     }
 }
 
@@ -134,91 +157,64 @@ internal fun CouiSettingsScreen(
 
 @Composable
 private fun CouiSettingsHome(
-    state: SettingsState,
     actions: SettingsActions,
     onStageChange: (Int) -> Unit,
     scrollState: ScrollState,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(bottom = 96.dp),
-    ) {
-        CouiPageTitle(
-            title = "设置",
-            subtitle = "配速、心率、GNSS、反检测、隐身与外观",
-        )
+    CouiPageScaffold(title = "设置", large = true) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .couiVerticalScroll(scrollState)
+                .padding(bottom = 112.dp),
+        ) {
+            Group {
+                CouiCategoryRow("配速", "安全限速、默认配速模式、步频步幅与圈数", Icons.Filled.Speed) {
+                    onStageChange(COUI_SETTINGS_STAGE_PACING)
+                }
+                Divider()
+                CouiCategoryRow("心率", "体质预设、Health Connect 拦截策略与生理微扰", Icons.Filled.Favorite) {
+                    onStageChange(COUI_SETTINGS_STAGE_HEART_RATE)
+                }
+                Divider()
+                CouiCategoryRow("GNSS 仿真噪声", "卫星数、横向与海拔抖动、抖动方向", Icons.Filled.GpsFixed) {
+                    onStageChange(COUI_SETTINGS_STAGE_GNSS)
+                }
+                Divider()
+                CouiCategoryRow("反检测（WiFi）", "模拟运行时的 WiFi 处理策略", Icons.Filled.Wifi) {
+                    onStageChange(COUI_SETTINGS_STAGE_WIFI)
+                }
+                Divider()
+                CouiCategoryRow("隐身", "最近任务（多任务界面）不显示本应用", Icons.Filled.VisibilityOff) {
+                    onStageChange(COUI_SETTINGS_STAGE_STEALTH)
+                }
+                Divider()
+                CouiCategoryRow("注入作用域", "LSPosed 预设勾选、自定义包名与生效状态", Icons.Filled.Layers) {
+                    onStageChange(COUI_SETTINGS_STAGE_SCOPE)
+                }
+                Divider()
+                CouiCategoryRow("外观", "界面风格、主题明暗配色", Icons.Filled.Palette) {
+                    onStageChange(COUI_SETTINGS_STAGE_APPEARANCE)
+                }
+                Divider()
+                CouiCategoryRow("关于", "应用名称、版本信息与相关入口", Icons.Filled.Settings) {
+                    onStageChange(COUI_SETTINGS_STAGE_ABOUT)
+                }
+            }
 
-        CouiGroup {
-            CouiCategoryRow(
-                title = "配速",
-                summary = "安全限速、默认配速模式、步频步幅与圈数",
-                icon = Icons.Filled.Speed,
-                onClick = { onStageChange(COUI_SETTINGS_STAGE_PACING) },
-            )
-            CouiDivider()
-            CouiCategoryRow(
-                title = "心率",
-                summary = "体质预设、Health Connect 拦截策略与生理微扰",
-                icon = Icons.Filled.Favorite,
-                onClick = { onStageChange(COUI_SETTINGS_STAGE_HEART_RATE) },
-            )
-            CouiDivider()
-            CouiCategoryRow(
-                title = "GNSS 仿真噪声",
-                summary = "卫星数、横向与海拔抖动、抖动方向",
-                icon = Icons.Filled.GpsFixed,
-                onClick = { onStageChange(COUI_SETTINGS_STAGE_GNSS) },
-            )
-            CouiDivider()
-            CouiCategoryRow(
-                title = "反检测（WiFi）",
-                summary = "模拟运行时的 WiFi 处理策略",
-                icon = Icons.Filled.Wifi,
-                onClick = { onStageChange(COUI_SETTINGS_STAGE_WIFI) },
-            )
-            CouiDivider()
-            CouiCategoryRow(
-                title = "隐身",
-                summary = "最近任务（多任务界面）不显示本应用",
-                icon = Icons.Filled.VisibilityOff,
-                onClick = { onStageChange(COUI_SETTINGS_STAGE_STEALTH) },
-            )
-            CouiDivider()
-            CouiCategoryRow(
-                title = "注入作用域",
-                summary = "LSPosed 预设勾选、自定义包名与生效状态",
-                icon = Icons.Filled.Layers,
-                onClick = { onStageChange(COUI_SETTINGS_STAGE_SCOPE) },
-            )
-            CouiDivider()
-            CouiCategoryRow(
-                title = "外观",
-                summary = "界面风格、主题明暗配色",
-                icon = Icons.Filled.Palette,
-                onClick = { onStageChange(COUI_SETTINGS_STAGE_APPEARANCE) },
-            )
-            CouiDivider()
-            CouiCategoryRow(
-                title = "关于",
-                summary = "应用名称、版本信息与相关入口",
-                icon = Icons.Filled.Settings,
-                onClick = { onStageChange(COUI_SETTINGS_STAGE_ABOUT) },
-            )
+            Group(title = "引导") {
+                Item(
+                    icon = { CouiIcon(Icons.Filled.RocketLaunch) },
+                    onClick = actions.onOpenOobe,
+                    title = { CouiText(text = "首次启动引导", kind = CouiTextKind.ItemTitle) },
+                    summary = { CouiText(text = "重新查看权限、作用域与定位残留说明", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
+                    trailing = { CouiChevron() },
+                )
+            }
+
+            CouiSettingsFooterNote()
         }
-
-        CouiGroup(title = "引导") {
-            CouiRow(
-                title = "首次启动引导",
-                summary = "重新查看权限、作用域与定位残留说明",
-                icon = Icons.Filled.RocketLaunch,
-                onClick = actions.onOpenOobe,
-                trailing = { CouiChevron() },
-            )
-        }
-
-        CouiSettingsFooterNote()
     }
 }
 
@@ -229,12 +225,22 @@ private fun CouiCategoryRow(
     icon: ImageVector,
     onClick: () -> Unit,
 ) {
-    CouiRow(
-        title = title,
-        summary = summary,
-        icon = icon,
+    Item(
+        icon = { CouiIcon(icon) },
         onClick = onClick,
+        title = { CouiText(text = title, kind = CouiTextKind.ItemTitle) },
+        summary = { CouiText(text = summary, kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
         trailing = { CouiChevron() },
+    )
+}
+
+@Composable
+private fun CouiIcon(icon: ImageVector) {
+    Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = CouiTheme.colorScheme.accent,
+        modifier = Modifier.size(CouiPageDefaults.iconSize),
     )
 }
 
@@ -244,62 +250,35 @@ private fun CouiCategoryRow(
 private fun CouiSettingsSubPage(
     title: String,
     onBack: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit,
+    showFooterNote: Boolean = true,
+    content: @Composable () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 96.dp),
-    ) {
-        Row(
+    CouiPageScaffold(title = title, onBack = onBack) { padding ->
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = CouiDimen.pagePadding + 4.dp,
-                    end = CouiDimen.pagePadding,
-                    top = 12.dp,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .fillMaxSize()
+                .padding(padding)
+                .couiVerticalScroll(rememberScrollState())
+                .padding(bottom = 112.dp),
         ) {
-            CouiIconButton(
-                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "返回",
-                onClick = onBack,
-                tint = CouiTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = title,
-                style = CouiType.pageTitle.copy(fontSize = 26.sp, lineHeight = 34.sp),
-                color = CouiTheme.colorScheme.onSurface,
-            )
+            content()
+            if (showFooterNote) CouiSettingsFooterNote()
         }
-        content()
-        CouiSettingsFooterNote()
     }
 }
 
 @Composable
 private fun CouiSettingsFooterNote() {
-    Spacer(modifier = Modifier.height(CouiDimen.sectionGap))
+    Spacer(modifier = Modifier.height(12.dp))
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = CouiDimen.pagePadding + 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 32.dp, vertical = 8.dp),
     ) {
-        Icon(
-            imageVector = Icons.Filled.GpsFixed,
-            contentDescription = null,
-            tint = CouiTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-            modifier = Modifier.size(14.dp),
-        )
-        Text(
+        CouiText(
             text = "本页只做设置，不改变模拟状态；设置立即生效。",
-            style = CouiType.caption,
-            color = CouiTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            kind = CouiTextKind.GroupFooter,
+            color = CouiTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -312,7 +291,7 @@ private fun CouiPacingSection(state: SettingsState, actions: SettingsActions) {
     val speedLimitEnabled = config.hasMaxSpeed()
     val isInfiniteLoop = SettingsMath.isInfiniteLoop(config.loopCount)
 
-    CouiGroup(footer = "速度 = 步频 / 60 × 步幅；限速同时约束滑条顶端与联动推进。") {
+    Group(footer = "速度 = 步频 / 60 × 步幅；限速同时约束滑条顶端与联动推进。") {
         CouiSwitchRow(
             title = "启用全局速度上限",
             summary = if (speedLimitEnabled) "关闭后按 10 m/s 封顶推导，不再限制速度/步频/圈速联动。" else "当前不限速，滑条顶端扩展到 10 m/s。",
@@ -329,7 +308,7 @@ private fun CouiPacingSection(state: SettingsState, actions: SettingsActions) {
             },
         )
         if (speedLimitEnabled) {
-            CouiDivider()
+            Divider()
             CouiSliderRow(
                 title = "速度上限",
                 valueText = "${fmt(config.maxSpeedMps, 1, " m/s")} (${fmt(config.maxSpeedMps * 3.6, 1, " km/h")})",
@@ -339,11 +318,11 @@ private fun CouiPacingSection(state: SettingsState, actions: SettingsActions) {
                 },
             )
         }
-        CouiDivider()
+        Divider()
         CouiPickerRow(
             title = "默认配速模式",
             selectedLabel = if (config.pacingMode == PacingMode.CADENCE) "步频优先" else "速度优先",
-            subtitle = "当前推导 ${fmt(config.speedForCadence(config.baseCadenceSpm), 2, " m/s")}",
+            summary = "当前推导 ${fmt(config.speedForCadence(config.baseCadenceSpm), 2, " m/s")}",
             options = listOf(
                 "步频优先" to "按基准步频与步幅推导速度",
                 "速度优先" to "按目标速度反推所需步频",
@@ -354,7 +333,7 @@ private fun CouiPacingSection(state: SettingsState, actions: SettingsActions) {
                 )
             },
         )
-        CouiDivider()
+        Divider()
         CouiSliderRow(
             title = "基准步频",
             valueText = "${config.baseCadenceSpm.roundToInt()} 步/分",
@@ -363,7 +342,7 @@ private fun CouiPacingSection(state: SettingsState, actions: SettingsActions) {
                 actions.onConfigChange(config.copy(baseCadenceSpm = SettingsMath.cadenceFromFraction(f)))
             },
         )
-        CouiDivider()
+        Divider()
         CouiSliderRow(
             title = "默认步幅",
             valueText = fmt(config.strideMeters, 2, " m"),
@@ -372,7 +351,7 @@ private fun CouiPacingSection(state: SettingsState, actions: SettingsActions) {
                 actions.onConfigChange(config.copy(strideMeters = SettingsMath.strideFromFraction(f)))
             },
         )
-        CouiDivider()
+        Divider()
         CouiSwitchRow(
             title = "无限跑模式",
             summary = "跑完当前路线后自动从起点继续，直到手动停止",
@@ -382,7 +361,7 @@ private fun CouiPacingSection(state: SettingsState, actions: SettingsActions) {
             },
         )
         if (!isInfiniteLoop) {
-            CouiDivider()
+            Divider()
             CouiSliderRow(
                 title = "默认圈数",
                 valueText = "${config.loopCount} 圈",
@@ -402,11 +381,11 @@ private fun CouiHeartRateSection(state: SettingsState, actions: SettingsActions)
     val config = state.config
     val hrParams = config.heartRateProfile.toParams(config.heartRateJitterScale)
 
-    CouiGroup {
+    Group {
         CouiPickerRow(
             title = "体质预设",
             selectedLabel = if (config.heartRateProfile == HeartRateProfile.STANDARD) "一般体质" else "体质较差",
-            subtitle = "静息 ${hrParams.restingHrBpm.roundToInt()} · 稳态 ${hrParams.baseSteadyHrBpm.roundToInt()} bpm",
+            summary = "静息 ${hrParams.restingHrBpm.roundToInt()} · 稳态 ${hrParams.baseSteadyHrBpm.roundToInt()} bpm",
             options = listOf(
                 "一般体质" to "健康青年/大学生，中等有氧基础",
                 "体质较差" to "静息心率偏高、恢复更慢、漂移更早",
@@ -419,7 +398,7 @@ private fun CouiHeartRateSection(state: SettingsState, actions: SettingsActions)
                 )
             },
         )
-        CouiDivider()
+        Divider()
         CouiPickerRow(
             title = "Health Connect 拦截策略",
             selectedLabel = when (state.heartRateStrategy) {
@@ -427,7 +406,7 @@ private fun CouiHeartRateSection(state: SettingsState, actions: SettingsActions)
                 HeartRateStrategy.FORCE_INJECT -> "强制注入"
                 HeartRateStrategy.DISABLED -> "关闭"
             },
-            subtitle = when (state.heartRateStrategy) {
+            summary = when (state.heartRateStrategy) {
                 HeartRateStrategy.SMART_PROTECT -> "仅当外设写入静息心率时原地替换为拟合运动心率"
                 HeartRateStrategy.FORCE_INJECT -> "即使无穿戴记录也构造同源拟合心率曲线返回"
                 HeartRateStrategy.DISABLED -> "关闭 Health Connect 心率拦截，仅本地模拟"
@@ -447,11 +426,11 @@ private fun CouiHeartRateSection(state: SettingsState, actions: SettingsActions)
                 )
             },
         )
-        CouiDivider()
+        Divider()
         CouiSliderRow(
             title = "生理微扰强度",
             valueText = if (config.heartRateJitterScale <= 0.01) "关闭" else fmt(config.heartRateJitterScale, 2, "x"),
-            hint = "控制 RSA 呼吸窦性波动与高斯微扰幅度（0 = 平滑，1.0 = 默认）",
+            summary = "控制 RSA 呼吸窦性波动与高斯微扰幅度（0 = 平滑，1.0 = 默认）",
             fraction = SettingsMath.heartRateJitterFraction(config.heartRateJitterScale),
             onFractionChange = { f ->
                 actions.onConfigChange(
@@ -468,7 +447,7 @@ private fun CouiHeartRateSection(state: SettingsState, actions: SettingsActions)
 private fun CouiGnssSection(state: SettingsState, actions: SettingsActions) {
     val config = state.config
 
-    CouiGroup {
+    Group {
         CouiSliderRow(
             title = "卫星数抖动",
             valueText = "${(config.gnssSatelliteJitterRatio * 100).roundToInt()}%",
@@ -479,7 +458,7 @@ private fun CouiGnssSection(state: SettingsState, actions: SettingsActions) {
                 )
             },
         )
-        CouiDivider()
+        Divider()
         CouiSliderRow(
             title = "轨迹横向抖动",
             valueText = fmt(config.pathJitterMeters, 1, " m"),
@@ -488,7 +467,7 @@ private fun CouiGnssSection(state: SettingsState, actions: SettingsActions) {
                 actions.onConfigChange(config.copy(pathJitterMeters = SettingsMath.pathJitterFromFraction(f)))
             },
         )
-        CouiDivider()
+        Divider()
         CouiPickerRow(
             title = "横向抖动方向",
             selectedLabel = when (config.pathJitterSide) {
@@ -496,7 +475,7 @@ private fun CouiGnssSection(state: SettingsState, actions: SettingsActions) {
                 PathJitterSide.LEFT -> "偏左"
                 PathJitterSide.RIGHT -> "偏右"
             },
-            subtitle = "录制点位于跑道边缘时，可让它只向一侧偏移",
+            summary = "录制点位于跑道边缘时，可让它只向一侧偏移",
             options = listOf(
                 "双向" to "向路径两侧等概率偏移",
                 "偏左" to "只向路径左侧偏移",
@@ -514,7 +493,7 @@ private fun CouiGnssSection(state: SettingsState, actions: SettingsActions) {
                 )
             },
         )
-        CouiDivider()
+        Divider()
         CouiSliderRow(
             title = "海拔抖动",
             valueText = fmt(config.altitudeJitterMeters, 1, " m"),
@@ -530,7 +509,7 @@ private fun CouiGnssSection(state: SettingsState, actions: SettingsActions) {
 
 @Composable
 private fun CouiWifiSection(state: SettingsState, actions: SettingsActions) {
-    CouiGroup(footer = "系统关闭最稳（需 root，影响整机）；仅隐藏为目标 App 伪装 WiFi 断开（实验）。") {
+    Group(footer = "系统关闭最稳（需 root，影响整机）；仅隐藏为目标 App 伪装 WiFi 断开（实验）。") {
         CouiPickerRow(
             title = "模拟时 WiFi",
             selectedLabel = when (state.wifiBlockMode) {
@@ -538,7 +517,6 @@ private fun CouiWifiSection(state: SettingsState, actions: SettingsActions) {
                 WifiBlockMode.SYSTEM_OFF -> "系统关闭 WiFi"
                 WifiBlockMode.HOOK_TARGET -> "仅对目标 App 隐藏"
             },
-            subtitle = "系统关闭最稳（需 root，影响整机）；仅隐藏为目标 App 伪装 WiFi 断开（实验）",
             options = listOf(
                 "不处理" to "保持系统 WiFi 原样",
                 "系统关闭 WiFi" to "需 root，影响整机，但最稳",
@@ -561,7 +539,7 @@ private fun CouiWifiSection(state: SettingsState, actions: SettingsActions) {
 
 @Composable
 private fun CouiStealthSection(state: SettingsState, actions: SettingsActions) {
-    CouiGroup(footer = "只隐藏「最近任务」里的卡片：通知栏、模拟定位与计步都不受影响；部分 ROM 的缓存需 1~2 秒才刷新。") {
+    Group(footer = "只隐藏「最近任务」里的卡片：通知栏、模拟定位与计步都不受影响；部分 ROM 的缓存需 1~2 秒才刷新。") {
         CouiSwitchRow(
             title = "最近任务不显示",
             summary = "多任务/最近应用里看不到本应用；需要时从桌面图标重新打开",
@@ -575,7 +553,7 @@ private fun CouiStealthSection(state: SettingsState, actions: SettingsActions) {
 
 @Composable
 private fun CouiAppearanceSection(state: SettingsState, actions: SettingsActions) {
-    CouiGroup(footer = "三套界面完全独立；当前是 COUI（ColorOS 17 / COUI-Kit）。") {
+    Group(footer = "三套界面完全独立；当前是 COUI（ColorOS 17 / COUI-Kit）。") {
         CouiPickerRow(
             title = "界面风格",
             selectedLabel = when (state.uiTheme) {
@@ -583,7 +561,7 @@ private fun CouiAppearanceSection(state: SettingsState, actions: SettingsActions
                 AppUiTheme.MD3E -> "MD3E"
                 AppUiTheme.COUI -> "COUI"
             },
-            subtitle = "切换后立即生效并保留到下次启动",
+            summary = "切换后立即生效并保留到下次启动",
             options = listOf(
                 "Miuix" to "HyperOS 风格独立界面",
                 "MD3E" to "Material 3 表达性独立界面",
@@ -599,7 +577,7 @@ private fun CouiAppearanceSection(state: SettingsState, actions: SettingsActions
                 )
             },
         )
-        CouiDivider()
+        Divider()
         CouiPickerRow(
             title = "主题外观",
             selectedLabel = when (state.themeMode) {
@@ -608,7 +586,7 @@ private fun CouiAppearanceSection(state: SettingsState, actions: SettingsActions
                 AppThemeMode.DARK -> "深色"
                 AppThemeMode.AMOLED -> "纯黑 AMOLED"
             },
-            subtitle = "控制全局界面明暗配色",
+            summary = "控制全局界面明暗配色",
             options = listOf(
                 "跟随系统" to "随系统深色模式自动切换",
                 "浅色" to "始终使用浅色配色",
@@ -626,7 +604,7 @@ private fun CouiAppearanceSection(state: SettingsState, actions: SettingsActions
                 )
             },
         )
-        CouiDivider()
+        Divider()
         CouiSwitchRow(
             title = "动态取色（Monet）",
             summary = "COUI 固定使用 ColorOS 强调色，不参与壁纸取色（切回 Miuix / MD3E 时仍保留原开关）",
@@ -634,31 +612,187 @@ private fun CouiAppearanceSection(state: SettingsState, actions: SettingsActions
             onCheckedChange = {},
             enabled = false,
         )
-        CouiDivider()
-        CouiRow(
-            title = "主题色 / 配色风格 / 色彩标准",
-            summary = "COUI 固定使用 ColorOS 强调色，不参与 Material You 取色；这三个选项只在 MD3E 与 Miuix 生效。",
+        Divider()
+        Item(
+            title = { CouiText(text = "主题色 / 配色风格 / 色彩标准", kind = CouiTextKind.ItemTitle) },
+            summary = {
+                CouiText(
+                    text = "COUI 固定使用 ColorOS 强调色，不参与 Material You 取色；这三个选项只在 MD3E 与 Miuix 生效。",
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                )
+            },
         )
-        CouiDivider()
-        CouiRow(
-            title = "日志 WebDAV 上传（规划中）",
-            summary = "后续支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
+        Divider()
+        Item(
+            title = { CouiText(text = "日志 WebDAV 上传（规划中）", kind = CouiTextKind.ItemTitle) },
+            summary = {
+                CouiText(
+                    text = "后续支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                )
+            },
         )
     }
 }
 
 // ---------------------------------------------------------------- 关于
 
+/**
+ * 关于页 Hero：按 COUI Demo 的 About 页结构做「品牌大卡 + 版本信息」。
+ *
+ * Demo 用 MediaPlayer 播一段品牌动画；GhostRun 没有品牌视频资产，所以这里用
+ * COUI 原生 Canvas / 渐变 / CouiShape 做同尺寸的静态 Hero，保持同样的视觉层级：
+ * 大圆角品牌卡 → 应用图标 → 字标 → 版本胶囊 → 下方版本信息 Group。
+ */
+@Composable
+private fun CouiAboutHero() {
+    val accent = CouiTheme.colorScheme.accent
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(top = 4.dp, bottom = 8.dp)
+            .height(248.dp)
+            .clip(CouiShape(28.dp, 3f))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF061A3A),
+                        Color(0xFF0B3475),
+                        accent,
+                    ),
+                    start = Offset.Zero,
+                    end = Offset(1200f, 900f),
+                ),
+            ),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val route = Path().apply {
+                moveTo(size.width * 0.06f, size.height * 0.78f)
+                cubicTo(
+                    size.width * 0.22f, size.height * 0.34f,
+                    size.width * 0.44f, size.height * 0.96f,
+                    size.width * 0.60f, size.height * 0.58f,
+                )
+                cubicTo(
+                    size.width * 0.72f, size.height * 0.28f,
+                    size.width * 0.86f, size.height * 0.38f,
+                    size.width * 0.94f, size.height * 0.16f,
+                )
+            }
+            drawPath(
+                path = route,
+                color = Color.White.copy(alpha = 0.16f),
+                style = Stroke(
+                    width = 2.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(
+                        floatArrayOf(9.dp.toPx(), 11.dp.toPx()),
+                    ),
+                ),
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.26f),
+                radius = 5.dp.toPx(),
+                center = Offset(size.width * 0.94f, size.height * 0.16f),
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.12f),
+                radius = 14.dp.toPx(),
+                center = Offset(size.width * 0.06f, size.height * 0.78f),
+            )
+        }
+
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(88.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color.White),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                    contentDescription = null,
+                    modifier = Modifier.size(70.dp),
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            BasicText(
+                text = "GhostRun",
+                style = TextStyle(
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp,
+                    color = Color.White,
+                ),
+            )
+            Spacer(Modifier.height(4.dp))
+            BasicText(
+                text = "校园跑辅助 · ColorOS 17",
+                style = TextStyle(
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.72f),
+                ),
+            )
+            Spacer(Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.13f))
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+            ) {
+                BasicText(
+                    text = "v${BuildConfig.VERSION_NAME}",
+                    style = TextStyle(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.92f),
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CouiAboutValueRow(title: String, value: String) {
+    Item(
+        title = { CouiText(text = title, kind = CouiTextKind.ItemTitle) },
+        trailing = { CouiItemValue(text = value) },
+    )
+}
+
 @Composable
 private fun CouiAboutSection() {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
-    CouiGroup(footer = "GhostRun 以 GPL-3.0 许可发布 · 构建 ${BuildConfig.BUILD_TIME}") {
-        CouiRow(
-            title = "应用信息",
-            summary = "版本 v${BuildConfig.VERSION_NAME} · 在系统设置中查看权限与存储",
-            icon = Icons.Filled.Settings,
+    CouiAboutHero()
+
+    Group(
+        title = "版本信息",
+        footer = "GhostRun 以 GPL-3.0 许可发布",
+    ) {
+        CouiAboutValueRow("应用版本", "v${BuildConfig.VERSION_NAME}")
+        Divider(startIndent = 16.dp)
+        CouiAboutValueRow("COUI 组件", "17.0.0")
+        Divider(startIndent = 16.dp)
+        CouiAboutValueRow("设计基线", "ColorOS 17")
+        Divider(startIndent = 16.dp)
+        CouiAboutValueRow("构建时间", BuildConfig.BUILD_TIME)
+        Divider(startIndent = 16.dp)
+        CouiAboutValueRow("应用包名", context.packageName)
+    }
+
+    Group(title = "应用") {
+        Item(
+            icon = { CouiIcon(Icons.Filled.Settings) },
             onClick = {
                 context.startActivity(
                     Intent(
@@ -667,48 +801,58 @@ private fun CouiAboutSection() {
                     ),
                 )
             },
+            title = { CouiText(text = "应用信息", kind = CouiTextKind.ItemTitle) },
+            summary = { CouiText(text = "在系统设置中查看权限、存储与通知", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
             trailing = { CouiChevron() },
         )
-        CouiDivider()
-        CouiRow(
-            title = "开源许可",
-            summary = "GPL-3.0",
-            icon = Icons.Filled.Description,
+        Divider(startIndent = CouiPageDefaults.iconSize + CouiPageDefaults.rowPadding + CouiPageDefaults.iconSpacing)
+        Item(
+            icon = { CouiIcon(Icons.Filled.Description) },
             onClick = { uriHandler.openUri("https://www.gnu.org/licenses/gpl-3.0.html") },
+            title = { CouiText(text = "开源许可", kind = CouiTextKind.ItemTitle) },
+            summary = { CouiText(text = "GPL-3.0", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
             trailing = { CouiChevron() },
         )
-        CouiDivider()
-        CouiRow(
-            title = "MiSans 字体",
-            summary = "界面字体由小米 MiSans 提供（免费商用授权）",
-            icon = Icons.Filled.TextFields,
+        Divider(startIndent = CouiPageDefaults.iconSize + CouiPageDefaults.rowPadding + CouiPageDefaults.iconSpacing)
+        Item(
+            icon = { CouiIcon(Icons.Filled.TextFields) },
             onClick = {
                 uriHandler.openUri("https://hyperos.mi.com/font-download/MiSans%E5%AD%97%E4%BD%93%E7%9F%A5%E8%AF%86%E4%BA%A7%E6%9D%83%E8%AE%B8%E5%8F%AF%E5%8D%8F%E8%AE%AE.pdf")
             },
+            title = { CouiText(text = "MiSans 字体", kind = CouiTextKind.ItemTitle) },
+            summary = {
+                CouiText(
+                    text = "界面字体由小米 MiSans 提供（免费商用授权）",
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                )
+            },
             trailing = { CouiChevron() },
         )
-        CouiDivider()
-        CouiRow(
-            title = "LSPosed 框架",
-            summary = "运行环境注入所依赖的开源框架",
-            icon = Icons.Filled.Extension,
+    }
+
+    Group(title = "开源与反馈") {
+        Item(
+            icon = { CouiIcon(Icons.Filled.Extension) },
             onClick = { uriHandler.openUri("https://github.com/LSPosed/LSPosed") },
+            title = { CouiText(text = "LSPosed 框架", kind = CouiTextKind.ItemTitle) },
+            summary = { CouiText(text = "运行环境注入所依赖的开源框架", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
             trailing = { CouiChevron() },
         )
-        CouiDivider()
-        CouiRow(
-            title = "在 GitHub 查看源码",
-            summary = "github.com/chuncui24/ghostrun",
-            icon = Icons.Filled.RocketLaunch,
+        Divider(startIndent = CouiPageDefaults.iconSize + CouiPageDefaults.rowPadding + CouiPageDefaults.iconSpacing)
+        Item(
+            icon = { CouiIcon(Icons.Filled.RocketLaunch) },
             onClick = { uriHandler.openUri("https://github.com/chuncui24/ghostrun") },
+            title = { CouiText(text = "在 GitHub 查看源码", kind = CouiTextKind.ItemTitle) },
+            summary = { CouiText(text = "github.com/chuncui24/ghostrun", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
             trailing = { CouiChevron() },
         )
-        CouiDivider()
-        CouiRow(
-            title = "提交问题反馈",
-            summary = "github.com/chuncui24/ghostrun/issues",
-            icon = Icons.Filled.Refresh,
+        Divider(startIndent = CouiPageDefaults.iconSize + CouiPageDefaults.rowPadding + CouiPageDefaults.iconSpacing)
+        Item(
+            icon = { CouiIcon(Icons.Filled.Refresh) },
             onClick = { uriHandler.openUri("https://github.com/chuncui24/ghostrun/issues") },
+            title = { CouiText(text = "提交问题反馈", kind = CouiTextKind.ItemTitle) },
+            summary = { CouiText(text = "github.com/chuncui24/ghostrun/issues", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
             trailing = { CouiChevron() },
         )
     }
@@ -732,9 +876,9 @@ private fun CouiScopeSection() {
     val covered = effective.filter { it in activeScope }
     val missing = effective - covered.toSet()
 
-    CouiGroup(title = "预设目标", footer = "预设由后端统一维护；勾选即写入生效集合。") {
+    Group(title = "预设目标", footer = "预设由后端统一维护；勾选即写入生效集合。") {
         ScopePresets.forEachIndexed { index, preset ->
-            if (index > 0) CouiDivider()
+            if (index > 0) Divider()
             CouiSwitchRow(
                 title = preset.label,
                 summary = preset.packageName,
@@ -744,12 +888,12 @@ private fun CouiScopeSection() {
         }
     }
 
-    CouiGroup(title = "自定义包名", footer = "包名格式：a.b.c，每段以字母开头；重复包名会被拒绝。") {
+    Group(title = "自定义包名", footer = "包名格式：a.b.c，每段以字母开头；重复包名会被拒绝。") {
         editor.customTargets.forEachIndexed { index, pkg ->
-            if (index > 0) CouiDivider()
-            CouiRow(
-                title = pkg,
-                summary = "自定义目标",
+            if (index > 0) Divider()
+            Item(
+                title = { CouiText(text = pkg, kind = CouiTextKind.ItemTitle) },
+                summary = { CouiText(text = "自定义目标", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
                 trailing = {
                     CouiTextButton(
                         text = "删除",
@@ -759,51 +903,56 @@ private fun CouiScopeSection() {
                 },
             )
         }
-        if (editor.customTargets.isNotEmpty()) CouiDivider()
-        CouiRow(
-            title = "添加自定义包名",
-            summary = "手动输入包名后加入生效集合",
+        if (editor.customTargets.isNotEmpty()) Divider()
+        Item(
             onClick = { showAddDialog = true },
+            title = { CouiText(text = "添加自定义包名", kind = CouiTextKind.ItemTitle) },
+            summary = { CouiText(text = "手动输入包名后加入生效集合", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
             trailing = { CouiChevron() },
         )
     }
 
-    CouiGroup(title = "生效状态") {
-        CouiRow(
-            title = "LSPosed 连接",
-            summary = "模块与框架之间的 Binder 链路",
+    Group(title = "生效状态") {
+        Item(
+            title = { CouiText(text = "LSPosed 连接", kind = CouiTextKind.ItemTitle) },
+            summary = { CouiText(text = "模块与框架之间的 Binder 链路", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
             trailing = {
-                Text(
+                CouiItemValue(
                     text = if (connected) "已连接" else "未连接",
-                    style = CouiType.value,
                     color = if (connected) CouiStatus.success else CouiStatus.warning,
                 )
             },
         )
-        CouiDivider()
-        CouiRow(
-            title = "实际作用域",
-            summary = if (activeScope.isEmpty()) "框架侧还没有任何目标" else activeScope.joinToString("、"),
-            trailing = {
-                Text(
-                    text = "${activeScope.size} 个",
-                    style = CouiType.value,
+        Divider()
+        Item(
+            title = { CouiText(text = "实际作用域", kind = CouiTextKind.ItemTitle) },
+            summary = {
+                CouiText(
+                    text = if (activeScope.isEmpty()) "框架侧还没有任何目标"
+                    else activeScope.joinToString("、"),
+                    kind = CouiTextKind.ItemSummary,
                     color = CouiTheme.colorScheme.onSurfaceVariant,
                 )
             },
+            trailing = { CouiItemValue("${activeScope.size} 个") },
         )
-        CouiDivider()
-        CouiRow(
-            title = "覆盖情况",
-            summary = when {
-                effective.isEmpty() -> "生效集合为空：一个目标都不注入"
-                missing.isEmpty() -> "全部目标都已覆盖"
-                else -> "未覆盖：" + missing.joinToString("、")
+        Divider()
+        Item(
+            title = { CouiText(text = "覆盖情况", kind = CouiTextKind.ItemTitle) },
+            summary = {
+                CouiText(
+                    text = when {
+                        effective.isEmpty() -> "生效集合为空：一个目标都不注入"
+                        missing.isEmpty() -> "全部目标都已覆盖"
+                        else -> "未覆盖：" + missing.joinToString("、")
+                    },
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                )
             },
             trailing = {
-                Text(
+                CouiItemValue(
                     text = "${covered.size}/${effective.size}",
-                    style = CouiType.value,
                     color = if (missing.isEmpty() && effective.isNotEmpty()) CouiStatus.success else CouiStatus.warning,
                 )
             },
@@ -816,37 +965,26 @@ private fun CouiScopeSection() {
         enabled = connected && effective.isNotEmpty(),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = CouiDimen.pagePadding, vertical = CouiDimen.cardGap),
+            .padding(horizontal = CouiPageDefaults.horizontalMargin, vertical = 12.dp),
     )
 
-    if (showAddDialog) {
-        CouiInputDialog(
-            title = "添加自定义包名",
-            label = "包名（如 com.example.app）",
-            initialValue = "",
-            confirmLabel = "添加",
-            onConfirm = { raw ->
-                val error = scopePackageError(raw, editor.enabledPresets + editor.customTargets)
-                if (error == null) {
-                    editor.addCustom(raw)
-                } else {
-                    toastOnMain(context, error)
-                }
-                showAddDialog = false
-            },
-            onDismiss = { showAddDialog = false },
-            confirmEnabled = { it.trim().isNotEmpty() },
-        )
-    }
-}
-
-@Composable
-private fun CouiChevron() {
-    Icon(
-        imageVector = Icons.Filled.ChevronRight,
-        contentDescription = null,
-        tint = CouiTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-        modifier = Modifier.size(16.dp),
+    CouiInputDialog(
+        visible = showAddDialog,
+        title = "添加自定义包名",
+        placeholder = "包名（如 com.example.app）",
+        initialValue = "",
+        confirmLabel = "添加",
+        confirmEnabled = { it.trim().isNotEmpty() },
+        onConfirm = { raw ->
+            val error = scopePackageError(raw, editor.enabledPresets + editor.customTargets)
+            if (error == null) {
+                editor.addCustom(raw)
+            } else {
+                toastOnMain(context, error)
+            }
+            showAddDialog = false
+        },
+        onDismiss = { showAddDialog = false },
     )
 }
 

@@ -997,6 +997,11 @@ internal fun M3eIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    tint: Color = if (LocalM3eSkin.current == M3eSkin.COUI) {
+        CouiTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    },
 ) {
     if (LocalM3eSkin.current == M3eSkin.COUI) {
         Box(
@@ -1010,7 +1015,7 @@ internal fun M3eIconButton(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = CouiTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.4f),
+                tint = tint.copy(alpha = if (enabled) 1f else 0.4f),
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -1027,7 +1032,7 @@ internal fun M3eIconButton(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.4f),
+                tint = tint.copy(alpha = if (enabled) 1f else 0.4f),
                 modifier = Modifier.size(20.dp),
             )
         }
