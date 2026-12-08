@@ -95,14 +95,14 @@ private val WindowHeight = 240.dp
 private const val VERSION = "0.6.0"
 
 /**
- * 窗口显隐：点 X 收进托盘、托盘菜单「显示启动器」/ 第二次启动唤起，都要跨 application 作用域共享。
+ * 窗口显隐：设置里打开「关窗收进托盘」后点 X 才隐藏、托盘菜单「显示启动器」/ 第二次启动唤起，都要跨 application 作用域共享。
  */
 class LauncherVisibility {
     var visible by mutableStateOf(true)
 }
 
 /**
- * 启动器窗口：360×240 固定、不可缩放，关窗 = 收到托盘（可在设置里改成直接退出）。
+ * 启动器窗口：360×240 固定、不可缩放；关窗默认直接退出，只有设置里打开「关窗收进托盘」才收进托盘。
  *
  * 这里用原生 Compose `Window` + 自绘标题栏，而不是 miuix 的窗口装饰：
  * miuix 会无条件把 skiko 层设成 transparent（分层窗口），在 Windows 上曾导致

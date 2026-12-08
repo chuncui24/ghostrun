@@ -12,7 +12,8 @@ data class LauncherSettings(
     val apiPort: Int = LauncherBackend.DEFAULT_API_PORT,
     val webPort: Int = LauncherBackend.DEFAULT_WEB_PORT,
     val autoStart: Boolean = false,
-    val closeToTray: Boolean = true,
+    /** 默认关：点 ✕ 直接退出；想常驻托盘的用户自己在设置里打开。 */
+    val closeToTray: Boolean = false,
 ) {
     /** 夹到可用范围，并保证两个端口不相等。 */
     fun normalized(): LauncherSettings {
@@ -47,7 +48,7 @@ object LauncherSettingsStore {
                 apiPort = p.getProperty("apiPort")?.toIntOrNull() ?: LauncherBackend.DEFAULT_API_PORT,
                 webPort = p.getProperty("webPort")?.toIntOrNull() ?: LauncherBackend.DEFAULT_WEB_PORT,
                 autoStart = p.getProperty("autoStart")?.toBooleanStrictOrNull() ?: false,
-                closeToTray = p.getProperty("closeToTray")?.toBooleanStrictOrNull() ?: true,
+                closeToTray = p.getProperty("closeToTray")?.toBooleanStrictOrNull() ?: false,
             ).normalized()
         } catch (_: Throwable) {
             LauncherSettings()
