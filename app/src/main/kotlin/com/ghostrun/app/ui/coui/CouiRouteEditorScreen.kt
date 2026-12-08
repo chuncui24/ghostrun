@@ -25,7 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.ui.currentEditorCenter
-import com.ghostrun.app.ui.miuix.AMapTrackView
+import com.ghostrun.app.ui.map.TrackMapView
 import com.ghostrun.app.ui.miuix.LocationSearchHelper
 import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
@@ -116,7 +116,7 @@ internal fun CouiRouteEditorScreen(
             .fillMaxSize()
             .statusBarsPadding(),
     ) {
-        AMapTrackView(
+        TrackMapView(
             track = track,
             satelliteMap = satelliteMap,
             modifier = Modifier.fillMaxSize(),

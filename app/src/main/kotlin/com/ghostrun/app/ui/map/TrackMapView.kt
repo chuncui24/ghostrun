@@ -1,0 +1,743 @@
+package com.ghostrun.app.ui.map
+
+import android.annotation.SuppressLint
+import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button as M3Button
+import androidx.compose.material3.OutlinedTextField as M3OutlinedTextField
+import androidx.compose.material3.Text as M3Text
+import androidx.compose.material3.TextButton as M3TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ghostrun.app.BuildConfig
+import com.ghostrun.core.geo.CoordTransform
+import com.ghostrun.core.geo.Geo
+import com.ghostrun.core.geo.GeoPoint
+import com.ghostrun.core.route.Track
+import com.ghostrun.app.ui.miuix.MiuixGlassPanel
+import org.json.JSONArray
+import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.io.ByteArrayInputStream
+import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+private const val MAP_HOST = "appassets.androidplatform.net"
+private const val MAP_PATH = "/assets/map/android-map.html"
+private const val MAP_ASSET_PREFIX = "/assets/map/"
+private const val MAP_BASE_URL = "https://$MAP_HOST$MAP_PATH"
+private const val BRIDGE_NAME = "GhostRunBridge"
+
+/**
+ * 地图 WebView 外壳。
+ *
+ * 坐标约定与原生版一致：Track 是 WGS-84，传给 JS 前转 GCJ-02；
+ * JS 点击回的 GCJ-02 在 Kotlin 侧转回 WGS-84，路线落盘永远是 WGS-84。
+ */
+@Composable
+internal fun TrackMapView(
+    track: Track,
+    modifier: Modifier = Modifier,
+    currentLocation: GeoPoint? = null,
+    currentLocationTitle: String = "当前模拟位置",
+    currentLocationSnippet: String = "定位运行中",
+    cameraTarget: GeoPoint? = null,
+    followTarget: GeoPoint? = null,
+    satelliteMap: Boolean = false,
+    onUserInteract: (() -> Unit)? = null,
+    onMapClick: ((GeoPoint) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestOnMapClick = rememberUpdatedState(onMapClick)
+    val latestOnUserInteract = rememberUpdatedState(onUserInteract)
+
+    var ready by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var showKeyDialog by remember { mutableStateOf(false) }
+    val keyRevision = AmapRuntimeConfig.revision
+
+    val webView = remember(lifecycleOwner, keyRevision) { createMapWebView(context) }
+    LaunchedEffect(keyRevision) {
+        if (!AmapRuntimeConfig.isComplete()) {
+            error = "未配置高德 Web Key / 安全密钥，点下方按钮导入。"
+        }
+    }
+    val renderState = remember(webView) { RenderState() }
+    val bridge = remember(webView) {
+        MapBridge(
+            webView = webView,
+            onReady = {
+                error = null
+                ready = true
+            },
+            onMapClick = { gcj ->
+                val wgs = CoordTransform.gcj02ToWgs84(gcj)
+                latestOnMapClick.value?.invoke(wgs)
+            },
+            onUserInteract = { latestOnUserInteract.value?.invoke() },
+            onError = { code, message ->
+                if (code != "UNKNOWN_COMMAND") error = message.ifBlank { "地图加载失败（$code）" }
+            },
+        )
+    }
+
+    DisposableEffect(bridge, webView) {
+        MapSearchBus.register(bridge)
+        webView.addJavascriptInterface(bridge, BRIDGE_NAME)
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest,
+            ): WebResourceResponse? = interceptMapAsset(view, request.url)
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                ready = false
+                renderState.reset()
+                bridge.resetForReload()
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                super.onPageFinished(view, url)
+                bridge.sendInit()
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                webError: android.webkit.WebResourceError,
+            ) {
+                super.onReceivedError(view, request, webError)
+                if (request.isForMainFrame) {
+                    error = "地图加载失败：${webError.description}"
+                }
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest,
+            ): Boolean {
+                val target = request.url
+                // 地图页只允许留在虚拟源内；外部链接不接管，避免 WebView 变成浏览器。
+                return target.host != MAP_HOST && target.toString() != "about:blank"
+            }
+        }
+        webView.loadUrl(MAP_BASE_URL)
+
+        val observer = object : DefaultLifecycleObserver {
+            override fun onResume(owner: LifecycleOwner) {
+                webView.onResume()
+            }
+
+            override fun onPause(owner: LifecycleOwner) {
+                webView.onPause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            bridge.dispose()
+            webView.stopLoading()
+            webView.removeJavascriptInterface(BRIDGE_NAME)
+            webView.loadUrl("about:blank")
+            webView.destroy()
+        }
+    }
+
+    Box(modifier = modifier) {
+        // 读一次 ready，让首帧初始化也走重组；AndroidView 的 update 块不会可靠地观察状态。
+        val mapReady = ready
+        AndroidView(
+            factory = { webView },
+            modifier = Modifier.fillMaxSize(),
+            update = { view ->
+                if (mapReady) {
+                    renderTrack(view, bridge, renderState, track, currentLocation, satelliteMap, onMapClick != null)
+                    renderCamera(bridge, renderState, track, cameraTarget, followTarget)
+                }
+            },
+        )
+
+        if (error != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFEEF1F5)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                ) {
+                    BasicText(
+                        text = error ?: "地图加载失败",
+                        style = TextStyle(
+                            color = Color(0xFF4B5563),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    )
+                    M3Button(onClick = { showKeyDialog = true }) {
+                        M3Text("导入高德 Key")
+                    }
+                }
+            }
+        }
+
+        MiuixMapZoomControl(
+            onZoomIn = { bridge.zoomBy(1) },
+            onZoomOut = { bridge.zoomBy(-1) },
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 12.dp),
+        )
+    }
+
+    if (showKeyDialog) {
+        AmapKeyDialog(
+            initialKey = AmapRuntimeConfig.key,
+            initialSecurityCode = AmapRuntimeConfig.securityCode,
+            onDismiss = { showKeyDialog = false },
+            onSave = { k, s ->
+                AmapRuntimeConfig.save(context, k, s)
+                showKeyDialog = false
+                error = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun AmapKeyDialog(
+    initialKey: String,
+    initialSecurityCode: String,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit,
+) {
+    var key by remember { mutableStateOf(initialKey) }
+    var securityCode by remember { mutableStateOf(initialSecurityCode) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { M3Text("导入高德 Web Key") },
+        text = {
+            Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+                M3Text("在高德控制台「Web 端（JS API）」创建应用后，填入 Key 和安全密钥。")
+                M3OutlinedTextField(
+                    value = key,
+                    onValueChange = { key = it },
+                    label = { M3Text("Key") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                M3OutlinedTextField(
+                    value = securityCode,
+                    onValueChange = { securityCode = it },
+                    label = { M3Text("securityJsCode") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            M3TextButton(
+                enabled = key.isNotBlank() && securityCode.isNotBlank(),
+                onClick = { onSave(key, securityCode) },
+            ) { M3Text("保存并重载") }
+        },
+        dismissButton = {
+            M3TextButton(onClick = onDismiss) { M3Text("取消") }
+        },
+    )
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+private fun createMapWebView(context: android.content.Context): WebView =
+    WebView(context).apply {
+        setBackgroundColor(AndroidColor.TRANSPARENT)
+        isScrollContainer = false
+        overScrollMode = android.view.View.OVER_SCROLL_NEVER
+        isVerticalScrollBarEnabled = false
+        isHorizontalScrollBarEnabled = false
+        isLongClickable = false
+        setOnLongClickListener { true }
+
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
+            loadWithOverviewMode = false
+            useWideViewPort = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            cacheMode = WebSettings.LOAD_DEFAULT
+            mediaPlaybackRequiresUserGesture = true
+            setGeolocationEnabled(false)
+        }
+        if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+    }
+
+private fun interceptMapAsset(view: WebView, uri: Uri): WebResourceResponse? {
+    if (uri.host != MAP_HOST) return null
+    val path = uri.path ?: return null
+    if (!path.startsWith(MAP_ASSET_PREFIX)) return null
+
+    val name = path.removePrefix(MAP_ASSET_PREFIX)
+    if (name.isBlank() || name.contains("..") || name.startsWith('/')) {
+        return emptyResponse()
+    }
+
+    return try {
+        if (name == "android-map.html") {
+            val html = view.context.assets.open("map/$name").bufferedReader().use { it.readText() }
+                .replace("__AMAP_KEY__", jsString(AmapRuntimeConfig.key))
+                .replace("__AMAP_SEC__", jsString(AmapRuntimeConfig.securityCode))
+            WebResourceResponse(
+                "text/html",
+                "UTF-8",
+                ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)),
+            )
+        } else {
+            val mime = when {
+                name.endsWith(".js") -> "application/javascript"
+                name.endsWith(".css") -> "text/css"
+                name.endsWith(".svg") -> "image/svg+xml"
+                name.endsWith(".png") -> "image/png"
+                else -> "application/octet-stream"
+            }
+            WebResourceResponse(mime, "UTF-8", view.context.assets.open("map/$name"))
+        }
+    } catch (_: Throwable) {
+        emptyResponse()
+    }
+}
+
+private fun emptyResponse(): WebResourceResponse =
+    WebResourceResponse(
+        "text/plain",
+        "UTF-8",
+        404,
+        "Not Found",
+        emptyMap<String, String>(),
+        ByteArrayInputStream(ByteArray(0)),
+    )
+
+private fun jsString(value: String): String =
+    value.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n").replace("\r", "\\r")
+
+private class RenderState {
+    var trackFingerprint: String? = null
+    var trackId: String? = null
+    var pointCount: Int = -1
+    var loop: Boolean = false
+    var firstPoint: GeoPoint? = null
+    var lastPoint: GeoPoint? = null
+
+    var currentLocation: GeoPoint? = null
+    var satellite: Boolean? = null
+    var clickEnabled: Boolean? = null
+
+    var lastCenteredTrackId: String? = null
+    var lastCameraTarget: GeoPoint? = null
+
+    var lastFollowPoint: GeoPoint? = null
+    var lastFollowAtMs: Long = 0L
+
+    fun reset() {
+        trackFingerprint = null
+        trackId = null
+        pointCount = -1
+        loop = false
+        firstPoint = null
+        lastPoint = null
+        currentLocation = null
+        satellite = null
+        clickEnabled = null
+        lastCenteredTrackId = null
+        lastCameraTarget = null
+        lastFollowPoint = null
+        lastFollowAtMs = 0L
+    }
+}
+
+private fun renderTrack(
+    webView: WebView,
+    bridge: MapBridge,
+    state: RenderState,
+    track: Track,
+    currentLocation: GeoPoint?,
+    satelliteMap: Boolean,
+    clickEnabled: Boolean,
+) {
+    val fingerprint = track.id + "|" + track.points.size + "|" + track.loop + "|" + track.points.hashCode()
+    if (fingerprint != state.trackFingerprint) {
+        val canAppend = track.id == state.trackId &&
+            state.pointCount >= 0 &&
+            track.points.size == state.pointCount + 1 &&
+            track.loop == state.loop &&
+            track.points.isNotEmpty() &&
+            track.points.firstOrNull()?.toGeo() == state.firstPoint &&
+            state.lastPoint != null &&
+            track.points.getOrNull(track.points.size - 2)?.toGeo() == state.lastPoint
+
+        if (canAppend) {
+            bridge.sendTrackAppend(track.points.last().toGeo(), track.loop)
+            state.pointCount = track.points.size
+            state.lastPoint = track.points.last().toGeo()
+        } else {
+            if (track.id != state.trackId) {
+                // 切路线时允许 cameraTarget 重新生效；同一个路线加点不重设镜头。
+                state.lastCameraTarget = null
+                state.lastCenteredTrackId = null
+            }
+            bridge.sendTrackReplace(track)
+            state.trackId = track.id
+            state.pointCount = track.points.size
+            state.loop = track.loop
+            state.firstPoint = track.points.firstOrNull()?.toGeo()
+            state.lastPoint = track.points.lastOrNull()?.toGeo()
+        }
+        state.trackFingerprint = fingerprint
+    }
+
+    if (currentLocation != state.currentLocation) {
+        bridge.sendCurrentPosition(currentLocation)
+        state.currentLocation = currentLocation
+    }
+
+    if (satelliteMap != state.satellite) {
+        bridge.setSatellite(satelliteMap)
+        state.satellite = satelliteMap
+    }
+
+    if (clickEnabled != state.clickEnabled) {
+        bridge.setClickEnabled(clickEnabled)
+        state.clickEnabled = clickEnabled
+    }
+}
+
+private fun renderCamera(
+    bridge: MapBridge,
+    state: RenderState,
+    track: Track,
+    cameraTarget: GeoPoint?,
+    followTarget: GeoPoint?,
+) {
+    val target = cameraTarget
+    if (target != null && target != state.lastCameraTarget) {
+        bridge.moveCamera(target, zoom = 16f, animate = true)
+        state.lastCameraTarget = target
+        state.lastCenteredTrackId = track.id
+    } else if (target == null && track.points.isNotEmpty() && state.lastCenteredTrackId != track.id) {
+        bridge.moveCamera(track.points.first().toGeo(), zoom = 16f, animate = false)
+        state.lastCenteredTrackId = track.id
+    }
+
+    val follow = followTarget
+    if (follow == null) {
+        state.lastFollowPoint = null
+        state.lastFollowAtMs = 0L
+        return
+    }
+    val now = SystemClock.elapsedRealtime()
+    val moved = state.lastFollowPoint?.let { Geo.distanceMeters(it, follow) } ?: Double.MAX_VALUE
+    if (moved >= 2.0 || now - state.lastFollowAtMs >= 1000L) {
+        bridge.moveCamera(follow, zoom = null, animate = false)
+        state.lastFollowPoint = follow
+        state.lastFollowAtMs = now
+    }
+}
+
+@Composable
+private fun MiuixMapZoomControl(
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    MiuixGlassPanel(
+        modifier = modifier.width(46.dp),
+        cornerRadius = 23.dp,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            IconButton(
+                onClick = onZoomIn,
+                modifier = Modifier.size(46.dp),
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.Add.toImageVector(),
+                    contentDescription = "放大地图",
+                    tint = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(18.dp)
+                    .height(1.dp)
+                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+            )
+            IconButton(
+                onClick = onZoomOut,
+                modifier = Modifier.size(46.dp),
+            ) {
+                Text(
+                    text = "−",
+                    color = MiuixTheme.colorScheme.onSurface,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+    }
+}
+
+private class MapBridge(
+    private val webView: WebView,
+    private val onReady: () -> Unit,
+    private val onMapClick: (GeoPoint) -> Unit,
+    private val onUserInteract: () -> Unit,
+    private val onError: (String, String) -> Unit,
+) : MapSearchHandle {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val seq = AtomicInteger(0)
+    private val searchSeq = AtomicInteger(0)
+    private val searches = ConcurrentHashMap<Int, (GeoPoint?, String?) -> Unit>()
+    private var initialized = false
+    private var disposed = false
+
+    fun sendInit() {
+        if (initialized || disposed) return
+        initialized = true
+        dispatch(
+            "map.init",
+            JSONObject()
+                .put("viewMode", "3D")
+                .put("zoom", 16)
+                .put("style", "amap://styles/normal"),
+        )
+    }
+
+    /** WebView 进程恢复/重新加载后，JS 侧状态是全新的，Kotlin 侧也要重放一次初始化与整条路线。 */
+    fun resetForReload() {
+        if (disposed) return
+        initialized = false
+    }
+
+    fun sendTrackReplace(track: Track) {
+        val points = JSONArray()
+        track.points.forEach { p ->
+            points.put(
+                JSONArray()
+                    .put(p.lat)
+                    .put(p.lng)
+                    .put(p.alt),
+            )
+        }
+        dispatch(
+            "track.replace",
+            JSONObject()
+                .put("id", track.id)
+                .put("loop", track.loop)
+                .put("points", points),
+        )
+    }
+
+    fun sendTrackAppend(point: GeoPoint, loop: Boolean) {
+        dispatch(
+            "track.append",
+            JSONObject()
+                .put("point", JSONArray().put(point.lat).put(point.lng).put(point.alt))
+                .put("loop", loop),
+        )
+    }
+
+    fun sendCurrentPosition(point: GeoPoint?) {
+        dispatch(
+            "position.update",
+            JSONObject().put(
+                "point",
+                point?.let { p ->
+                    JSONArray().put(p.lat).put(p.lng).put(p.alt)
+                } ?: JSONObject.NULL,
+            ),
+        )
+    }
+
+    fun setSatellite(enabled: Boolean) {
+        dispatch("layer.set", JSONObject().put("satellite", enabled))
+    }
+
+    fun setClickEnabled(enabled: Boolean) {
+        dispatch("interaction.set", JSONObject().put("click", enabled))
+    }
+
+    fun moveCamera(center: GeoPoint, zoom: Float?, animate: Boolean) {
+        val payload = JSONObject()
+            .put("center", JSONArray().put(center.lat).put(center.lng))
+            .put("animate", animate)
+        if (zoom != null) payload.put("zoom", zoom)
+        dispatch("camera.move", payload)
+    }
+
+    fun zoomBy(delta: Int) {
+        dispatch("camera.zoom", JSONObject().put("delta", delta))
+    }
+
+    override fun search(query: String, onResult: (GeoPoint?, String?) -> Unit): Boolean {
+        if (disposed) return false
+        val requestId = searchSeq.incrementAndGet()
+        searches[requestId] = onResult
+        dispatch(
+            "search.geocode",
+            JSONObject()
+                .put("requestId", requestId)
+                .put("address", query),
+        )
+        mainHandler.postDelayed({
+            val cb = searches.remove(requestId) ?: return@postDelayed
+            cb(null, "搜索超时，请检查网络或地图是否加载完成")
+        }, 8000)
+        return true
+    }
+
+    private fun dispatch(cmd: String, payload: JSONObject) {
+        if (disposed) return
+        val run: () -> Unit = {
+            if (!disposed) {
+                val frame = JSONObject()
+                    .put("v", 1)
+                    .put("seq", seq.incrementAndGet())
+                    .put("cmd", cmd)
+                    .put("payload", payload)
+                val js =
+                    "window.GhostRunMap && window.GhostRunMap.dispatch(${JSONObject.quote(frame.toString())});"
+                webView.evaluateJavascript(js, null)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) run() else mainHandler.post(run)
+    }
+
+    @JavascriptInterface
+    fun onReady(payload: String) {
+        mainHandler.post { if (!disposed) onReady() }
+    }
+
+    @JavascriptInterface
+    fun onMapClick(lat: Double, lng: Double) {
+        mainHandler.post {
+            if (!disposed) onMapClick(GeoPoint(lat, lng))
+        }
+    }
+
+    @JavascriptInterface
+    fun onUserInteract() {
+        mainHandler.post { if (!disposed) onUserInteract() }
+    }
+
+    @JavascriptInterface
+    fun onError(code: String, message: String) {
+        mainHandler.post { if (!disposed) onError(code, message) }
+    }
+
+    @JavascriptInterface
+    fun onFrameAck(seq: Int) {
+        // 当前只用于诊断；地图命令不依赖 ack。
+    }
+
+    @JavascriptInterface
+    fun onDiagnostics(json: String) {
+        // 留作设置页诊断；当前不写入日志，避免泄露 Key/路径。
+    }
+
+    @JavascriptInterface
+    fun onSearchResult(requestId: Int, lat: Double, lng: Double, note: String, error: String) {
+        mainHandler.post {
+            val cb = searches.remove(requestId) ?: return@post
+            if (error.isNotBlank()) {
+                cb(null, error)
+            } else {
+                val wgs = CoordTransform.gcj02ToWgs84(GeoPoint(lat, lng))
+                cb(wgs, note.ifBlank { "已定位" })
+            }
+        }
+    }
+
+    fun dispose() {
+        disposed = true
+        searches.clear()
+        MapSearchBus.unregister(this)
+    }
+}
+
+internal interface MapSearchHandle {
+    fun search(query: String, onResult: (GeoPoint?, String?) -> Unit): Boolean
+}
+
+internal object MapSearchBus {
+    private val current = AtomicReference<MapSearchHandle?>(null)
+
+    fun register(handle: MapSearchHandle) {
+        current.set(handle)
+    }
+
+    fun unregister(handle: MapSearchHandle) {
+        current.compareAndSet(handle, null)
+    }
+
+    fun search(query: String, onResult: (GeoPoint?, String?) -> Unit): Boolean {
+        val handle = current.get() ?: return false
+        return handle.search(query, onResult)
+    }
+}
+
+

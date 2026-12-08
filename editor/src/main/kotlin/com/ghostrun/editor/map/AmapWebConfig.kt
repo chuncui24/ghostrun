@@ -1,13 +1,15 @@
 package com.ghostrun.editor.map
 
+import java.io.File
+
 /**
  * 高德 Web 地图配置。
  *
- * 从 local.properties 读，编辑器启动时注入到 WebView 的 JS 里。
- * Web Key 和安全密钥在高德控制台「Web端(JS API)」类型下申请。
+ * 优先读 `dataDir/amap.properties`（设置页运行时导入，覆盖旧值），
+ * 没有时回退到项目根 `local.properties`。这样开源用户不必重新构建编辑器。
  *
- * 注意：高德 JS API **必须联网**，且 v2.0 起强制要求 securityJsCode，
- * 没有它地图会白屏。这是官方安全策略，绕不过。
+ * Web Key 与 securityJsCode 在高德控制台「Web 端 (JS API)」类型下申请；
+ * JS API 2.0 必须联网且强制要求 securityJsCode。
  */
 data class AmapWebConfig(
     val key: String,
@@ -20,13 +22,28 @@ data class AmapWebConfig(
         /** 高德 JS API 加载地址。 */
         const val LOADER_URL = "https://webapi.amap.com/loader.js"
 
+        private const val RUNTIME_FILE = "amap.properties"
+
+        /** 运行时配置文件（在 dataDir 下，不污染仓库）。 */
+        fun runtimeFile(dataDir: File): File = File(dataDir, RUNTIME_FILE)
+
+        /** 先读运行时配置，再回退 local.properties。 */
+        fun resolve(home: File, dataDir: File): AmapWebConfig {
+            val runtime = fromProperties(runtimeFile(dataDir))
+            if (runtime.isComplete()) return runtime
+            return fromLocalProperties(home)
+        }
+
         /** 从 local.properties 读取。 */
-        fun fromLocalProperties(rootDir: java.io.File): AmapWebConfig {
-            val f = java.io.File(rootDir, "local.properties")
+        fun fromLocalProperties(rootDir: File): AmapWebConfig =
+            fromProperties(File(rootDir, "local.properties"))
+
+        private fun fromProperties(f: File): AmapWebConfig {
             if (!f.exists()) return AmapWebConfig("", "")
             val props = mutableMapOf<String, String>()
             f.readLines(Charsets.ISO_8859_1).forEach { line ->
                 val t = line.trim()
+                if (t.isEmpty() || t.startsWith("#")) return@forEach
                 val eq = t.indexOf('=')
                 if (eq > 0) {
                     props[t.substring(0, eq).trim()] = t.substring(eq + 1).trim()
@@ -36,6 +53,21 @@ data class AmapWebConfig(
                 key = props["AMAP_WEB_KEY"] ?: "",
                 securityJsCode = props["AMAP_WEB_SECURITY_CODE"] ?: "",
             )
+        }
+
+        /** 保存运行时配置；空值也允许保存，用来清除错误 Key。 */
+        fun save(dataDir: File, key: String, securityJsCode: String): AmapWebConfig {
+            val cleanKey = key.trim()
+            val cleanSec = securityJsCode.trim()
+            val f = runtimeFile(dataDir)
+            f.parentFile?.mkdirs()
+            f.writeText(
+                "# GhostRun 编辑器运行时高德配置，由设置页写入\n" +
+                    "AMAP_WEB_KEY=$cleanKey\n" +
+                    "AMAP_WEB_SECURITY_CODE=$cleanSec\n",
+                Charsets.ISO_8859_1,
+            )
+            return AmapWebConfig(cleanKey, cleanSec)
         }
     }
 }

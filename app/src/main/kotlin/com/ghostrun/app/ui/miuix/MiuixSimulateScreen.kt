@@ -1,5 +1,7 @@
 package com.ghostrun.app.ui.miuix
 
+import com.ghostrun.app.ui.map.TrackMapView
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -129,7 +131,7 @@ internal fun MiuixSimulateScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        AMapTrackView(
+        TrackMapView(
             track = track,
             currentLocation = currentLocation,
             satelliteMap = satelliteMap,

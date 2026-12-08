@@ -48,6 +48,12 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
                 method == "GET" && path == "config" ->
                     handleConfig()
 
+                method == "GET" && path == "amap-config" ->
+                    handleAmapConfig()
+
+                method == "PUT" && path == "amap-config" ->
+                    handleSaveAmapConfig(body)
+
                 method == "GET" && path == "tracks" ->
                     handleListTracks()
 
@@ -93,7 +99,7 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
     private fun handleConfig(): ApiResponse {
         // local.properties 在项目根目录，不在 dataDir 的父目录
         val rootDir = findProjectRoot()
-        val webCfg = com.ghostrun.editor.map.AmapWebConfig.fromLocalProperties(rootDir)
+        val webCfg = com.ghostrun.editor.map.AmapWebConfig.resolve(rootDir, dataDir)
         val o = JSONObject()
         o.put("ok", true)
         o.put("mapReady", webCfg.isComplete())
@@ -102,6 +108,30 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
         o.put("mapProvider", if (webCfg.isComplete()) "amap" else "none")
         return ApiResponse.ok(o.toString())
     }
+
+    /** 只返回是否配置，不回传 key / securityJsCode 明文。 */
+    private fun handleAmapConfig(): ApiResponse =
+        ApiResponse.ok(amapConfigJson(
+            com.ghostrun.editor.map.AmapWebConfig.resolve(findProjectRoot(), dataDir),
+        ).toString())
+
+    private fun handleSaveAmapConfig(body: String): ApiResponse {
+        val src = parseBody(body)
+        val key = src.optString("key")
+        val securityCode = src.optString("securityCode")
+        if (key.isBlank() || securityCode.isBlank()) {
+            return ApiResponse.badRequest("Key 和 securityJsCode 都不能为空")
+        }
+        val saved = com.ghostrun.editor.map.AmapWebConfig.save(dataDir, key, securityCode)
+        return ApiResponse.ok(amapConfigJson(saved).toString())
+    }
+
+    private fun amapConfigJson(cfg: com.ghostrun.editor.map.AmapWebConfig): JSONObject =
+        JSONObject()
+            .put("ok", true)
+            .put("keyConfigured", cfg.key.isNotBlank())
+            .put("securityConfigured", cfg.securityJsCode.isNotBlank())
+            .put("keySuffix", if (cfg.key.length >= 4) cfg.key.takeLast(4) else "")
 
     /** 从 dataDir 向上找包含 local.properties 的目录。 */
     private fun findProjectRoot(): java.io.File {

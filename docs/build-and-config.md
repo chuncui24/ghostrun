@@ -81,23 +81,26 @@ Copy-Item <仓库>/local.properties <仓库>/.agents/worktrees/<短名>/local.pr
 口令不进版本库：从 `local.properties` 的 `KEYSTORE_PASSWORD` / `KEY_ALIAS` 读，
 没配时回退到自用默认值（见 `local.properties.example` 注释）。
 
-**SHA1（高德 Key 要填这个）**：
+**SHA1（如仍需绑定其他平台 Key，可填这个）**：
 
 ```
 3F:12:F7:D4:E1:9B:24:D5:4B:92:B4:96:8F:10:04:FB:22:3A:BA:8E
 ```
 
-### 申请高德 Key
+### 申请高德 Key（WebView / JS API 2.0）
+
+Android 地图已迁移为 WebView + JS API 2.0，**不再使用 Android 平台 Key**。
 
 1. 去 https://lbs.amap.com → 控制台 → 创建应用
-2. **Android 平台 Key**（手机端 App 用）：
-   - 包名 `com.ghostrun.app`
-   - SHA1 填上面那个
-   - 填进 `local.properties` 的 `AMAP_KEY=`
-3. **Web 端 JS API Key**（编辑器底图用）：
+2. **Web 端 JS API Key**（Android WebView 与桌面编辑器共用）：
    - 类型选「Web端(JS API)」
    - 拿到 Key 和安全密钥 `securityJsCode`
    - 填进 `local.properties` 的 `AMAP_WEB_KEY=` 和 `AMAP_WEB_SECURITY_CODE=`
+   - 如需 Android 独立配额，另填 `AMAP_WEB_KEY_ANDROID=` / `AMAP_WEB_SECURITY_CODE_ANDROID=`
+   - 若控制台配置域名白名单，Android 的虚拟源是 `appassets.androidplatform.net`，桌面是 `127.0.0.1`
+3. **Web 服务 Key（可选）**：
+   - 类型选「Web服务」，填 `AMAP_WEB_SERVICE_KEY=`
+   - 只在没有地图页时，`LocationSearchHelper` 用它走 `/v3/geocode/geo` REST
 
 `local.properties` 已有模板（见 `local.properties.example`），**不进版本库**。
 每个开发者用自己的高德 Key；完整说明见仓库根目录的 `CREDENTIALS.md`。
@@ -108,7 +111,7 @@ Copy-Item <仓库>/local.properties <仓库>/.agents/worktrees/<短名>/local.pr
 |---|---|---|---|
 | `core` | 纯 JVM Kotlin | 几何、坐标转换、路线（`Track` / `TrackLibrary` / 录制 / 校验）、模拟引擎（含 LINKED 真实步频联动）、心率模型、JSON 编解码、GPX / TCX 导入 | **256**（18 个测试类） |
 | `editor` | JVM | 路线编辑器 HTTP 后端（API + 静态前端，用系统浏览器访问） | 14 |
-| `app` | Android | Miuix + MD3E 双主题（`app/src/main/.../ui/{miuix,m3e}`）+ Compose + 高德 SDK + 模拟定位 / 录制前台服务 + LSPosed 模块 | 0（依赖真机/Robolectric） |
+| `app` | Android | Miuix + MD3E + COUI 三主题 + Compose + WebView 高德 JS API 2.0 + 模拟定位 / 录制前台服务 + LSPosed 模块 | 0（依赖真机/Robolectric） |
 
 `core` 是两端共享的：Android 和桌面用同一套轨迹/坐标/模拟逻辑，避免格式漂移。
 
@@ -184,7 +187,7 @@ release 的 `:app:minifyReleaseWithR8` 曾固定刷 **70 条**
 
 11. **高德 JS API v2.0 强制要求 `securityJsCode`**，没有它地图白屏。必须在加载 `loader.js` 之前设置 `window._AMapSecurityConfig`。
 12. **高德 JS API 必须联网**，没有官方离线方案（离线包是灰色地带）。
-13. **高德 Android SDK 在 Maven Central 上还活跃**：`com.amap.api:3dmap-location-search:11.3.100_loc11.3.101_sea9.8.1`（2026-10 更新），一条依赖含 3D 地图 + 定位 + 搜索。
+13. **Android 端已移除原生高德 SDK**：地图改为本仓库 `assets/map/` 的 WebView 页面，通过虚拟源 `https://appassets.androidplatform.net/assets/map/android-map.html` 加载；不再有 `com.amap.api:3dmap-location-search` 依赖。网络层只剩 `loader.js`（`webapi.amap.com`）与底图瓦片。
 
 ## Android 安装与 LSPosed 模块（重要）
 

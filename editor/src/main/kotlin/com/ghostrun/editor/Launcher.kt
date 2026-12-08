@@ -40,8 +40,8 @@ fun main() {
         return
     }
 
-    // 读高德 Key
-    val cfg = AmapWebConfig.fromLocalProperties(home)
+    // 读高德 Key（运行时配置优先）
+    val cfg = AmapWebConfig.resolve(home, dataDir)
     println("amap key  = ${if (cfg.isComplete()) "***${cfg.key.takeLast(4)}" else "(未配置)"}")
     if (!cfg.isComplete()) {
         println("警告：未配置 AMAP_WEB_KEY / AMAP_WEB_SECURITY_CODE，地图将不可用")
@@ -57,7 +57,9 @@ fun main() {
     // ---- 静态前端：端口自适应（8788 起找空闲）----
     val webPort = findFreePort(8788, avoid = apiPort)
     val webServer = HttpServer.create(InetSocketAddress("127.0.0.1", webPort), 0)
-    webServer.createContext("/") { exchange -> serveStatic(exchange, frontendDir, cfg) }
+    webServer.createContext("/") { exchange ->
+        serveStatic(exchange, frontendDir, AmapWebConfig.resolve(home, dataDir))
+    }
     webServer.start()
     val webUrl = "http://127.0.0.1:$webPort/"
     println("前端      = $webUrl")

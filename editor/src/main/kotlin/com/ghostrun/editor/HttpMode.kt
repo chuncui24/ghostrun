@@ -29,8 +29,8 @@ fun main() {
     println("frontend  = ${frontendDir.absolutePath} exists=${frontendDir.exists()}")
     println("data      = ${dataDir.absolutePath}")
 
-    // 读高德 Key，注入到 index.html
-    val cfg = AmapWebConfig.fromLocalProperties(rootDir)
+    // 读高德 Key（运行时配置优先），注入到 index.html
+    val cfg = AmapWebConfig.resolve(rootDir, dataDir)
     println("amap key  = ${if (cfg.isComplete()) "***${cfg.key.takeLast(4)}" else "(未配置)"}")
     if (!cfg.isComplete()) {
         println("警告：未配置 AMAP_WEB_KEY / AMAP_WEB_SECURITY_CODE，地图将不可用")
@@ -44,7 +44,7 @@ fun main() {
     // ---- 静态文件（8788，避开 API 的 8787）----
     val webServer = HttpServer.create(InetSocketAddress("127.0.0.1", 8788), 0)
     webServer.createContext("/") { exchange ->
-        serveStatic(exchange, frontendDir, cfg)
+        serveStatic(exchange, frontendDir, AmapWebConfig.resolve(rootDir, dataDir))
     }
     webServer.start()
     val webUrl = "http://127.0.0.1:8788/"

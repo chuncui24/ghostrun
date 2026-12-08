@@ -56,7 +56,7 @@ import com.ghostrun.app.ui.m3e.M3ePillButton
 import com.ghostrun.app.ui.m3e.M3eRadius
 import com.ghostrun.app.ui.m3e.M3eSpace
 import com.ghostrun.app.ui.m3e.M3eType
-import com.ghostrun.app.ui.miuix.AMapTrackView
+import com.ghostrun.app.ui.map.TrackMapView
 import com.ghostrun.app.ui.miuix.LocationSearchHelper
 import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
@@ -144,7 +144,7 @@ fun RouteEditorScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        AMapTrackView(
+        TrackMapView(
             track = track,
             satelliteMap = satelliteMap,
             modifier = Modifier.fillMaxSize(),
@@ -379,7 +379,7 @@ fun RouteSimulateScreen(
             .fillMaxSize()
             .statusBarsPadding(),
     ) {
-        AMapTrackView(
+        TrackMapView(
             track = track,
             currentLocation = currentLocation,
             satelliteMap = satelliteMap,

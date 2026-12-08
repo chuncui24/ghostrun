@@ -1,5 +1,7 @@
 package com.ghostrun.app.ui.miuix
 
+import com.ghostrun.app.ui.map.TrackMapView
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -427,7 +429,7 @@ internal fun MiuixRouteEditorScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        AMapTrackView(
+        TrackMapView(
             track = track,
             modifier = Modifier
                 .fillMaxSize()

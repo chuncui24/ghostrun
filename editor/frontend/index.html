@@ -269,6 +269,23 @@
   ::-webkit-scrollbar { width: 9px; height: 9px; }
   ::-webkit-scrollbar-thumb { background: #333a4d; border-radius: 5px; }
   ::-webkit-scrollbar-track { background: transparent; }
+
+  /* 高德 Key 导入弹窗 */
+  #amapKeyMask {
+    position: fixed; inset: 0; background: rgba(0,0,0,.55);
+    display: none; align-items: center; justify-content: center; z-index: 50;
+  }
+  #amapKeyMask.open { display: flex; }
+  #amapKeyDialog {
+    width: min(520px, calc(100vw - 40px)); background: var(--panel);
+    border: 1px solid var(--border); border-radius: 14px; padding: 18px;
+    box-shadow: 0 24px 80px rgba(0,0,0,.55);
+  }
+  #amapKeyDialog h3 { margin: 0 0 6px; font-size: 16px; }
+  #amapKeyDialog p { margin: 0 0 14px; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+  #amapKeyDialog label { display: block; margin: 10px 0 5px; font-size: 12px; color: var(--muted); }
+  #amapKeyDialog input { width: 100%; box-sizing: border-box; }
+  #amapKeyDialog .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
 </style>
 </head>
 <body>
@@ -279,6 +296,7 @@
   <button id="btnNew" title="新建空白路线">新建</button>
   <button id="btnOpen" title="从 GPX / TCX 文件导入路线">导入 GPX / TCX</button>
   <input type="file" id="fileImport" accept=".gpx,.tcx,application/gpx+xml,application/vnd.garmin.tcx+xml,application/xml,text/xml" style="display:none">
+  <button id="btnAmapKey" title="导入或修改高德 Web Key">高德 Key</button>
   <button id="btnSave" class="primary" title="保存当前路线">保存</button>
   <button id="btnSaveAs" title="另存为">另存为</button>
   <button id="btnExportAll" title="导出全部路线为 GhostRun JSON（可与 App 互通）">导出全部</button>
@@ -420,6 +438,21 @@
     </div>
   </aside>
 </main>
+
+<div id="amapKeyMask">
+  <div id="amapKeyDialog">
+    <h3>导入高德 Web Key</h3>
+    <p>在高德控制台创建「Web 端（JS API）」应用，填入 Key 与安全密钥。保存后编辑器会写入本地配置并重载页面，不需重新构建。</p>
+    <label for="amapKeyInput">Key</label>
+    <input type="text" id="amapKeyInput" autocomplete="off" spellcheck="false" placeholder="请输入 Web 端 Key">
+    <label for="amapSecInput">securityJsCode</label>
+    <input type="text" id="amapSecInput" autocomplete="off" spellcheck="false" placeholder="请输入安全密钥">
+    <div class="actions">
+      <button id="btnAmapCancel">取消</button>
+      <button id="btnAmapSave" class="primary">保存并重载</button>
+    </div>
+  </div>
+</div>
 
 <footer>
   <span><span class="dot" id="dotApi"></span>后端 <span id="stApi">—</span></span>

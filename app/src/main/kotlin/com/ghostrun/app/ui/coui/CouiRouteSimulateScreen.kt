@@ -28,7 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
-import com.ghostrun.app.ui.miuix.AMapTrackView
+import com.ghostrun.app.ui.map.TrackMapView
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.sim.PacingMode
@@ -97,7 +97,7 @@ internal fun CouiRouteSimulateScreen(
             .fillMaxSize()
             .statusBarsPadding(),
     ) {
-        AMapTrackView(
+        TrackMapView(
             track = track,
             currentLocation = currentLocation,
             satelliteMap = satelliteMap,
