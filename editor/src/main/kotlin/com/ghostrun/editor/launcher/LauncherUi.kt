@@ -102,7 +102,7 @@ private val MicaEnabled = System.getProperty("os.name").orEmpty().contains("Wind
     System.getProperty("ghostrun.launcher.mica", "1") != "0"
 
 /** 桌面端版本号与手机端脱钩，从 1.0 起步。app 版本变了记得同步这里和 editor/build.gradle.kts。 */
-internal const val LAUNCHER_VERSION = "1.0.3"
+internal const val LAUNCHER_VERSION = "1.0.4"
 
 /**
  * 窗口显隐：设置里打开「关窗收进托盘」后点 X 才隐藏、托盘菜单「显示启动器」/ 第二次启动唤起，都要跨 application 作用域共享。

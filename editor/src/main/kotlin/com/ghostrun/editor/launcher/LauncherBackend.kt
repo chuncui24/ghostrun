@@ -57,13 +57,15 @@ object LauncherBackend {
     fun start(log: (String) -> Unit, settings: LauncherSettings = LauncherSettings()): LauncherServices {
         val home = resolveHome()
         val frontendDir = File(home, "editor/frontend")
-        val dataDir = File(home, "editor/data").apply { mkdirs() }
 
         log("home      = ${home.absolutePath}")
         log("frontend  = ${frontendDir.absolutePath}")
         if (!frontendDir.exists()) {
             throw IllegalStateException("找不到前端目录 ${frontendDir.absolutePath}（可用 -Dghostrun.home 指定根目录）")
         }
+
+        // 安装版数据在 %LOCALAPPDATA%\GhostRun\data，升级/卸载不碰用户路线
+        val dataDir = EditorData.resolve(home, log)
 
         // Key 优先级：设置页里填的 > 打包时带的 local.properties（默认值）。
         // 这样非开发者拿到安装包也能直接在设置里配自己的 Key，不用改配置文件。
