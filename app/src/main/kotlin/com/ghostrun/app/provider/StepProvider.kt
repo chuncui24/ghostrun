@@ -55,12 +55,14 @@ class StepProvider : ContentProvider() {
             METHOD_GET_SIM_STATE -> {
                 val store = SettingsStore(ctx)
                 val running = prefs.getBoolean(SettingsStore.KEY_RUNNING, false)
+                val paused = prefs.getBoolean(SettingsStore.KEY_PAUSED, false)
                 val steps = prefs.getLong(SettingsStore.KEY_STEPS, 0L)
                 val cadence = prefs.getFloat(SettingsStore.KEY_CADENCE, 172f)
                 val speed = prefs.getFloat(SettingsStore.KEY_SPEED, 2.8f)
                 val heartRate = prefs.getInt(SettingsStore.KEY_HEART_RATE, 0)
 
                 bundle.putBoolean("running", running)
+                bundle.putBoolean("paused", paused)
                 bundle.putLong("steps", steps)
                 bundle.putFloat("cadence", cadence)
                 bundle.putFloat("speed", speed)
@@ -68,6 +70,18 @@ class StepProvider : ContentProvider() {
                 bundle.putString("hr_strategy", store.heartRateStrategy.name)
                 bundle.putString("hr_profile", store.heartRateProfile.name)
                 bundle.putString("wifi_block", store.wifiBlockMode.name)
+
+                // #75：目标 App 的 GNSS/罗盘伪装需要和注入 Location 同一帧的数据。
+                // 坐标用 long 位模式传（Bundle 的 getFloat 会让 39°N 附近产生 ~1m 误差）。
+                bundle.putLong("frame_lat_bits", prefs.getLong(SettingsStore.KEY_FRAME_LAT_BITS, 0L))
+                bundle.putLong("frame_lng_bits", prefs.getLong(SettingsStore.KEY_FRAME_LNG_BITS, 0L))
+                bundle.putFloat("frame_alt", prefs.getFloat(SettingsStore.KEY_FRAME_ALT, 0f))
+                bundle.putFloat("frame_bearing", prefs.getFloat(SettingsStore.KEY_FRAME_BEARING, 0f))
+                bundle.putInt("satellites", prefs.getInt(SettingsStore.KEY_FRAME_SATELLITES, 0))
+                bundle.putFloat("hdop", prefs.getFloat(SettingsStore.KEY_FRAME_HDOP, 0f))
+                bundle.putFloat("accuracy", prefs.getFloat(SettingsStore.KEY_FRAME_ACCURACY, 0f))
+                bundle.putInt("signal_quality", prefs.getInt(SettingsStore.KEY_FRAME_SIGNAL_QUALITY, 0))
+                bundle.putBoolean("fixed", prefs.getBoolean(SettingsStore.KEY_FRAME_FIXED, false))
             }
 
             // #29：把「生效作用域目标集合」下发给模块，模块在 onPackageReady 里判断

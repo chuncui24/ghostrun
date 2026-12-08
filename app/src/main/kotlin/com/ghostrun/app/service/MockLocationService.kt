@@ -24,6 +24,7 @@ import androidx.core.app.NotificationCompat
 import com.ghostrun.app.MainActivity
 import com.ghostrun.app.R
 import com.ghostrun.app.data.NotificationStyle
+import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.util.WifiRootController
 import com.ghostrun.core.geo.GeoPoint
@@ -31,6 +32,9 @@ import com.ghostrun.core.route.Track
 import androidx.core.content.ContextCompat
 import com.ghostrun.core.sim.PathJitterSide
 import com.ghostrun.core.sim.SimulationConfig
+import com.ghostrun.core.sim.GnssState
+import com.ghostrun.core.sim.SimStateProtocol
+import com.ghostrun.core.sim.SimStateSnapshot
 import java.util.Locale
 import kotlin.math.roundToInt
 import com.ghostrun.core.sim.SimFrame
@@ -95,6 +99,14 @@ class MockLocationService : Service() {
     private var islandSupported = false
     /** 岛的刷新节流：比实况通知更慢，避免岛在状态栏反复重排。 */
     private var lastIslandUpdateAt = 0L
+
+    // ---- 实时帧快照（#75）----
+    // Xposed 模块在目标进程里需要和注入 Location 同一帧的坐标/航向/卫星状态，
+    // 才能同时伪造 GnssStatus / NMEA / 罗盘，避免「地图上在跑、罗盘朝别处」。
+    private var latestPoint: GeoPoint? = null
+    private var latestGnss: GnssState = GnssState.STATIONARY
+    private var latestBearingDeg: Double = 0.0
+    private var latestSpeedMps: Double = 0.0
 
     override fun onCreate() {
         super.onCreate()
@@ -519,6 +531,7 @@ class MockLocationService : Service() {
         running = false
         paused = true
         lastTickAt = 0L
+        latestSpeedMps = 0.0
         handler.removeCallbacks(tickRunnable)
         lastGlobalWriteAt = 0L
         saveProgress()
@@ -555,6 +568,7 @@ class MockLocationService : Service() {
         latestHeartRateBpm = 0
         lastTickAt = 0L
         _currentLocation.value = null
+        clearFrameState()
         handler.removeCallbacks(tickRunnable)
         if (resetProgress) {
             simulator = null
@@ -574,8 +588,8 @@ class MockLocationService : Service() {
             try {
                 android.provider.Settings.Global.putString(
                     contentResolver,
-                    "ghostrun_sim_state",
-                    "0,0,${config.targetSpeedMps},0,0,${settingsStore.heartRateStrategy.name},${config.heartRateProfile.name}",
+                    SimStateProtocol.GLOBAL_KEY,
+                    SimStateProtocol.encode(SimStateSnapshot()),
                 )
             } catch (_: Throwable) {
             }
@@ -651,8 +665,13 @@ class MockLocationService : Service() {
             lastTickAt = now
             val frame = sim.advance(dt.coerceIn(MIN_TICK_MS, MAX_TICK_MS))
             latestHeartRateBpm = frame.heartRateBpm
+            latestPoint = frame.point
+            latestGnss = frame.gnss
+            latestBearingDeg = frame.bearingDeg
+            latestSpeedMps = frame.speedMps
             _speedHistory.value = (_speedHistory.value + frame.speedMps).takeLast(MAX_SPEED_HISTORY_POINTS)
             injectLocation(frame)
+            publishFrameState(frame)
             _currentLocation.value = frame.point
             publishProgress()
 
@@ -692,6 +711,7 @@ class MockLocationService : Service() {
                 paused = false
                 lastTickAt = 0L
                 _currentLocation.value = null
+                clearFrameState()
                 updateNotification("已完成")
                 cancelIslandIfAlone()
                 lastGlobalWriteAt = 0L
@@ -747,6 +767,83 @@ class MockLocationService : Service() {
 
     // ---------- 配置与进度持久化 ----------
 
+    /**
+     * 把本帧的坐标/航向/GNSS 状态写进 SharedPreferences。
+     *
+     * #75：目标进程里的 LSPosed 模块通过 `StepProvider` 读这些键，用同一帧数据合成
+     * `GnssStatus`、NMEA 和罗盘。写的是「WGS-84 原始值」，模块只负责格式化，不做坐标转换。
+     *
+     * 1Hz apply() 是内存写 + 异步落盘，不会成为负担；坐标用 long 位模式保存，
+     * 避免 Float 精度损失（39°N 附近 Float 约 1m 误差，会让注入点与显示点对不上）。
+     */
+    private fun publishFrameState(frame: SimFrame) {
+        try {
+            prefs.edit()
+                .putLong(SettingsStore.KEY_FRAME_LAT_BITS, java.lang.Double.doubleToRawLongBits(frame.point.lat))
+                .putLong(SettingsStore.KEY_FRAME_LNG_BITS, java.lang.Double.doubleToRawLongBits(frame.point.lng))
+                .putFloat(SettingsStore.KEY_FRAME_ALT, frame.point.alt.toFloat())
+                .putFloat(SettingsStore.KEY_FRAME_BEARING, frame.bearingDeg.toFloat())
+                .putInt(SettingsStore.KEY_FRAME_SATELLITES, frame.gnss.satellites)
+                .putFloat(SettingsStore.KEY_FRAME_HDOP, frame.gnss.hdop.toFloat())
+                .putFloat(SettingsStore.KEY_FRAME_ACCURACY, frame.gnss.accuracyMeters.toFloat())
+                .putInt(SettingsStore.KEY_FRAME_SIGNAL_QUALITY, frame.gnss.signalQuality)
+                .putBoolean(SettingsStore.KEY_FRAME_FIXED, frame.gnss.fixed)
+                .apply()
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "publish frame state failed", t)
+        }
+    }
+
+    /**
+     * 清掉帧快照。停止/完成/暂停时必须清：否则模块会把上一帧坐标当成「当前定位」，
+     * 出现「App 已停止模拟、目标 App 还显示旧卫星」的幽灵状态。
+     */
+    private fun clearFrameState() {
+        latestPoint = null
+        latestGnss = GnssState.STATIONARY
+        latestBearingDeg = 0.0
+        latestSpeedMps = 0.0
+        try {
+            prefs.edit()
+                .remove(SettingsStore.KEY_FRAME_LAT_BITS)
+                .remove(SettingsStore.KEY_FRAME_LNG_BITS)
+                .remove(SettingsStore.KEY_FRAME_ALT)
+                .remove(SettingsStore.KEY_FRAME_BEARING)
+                .remove(SettingsStore.KEY_FRAME_SATELLITES)
+                .remove(SettingsStore.KEY_FRAME_HDOP)
+                .remove(SettingsStore.KEY_FRAME_ACCURACY)
+                .remove(SettingsStore.KEY_FRAME_SIGNAL_QUALITY)
+                .remove(SettingsStore.KEY_FRAME_FIXED)
+                .apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** 当前完整状态快照，供 `Settings.Global` 跨进程串编码（旧格式字段前缀保持不变）。 */
+    private fun currentSimState(): SimStateSnapshot {
+        val snap = simulator?.snapshot()
+        val point = latestPoint
+        return SimStateSnapshot(
+            steps = snap?.stepCount ?: 0L,
+            cadenceSpm = snap?.cadenceSpm ?: 0.0,
+            speedMps = if (running) latestSpeedMps else 0.0,
+            running = running,
+            paused = paused,
+            heartRateBpm = latestHeartRateBpm,
+            heartRateStrategy = settingsStore.heartRateStrategy.name,
+            heartRateProfile = config.heartRateProfile.name,
+            satellites = latestGnss.satellites,
+            signalQuality = latestGnss.signalQuality,
+            latBits = point?.let { java.lang.Double.doubleToRawLongBits(it.lat) } ?: 0L,
+            lngBits = point?.let { java.lang.Double.doubleToRawLongBits(it.lng) } ?: 0L,
+            altitudeMeters = point?.alt ?: 0.0,
+            bearingDeg = latestBearingDeg,
+            hdop = latestGnss.hdop,
+            accuracyMeters = latestGnss.accuracyMeters,
+            fixed = latestGnss.fixed,
+        )
+    }
+
     private fun restoreOrLoadConfig() {
         config = settingsStore.toSimulationConfig()
 
@@ -791,8 +888,6 @@ class MockLocationService : Service() {
     private fun saveProgress() {
         val sim = simulator
         val snap = sim?.snapshot()
-        val steps = snap?.stepCount ?: prefs.getLong(KEY_STEPS, 0L)
-        val cadence = snap?.cadenceSpm ?: config.resolvedBaseCadence()
         if (snap != null) {
             prefs.edit()
                 .putFloat(KEY_DISTANCE, snap.totalDistanceMeters.toFloat())
@@ -825,8 +920,8 @@ class MockLocationService : Service() {
             try {
                 android.provider.Settings.Global.putString(
                     contentResolver,
-                    "ghostrun_sim_state",
-                    "$steps,$cadence,${config.targetSpeedMps},${if (running) 1 else 0},$latestHeartRateBpm,${settingsStore.heartRateStrategy.name},${config.heartRateProfile.name}",
+                    SimStateProtocol.GLOBAL_KEY,
+                    SimStateProtocol.encode(currentSimState()),
                 )
             } catch (t: Throwable) {
                 android.util.Log.w(TAG, "write ghostrun_sim_state failed", t)
