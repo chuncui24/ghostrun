@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
@@ -73,6 +74,10 @@ import com.ghostrun.app.ui.scope.scopePackageError
 import com.ghostrun.app.ui.scope.toastOnMain
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
+import com.ghostrun.app.ui.import.CouiAmapKeyDialog
+import com.ghostrun.app.ui.import.amapKeyStatus
+import com.ghostrun.app.ui.import.amapSecurityStatus
+import com.ghostrun.app.ui.map.AmapRuntimeConfig
 import com.ghostrun.app.xposed.XposedManager
 import com.ghostrun.core.sim.HeartRateProfile
 import com.ghostrun.core.sim.PacingMode
@@ -106,6 +111,7 @@ internal const val COUI_SETTINGS_STAGE_ABOUT = 6
 internal const val COUI_SETTINGS_STAGE_SCOPE = 7
 internal const val COUI_SETTINGS_STAGE_STEALTH = 8
 internal const val COUI_SETTINGS_STAGE_NOTIFICATION = 9
+internal const val COUI_SETTINGS_STAGE_AMAP = 10
 
 @Composable
 internal fun CouiSettingsScreen(
@@ -156,6 +162,10 @@ internal fun CouiSettingsScreen(
             CouiNotificationSection(state, actions)
         }
 
+        COUI_SETTINGS_STAGE_AMAP -> CouiSettingsSubPage("地图与高德 Key", onBack = { onStageChange(0) }) {
+            CouiAmapKeySection()
+        }
+
         else -> CouiSettingsHome(actions, onStageChange, scrollState)
     }
 }
@@ -187,6 +197,10 @@ private fun CouiSettingsHome(
                 Divider()
                 CouiCategoryRow("GNSS 仿真噪声", "卫星数、横向与海拔抖动、抖动方向", Icons.Filled.GpsFixed) {
                     onStageChange(COUI_SETTINGS_STAGE_GNSS)
+                }
+                Divider()
+                CouiCategoryRow("地图与高德 Key", "Web JS API Key、安全密钥与域名白名单说明", Icons.Filled.Map) {
+                    onStageChange(COUI_SETTINGS_STAGE_AMAP)
                 }
                 Divider()
                 CouiCategoryRow("反检测（WiFi）", "模拟运行时的 WiFi 处理策略", Icons.Filled.Wifi) {
@@ -295,6 +309,54 @@ private fun CouiSettingsFooterNote() {
 }
 
 // ---------------------------------------------------------------- 配速
+
+@Composable
+private fun CouiAmapKeySection() {
+    val context = LocalContext.current
+    var showDialog by remember { mutableStateOf(false) }
+    val key = AmapRuntimeConfig.key
+    val securityCode = AmapRuntimeConfig.securityCode
+
+    Group {
+        Item(
+            title = { CouiText(text = "Web Key", kind = CouiTextKind.ItemTitle) },
+            summary = { CouiText(text = amapKeyStatus(key), kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
+        )
+        Divider()
+        Item(
+            title = { CouiText(text = "安全密钥 securityJsCode", kind = CouiTextKind.ItemTitle) },
+            summary = { CouiText(text = amapSecurityStatus(securityCode), kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
+        )
+        Divider()
+        Item(
+            onClick = { showDialog = true },
+            title = { CouiText(text = "导入 / 修改高德 Key", kind = CouiTextKind.ItemTitle) },
+            summary = { CouiText(text = "保存后地图会自动重新加载", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
+            trailing = { CouiChevron() },
+        )
+    }
+
+    CouiText(
+        text = "手机端使用高德 JS API 2.0，必须同时配置 Web Key 和 securityJsCode。" +
+            "如果控制台启用了域名白名单，需要允许 WebView 的虚拟源域名 appassets.androidplatform.net。",
+        kind = CouiTextKind.GroupFooter,
+        color = CouiTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 12.dp),
+    )
+
+    if (showDialog) {
+        CouiAmapKeyDialog(
+            show = true,
+            initialKey = key,
+            initialSecurityCode = securityCode,
+            onDismiss = { showDialog = false },
+            onSave = { newKey, newSecurityCode ->
+                AmapRuntimeConfig.save(context, newKey, newSecurityCode)
+                showDialog = false
+            },
+        )
+    }
+}
 
 @Composable
 private fun CouiPacingSection(state: SettingsState, actions: SettingsActions) {

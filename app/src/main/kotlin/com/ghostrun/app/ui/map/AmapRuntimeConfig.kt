@@ -42,4 +42,8 @@ object AmapRuntimeConfig {
     }
 
     fun isComplete(): Boolean = key.isNotBlank() && securityCode.isNotBlank()
+
+    fun hasKey(): Boolean = key.isNotBlank()
+
+    fun hasSecurityCode(): Boolean = securityCode.isNotBlank()
 }
