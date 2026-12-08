@@ -24,21 +24,45 @@ GhostRun 是单仓库、单 Gradle 多模块工程：
 
 ## 二、发版前的一次性配置
 
-1. 仓库 Settings → Actions → General：确认 Actions 允许运行；Workflow permissions 选 **Read and write**（release workflow 要用 `GITHUB_TOKEN` 建 Release）。
+1. 仓库 Settings → Actions → General：确认 Actions 允许运行；Workflow permissions 选 **Read and write**（`auto-release` 要推 tag、dispatch release workflow，release workflow 要建 Release）。
 2. Secrets 里配好三个高德 Key：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`。不配也能构建，只是地图不可用。
 3. Android 签名：私有阶段 `keystore/ghostrun.jks` 与口令文件随仓库带，CI 零配置即可签名。**转公开前必须按 [OPEN-SOURCE-CHECKLIST](./OPEN-SOURCE-CHECKLIST.md) 删除并换 key**，否则任何人都能签你的包。
 4. Windows 打包用 JDK 21 自带的 jpackage，不需要 WiX（默认只出 app-image）。
 
-## 三、每次发版：打 tag，CI 自动出货
+## 三、发版：PR 合入 main 自动出货
 
-推荐用仓库里的脚本，它会检查工作区、分支、重复 tag：
+默认不需要手动打 tag。PR 合入 main（即 push main）后，`auto-release.yml` 会：
+
+1. 用 `github.event.before..after` 算出这次合入改了哪些文件；
+2. 按路径决定发哪一端；
+3. 取该端**最新的正式 tag**，patch 号 +1；
+4. 创建并推送新 tag；
+5. 显式 dispatch 现有的 `android-release.yml` / `windows-release.yml`；
+6. release workflow 构建、验签、生成 `SHA256SUMS.txt`、创建 GitHub Release。
+
+哪端会发版：
+
+| 改动路径 | 发版端 |
+|---|---|
+| `app/**`、`keystore/**` | Android |
+| `editor/**` | Windows |
+| `core/**`、`gradle/**`、`gradlew`、`settings.gradle.kts`、根 `build.gradle.kts`、`gradle.properties` | 两端都发 |
+| `docs/**`、`.github/**`、`scripts/**`、README 等 | 不发 |
+
+纯文档、纯 CI 的 PR 不会产生 Release；改 `core` 会同时影响两端，所以两端都会发。连续合并多个 PR 时 `auto-release` 排队执行，后一个 run 能读到前一个刚推的 tag，不会撞版本。
+
+版本示例：
+
+- Android 上一个正式 tag 是 `android-v0.6.1` → 这次自动发 `android-v0.6.2`
+- Windows 上一个正式 tag 是 `windows-v1.0.1` → 这次自动发 `windows-v1.0.2`
+
+### 手动补发 / 热修
+
+自动发版失败、需要重发、或者要跳过排队立刻发某个版本时，仍然用脚本：
 
 ```powershell
-# Android：0.6.1
-.\scripts\release.ps1 android 0.6.1
-
-# Windows：1.0.1
-.\scripts\release.ps1 windows 1.0.1
+.\scripts\release.ps1 android 0.6.3
+.\scripts\release.ps1 windows 1.0.3
 ```
 
 脚本等价于：
@@ -46,19 +70,13 @@ GhostRun 是单仓库、单 Gradle 多模块工程：
 ```powershell
 git switch main
 git pull
-git tag -a android-v0.6.1 -m "GhostRun Android 0.6.1"
-git push origin android-v0.6.1
+git tag -a android-v0.6.3 -m "GhostRun Android 0.6.3"
+git push origin android-v0.6.3
 ```
 
-tag 推上去后：
+手动 tag 推上去后，`android-release.yml` / `windows-release.yml` 会由 tag push 事件直接触发，和自动发版走同一套构建逻辑。
 
-1. `android-release.yml` / `windows-release.yml` 在对应 runner 上构建；
-2. 自动跑签名校验（Android）或 app-image 校验（Windows）；
-3. 生成 `SHA256SUMS.txt`；
-4. 用 `gh release create` 建 GitHub Release，产物挂在 Release 资产里；
-5. Release notes 只对比**同前缀的上一个 tag**，不会把另一端的提交混进来。
-
-发版不需要改 `app/build.gradle.kts` 或 `editor/build.gradle.kts` 的版本号：workflow 会把 tag 解析成 `-Pghostrun.versionName` / `-Pghostrun.versionCode` / `-Pghostrun.editor.version` 注入。本机构建仍用文件里的默认值。
+发版不需要改 `app/build.gradle.kts` 或 `editor/build.gradle.kts` 的版本号：workflow 会把 tag 解析成 `-Pghostrun.versionName` / `-Pghostrun.versionCode` / `-Pghostrun.editor.version` 注入。本机构建仍用文件里的默认值，tag 才是发版版本的唯一来源。
 
 ### tag 规则
 
