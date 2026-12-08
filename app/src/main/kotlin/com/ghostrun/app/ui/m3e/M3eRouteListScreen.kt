@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
@@ -46,6 +47,7 @@ internal fun M3eRouteListScreen(
     tracks: List<Track>,
     activeTrackId: String?,
     onCreateRoute: () -> Unit,
+    onImportClick: () -> Unit = {},
     onSelectTrack: (String) -> Unit,
     onOpenEditor: (String) -> Unit,
     onOpenSimulate: (String) -> Unit,
@@ -69,6 +71,11 @@ internal fun M3eRouteListScreen(
             title = "路径",
             subtitle = if (tracks.isEmpty()) "还没有路线" else "共 ${tracks.size} 条路线",
             trailing = {
+                M3eIconButton(
+                    icon = Icons.Filled.FileOpen,
+                    contentDescription = "导入 GPX / TCX",
+                    onClick = onImportClick,
+                )
                 M3eIconButton(
                     icon = Icons.Filled.Add,
                     contentDescription = "新建路线",

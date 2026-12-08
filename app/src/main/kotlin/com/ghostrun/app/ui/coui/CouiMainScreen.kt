@@ -52,6 +52,7 @@ import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.home.rememberEnvironmentChecksState
+import com.ghostrun.app.ui.import.rememberTrackImportAction
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.core.geo.GeoPoint
@@ -147,6 +148,7 @@ fun CouiMainScreen(
     onResetRecording: () -> Unit = {},
     onStopRecording: () -> Unit = {},
     onSaveRecordedTrack: (Track) -> Unit = {},
+    onImportTrack: (Track) -> Unit = {},
     onRequestMockPermission: () -> Unit,
     onOpenOobe: () -> Unit = {},
     openSimulateTick: Int = 0,
@@ -204,6 +206,12 @@ fun CouiMainScreen(
     val routeScrollState = rememberScrollState()
     val permissionGuideScrollState = rememberScrollState()
     val settingsScrollState = rememberScrollState()
+
+    // GPX / TCX 导入（issue #72）：SAF + 解析 + 确认框都在这里，路径页顶栏只触发它。
+    val launchTrackImport = rememberTrackImportAction(
+        config = config,
+        onImportTrack = onImportTrack,
+    )
 
     var pendingDraft by remember { mutableStateOf(false) }
     var draftTrackId by remember { mutableStateOf<String?>(null) }
@@ -444,6 +452,7 @@ fun CouiMainScreen(
                                     activeTrackId = activeTrackId,
                                     scrollState = routeScrollState,
                                     onCreateRoute = ::startNewRoute,
+                                    onImportClick = launchTrackImport,
                                     onSelectTrack = onSelectTrack,
                                     onOpenEditor = { id ->
                                         onSelectTrack(id)

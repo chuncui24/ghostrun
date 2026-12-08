@@ -349,6 +349,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         stopRouteRecording()
     }
 
+    /**
+     * 导入 GPX / TCX（issue #72）：解析由 `core.io.TrackImport` 完成，这里只负责入库。
+     *
+     * 与录制结果一样追加为新路线并选中，不覆盖当前路线；文件名 / 文档名已在解析层
+     * 作为路线名，带 profile 的导入也由这一层原样落盘（`TrackJsonCodec` 已支持 profile）。
+     */
+    override fun onImportTrack(track: Track) {
+        val state = _uiState.value
+        val lib = TrackLibrary(state.tracks, state.activeTrackId).add(track, select = true).normalized()
+        _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
+        saveLibraryState()
+    }
+
     // ---------- 模拟启停 ----------
 
     /** 冷启动/回前台时从 SharedPreferences 同步后台服务最新进度。 */

@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +46,7 @@ import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
+import com.ghostrun.app.ui.import.rememberTrackImportAction
 import com.ghostrun.app.home.rememberEnvironmentChecksState
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.RecordingPhase
@@ -299,6 +302,7 @@ fun MainScreen(
     onResetRecording: () -> Unit = {},
     onStopRecording: () -> Unit = {},
     onSaveRecordedTrack: (Track) -> Unit = {},
+    onImportTrack: (Track) -> Unit = {},
     onRequestMockPermission: () -> Unit,
     /** 设置页「首次启动引导」重入入口（issue #30）。 */
     onOpenOobe: () -> Unit = {},
@@ -455,6 +459,12 @@ fun MainScreen(
     val homeScrollState = rememberScrollState()
     val routeScrollState = rememberScrollState()
     val settingsScrollState = rememberScrollState()
+
+    // GPX / TCX 导入（issue #72）：SAF + 解析 + 确认框都在这里，顶栏按钮只触发它。
+    val launchTrackImport = rememberTrackImportAction(
+        config = config,
+        onImportTrack = onImportTrack,
+    )
 
     // Miuix 只认 MonetSystem / MonetLight / MonetDark 三种取色模式；
     // 选了主题色时也要走 Monet，否则 ThemeController 会忽略 keyColor。
@@ -640,17 +650,26 @@ fun MainScreen(
                         // 之前两个玻璃胶囊贴太近，是间距问题不是组件问题——第二个补 10dp start padding。
                         // 两个按钮都要挂 Expansion 源：不挂的话 RouteRecord / RouteEditor 只能在库内
                         // 退化成 ghostRunSlide（整幅横滑），和无缝动画的速率、曲率都对不上。
+                        // 导入 GPX / TCX（issue #72）：与「录制 / 新建」并排，先导入、再录制、最后新建。
+                        GlassIconButton(onClick = launchTrackImport) {
+                            Icon(
+                                imageVector = Icons.Filled.FileOpen,
+                                contentDescription = "导入 GPX / TCX",
+                            )
+                        }
                         GlassIconButton(
                             onClick = {
                                 if (running || paused) onStop()
                                 pushRoute(MiuixRoute.RouteRecord)
                             },
-                            modifier = Modifier.navTransitionSource(
-                                MiuixRoute.RouteRecord,
-                                cornerRadius = ghostRunExpansionRadius,
-                                corners = ghostRunExpansionCorners,
-                                sourceKey = "routeRecord",
-                            ),
+                            modifier = Modifier
+                                .padding(start = 10.dp)
+                                .navTransitionSource(
+                                    MiuixRoute.RouteRecord,
+                                    cornerRadius = ghostRunExpansionRadius,
+                                    corners = ghostRunExpansionCorners,
+                                    sourceKey = "routeRecord",
+                                ),
                         ) {
                             Icon(
                                 imageVector = MiuixIcons.Symbol.Recording.toImageVector(),

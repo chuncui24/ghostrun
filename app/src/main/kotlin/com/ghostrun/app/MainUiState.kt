@@ -127,6 +127,9 @@ interface MainUiActions {
     fun onCreateTrack()
     fun onSaveRecordedTrack(track: Track)
 
+    /** 导入 GPX / TCX：追加为新路线并选中（issue #72）。 */
+    fun onImportTrack(track: Track)
+
     fun onConfigChange(config: SimulationConfig)
     fun onHeartRateStrategyChange(strategy: HeartRateStrategy)
     fun onThemeModeChange(mode: AppThemeMode)

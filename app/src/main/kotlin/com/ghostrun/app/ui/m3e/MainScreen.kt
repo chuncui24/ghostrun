@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Settings
@@ -65,6 +66,7 @@ import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.home.rememberEnvironmentChecksState
 import com.ghostrun.app.ui.RouteEditorScreen
 import com.ghostrun.app.ui.RouteSimulateScreen
+import com.ghostrun.app.ui.import.rememberTrackImportAction
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.core.geo.GeoPoint
@@ -160,6 +162,7 @@ fun MainScreen(
     onResetRecording: () -> Unit = {},
     onStopRecording: () -> Unit = {},
     onSaveRecordedTrack: (Track) -> Unit = {},
+    onImportTrack: (Track) -> Unit = {},
     onRequestMockPermission: () -> Unit,
     /** 设置页「首次启动引导」重入入口（issue #30）。 */
     onOpenOobe: () -> Unit = {},
@@ -230,6 +233,12 @@ fun MainScreen(
     val permissionGuideScrollState = rememberScrollState()
     val settingsScrollState = rememberScrollState()
     val settingsSubPageScrollState = rememberScrollState()
+
+    // GPX / TCX 导入（issue #72）：SAF + 解析 + 确认框都在这里，路径页顶栏只触发它。
+    val launchTrackImport = rememberTrackImportAction(
+        config = config,
+        onImportTrack = onImportTrack,
+    )
 
     // 新建路线是「草稿」：点了新建只是进编辑页，必须点「确定」才算真的建好；
     // 直接返回时把空草稿删掉，路线列表里不会留下一条「新路线」。
@@ -504,6 +513,7 @@ fun MainScreen(
                             activeTrackId = activeTrackId,
                             scrollState = routeScrollState,
                             onCreateRoute = ::startNewRoute,
+                            onImportClick = launchTrackImport,
                             onSelectTrack = onSelectTrack,
                             onOpenEditor = { id ->
                                 onSelectTrack(id)

@@ -1984,3 +1984,35 @@ Miuix 主题下，OOBE 五页之间切换时整屏先暗一下再亮回来：深
 
 - 设置选「小米超级岛」→ 开始录制，状态栏只出现岛卡片（头像 + 里程 + 点数 / 用时 + 暂停 / 停止）。
 - 录制中点「放弃退出」退回列表，再次进入录制页不再自动弹「退出路径录制？」。
+
+## 68. 路径页 GPX / TCX 导入（issue #72，2026-12-08）
+
+### 68.1 入口
+
+- MIUIX / MD3E / COUI 三套主题的路径页顶栏都新增「导入」图标，顺序统一为 **导入 → 录制 → 新建**：
+  - MIUIX：`GlassTopAppBar` 的第一个 `GlassIconButton`（`Icons.Filled.FileOpen`）；
+  - MD3E：`M3eLargeHeader` 的 `trailing` 第一个 `M3eIconButton`；
+  - COUI：`CouiPageScaffold` 的 `actions` 第一个 `CouiTopBarAction`。
+- 图标描述统一为「导入 GPX / TCX」，不写进正文按钮区，避免路径卡动作行继续变长。
+
+### 68.2 交互
+
+1. 点「导入」→ Storage Access Framework `OpenDocument`（`arrayOf("*/*")`，GPX 常被文件提供方报成 `application/octet-stream`，不能只筛 XML）；
+2. 读取显示名（`OpenableColumns.DISPLAY_NAME`）→ 按扩展名判定，扩展名不认识再按根元素嗅探；
+3. 解析在 `Dispatchers.IO`，主线程只收结果；
+4. 成功后弹确认框：路线名、文件内有效点数、长度；有效点 < 2 或长度 < 1 m 时给出错误色提示并禁用「导入」；
+5. 确认框内提供开关「写入当前全局模拟参数」（默认开）：把当前 `SimulationConfig` 的圈数 / 轨迹抖动 / 海拔抖动 / 卫星抖动写进 `Track.profile`；关掉则 `profile = null`，走全局设置；
+6. 确认后追加为新路线并选中，不覆盖当前路线。
+
+### 68.3 边界与错误
+
+- 文件 > 10MB 直接拒绝（读取时按真实字节数卡上限，`TrackImport.MAX_IMPORT_BYTES`）；
+- 畸形 XML 弹「导入失败」对话框并带原因，**绝不静默返回空路线**；
+- 空轨迹 / 单点返回不可用 `Track`，由确认框拒绝导入（与「解析失败」区分）；
+- GPX / TCX 一律 WGS-84 原样入库，不做转换；闭环由首尾距离 <= 10 m 推断，避免开环路线被模拟器补首点产生跳跃。
+
+### 68.4 验收
+
+- 三套主题路径页顶栏都能看到「导入」；选一个 .gpx / .tcx 能落成新路线并自动选中；
+- 导入后 `TrackJsonCodec` 往返不丢点、不丢 `profile`；
+- 10MB 以上文件、畸形 XML、空轨迹分别给出对应错误，不出现兜底坐标。
