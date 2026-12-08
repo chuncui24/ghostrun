@@ -33,6 +33,7 @@ VersionInfoVersion={#MyAppVersion}
 DefaultDirName={localappdata}\GhostRun Editor
 DefaultGroupName={#MyAppShortName}
 DisableProgramGroupPage=yes
+DisableWelcomePage=no
 PrivilegesRequired=lowest
 OutputBaseFilename=GhostRunEditor-{#MyAppVersion}-setup
 SetupIconFile=..\app-icon.ico
