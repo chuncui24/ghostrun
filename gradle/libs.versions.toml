@@ -14,6 +14,14 @@ targetSdk = "37"
 composeBom = "2026.11.01"
 material3 = "1.5.0"
 
+# Compose Multiplatform 桌面端（editor 启动器用）。版本取自 miuix 0.9.5-rc05 的 POM：
+# 它编译期依赖 org.jetbrains.compose.foundation:foundation-desktop:1.13.0，对齐才不会混版本。
+composeMultiplatform = "1.13.0"
+
+# Miuix（桌面端）：与 app 端同一套组件，只是换成 -desktop 产物。
+# app/build.gradle.kts 里的 android 产物仍是手写坐标，这里只服务 editor。
+miuix = "0.9.5-rc05"
+
 # material-color-utilities：Material You 取色（PaletteStyle + ColorSpec 2025 + AMOLED）。
 # 与 Miuix 0.9.5-rc05 共用 6.1.0，避免 material-kolor 5.0.1 的旧包名冲突。
 materialColorUtilities = "6.1.0"
@@ -52,6 +60,17 @@ material-color-utilities = { group = "com.materialkolor", name = "material-color
 # COUI-Kit：ColorOS 风格组件（Scaffold / 顶栏 / 底栏 / Group / Item / Button / Switch / Slider）。
 coui = { group = "io.github.itoseo", name = "coui", version.ref = "coui" }
 coui-icons = { group = "io.github.itoseo", name = "coui-icons", version.ref = "coui" }
+
+# Compose Multiplatform 桌面端（editor 启动器）。只用普通 Maven 坐标，不引 org.jetbrains.compose 插件，
+# 避免它对 Kotlin 版本（2.4.21）的兼容校验卡住构建。
+compose-desktop-ui = { group = "org.jetbrains.compose.ui", name = "ui-desktop", version.ref = "composeMultiplatform" }
+compose-desktop-foundation = { group = "org.jetbrains.compose.foundation", name = "foundation-desktop", version.ref = "composeMultiplatform" }
+compose-desktop-runtime = { group = "org.jetbrains.compose.runtime", name = "runtime-desktop", version.ref = "composeMultiplatform" }
+
+# Miuix 桌面端：ui 组件 + window（自绘标题栏/窗口样式）+ Symbol 图标。
+miuix-ui-desktop = { group = "top.yukonga.miuix.kmp", name = "miuix-ui-desktop", version.ref = "miuix" }
+miuix-window-desktop = { group = "top.yukonga.miuix.kmp", name = "miuix-window-desktop", version.ref = "miuix" }
+miuix-icons-symbol-desktop = { group = "top.yukonga.miuix.kmp", name = "miuix-icons-symbol-desktop", version.ref = "miuix" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 kotlin-test-junit = { group = "org.jetbrains.kotlin", name = "kotlin-test-junit", version.ref = "kotlin" }

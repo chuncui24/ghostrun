@@ -1,5 +1,7 @@
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    // Compose 编译器插件（版本 = Kotlin）。启动器 UI 用 Compose Desktop + Miuix。
+    alias(libs.plugins.kotlin.compose)
     application
 }
 
@@ -13,6 +15,14 @@ dependencies {
 
     // JSON：Android 端自带 org.json，JVM 端需要显式引入
     implementation(libs.org.json)
+
+    // 启动器 UI：Compose Desktop + Miuix 桌面端（与 app 端同一套组件）
+    implementation(libs.compose.desktop.ui)
+    implementation(libs.compose.desktop.foundation)
+    implementation(libs.compose.desktop.runtime)
+    implementation(libs.miuix.ui.desktop)
+    implementation(libs.miuix.window.desktop)
+    implementation(libs.miuix.icons.symbol.desktop)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test.junit)
@@ -73,6 +83,22 @@ val runLauncher by tasks.registering(JavaExec::class) {
     dependsOn(tasks.named("compileKotlin"))
 }
 
+// Compose Desktop 1.13 在纯 Maven 解析下，org.jetbrains.* 那套旧坐标会拉回「空壳」jar（只有 META-INF、零 class），
+// 真正的实现已经搬到 androidx.* 坐标，并由 org.jetbrains.compose.ui:ui-desktop 等原生产物带进来
+// （androidx.compose.runtime / androidx.lifecycle / androidx.savedstate / androidx.navigationevent 的桌面产物）。
+// 空壳与原生产物同名同版本（lifecycle-runtime-desktop-2.11.0.jar、runtime-desktop-1.13.0.jar 等），
+// 而 installDist / jpackage 会把 classpath 平铺进同一个 lib 目录：
+//   - 撞名时 Sync 直接失败（Entry ... is a duplicate）；
+//   - 就算给 Sync 设 duplicatesStrategy 保留先到的那份，也可能留下空壳 —— 实测打包后启动即
+//     ClassNotFoundException: androidx.lifecycle.LifecycleOwner。
+// 所以从 runtimeClasspath 里排掉这四组空壳坐标（编译期 classpath 不受影响，实现在 androidx.* 那份）。
+configurations.named("runtimeClasspath") {
+    exclude(mapOf("group" to "org.jetbrains.compose.runtime"))
+    exclude(mapOf("group" to "org.jetbrains.androidx.lifecycle"))
+    exclude(mapOf("group" to "org.jetbrains.androidx.savedstate"))
+    exclude(mapOf("group" to "org.jetbrains.androidx.navigationevent"))
+}
+
 // 打包：用 JDK 自带 jpackage 出 Windows app-image（零第三方依赖，VentoyPlugson 式）。
 // 产物默认：editor/build/jpackage/GhostRunEditor/（内含 GhostRunEditor.exe）。
 // 已知限制：jpackage 在非 ASCII 路径（本工作区含「折腾」）下报「目标目录不可写」，
@@ -125,7 +151,8 @@ val packageEditor by tasks.registering(Exec::class) {
         "--main-jar", "editor.jar",
         "--main-class", "com.ghostrun.editor.LauncherKt",
         "--java-options", "-Dghostrun.home=\$APPDIR",
-        "--win-console",
+        // 启动器现在是 Compose Desktop 窗口 + 托盘，不再需要控制台窗口；
+        // 去掉 --win-console（带 console 时关掉黑框会连带杀掉进程）。
     )
 
     doLast {
