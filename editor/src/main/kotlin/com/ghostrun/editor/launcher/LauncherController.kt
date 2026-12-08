@@ -72,7 +72,7 @@ class LauncherController {
         this.onShowWindow = onShowWindow
     }
 
-    /** 起服务（后台线程），成功后自动拉起浏览器。 */
+    /** 起服务（后台线程）。只起本地服务，不自动打开浏览器。 */
     fun start() {
         if (started) return
         started = true
@@ -112,13 +112,6 @@ class LauncherController {
                 portShifted = s.webPort != snapshot.webPort
                 phase = LauncherPhase.Ready
                 errorMessage = null
-            }
-            when (val r = LauncherBackend.openBrowser(s.webUrl)) {
-                is OpenResult.Ok -> log("已在默认浏览器打开")
-                is OpenResult.Failed -> {
-                    log("未能自动打开浏览器：${r.reason}")
-                    onEdt { notice = "没能自动打开浏览器，点「打开编辑器」可重试" }
-                }
             }
         } catch (t: Throwable) {
             val msg = t.message ?: t.javaClass.simpleName
@@ -217,6 +210,11 @@ class LauncherController {
         settings = next
         LauncherSettingsStore.save(next)
         notice = if (value) "已开启开机自启" else "已关闭开机自启"
+    }
+
+    /** 把启动器窗口唤到前台（托盘左键 / 菜单「显示启动器」用）。 */
+    fun showLauncher() {
+        onShowWindow?.invoke()
     }
 
     /** 处理第二个实例发来的 IPC 指令。 */

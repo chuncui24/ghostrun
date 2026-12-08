@@ -5,7 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -28,12 +27,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -49,7 +50,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toComposeImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowDecoration
 import androidx.compose.ui.window.WindowPosition
@@ -76,8 +77,6 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
-import java.awt.Point
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 // 与编辑器前端同一套暗色 token（editor/frontend/index.html 的 :root）。
@@ -96,15 +95,29 @@ private val CaptionHeight = 44.dp
 private val WindowWidth = 420.dp
 private val WindowHeight = 500.dp
 private val ContentPadding = 20.dp
+private val WindowCorner = 12.dp
+
+/** Win11 Mica：透明窗口 + DWM 系统背景；非 Windows / 用户显式关闭时退回不透明暗色。 */
+private val MicaEnabled = System.getProperty("os.name").orEmpty().contains("Windows", ignoreCase = true) &&
+    System.getProperty("ghostrun.launcher.mica", "1") != "0"
 
 /** 桌面端版本号与手机端脱钩，从 1.0 起步。app 版本变了记得同步这里和 editor/build.gradle.kts。 */
-private const val VERSION = "1.0.0"
+internal const val LAUNCHER_VERSION = "1.0.0"
 
 /**
  * 窗口显隐：设置里打开「关窗收进托盘」后点 X 才隐藏、托盘菜单「显示启动器」/ 第二次启动唤起，都要跨 application 作用域共享。
  */
 class LauncherVisibility {
     var visible by mutableStateOf(true)
+    private var showSignal by mutableStateOf(0)
+
+    /** 从托盘/第二次启动唤起：确保可见，并请求窗口前置（已经可见时也要抬到最前）。 */
+    fun show() {
+        visible = true
+        showSignal++
+    }
+
+    internal val signal: Int get() = showSignal
 }
 
 /**
@@ -130,7 +143,7 @@ fun LauncherWindow(
     LaunchedEffect(Unit) {
         controller.bind(
             onQuit = onQuit,
-            onShowWindow = { visibility.visible = true },
+            onShowWindow = { visibility.show() },
         )
         controller.start()
     }
@@ -151,8 +164,24 @@ fun LauncherWindow(
         icon = icon,
         decoration = WindowDecoration.Undecorated(),
         resizable = false,
-        transparent = false,
+        transparent = MicaEnabled,
     ) {
+        var micaActive by remember { mutableStateOf(false) }
+        // Win11 21H2+ 给无边框窗口加系统圆角 / Mica；窗口刚创建时 HWND 可能还没准备好，重试几次。
+        LaunchedEffect(window) {
+            repeat(5) {
+                withFrameNanos { }
+                if (!micaActive) micaActive = window.applyWindows11Mica()
+                if (!micaActive) window.applyWindows11RoundedCorners()
+                delay(180)
+            }
+        }
+        LaunchedEffect(visibility.signal) {
+            if (visibility.signal > 0) {
+                window.toFront()
+                window.requestFocus()
+            }
+        }
         MiuixTheme(
             colors = darkColorScheme(
                 primary = Accent,
@@ -181,6 +210,7 @@ fun LauncherWindow(
                 controller = controller,
                 icon = icon,
                 window = window,
+                mica = micaActive,
                 onMinimize = { windowState.isMinimized = true },
                 onClose = close,
             )
@@ -189,10 +219,11 @@ fun LauncherWindow(
 }
 
 @Composable
-private fun LauncherContent(
+private fun FrameWindowScope.LauncherContent(
     controller: LauncherController,
     icon: Painter,
     window: java.awt.Window,
+    mica: Boolean,
     onMinimize: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -210,18 +241,26 @@ private fun LauncherContent(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.background)) {
-        CaptionBar(icon = icon, window = window, onMinimize = onMinimize, onClose = onClose)
-        HorizontalDivider(thickness = 1.dp, color = MiuixTheme.colorScheme.dividerLine)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(WindowCorner))
+            .background(if (mica) Bg.copy(alpha = 0.72f) else MiuixTheme.colorScheme.background)
+            .border(1.dp, PanelBorder.copy(alpha = if (mica) 0.45f else 0.8f), RoundedCornerShape(WindowCorner)),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            CaptionBar(icon = icon, window = window, onMinimize = onMinimize, onClose = onClose)
+            HorizontalDivider(thickness = 1.dp, color = MiuixTheme.colorScheme.dividerLine)
 
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = ContentPadding),
-        ) {
-            when (controller.screen) {
-                LauncherScreen.Main -> MainScreen(controller, icon)
-                LauncherScreen.Settings -> SettingsScreen(controller)
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = ContentPadding),
+            ) {
+                when (controller.screen) {
+                    LauncherScreen.Main -> MainScreen(controller, icon)
+                    LauncherScreen.Settings -> SettingsScreen(controller)
+                }
             }
         }
     }
@@ -230,7 +269,7 @@ private fun LauncherContent(
 // ---------------- 标题栏 ----------------
 
 @Composable
-private fun CaptionBar(
+private fun FrameWindowScope.CaptionBar(
     icon: Painter,
     window: java.awt.Window,
     onMinimize: () -> Unit,
@@ -240,28 +279,31 @@ private fun CaptionBar(
         modifier = Modifier.fillMaxWidth().height(CaptionHeight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
+        WindowDraggableArea(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxSize()
-                .windowDrag(window)
                 .padding(start = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Image(painter = icon, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = "GhostRun 路线编辑器",
-                color = MiuixTheme.colorScheme.onSurface,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "v$VERSION",
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                fontSize = 11.sp,
-            )
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(painter = icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "GhostRun 路线编辑器",
+                    color = MiuixTheme.colorScheme.onSurface,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "v$LAUNCHER_VERSION",
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontSize = 11.sp,
+                )
+            }
         }
         CaptionButton(kind = CaptionKind.Minimize, onClick = onMinimize)
         CaptionButton(kind = CaptionKind.Close, onClick = onClose)
@@ -269,7 +311,6 @@ private fun CaptionBar(
 }
 
 private enum class CaptionKind { Minimize, Close }
-
 @Composable
 private fun CaptionButton(kind: CaptionKind, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
@@ -300,15 +341,6 @@ private fun CaptionButton(kind: CaptionKind, onClick: () -> Unit) {
         }
     }
 }
-
-/** 按住标题栏拖动窗口（原生 Compose 无边框窗口需要自己实现）。 */
-private fun Modifier.windowDrag(window: java.awt.Window): Modifier = pointerInput(window) {
-    detectDragGestures { change, drag ->
-        change.consume()
-        window.location = Point(window.x + drag.x.roundToInt(), window.y + drag.y.roundToInt())
-    }
-}
-
 // ---------------- 主界面 ----------------
 
 @Composable
