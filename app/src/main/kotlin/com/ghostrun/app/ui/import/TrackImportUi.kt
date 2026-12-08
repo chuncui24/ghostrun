@@ -15,6 +15,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,25 +38,44 @@ import java.io.IOException
 import java.util.Locale
 
 /**
- * 「导入 GPX / TCX」的整套 Compose 交互（issue #72）。
+ * 导入流程弹窗按主题分流。
  *
- * 三套主题（MIUIX / MD3E / COUI）的路径页共用这一个入口：
- * - 顶栏按钮只负责调用返回的 lambda；
- * - 这里负责 SAF `OpenDocument`、10MB 上限、解析（`core.io.TrackImport`）、
- *   失败提示和导入确认框（可勾选把当前全局模拟参数写入路线 `profile`）。
- *
- * 解析与文件读取都在 `Dispatchers.IO` 上做，主线程只接收结果；UI 状态只在主线程写。
+ * MIUIX / COUI 不能复用 Material3 `AlertDialog`：那会在两套皮肤里弹出 Material 风格的居中卡片，
+ * 与 GlassDialog / COUI Dialog 的圆角、按钮和遮罩都不一致（实机反馈）。MD3E 才走 Material3。
  */
+enum class TrackImportDialogStyle { MATERIAL, MIUIX, COUI }
+
+/**
+ * 导入流程的状态与启动入口。
+ *
+ * 拆成 controller + [TrackImportDialogs] 两步，是因为三套主题的主题壳不在同一个组合位置：
+ * MIUIX 的 `MiuixTheme` / COUI 的 `CouiScope` 都在 MainScreen 中段，而顶栏按钮所在的
+ * `RouteHost` 局部函数定义在主题壳之前。弹窗必须组合在主题壳内部，否则 GlassDialog /
+ * COUI Dialog 拿不到配色与材质；所以 launcher 在外面创建，弹窗由各自主壳在内部渲染。
+ */
+@Stable
+class TrackImportController internal constructor() {
+    internal var pending by mutableStateOf<ImportedFile?>(null)
+    internal var errorMessage by mutableStateOf<String?>(null)
+    internal var importTrack: (Track) -> Unit = {}
+    private var launchPicker: () -> Unit = {}
+
+    /** 打开 SAF 文件选择器。 */
+    fun launch() = launchPicker()
+
+    internal fun bindLauncher(block: () -> Unit) {
+        launchPicker = block
+    }
+}
+
 @Composable
-fun rememberTrackImportAction(
-    config: SimulationConfig,
+fun rememberTrackImportController(
     onImportTrack: (Track) -> Unit,
-): () -> Unit {
+): TrackImportController {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-
-    var pending by remember { mutableStateOf<ImportedFile?>(null) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val controller = remember { TrackImportController() }
+    controller.importTrack = onImportTrack
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -63,38 +83,81 @@ fun rememberTrackImportAction(
             val result = withContext(Dispatchers.IO) {
                 runCatching { readTrackFromUri(context, uri) }
             }
-            result.onSuccess { pending = it }
-            result.onFailure { errorMessage = importErrorMessage(it) }
+            result.onSuccess { controller.pending = it }
+            result.onFailure { controller.errorMessage = importErrorMessage(it) }
+        }
+    }
+    controller.bindLauncher { launcher.launch(arrayOf("*/*")) }
+    return controller
+}
+
+/**
+ * 渲染导入确认框与失败提示。
+ *
+ * 必须由各主题在**自己的主题壳内部**调用（MIUIX 在 `MiuixTheme` 内、COUI 在 `CouiScope` 内）；
+ * MD3E 在根 `MaterialTheme` 内即可。
+ */
+@Composable
+fun TrackImportDialogs(
+    controller: TrackImportController,
+    config: SimulationConfig,
+    dialogStyle: TrackImportDialogStyle = TrackImportDialogStyle.MATERIAL,
+) {
+    controller.pending?.let { file ->
+        when (dialogStyle) {
+            TrackImportDialogStyle.MATERIAL -> MaterialImportConfirmDialog(
+                file = file,
+                config = config,
+                onConfirm = { track ->
+                    controller.importTrack(track)
+                    controller.pending = null
+                },
+                onDismiss = { controller.pending = null },
+            )
+
+            TrackImportDialogStyle.MIUIX -> MiuixTrackImportConfirmDialog(
+                file = file,
+                config = config,
+                onConfirm = { track ->
+                    controller.importTrack(track)
+                    controller.pending = null
+                },
+                onDismiss = { controller.pending = null },
+            )
+
+            TrackImportDialogStyle.COUI -> CouiTrackImportConfirmDialog(
+                file = file,
+                config = config,
+                onConfirm = { track ->
+                    controller.importTrack(track)
+                    controller.pending = null
+                },
+                onDismiss = { controller.pending = null },
+            )
         }
     }
 
-    pending?.let { file ->
-        ImportConfirmDialog(
-            file = file,
-            config = config,
-            onConfirm = { track ->
-                onImportTrack(track)
-                pending = null
-            },
-            onDismiss = { pending = null },
-        )
-    }
+    controller.errorMessage?.let { message ->
+        when (dialogStyle) {
+            TrackImportDialogStyle.MATERIAL -> MaterialImportErrorDialog(
+                message = message,
+                onDismiss = { controller.errorMessage = null },
+            )
 
-    errorMessage?.let { message ->
-        AlertDialog(
-            onDismissRequest = { errorMessage = null },
-            title = { Text("导入失败") },
-            text = { Text(message) },
-            confirmButton = {
-                TextButton(onClick = { errorMessage = null }) { Text("知道了") }
-            },
-        )
-    }
+            TrackImportDialogStyle.MIUIX -> MiuixTrackImportErrorDialog(
+                message = message,
+                onDismiss = { controller.errorMessage = null },
+            )
 
-    return { launcher.launch(arrayOf("*/*")) }
+            TrackImportDialogStyle.COUI -> CouiTrackImportErrorDialog(
+                message = message,
+                onDismiss = { controller.errorMessage = null },
+            )
+        }
+    }
 }
 
-private data class ImportedFile(
+internal data class ImportedFile(
     val track: Track,
     val displayName: String,
 )
@@ -108,7 +171,20 @@ private data class ImportedFile(
 private fun readTrackFromUri(context: Context, uri: Uri): ImportedFile {
     val displayName = queryDisplayName(context, uri) ?: uri.lastPathSegment ?: "GPX/TCX"
     val bytes = readBytesLimited(context, uri)
-    val track = TrackImport.parse(bytes, fileName = displayName)
+    val track = try {
+        TrackImport.parse(bytes, fileName = displayName)
+    } catch (e: TrackImportException) {
+        // 实机反馈「无法识别格式」时，必须能看出选的是哪个文件，避免把「选错文件」
+        // 误判成解析器漏了某种 GPX。只补文件名，不改变错误类型。
+        if (e.reason == TrackImportException.Reason.UNSUPPORTED_FORMAT) {
+            throw TrackImportException(
+                e.reason,
+                "无法识别「" + displayName + "」的格式，请选择 .gpx 或 .tcx 文件。",
+                e,
+            )
+        }
+        throw e
+    }
     return ImportedFile(track, displayName)
 }
 
@@ -154,7 +230,7 @@ private fun importErrorMessage(error: Throwable): String = when (error) {
     is TrackImportException -> when (error.reason) {
         TrackImportException.Reason.EMPTY_INPUT -> "文件为空，或不是有效的 GPX / TCX 文本。"
         TrackImportException.Reason.FILE_TOO_LARGE -> "文件超过 10MB，已拒绝导入。"
-        TrackImportException.Reason.UNSUPPORTED_FORMAT -> "无法识别格式，请选择 .gpx 或 .tcx 文件。"
+        TrackImportException.Reason.UNSUPPORTED_FORMAT -> error.message ?: "无法识别格式，请选择 .gpx 或 .tcx 文件。"
         TrackImportException.Reason.MALFORMED_XML ->
             "XML 解析失败，文件可能已损坏。\n" + error.message.orEmpty()
     }
@@ -164,7 +240,22 @@ private fun importErrorMessage(error: Throwable): String = when (error) {
 }
 
 @Composable
-private fun ImportConfirmDialog(
+private fun MaterialImportErrorDialog(
+    message: String,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("导入失败") },
+        text = { Text(message) },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("知道了") }
+        },
+    )
+}
+
+@Composable
+private fun MaterialImportConfirmDialog(
     file: ImportedFile,
     config: SimulationConfig,
     onConfirm: (Track) -> Unit,
@@ -243,3 +334,4 @@ private fun ImportConfirmDialog(
         },
     )
 }
+

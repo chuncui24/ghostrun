@@ -2004,15 +2004,26 @@ Miuix 主题下，OOBE 五页之间切换时整屏先暗一下再亮回来：深
 5. 确认框内提供开关「写入当前全局模拟参数」（默认开）：把当前 `SimulationConfig` 的圈数 / 轨迹抖动 / 海拔抖动 / 卫星抖动写进 `Track.profile`；关掉则 `profile = null`，走全局设置；
 6. 确认后追加为新路线并选中，不覆盖当前路线。
 
-### 68.3 边界与错误
+### 68.3 主题弹窗规范
+
+导入流程里的「确认框」和「导入失败」**不能三套主题共用 Material3 `AlertDialog`**（实机反馈：MIUIX / COUI 会弹成 Material 风格的居中卡片，不符合各自设计规范）。按当前主题分别渲染：
+
+- **MIUIX**：`MiuixTheme` + `GlassDialog`（标题居中、`MiuixDialogActions` 底部玻璃按钮，取消 tonal / 确认主色）；失败提示只保留「知道了」一个主按钮。
+- **COUI**：官方 `com.itos.coui.dialog.Dialog`（COUI 弹窗材质 / API 33+ 模糊），自定义内容用 `ColumnScope` 插槽；确认框底部「取消 / 导入」，失败提示用单按钮「知道了」。
+- **MD3E**：保持 Material3 `AlertDialog`，并沿用 `M3eDialogs` 的圆角与标题字重规范。
+
+主题样式通过 `rememberTrackImportAction(..., dialogStyle = ...)` 显式传入，不靠全局主题猜测；后续新增主题必须补齐自己的弹窗实现。
+
+### 68.4 边界与错误
 
 - 文件 > 10MB 直接拒绝（读取时按真实字节数卡上限，`TrackImport.MAX_IMPORT_BYTES`）；
-- 畸形 XML 弹「导入失败」对话框并带原因，**绝不静默返回空路线**；
+- 畸形 XML 弹「导入失败」对话框并带原因，**绝不静默返回空路线**；错误文案带原始文件名，便于确认选错文件还是解析问题；
 - 空轨迹 / 单点返回不可用 `Track`，由确认框拒绝导入（与「解析失败」区分）；
 - GPX / TCX 一律 WGS-84 原样入库，不做转换；闭环由首尾距离 <= 10 m 推断，避免开环路线被模拟器补首点产生跳跃。
 
-### 68.4 验收
+### 68.5 验收
 
 - 三套主题路径页顶栏都能看到「导入」；选一个 .gpx / .tcx 能落成新路线并自动选中；
+- MIUIX / COUI 的确认框与失败提示必须分别呈现为 GlassDialog / 官方 COUI Dialog，不出现 Material3 AlertDialog；
 - 导入后 `TrackJsonCodec` 往返不丢点、不丢 `profile`；
 - 10MB 以上文件、畸形 XML、空轨迹分别给出对应错误，不出现兜底坐标。

@@ -46,7 +46,9 @@ import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
-import com.ghostrun.app.ui.import.rememberTrackImportAction
+import com.ghostrun.app.ui.import.TrackImportDialogStyle
+import com.ghostrun.app.ui.import.TrackImportDialogs
+import com.ghostrun.app.ui.import.rememberTrackImportController
 import com.ghostrun.app.home.rememberEnvironmentChecksState
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.RecordingPhase
@@ -460,11 +462,10 @@ fun MainScreen(
     val routeScrollState = rememberScrollState()
     val settingsScrollState = rememberScrollState()
 
-    // GPX / TCX 导入（issue #72）：SAF + 解析 + 确认框都在这里，顶栏按钮只触发它。
-    val launchTrackImport = rememberTrackImportAction(
-        config = config,
-        onImportTrack = onImportTrack,
-    )
+    // GPX / TCX 导入（issue #72）：launcher 在主题壳外创建（RouteHost 需要拿到它），
+    // 弹窗则由下方 MiuixTheme 内的 TrackImportDialogs 渲染，保证 GlassDialog 规范。
+    val trackImport = rememberTrackImportController(onImportTrack = onImportTrack)
+    val launchTrackImport = trackImport::launch
 
     // Miuix 只认 MonetSystem / MonetLight / MonetDark 三种取色模式；
     // 选了主题色时也要走 Monet，否则 ThemeController 会忽略 keyColor。
@@ -894,6 +895,13 @@ fun MainScreen(
             // 和 Gallery 的「Enable Squircle Shapes」同一条路径。
             LocalSquircleEnabled provides true,
         ) {
+            // 导入弹窗必须在这个主题壳内组合：GlassDialog 的 OS4 配色、圆角、玻璃按钮。
+            TrackImportDialogs(
+                controller = trackImport,
+                config = config,
+                dialogStyle = TrackImportDialogStyle.MIUIX,
+            )
+
             Scaffold(
             containerColor = MiuixTheme.colorScheme.surface,
             bottomBar = {
