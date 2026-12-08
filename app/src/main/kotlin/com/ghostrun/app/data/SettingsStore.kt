@@ -483,5 +483,17 @@ class SettingsStore(context: Context) {
         const val KEY_GNSS_JITTER = "gnss_jitter"
         const val KEY_PATH_JITTER = "path_jitter"
         const val KEY_ALT_JITTER = "alt_jitter"
+
+        // ---- 模拟帧实时状态（#75：供 LSPosed 模块在目标进程里补 GNSS/罗盘） ----
+        // 坐标用 long 位模式存：SharedPreferences 没有 double，float 掉精会让注入点偏移 ~1m。
+        const val KEY_FRAME_LAT_BITS = "frame_lat_bits"
+        const val KEY_FRAME_LNG_BITS = "frame_lng_bits"
+        const val KEY_FRAME_ALT = "frame_alt"
+        const val KEY_FRAME_BEARING = "frame_bearing"
+        const val KEY_FRAME_SATELLITES = "frame_satellites"
+        const val KEY_FRAME_HDOP = "frame_hdop"
+        const val KEY_FRAME_ACCURACY = "frame_accuracy"
+        const val KEY_FRAME_SIGNAL_QUALITY = "frame_signal_quality"
+        const val KEY_FRAME_FIXED = "frame_fixed"
     }
 }

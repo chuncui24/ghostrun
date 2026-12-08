@@ -1,0 +1,127 @@
+package com.ghostrun.core.sim
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class NmeaGeneratorTest {
+
+    private val sats = GnssSynthesis.satellites(
+        count = 12,
+        signalQuality = 3,
+        bearingDeg = 90.0,
+        elapsedSeconds = 10.0,
+        seed = 7L,
+    )
+
+    @Test
+    fun `every sentence carries a valid checksum`() {
+        val messages = NmeaGenerator.messages(
+            latitude = 39.118723,
+            longitude = 117.027707,
+            altitudeMeters = 55.0,
+            satellites = 12,
+            hdop = 1.1,
+            signalQuality = 3,
+            speedMps = 2.8,
+            bearingDeg = 90.0,
+            timeMillis = 1_764_000_000_000L,
+            sats = sats,
+        )
+        assertTrue(messages.isNotEmpty())
+        for (sentence in messages) {
+            assertTrue(sentence.startsWith("$"), "bad sentence: $sentence")
+            assertTrue(sentence.endsWith("\r\n"), "missing CRLF: $sentence")
+            val star = sentence.indexOf('*')
+            assertTrue(star > 0)
+            val body = sentence.substring(1, star)
+            val given = sentence.substring(star + 1, star + 3)
+            assertEquals(NmeaGenerator.checksum(body), given, "checksum mismatch: $sentence")
+        }
+    }
+
+    @Test
+    fun `gga exposes satellites hdop altitude and wgs84 coordinates`() {
+        val gga = NmeaGenerator.gga(
+            latitude = 39.118723,
+            longitude = 117.027707,
+            altitudeMeters = 55.5,
+            satellites = 12,
+            hdop = 1.1,
+            signalQuality = 3,
+            timeMillis = 1_764_000_000_000L,
+        )
+        val body = gga.substringBefore('*')
+        val fields = body.split(',')
+        assertEquals("GPGGA", fields[0].removePrefix("$"))
+        assertEquals("3907.1234", fields[2], "latitude must be ddmm.mmmm")
+        // 经度 117.027707 → 11702.7624（117 度 + 0.027707*60 = 1.66242 分）
+        assertEquals("11701.6624", fields[4], "longitude must be dddmm.mmmm")
+        assertEquals("12", fields[7])
+        assertEquals("1.1", fields[8])
+        assertEquals("55.5", fields[9])
+        assertEquals("M", fields[10])
+    }
+
+    @Test
+    fun `rmc carries course and knots`() {
+        val rmc = NmeaGenerator.rmc(
+            latitude = -33.8688,
+            longitude = 151.2093,
+            speedMps = 3.0,
+            bearingDeg = 123.4,
+            timeMillis = 1_764_000_000_000L,
+        )
+        val fields = rmc.substringBefore('*').split(',')
+        assertEquals("GPRMC", fields[0].removePrefix("$"))
+        assertEquals("S", fields[4])
+        assertEquals("E", fields[6])
+        assertEquals("5.83", fields[7])
+        assertEquals("123.4", fields[8])
+    }
+
+    @Test
+    fun `gsv splits satellites into groups of four per constellation`() {
+        val gsv = NmeaGenerator.gsv(sats)
+        val gpsCount = sats.count { it.constellationType == GnssSynthesis.CONSTELLATION_GPS }
+        val gpsSentences = gsv.filter { it.startsWith("\$GPGSV") }
+        assertEquals((gpsCount + 3) / 4, gpsSentences.size)
+        for (sentence in gsv) {
+            val fields = sentence.substringBefore('*').split(',')
+            val total = fields[1].toInt()
+            val index = fields[2].toInt()
+            assertTrue(index in 1..total, "bad GSV index: $sentence")
+            assertTrue(fields[3].toInt() > 0)
+        }
+    }
+
+    @Test
+    fun `gsa always has twelve satellite slots`() {
+        val gsa = NmeaGenerator.gsa(1.1, sats.filter { it.constellationType == GnssSynthesis.CONSTELLATION_GPS })
+        val fields = gsa.substringBefore('*').split(',')
+        // $GPGSA,A,3 + 12 个槽位 + 3 个 DOP
+        assertEquals(1 + 2 + 12 + 3, fields.size, "fields=${fields}")
+    }
+
+    @Test
+    fun `messages are internally consistent with simulation frame`() {
+        val messages = NmeaGenerator.messages(
+            latitude = 22.543096,
+            longitude = 114.057865,
+            altitudeMeters = 12.0,
+            satellites = 9,
+            hdop = 1.4,
+            signalQuality = 2,
+            speedMps = 4.0,
+            bearingDeg = 45.0,
+            timeMillis = 1_764_000_000_000L,
+            sats = GnssSynthesis.satellites(9, 2, 45.0, 0.0),
+        )
+        val gga = messages.first { it.startsWith("\$GPGGA") }
+        val rmc = messages.first { it.startsWith("\$GPRMC") }
+        assertTrue(gga.contains(",09,"))
+        assertTrue(rmc.contains(",45.0,"))
+        assertEquals(1, messages.count { it.startsWith("\$GPGGA") })
+        assertEquals(1, messages.count { it.startsWith("\$GPRMC") })
+    }
+}

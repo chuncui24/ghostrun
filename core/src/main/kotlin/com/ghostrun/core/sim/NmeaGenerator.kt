@@ -1,0 +1,190 @@
+package com.ghostrun.core.sim
+
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.util.Locale
+
+/**
+ * NMEA 0183 语句生成器。
+ *
+ * 为什么需要：`GnssStatus` 只覆盖「读系统卫星回调」的 App；还有一类 App（含部分地图/
+ * 运动 SDK）直接注册 `LocationManager.addNmeaListener`，从 `$GPGGA/$GPGSV` 里取
+ * 卫星数、HDOP、信号条。模拟定位时真实 GNSS 引擎被 TestProvider 顶掉、NMEA 断流，
+ * 这类 App 的「GNSS 信号」就会变成空的。由 Xposed 模块在目标进程里补一套自洽的 NMEA。
+ *
+ * 输出只包含定位/卫星相关语句（GGA / RMC / GSA / GSV），字段与真实接收机同构：
+ * - 经纬度 ddmm.mmmm（WGS-84）
+ * - 卫星数是「参与定位」的总数，GSV 按星座分多条
+ * - 航向/速度来自轨迹模拟，与注入的 Location 完全同一帧
+ */
+object NmeaGenerator {
+
+    /** 生成一整组 1Hz NMEA 语句（每条带 $ 与 *校验和 和 CRLF）。 */
+    fun messages(
+        latitude: Double,
+        longitude: Double,
+        altitudeMeters: Double,
+        satellites: Int,
+        hdop: Double,
+        signalQuality: Int,
+        speedMps: Double,
+        bearingDeg: Double,
+        timeMillis: Long,
+        sats: List<SyntheticSatellite>,
+    ): List<String> {
+        val out = ArrayList<String>(8)
+        out.add(gga(latitude, longitude, altitudeMeters, satellites, hdop, signalQuality, timeMillis))
+        out.add(rmc(latitude, longitude, speedMps, bearingDeg, timeMillis))
+        val gpsSats = sats.filter { it.constellationType == GnssSynthesis.CONSTELLATION_GPS }
+        if (gpsSats.isNotEmpty()) {
+            out.add(gsa(hdop, gpsSats))
+        }
+        out.addAll(gsv(sats))
+        return out
+    }
+
+    /** $GPGGA：定位质量、卫星数、HDOP、海拔。 */
+    fun gga(
+        latitude: Double,
+        longitude: Double,
+        altitudeMeters: Double,
+        satellites: Int,
+        hdop: Double,
+        signalQuality: Int,
+        timeMillis: Long,
+    ): String {
+        val time = utc(timeMillis)
+        val fixQuality = if (satellites > 0 && signalQuality > 0) 1 else 0
+        val body = buildString {
+            append("GPGGA,")
+            append(time.hhmmss).append('.')
+            append(time.centis)
+            append(',').append(formatLatitude(latitude)).append(',').append(if (latitude >= 0) "N" else "S")
+            append(',').append(formatLongitude(longitude)).append(',').append(if (longitude >= 0) "E" else "W")
+            append(',').append(fixQuality)
+            append(',').append(String.format(Locale.US, "%02d", satellites.coerceIn(0, 99)))
+            append(',').append(String.format(Locale.US, "%.1f", hdop.coerceIn(0.0, 99.9)))
+            append(',').append(String.format(Locale.US, "%.1f", altitudeMeters))
+            append(",M,0.0,M,,")
+        }
+        return sentence(body)
+    }
+
+    /** $GPRMC：时间、定位有效性、速度（节）、航向。 */
+    fun rmc(
+        latitude: Double,
+        longitude: Double,
+        speedMps: Double,
+        bearingDeg: Double,
+        timeMillis: Long,
+    ): String {
+        val time = utc(timeMillis)
+        val knots = speedMps.coerceAtLeast(0.0) * 1.943844
+        val course = normalizeDegrees(bearingDeg)
+        val body = buildString {
+            append("GPRMC,")
+            append(time.hhmmss).append('.').append(time.centis)
+            append(",A,")
+            append(formatLatitude(latitude)).append(',').append(if (latitude >= 0) "N" else "S")
+            append(',').append(formatLongitude(longitude)).append(',').append(if (longitude >= 0) "E" else "W")
+            append(',').append(String.format(Locale.US, "%.2f", knots))
+            append(',').append(String.format(Locale.US, "%.1f", course))
+            append(',').append(time.ddmmyy)
+            append(",,,A")
+        }
+        return sentence(body)
+    }
+
+    /** $GPGSA：定位模式与参与解算的卫星列表（固定 12 个槽位）。 */
+    fun gsa(hdop: Double, gpsSats: List<SyntheticSatellite>): String {
+        val hdopText = String.format(Locale.US, "%.1f", hdop.coerceIn(0.0, 99.9))
+        val slots = (0 until 12).map { index ->
+            gpsSats.getOrNull(index)?.let { String.format(Locale.US, "%02d", it.svid) } ?: ""
+        }
+        val body = "GPGSA,A,3," + slots.joinToString(",") + ",$hdopText,$hdopText,$hdopText"
+        return sentence(body)
+    }
+
+    /** 按星座输出 $GPGSV/$BDGSV/$GAGSV/$GLGSV，每句最多 4 颗卫星。 */
+    fun gsv(sats: List<SyntheticSatellite>): List<String> {
+        if (sats.isEmpty()) return emptyList()
+        val out = ArrayList<String>()
+        for (group in sats.groupBy { it.constellationType }) {
+            val list = group.value
+            val talker = GnssSynthesis.talkerFor(group.key)
+            val totalSentences = (list.size + 3) / 4
+            for (sentenceIndex in 0 until totalSentences) {
+                val chunk = list.subList(sentenceIndex * 4, minOf(list.size, sentenceIndex * 4 + 4))
+                val body = buildString {
+                    append(talker).append("GSV,")
+                    append(totalSentences).append(',')
+                    append(sentenceIndex + 1).append(',')
+                    append(String.format(Locale.US, "%02d", list.size))
+                    for (sat in chunk) {
+                        append(',').append(formatSvid(sat.svid, group.key))
+                        append(',').append(String.format(Locale.US, "%02d", sat.elevationDeg.toInt().coerceIn(0, 90)))
+                        append(',').append(String.format(Locale.US, "%03d", sat.azimuthDeg.toInt().coerceIn(0, 359)))
+                        append(',').append(String.format(Locale.US, "%02d", sat.cn0DbHz.toInt().coerceIn(0, 99)))
+                    }
+                }
+                out.add(sentence(body))
+            }
+        }
+        return out
+    }
+
+    /** NMEA 校验和：`$` 与 `*` 之间所有字符的 XOR，两位大写十六进制。 */
+    fun checksum(body: String): String {
+        var xor = 0
+        for (ch in body) {
+            xor = xor xor ch.code
+        }
+        return String.format(Locale.US, "%02X", xor and 0xFF)
+    }
+
+    private fun sentence(body: String): String = "\$$body*${checksum(body)}\r\n"
+
+    private data class UtcParts(val hhmmss: String, val centis: String, val ddmmyy: String)
+
+    private fun utc(timeMillis: Long): UtcParts {
+        val zdt: ZonedDateTime = Instant.ofEpochMilli(timeMillis).atZone(ZoneOffset.UTC)
+        return UtcParts(
+            hhmmss = String.format(
+                Locale.US,
+                "%02d%02d%02d",
+                zdt.hour,
+                zdt.minute,
+                zdt.second,
+            ),
+            centis = String.format(Locale.US, "%02d", zdt.nano / 10_000_000),
+            ddmmyy = String.format(Locale.US, "%02d%02d%02d", zdt.dayOfMonth, zdt.monthValue, zdt.year % 100),
+        )
+    }
+
+    /** ddmm.mmmm（纬度）。 */
+    fun formatLatitude(latitude: Double): String = formatAngle(latitude, degreeDigits = 2)
+
+    /** dddmm.mmmm（经度）。 */
+    fun formatLongitude(longitude: Double): String = formatAngle(longitude, degreeDigits = 3)
+
+    private fun formatAngle(value: Double, degreeDigits: Int): String {
+        val absValue = kotlin.math.abs(value)
+        val degrees = absValue.toInt()
+        val minutes = (absValue - degrees) * 60.0
+        return String.format(Locale.US, "%0${degreeDigits}d%07.4f", degrees, minutes)
+    }
+
+    private fun formatSvid(svid: Int, constellationType: Int): String =
+        if (constellationType == GnssSynthesis.CONSTELLATION_GPS) {
+            String.format(Locale.US, "%02d", svid)
+        } else {
+            String.format(Locale.US, "%03d", svid)
+        }
+
+    private fun normalizeDegrees(v: Double): Double {
+        var d = v % 360.0
+        if (d < 0.0) d += 360.0
+        return d
+    }
+}
