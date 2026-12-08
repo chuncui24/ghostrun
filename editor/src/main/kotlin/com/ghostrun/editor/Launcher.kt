@@ -8,6 +8,7 @@ import com.ghostrun.editor.launcher.LauncherBackend
 import com.ghostrun.editor.launcher.LauncherController
 import com.ghostrun.editor.launcher.LauncherVisibility
 import com.ghostrun.editor.launcher.LauncherWindow
+import com.ghostrun.editor.launcher.OpenResult
 import com.ghostrun.editor.launcher.SingleInstance
 import com.ghostrun.editor.launcher.launcherIconPainter
 import java.awt.GraphicsEnvironment
@@ -16,7 +17,7 @@ import java.util.concurrent.CountDownLatch
 /**
  * 通用启动器：起本地 HTTP（API + 静态前端）→ 拉起系统默认浏览器。
  *
- * - 有桌面：开一个 360×240 的 Compose Desktop 窗口（miuix-window 标题栏）+ 托盘常驻；
+ * - 有桌面：开一个 360×240 的 Compose Desktop 窗口（自绘标题栏，Miuix 控件）+ 托盘常驻；
  * - 无桌面（CI / headless）：退回纯控制台行为，打印 URL 后阻塞。
  *
  * 端口自适应（8787/8788 被占用时自动找空闲端口，不写死）；实际 API 端口写进 frontend/config.js。
@@ -69,13 +70,16 @@ fun main() {
 /** 无桌面环境的回退：起服务 → 打印 URL → 阻塞到 Ctrl+C。 */
 private fun runHeadless() {
     val services = try {
-        LauncherBackend.start { println(it) }
+        LauncherBackend.start(log = { println(it) })
     } catch (t: Throwable) {
         System.err.println("启动失败：${t.message ?: t.javaClass.simpleName}")
         return
     }
 
-    LauncherBackend.openBrowser(services.webUrl)
+    when (val r = LauncherBackend.openBrowser(services.webUrl)) {
+        OpenResult.Ok -> println("已在默认浏览器打开 ${services.webUrl}")
+        is OpenResult.Failed -> println("未能自动打开浏览器（${r.reason}），请手动访问 ${services.webUrl}")
+    }
     Runtime.getRuntime().addShutdownHook(Thread { runCatching { services.close() } })
 
     println()

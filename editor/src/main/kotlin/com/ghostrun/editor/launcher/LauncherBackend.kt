@@ -14,6 +14,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.URI
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
 
 /**
  * 起本地服务后的句柄：API（8787 起）+ 静态前端（8788 起）。
@@ -42,13 +43,18 @@ class LauncherServices(
  * 从原 `Launcher.kt` 抽出来，让 UI（Compose）和无桌面回退（纯控制台）共用同一套逻辑。
  * 只监听 127.0.0.1，不触发防火墙弹窗。
  */
+sealed interface OpenResult {
+    data object Ok : OpenResult
+    data class Failed(val reason: String) : OpenResult
+}
+
 object LauncherBackend {
 
-    const val PREFERRED_API_PORT = 8787
-    const val PREFERRED_WEB_PORT = 8788
+    const val DEFAULT_API_PORT = 8787
+    const val DEFAULT_WEB_PORT = 8788
 
     /** 起服务；失败抛异常，调用方负责展示。 */
-    fun start(log: (String) -> Unit): LauncherServices {
+    fun start(log: (String) -> Unit, settings: LauncherSettings = LauncherSettings()): LauncherServices {
         val home = resolveHome()
         val frontendDir = File(home, "editor/frontend")
         val dataDir = File(home, "editor/data").apply { mkdirs() }
@@ -66,13 +72,13 @@ object LauncherBackend {
             log("警告：未配置 AMAP_WEB_KEY / AMAP_WEB_SECURITY_CODE，地图将不可用")
         }
 
-        val apiPort = findFreePort(PREFERRED_API_PORT)
+        val apiPort = findFreePort(settings.apiPort)
         val apiServer = EditorApiServer(port = apiPort, handler = EditorApiHandler(dataDir))
         apiServer.start()
         val apiBase = "http://127.0.0.1:$apiPort/api"
         log("API       = $apiBase")
 
-        val webPort = findFreePort(PREFERRED_WEB_PORT, avoid = apiPort)
+        val webPort = findFreePort(settings.webPort, avoid = apiPort)
         val webServer = HttpServer.create(InetSocketAddress("127.0.0.1", webPort), 0)
         webServer.createContext("/") { exchange -> serveStatic(exchange, frontendDir, cfg) }
         webServer.start()
@@ -127,27 +133,61 @@ object LauncherBackend {
         ServerSocket(0).use { return it.localPort }
     }
 
-    /** 用系统默认浏览器打开 [url]；headless / 不支持 / 失败时返回 false。 */
-    fun openBrowser(url: String): Boolean {
-        if (url.isBlank()) return false
-        return try {
-            if (GraphicsEnvironment.isHeadless()) return false
-            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-                Desktop.getDesktop().browse(URI(url))
-                true
+    /** 用系统默认浏览器打开 [url]；失败时带上原因，方便在启动器里直接显示。 */
+    fun openBrowser(url: String): OpenResult {
+        if (url.isBlank()) return OpenResult.Failed("地址为空")
+        val errors = mutableListOf<String>()
+
+        // 1) AWT Desktop（跨平台首选）
+        try {
+            if (GraphicsEnvironment.isHeadless()) {
+                errors += "headless 环境"
+            } else if (!Desktop.isDesktopSupported()) {
+                errors += "Desktop API 不可用"
+            } else if (!Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+                errors += "系统不支持 BROWSE"
             } else {
-                false
+                Desktop.getDesktop().browse(URI(url))
+                return OpenResult.Ok
             }
-        } catch (_: Throwable) {
-            false
+        } catch (t: Throwable) {
+            errors += "Desktop.browse: ${t.message ?: t.javaClass.simpleName}"
         }
+
+        // 2) 直接调系统命令兜底：某些 jpackage/AWT 组合下 Desktop 会静默失败
+        try {
+            val os = System.getProperty("os.name").orEmpty().lowercase()
+            val cmd = when {
+                os.contains("win") -> listOf("rundll32.exe", "url.dll,FileProtocolHandler", url)
+                os.contains("mac") -> listOf("open", url)
+                else -> listOf("xdg-open", url)
+            }
+            val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
+            val finished = p.waitFor(900, TimeUnit.MILLISECONDS)
+            if (!finished || p.exitValue() == 0) return OpenResult.Ok
+            errors += "系统命令退出码 ${p.exitValue()}"
+        } catch (t: Throwable) {
+            errors += "系统命令: ${t.message ?: t.javaClass.simpleName}"
+        }
+
+        return OpenResult.Failed(errors.joinToString("；"))
     }
 
-    /** 复制到系统剪贴板；失败返回 false。 */
+    /** 复制到系统剪贴板；AWT 不可用时在 Windows 上退化到 clip.exe。 */
     fun copyToClipboard(text: String): Boolean {
         if (text.isBlank()) return false
-        return try {
+        try {
             Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+            return true
+        } catch (_: Throwable) {
+            // 某些会话（无剪贴板访问权）会抛 IllegalStateException，走下面的兜底
+        }
+        return try {
+            val os = System.getProperty("os.name").orEmpty().lowercase()
+            if (!os.contains("win")) return false
+            val p = ProcessBuilder("clip.exe").start()
+            p.outputStream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            p.waitFor(1500, TimeUnit.MILLISECONDS)
             true
         } catch (_: Throwable) {
             false

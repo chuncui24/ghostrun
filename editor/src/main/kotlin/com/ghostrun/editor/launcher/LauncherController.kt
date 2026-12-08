@@ -11,6 +11,8 @@ import kotlin.concurrent.thread
 
 enum class LauncherPhase { Starting, Ready, Failed }
 
+enum class LauncherScreen { Main, Settings }
+
 /**
  * 启动器的状态与动作。
  *
@@ -25,15 +27,39 @@ class LauncherController {
         private set
     var apiPort by mutableStateOf(0)
         private set
+    var webPort by mutableStateOf(0)
+        private set
     var keyConfigured by mutableStateOf(true)
         private set
     var portShifted by mutableStateOf(false)
         private set
     var errorMessage by mutableStateOf<String?>(null)
         private set
+
+    var screen by mutableStateOf(LauncherScreen.Main)
     var showLogs by mutableStateOf(false)
 
+    init {
+        // 调试用：-Dghostrun.launcher.screen=settings|logs 可直接进入对应页面（沙箱里点不了按钮）
+        when (System.getProperty("ghostrun.launcher.screen")) {
+            "settings" -> screen = LauncherScreen.Settings
+            "logs" -> showLogs = true
+        }
+    }
+
+    /** 已生效的设置（端口跟真正 bind 的端口比对，用来提示「重启后生效」）。 */
+    var settings by mutableStateOf(LauncherSettingsStore.load())
+        private set
+    private var appliedPorts by mutableStateOf(0 to 0)
+
+    /** 一次性提示（复制成功 / 打开浏览器失败等），UI 4 秒后自动清掉。 */
+    var notice by mutableStateOf<String?>(null)
+    var copied by mutableStateOf(false)
+
     val logs = mutableStateListOf<String>()
+
+    val portsDirty: Boolean
+        get() = appliedPorts.first != 0 && (settings.apiPort != appliedPorts.first || settings.webPort != appliedPorts.second)
 
     private var services: LauncherServices? = null
     private var started = false
@@ -57,7 +83,7 @@ class LauncherController {
         thread(isDaemon = true, name = "ghostrun-launcher-start") { startInternal() }
     }
 
-    /** 重启：先停服务再起（端口被占 / 起失败时用）。 */
+    /** 重启：先停服务再起（端口被占 / 改完端口时用）。 */
     fun restart() {
         started = true
         onEdt {
@@ -73,21 +99,26 @@ class LauncherController {
     }
 
     private fun startInternal() {
+        val snapshot = settings
         try {
-            val s = LauncherBackend.start { log(it) }
+            val s = LauncherBackend.start({ log(it) }, snapshot)
             services = s
             onEdt {
                 webUrl = s.webUrl
                 apiPort = s.apiPort
+                webPort = s.webPort
+                appliedPorts = snapshot.apiPort to snapshot.webPort
                 keyConfigured = s.keyConfigured
-                portShifted = s.webPort != LauncherBackend.PREFERRED_WEB_PORT
+                portShifted = s.webPort != snapshot.webPort
                 phase = LauncherPhase.Ready
                 errorMessage = null
             }
-            if (LauncherBackend.openBrowser(s.webUrl)) {
-                log("已在默认浏览器打开")
-            } else {
-                log("未能自动打开浏览器，请手动访问 ${s.webUrl}")
+            when (val r = LauncherBackend.openBrowser(s.webUrl)) {
+                is OpenResult.Ok -> log("已在默认浏览器打开")
+                is OpenResult.Failed -> {
+                    log("未能自动打开浏览器：${r.reason}")
+                    onEdt { notice = "没能自动打开浏览器，点「打开编辑器」可重试" }
+                }
             }
         } catch (t: Throwable) {
             val msg = t.message ?: t.javaClass.simpleName
@@ -101,22 +132,91 @@ class LauncherController {
 
     fun openEditor() {
         if (webUrl.isBlank()) {
-            log("服务尚未就绪")
+            notice = "服务还没起来，稍等一下"
             return
         }
-        log(if (LauncherBackend.openBrowser(webUrl)) "已在默认浏览器打开" else "打开浏览器失败，请手动访问 $webUrl")
+        when (val r = LauncherBackend.openBrowser(webUrl)) {
+            is OpenResult.Ok -> {
+                log("已在默认浏览器打开")
+                notice = null
+            }
+            is OpenResult.Failed -> {
+                log("打开浏览器失败：${r.reason}")
+                notice = "打开失败：${r.reason}"
+            }
+        }
     }
 
     fun copyUrl() {
-        if (webUrl.isBlank()) return
-        log(if (LauncherBackend.copyToClipboard(webUrl)) "已复制 $webUrl" else "复制失败")
+        if (webUrl.isBlank()) {
+            notice = "服务还没起来，没有可复制的地址"
+            return
+        }
+        if (LauncherBackend.copyToClipboard(webUrl)) {
+            log("已复制 $webUrl")
+            copied = true
+            notice = null
+        } else {
+            log("复制失败（剪贴板不可用）")
+            notice = "复制失败，可直接手输 $webUrl"
+        }
     }
 
     /** 打开高德 Key 申请说明（用浏览器）。 */
     fun openKeyHelp() {
-        if (!LauncherBackend.openBrowser("https://lbs.amap.com/")) {
-            log("打开高德控制台失败，请手动访问 https://lbs.amap.com/")
+        when (val r = LauncherBackend.openBrowser("https://lbs.amap.com/")) {
+            is OpenResult.Ok -> notice = null
+            is OpenResult.Failed -> {
+                log("打开高德控制台失败：${r.reason}")
+                notice = "打开失败：${r.reason}"
+            }
         }
+    }
+
+    // ---------------- 设置 ----------------
+
+    fun openSettings() {
+        screen = LauncherScreen.Settings
+        showLogs = false
+    }
+
+    fun closeSettings() {
+        screen = LauncherScreen.Main
+    }
+
+    fun updateApiPort(port: Int) {
+        val next = settings.copy(apiPort = port).normalized()
+        if (next == settings) return
+        settings = next
+        LauncherSettingsStore.save(next)
+        if (portsDirty) notice = "端口已保存，重启服务后生效"
+    }
+
+    fun updateWebPort(port: Int) {
+        val next = settings.copy(webPort = port).normalized()
+        if (next == settings) return
+        settings = next
+        LauncherSettingsStore.save(next)
+        if (portsDirty) notice = "端口已保存，重启服务后生效"
+    }
+
+    fun setCloseToTray(value: Boolean) {
+        val next = settings.copy(closeToTray = value)
+        settings = next
+        LauncherSettingsStore.save(next)
+    }
+
+    fun setAutoStart(value: Boolean) {
+        val err = AutoStart.apply(value)
+        if (err != null) {
+            log("开机自启设置失败：$err")
+            notice = err
+            return
+        }
+        val next = settings.copy(autoStart = value)
+        settings = next
+        LauncherSettingsStore.save(next)
+        notice = if (value) "已开启开机自启" else "已关闭开机自启"
     }
 
     /** 处理第二个实例发来的 IPC 指令。 */
