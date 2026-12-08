@@ -29,7 +29,7 @@
 
   /* ---------- 顶栏 ---------- */
   header {
-    display: flex; align-items: center; gap: 8px;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap; row-gap: 6px;
     padding: 8px 12px; background: var(--panel);
     border-bottom: 1px solid var(--border); flex: 0 0 auto;
   }
@@ -178,36 +178,83 @@
     color: var(--muted); pointer-events: none;
   }
 
-  /* 右侧：属性面板 */
+  /* 右侧：属性面板（Miuix 风格分组卡片） */
   #panel {
-    width: 300px; flex: 0 0 auto; background: var(--panel);
+    width: 296px; flex: 0 0 auto; background: var(--panel);
     border-left: 1px solid var(--border);
-    overflow-y: auto; padding: 12px;
+    overflow-y: auto; overflow-x: hidden; padding: 12px 12px 16px;
   }
-  #panel h3 {
-    margin: 14px 0 8px; font-size: 11px; text-transform: uppercase;
-    letter-spacing: .8px; color: var(--muted);
-    border-bottom: 1px solid var(--border); padding-bottom: 5px;
+  .group { margin-bottom: 14px; }
+  .group-title {
+    margin: 0 0 6px 4px; font-size: 12px; font-weight: 500; color: var(--muted);
   }
-  #panel h3:first-child { margin-top: 0; }
-  .row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-  .row label { flex: 0 0 76px; color: var(--muted); font-size: 12px; }
-  .row .val { flex: 1 1 auto; text-align: right; font-variant-numeric: tabular-nums; }
-  .row input[type=range] { flex: 1 1 auto; }
-  .row input[type=number] { width: 84px; text-align: right; }
-  .row input[type=text] { flex: 1 1 auto; }
-
-  .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 4px; }
-  .stat {
+  .group-card {
     background: var(--panel-2); border: 1px solid var(--border);
-    border-radius: 6px; padding: 7px 9px;
+    border-radius: 12px; padding: 2px 12px;
   }
+  .item {
+    display: flex; align-items: center; gap: 10px;
+    min-height: 36px; padding: 6px 0;
+    border-bottom: 1px solid rgba(46,51,66,.55);
+  }
+  .item:last-child { border-bottom: none; }
+  .item > label { flex: 0 0 auto; color: var(--text); font-size: 12.5px; }
+  .item .val {
+    flex: 0 0 auto; min-width: 56px; text-align: right;
+    color: var(--accent); font-size: 12px; font-variant-numeric: tabular-nums;
+  }
+  .item input[type=range] { flex: 1 1 auto; min-width: 0; }
+  .item input[type=number] { flex: 0 0 58px; text-align: right; }
+  .item input[type=text] { flex: 1 1 auto; min-width: 0; }
+  .item input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); flex: 0 0 auto; }
+  .item.actions { gap: 8px; }
+  .item.actions button { flex: 1 1 0; }
+
+  .stat-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    padding: 10px; background: var(--panel-2);
+    border: 1px solid var(--border); border-radius: 12px;
+  }
+  .stat { background: rgba(18,20,26,.45); border-radius: 8px; padding: 7px 9px; }
   .stat .k { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
   .stat .v { font-size: 15px; font-weight: 600; margin-top: 1px; font-variant-numeric: tabular-nums; }
   .stat .v small { font-size: 11px; font-weight: 400; color: var(--muted); margin-left: 2px; }
 
-  .hint { font-size: 11.5px; color: var(--muted); line-height: 1.6; margin-top: 6px; }
-  .hint code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; font-size: 11px; }
+  .hint {
+    font-size: 11.5px; color: var(--muted); line-height: 1.6;
+    margin: 8px 0 2px; padding-top: 8px;
+    border-top: 1px solid rgba(46,51,66,.55);
+  }
+  .hint:last-child { border-bottom: none; }
+  .hint code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 11px; }
+
+  /* ---------- 窄窗口适配：面板不再挤压地图，实在放不下就上下叠 ---------- */
+  @media (max-width: 1040px) {
+    #sidebar { width: 196px; }
+    #panel { width: 268px; }
+  }
+  @media (max-width: 860px) {
+    /* 路线列表变成顶部横条，保留功能又不跟地图抢宽度 */
+    main { flex-direction: column; }
+    #sidebar {
+      width: auto; flex: 0 0 auto; max-height: 92px;
+      border-right: none; border-bottom: 1px solid var(--border);
+    }
+    #sidebar h3 { display: none; }
+    #trackList {
+      display: flex; gap: 4px;
+      overflow-x: auto; overflow-y: hidden; padding: 6px;
+    }
+    .track-item { flex: 0 0 168px; margin-bottom: 0; }
+
+    #mapWrap { flex: 1 1 auto; min-height: 220px; }
+    #panel {
+      width: auto; flex: 0 0 auto; max-height: 42vh;
+      border-left: none; border-top: 1px solid var(--border);
+      padding: 10px 12px 14px;
+    }
+    #panel .group-card { padding: 2px 10px; }
+  }
 
   /* ---------- 底栏 ---------- */
   footer {
@@ -277,78 +324,98 @@
   </div>
 
   <!-- 右侧属性 -->
+  <!-- 右侧属性 -->
   <aside id="panel">
-    <h3>路线</h3>
-    <div class="row"><label>名称</label><input type="text" id="fName" value=""></div>
-    <div class="row"><label>闭环</label><input type="checkbox" id="fLoop" checked></div>
-
-    <h3>统计</h3>
-    <div class="stat-grid">
-      <div class="stat"><div class="k">点数</div><div class="v" id="sPoints">0</div></div>
-      <div class="stat"><div class="k">长度</div><div class="v" id="sLen">0<small>m</small></div></div>
-      <div class="stat"><div class="k">选中点</div><div class="v" id="sSel">—</div></div>
-      <div class="stat"><div class="k">缩放</div><div class="v" id="sZoom">—</div></div>
+    <div class="group">
+      <div class="group-title">路线</div>
+      <div class="group-card">
+        <div class="item"><label for="fName">名称</label><input type="text" id="fName" value=""></div>
+        <div class="item">
+          <label for="fLoop">闭环</label>
+          <span style="flex:1 1 auto"></span>
+          <input type="checkbox" id="fLoop" checked>
+        </div>
+      </div>
     </div>
 
-    <h3>模拟参数</h3>
-    <div class="row">
-      <label>速度</label>
-      <input type="range" id="fSpeed" min="0.5" max="6" step="0.1" value="2.8">
-      <span class="val" id="vSpeed">2.8 m/s</span>
-    </div>
-    <div class="row">
-      <label>速度上限</label>
-      <input type="range" id="fMaxSpeed" min="0" max="8" step="0.1" value="0">
-      <span class="val" id="vMaxSpeed">不限</span>
-    </div>
-    <div class="row">
-      <label>步频</label>
-      <input type="range" id="fCadence" min="120" max="220" step="1" value="172">
-      <span class="val" id="vCadence">172 spm</span>
-    </div>
-    <div class="row">
-      <label>步幅</label>
-      <input type="range" id="fStride" min="0.5" max="1.3" step="0.01" value="0.85">
-      <span class="val" id="vStride">0.85 m</span>
-    </div>
-    <div class="row">
-      <label>圈数</label>
-      <input type="number" id="fLoops" min="1" max="1000" step="1" value="1">
-      <span class="val">圈</span>
-    </div>
-    <div class="hint">
-      速度 = 步频 / 60 × 步幅。改一个，另一个会跟着变，
-      保证注入的速度和步数自洽——这是原工具做不到的。
+    <div class="group">
+      <div class="group-title">统计</div>
+      <div class="stat-grid">
+        <div class="stat"><div class="k">点数</div><div class="v" id="sPoints">0</div></div>
+        <div class="stat"><div class="k">长度</div><div class="v" id="sLen">0<small>m</small></div></div>
+        <div class="stat"><div class="k">选中点</div><div class="v" id="sSel">—</div></div>
+        <div class="stat"><div class="k">缩放</div><div class="v" id="sZoom">—</div></div>
+      </div>
     </div>
 
-    <h3>轨迹处理</h3>
-    <div class="row">
-      <label>圆角半径</label>
-      <input type="range" id="fRadius" min="1" max="20" step="0.5" value="6">
-      <span class="val" id="vRadius">6.0 m</span>
-    </div>
-    <div class="row">
-      <label>加密间距</label>
-      <input type="range" id="fStep" min="1" max="30" step="1" value="5">
-      <span class="val" id="vStep">5 m</span>
-    </div>
-    <div class="hint">
-      <b>平滑轨迹</b> = 圆角 + 加密，一步把直角拐弯变成贴地的弧线。<br>
-      只想改拐角用<b>圆角</b>，只想加密用<b>加密</b>。
+    <div class="group">
+      <div class="group-title">模拟参数</div>
+      <div class="group-card">
+        <div class="item">
+          <label for="fSpeed">速度</label>
+          <input type="range" id="fSpeed" min="0.5" max="6" step="0.1" value="2.8">
+          <span class="val" id="vSpeed">2.8 m/s</span>
+        </div>
+        <div class="item">
+          <label for="fMaxSpeed">速度上限</label>
+          <input type="range" id="fMaxSpeed" min="0" max="8" step="0.1" value="0">
+          <span class="val" id="vMaxSpeed">不限</span>
+        </div>
+        <div class="item">
+          <label for="fCadence">步频</label>
+          <input type="range" id="fCadence" min="120" max="220" step="1" value="172">
+          <span class="val" id="vCadence">172 spm</span>
+        </div>
+        <div class="item">
+          <label for="fStride">步幅</label>
+          <input type="range" id="fStride" min="0.5" max="1.3" step="0.01" value="0.85">
+          <span class="val" id="vStride">0.85 m</span>
+        </div>
+        <div class="item">
+          <label for="fLoops">圈数</label>
+          <span style="flex:1 1 auto"></span>
+          <input type="number" id="fLoops" min="1" max="1000" step="1" value="1">
+          <span class="val" style="min-width:auto">圈</span>
+        </div>
+        <div class="hint">
+          速度 = 步频 / 60 × 步幅。改一个，另一个会跟着变，
+          保证注入的速度和步数自洽——这是原工具做不到的。
+        </div>
+      </div>
     </div>
 
-    <h3>选中点</h3>
-    <div class="row"><label>纬度</label><input type="text" id="pLat" placeholder="如 36.667662" title="输入后按 Enter 应用"></div>
-    <div class="row"><label>经度</label><input type="text" id="pLng" placeholder="如 117.027707" title="输入后按 Enter 应用"></div>
-    <div class="row">
-      <button id="btnApplyPoint" style="flex:1" title="把输入的经纬度应用到选中点">应用坐标</button>
+    <div class="group">
+      <div class="group-title">轨迹处理</div>
+      <div class="group-card">
+        <div class="item">
+          <label for="fRadius">圆角半径</label>
+          <input type="range" id="fRadius" min="1" max="20" step="0.5" value="6">
+          <span class="val" id="vRadius">6.0 m</span>
+        </div>
+        <div class="item">
+          <label for="fStep">加密间距</label>
+          <input type="range" id="fStep" min="1" max="30" step="1" value="5">
+          <span class="val" id="vStep">5 m</span>
+        </div>
+        <div class="hint">
+          <b>平滑轨迹</b> = 圆角 + 加密，一步把直角拐弯变成贴地的弧线。<br>
+          只想改拐角用<b>圆角</b>，只想加密用<b>加密</b>。
+        </div>
+      </div>
     </div>
-    <div class="row">
-      <button id="btnInsertPoint" style="flex:1" title="在选中点之后插入一个新点（取相邻两点中点）">在其后插点</button>
-    </div>
-    <div class="row">
-      <button id="btnDelPoint" style="flex:1">删除此点</button>
-      <button id="btnClear" style="flex:1">清空路线</button>
+
+    <div class="group">
+      <div class="group-title">选中点</div>
+      <div class="group-card">
+        <div class="item"><label for="pLat">纬度</label><input type="text" id="pLat" placeholder="如 36.667662" title="输入后按 Enter 应用"></div>
+        <div class="item"><label for="pLng">经度</label><input type="text" id="pLng" placeholder="如 117.027707" title="输入后按 Enter 应用"></div>
+        <div class="item actions"><button id="btnApplyPoint" title="把输入的经纬度应用到选中点">应用坐标</button></div>
+        <div class="item actions"><button id="btnInsertPoint" title="在选中点之后插入一个新点（取相邻两点中点）">在其后插点</button></div>
+        <div class="item actions">
+          <button id="btnDelPoint">删除此点</button>
+          <button id="btnClear">清空路线</button>
+        </div>
+      </div>
     </div>
   </aside>
 </main>
