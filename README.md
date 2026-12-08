@@ -6,7 +6,7 @@
 
 **Android 虚拟定位 / 路线模拟**
 
-![version](https://img.shields.io/badge/version-0.6.0-blue)
+![version](https://img.shields.io/badge/version-0.6.4-blue)
 ![minSdk](https://img.shields.io/badge/minSdk-31-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?logo=kotlin&logoColor=white)
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue)
@@ -21,7 +21,7 @@
 > [!CAUTION]
 > 仅供合法合规的开发、调试、学习与研究使用。请勿用于作弊、绕过平台规则或其他违法违规用途；使用者自行承担全部后果。
 
-当前版本 `0.6.0`（versionCode 6）· `core` / `editor` / `app` 三模块 · 三套界面皮肤。
+当前版本 `0.6.4`（versionCode 604）· `core` / `editor` / `app` 三模块 · 三套界面皮肤。
 
 ## 特点
 
@@ -36,7 +36,8 @@
 ## 获取
 
 - **自己构建**（推荐）：见下方[快速开始](#快速开始)，产物在 `app/build/outputs/apk/release/`。
-- **CI 产物**：GitHub → Actions → `Android Build` 最近一次成功运行，下载 `ghostrun-release-arm64`（Release APK）或 `ghostrun-editor-windows`（编辑器 zip）。
+- **Release 页**：最新正式版在 [Releases](https://github.com/chuncui24/ghostrun/releases)。同一次 Release 同时提供 Android APK（`GhostRun-<版本>-arm64-v8a.apk`）和 Windows 编辑器（`GhostRunEditor-<版本>-win-x64.zip`），附 `SHA256SUMS.txt`。
+- **CI 产物**：GitHub → Actions → `Android Build` / `Desktop Editor Build` 最近一次成功运行，下载 `ghostrun-release-arm64`（Release APK）或 `ghostrun-editor-windows`（编辑器目录）。
 
 对外只发 **release arm64-v8a**，不再发 debug 包。
 
@@ -96,17 +97,18 @@ build.cmd :editor:packageEditor   # jpackage 出 Windows app-image（GhostRunEdi
 
 ## 云编译
 
-两端拆成独立 workflow，改动互不触发：
+编译与发版拆成不同 workflow：
 
 | Workflow | 触发 | 内容 | 产物 |
 |---|---|---|---|
 | `android-build.yml` | `app/**`、`keystore/**` 或 Android 相关 Gradle 改动 | `:core:manualTest` + `:app:assembleRelease` | `ghostrun-release-arm64` |
 | `desktop-build.yml` | `editor/**` 或 Windows 相关 Gradle 改动 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor` | `ghostrun-editor-windows` |
-| `auto-release.yml` | PR 合入 `main` | 判断改动端、patch 版本 +1、推 tag、dispatch release workflow | GitHub Release |
+| `auto-release.yml` | PR 合入 `main` | 判断是否有可发版改动、patch +1、推 `vX.Y.Z` tag、dispatch `release.yml` | — |
+| `release.yml` | `v*` tag 或手动 dispatch | 构建 Android APK + Windows 编辑器，合成**一个** GitHub Release，并把 README 版本号回写成该版本 | GitHub Release |
 
-`core/**` 与根 Gradle 配置两端共用，改动时两个 workflow 都会跑。纯文档改动（`*.md`、`docs/`、`study/`）不触发编译，也不会发版。高德 Key 从仓库 Secrets 注入：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`；未配置时为空字符串，构建照常、地图不可用。
+`core/**` 与根 Gradle 配置两端共用，改动时两个编译 workflow 都会跑。纯文档改动（`*.md`、`docs/`、`study/`）不触发编译，也不会发版。高德 Key 从仓库 Secrets 注入：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`；未配置时为空字符串，构建照常、地图不可用。
 
-发版默认自动：PR 合入 `main` 后，改到哪端就自动发哪端的 patch 版本（`android-v0.6.1` → `0.6.2`、`windows-v1.0.1` → `1.0.2`），并创建 GitHub Release。手动补发用 `scripts/release.ps1`。完整流程、tag 规则和一次性配置见 [docs/release.md](./docs/release.md)。
+发版默认自动：PR 合入 `main` 后，只要改到 `app/`、`editor/`、`core/` 任一端，就整体发一个 `vX.Y.Z` Release——Android 与 Windows 产物在同一个 Release 里，不再分两个发。README 的版本徽章与「当前版本」行由 `release.yml` 自动回写。手动补发用 `scripts/release.ps1 <版本>`。完整流程、tag 规则和一次性配置见 [docs/release.md](./docs/release.md)。
 
 ## 模块
 
@@ -139,6 +141,7 @@ build.cmd :editor:packageEditor   # jpackage 出 Windows app-image（GhostRunEdi
 |---|---|
 | [AGENTS.md](./AGENTS.md) | 协作约束、目录分工与动手前必读 |
 | [docs/build-and-config.md](./docs/build-and-config.md) | 工具链、签名、坐标系约定与踩坑记录 |
+| [docs/release.md](./docs/release.md) | 统一发版流程、tag 规则、README 版本回写 |
 | [docs/layout/UX-FINAL.md](./docs/layout/UX-FINAL.md) | UI / 交互的唯一真源 |
 | [docs/layout/ready-vs-todo.md](./docs/layout/ready-vs-todo.md) | 已完成 vs 待办 |
 | [docs/OPEN-SOURCE-CHECKLIST.md](./docs/OPEN-SOURCE-CHECKLIST.md) | 转公开前的密钥与历史清理清单 |

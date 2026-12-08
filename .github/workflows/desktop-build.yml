@@ -5,7 +5,7 @@
 #   - core/**、gradle/**、根 Gradle 配置：Android 与桌面共用，本 workflow 与 android-build.yml 都会跑。
 #   - app/** 改动不会触发本 workflow。
 #
-# 发版：windows-v* tag 触发 windows-release.yml，见 docs/release.md。
+# 发版：统一的 v* tag 触发 release.yml（Android + Windows 合成一个 Release），见 docs/release.md。
 #
 # 说明：
 #   - :editor:packageEditor 是 jpackage Exec 任务，默认出 Windows app-image（绿色免安装目录）。
