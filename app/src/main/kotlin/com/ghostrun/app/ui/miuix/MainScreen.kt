@@ -24,7 +24,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -33,7 +32,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -45,17 +43,13 @@ import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
-import com.ghostrun.app.home.EnvCheck
-import com.ghostrun.app.home.EnvironmentChecker
+import com.ghostrun.app.home.rememberEnvironmentChecksState
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackRecorderState
 import com.ghostrun.core.sim.SimulationConfig
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
@@ -306,9 +300,9 @@ fun MainScreen(
     /** 通知点进来时 +1：主壳切到「路径 → 模拟」。 */
     openSimulateTick: Int = 0,
 ) {
-    val context = LocalContext.current
-    var environmentChecks by remember { mutableStateOf(listOf<EnvCheck>()) }
-    val scope = rememberCoroutineScope()
+    // LSPosed 的服务是异步 bind 的：跟着连接状态自动重检，
+    // 冷启动不再需要用户点右上角刷新才能看到「已就绪」。
+    val environmentChecks = rememberEnvironmentChecksState()
 
     // 设置页共享模型（issue #23）：业务值与动作不再平铺成 14 个参数。
     val settingsState = SettingsState(
@@ -341,18 +335,7 @@ fun MainScreen(
     )
 
     fun refreshChecks() {
-        scope.launch {
-            val checks = withContext(Dispatchers.IO) {
-                EnvironmentChecker(context).checkAll()
-            }
-            withContext(Dispatchers.Main) {
-                environmentChecks = checks
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        refreshChecks()
+        environmentChecks.recheck()
     }
 
     var recordExitPromptTick by remember { mutableIntStateOf(0) }
@@ -580,7 +563,7 @@ fun MainScreen(
                 onBack = { nav.pop() },
             ) { _, topPadding ->
                 MiuixPermissionGuideScreen(
-                    checks = environmentChecks,
+                    checks = environmentChecks.checks,
                     onRequestLocation = onRequestPermission,
                     onRequestMock = onRequestMockPermission,
                     topPadding = topPadding,
@@ -621,7 +604,7 @@ fun MainScreen(
                     },
                 ) { conn, topPadding ->
                     MiuixHomeScreen(
-                        checks = environmentChecks,
+                        checks = environmentChecks.checks,
                         onOpenPermissionGuide = { pushRoute(MiuixRoute.PermissionGuide) },
                         scrollConnection = conn,
                         scrollState = homeScrollState,

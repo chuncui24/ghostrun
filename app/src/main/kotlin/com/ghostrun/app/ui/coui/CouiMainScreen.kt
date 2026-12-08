@@ -44,15 +44,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
-import com.ghostrun.app.home.EnvCheck
-import com.ghostrun.app.home.EnvironmentChecker
+import com.ghostrun.app.home.rememberEnvironmentChecksState
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.core.geo.GeoPoint
@@ -68,8 +66,6 @@ import com.itos.coui.navigation.NavigationBar
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text as CouiText
 import com.itos.coui.theme.CouiTheme
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -151,8 +147,9 @@ fun CouiMainScreen(
     onOpenOobe: () -> Unit = {},
     openSimulateTick: Int = 0,
 ) {
-    val context = LocalContext.current
-    var environmentChecks by remember { mutableStateOf(listOf<EnvCheck>()) }
+    // LSPosed 的服务是异步 bind 的：跟着连接状态自动重检，
+    // 冷启动不再需要用户点右上角刷新才能看到「已就绪」。
+    val environmentChecks = rememberEnvironmentChecksState()
 
     val settingsState = SettingsState(
         config = config,
@@ -182,12 +179,6 @@ fun CouiMainScreen(
         onHideInRecentsChange = onHideInRecentsChange,
         onOpenOobe = onOpenOobe,
     )
-
-    LaunchedEffect(Unit) {
-        environmentChecks = withContext(Dispatchers.IO) {
-            EnvironmentChecker(context).checkAll()
-        }
-    }
 
     var currentPage by remember { mutableIntStateOf(0) }
     var pathStage by remember { mutableIntStateOf(0) }
@@ -428,7 +419,7 @@ fun CouiMainScreen(
                                 )
     
                                 permissionGuide -> CouiPermissionGuideScreen(
-                                    checks = environmentChecks,
+                                    checks = environmentChecks.checks,
                                     scrollState = permissionGuideScrollState,
                                     onBack = { showPermissionGuide = false },
                                     onRequestLocation = onRequestPermission,
@@ -436,11 +427,9 @@ fun CouiMainScreen(
                                 )
     
                                 page == 0 -> CouiHomeScreen(
-                                    checks = environmentChecks,
+                                    checks = environmentChecks.checks,
                                     scrollState = homeScrollState,
-                                    onRecheck = {
-                                        environmentChecks = EnvironmentChecker(context).checkAll()
-                                    },
+                                    onRecheck = { environmentChecks.recheck() },
                                     onOpenPermissionGuide = { showPermissionGuide = true },
                                 )
     
