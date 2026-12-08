@@ -126,13 +126,18 @@ val packageEditor by tasks.registering(Exec::class) {
     // 桌面端版本号跟随项目统一版本（与 Android 同一个 v* tag），本机默认 0.6.0。
     // 发版由 CI 从 v* tag 注入（-Pghostrun.editor.version）；
     // jpackage 只接受数字版本，预发布后缀在 workflow 里会先剥掉。
-    val appVersion = (project.findProperty("ghostrun.editor.version") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.2"
+    val appVersion = (project.findProperty("ghostrun.editor.version") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.3"
     // app-image（默认）/ exe / msi；只有可安装类型才支持快捷方式、菜单、安装目录选择
     val packageType: String = ((project.findProperty("ghostrun.jpackage.type") as String?) ?: "app-image").lowercase()
     val installer = packageType != "app-image"
     // WiX 3 的 bin 目录（candle.exe / light.exe 所在）；不传则依赖 PATH 里的默认安装
     val wixBin: String? = (project.findProperty("ghostrun.jpackage.wix") as String?)?.takeIf { it.isNotBlank() }
     val iconFile = File(rootProject.projectDir, "editor/packaging/app-icon.ico")
+    // 安装向导视觉资源：ui.wxf 覆盖 WixUI 的 banner/dialog 位图。
+    // jpackage 只把模板文件拷进自己的 config 目录，不会拷额外位图，
+    // 所以这里把 ui.wxf 里的 @@GR_WIX_ART@@ 替换成绝对路径再交给 --resource-dir。
+    val wixResourceSrc = File(rootProject.projectDir, "editor/packaging/wix")
+    val wixResourceOut = layout.buildDirectory.dir("jpackage-resource").get().asFile
 
     doFirst {
         if (!destRoot.absolutePath.all { it.code < 128 }) {
@@ -153,6 +158,22 @@ val packageEditor by tasks.registering(Exec::class) {
         copyDir(File(rootProject.projectDir, "editor/data"), File(libDir, "editor/data"))
         val lp = File(rootProject.projectDir, "local.properties")
         if (lp.exists()) lp.copyTo(File(libDir, "local.properties"), overwrite = true)
+        // 生成安装器资源目录（仅安装包需要）
+        if (installer && wixResourceSrc.isDirectory) {
+            wixResourceOut.deleteRecursively()
+            wixResourceOut.mkdirs()
+            val artAbs = wixResourceSrc.absolutePath.replace('\\', '/')
+            wixResourceSrc.listFiles()?.forEach { f ->
+                when {
+                    f.name == "ui.wxf" ->
+                        File(wixResourceOut, "ui.wxf").writeText(
+                            f.readText().replace("@@GR_WIX_ART@@", artAbs),
+                        )
+                    f.extension.lowercase() in setOf("bmp", "wxl", "wxi", "wxs") ->
+                        f.copyTo(File(wixResourceOut, f.name), overwrite = true)
+                }
+            }
+        }
         // jpackage 要求 --dest 不存在或为空
         destRoot.deleteRecursively()
         destRoot.mkdirs()
@@ -184,6 +205,9 @@ val packageEditor by tasks.registering(Exec::class) {
             "--win-menu-group", "GhostRun",
             "--win-dir-chooser",
         )
+    }
+    if (installer && wixResourceSrc.isDirectory) {
+        jpackageArgs += listOf("--resource-dir", wixResourceOut.absolutePath)
     }
     commandLine(jpackageArgs)
     if (wixBin != null) {
