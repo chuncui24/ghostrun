@@ -93,6 +93,7 @@ internal fun TrackMapView(
     cameraTarget: GeoPoint? = null,
     followTarget: GeoPoint? = null,
     satelliteMap: Boolean = false,
+    darkMap: Boolean = false,
     onUserInteract: (() -> Unit)? = null,
     onMapClick: ((GeoPoint) -> Unit)? = null,
 ) {
@@ -100,6 +101,7 @@ internal fun TrackMapView(
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnMapClick = rememberUpdatedState(onMapClick)
     val latestOnUserInteract = rememberUpdatedState(onUserInteract)
+    val latestDarkMap = rememberUpdatedState(darkMap)
 
     var ready by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -145,6 +147,7 @@ internal fun TrackMapView(
                 error = null
                 ready = true
             },
+            initialDark = darkMap,
             onMapClick = { gcj ->
                 val wgs = CoordTransform.gcj02ToWgs84(gcj)
                 latestOnMapClick.value?.invoke(wgs)
@@ -154,6 +157,10 @@ internal fun TrackMapView(
                 if (code != "UNKNOWN_COMMAND") error = message.ifBlank { "地图加载失败（$code）" }
             },
         )
+    }
+
+    LaunchedEffect(bridge, ready, darkMap) {
+        if (ready) bridge.setDark(darkMap)
     }
 
     DisposableEffect(bridge, webView) {
@@ -664,7 +671,9 @@ private class MapBridge(
     private val onMapClick: (GeoPoint) -> Unit,
     private val onUserInteract: () -> Unit,
     private val onError: (String, String) -> Unit,
+    initialDark: Boolean = false,
 ) : MapSearchHandle {
+    private var dark: Boolean = initialDark
     private val mainHandler = Handler(Looper.getMainLooper())
     private val seq = AtomicInteger(0)
     private val searchSeq = AtomicInteger(0)
@@ -680,7 +689,7 @@ private class MapBridge(
             JSONObject()
                 .put("viewMode", "3D")
                 .put("zoom", 16)
-                .put("style", "amap://styles/normal"),
+                .put("style", if (dark) "amap://styles/dark" else "amap://styles/normal"),
         )
     }
 
@@ -732,6 +741,15 @@ private class MapBridge(
 
     fun setSatellite(enabled: Boolean) {
         dispatch("layer.set", JSONObject().put("satellite", enabled))
+    }
+
+    fun setDark(enabled: Boolean) {
+        if (dark == enabled) return
+        dark = enabled
+        dispatch(
+            "theme.set",
+            JSONObject().put("style", if (enabled) "amap://styles/dark" else "amap://styles/normal"),
+        )
     }
 
     fun setClickEnabled(enabled: Boolean) {

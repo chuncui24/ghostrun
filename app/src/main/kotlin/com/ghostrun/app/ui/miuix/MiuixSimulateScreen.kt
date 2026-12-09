@@ -44,8 +44,7 @@ import com.ghostrun.core.sim.PrecheckSeverity
 import com.ghostrun.core.sim.SimulationConfig
 import com.ghostrun.core.sim.SimulationPrecheck
 import com.ghostrun.core.sim.SimulationPrecheckReport
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -104,6 +103,7 @@ internal fun MiuixSimulateScreen(
     var precheckVisible by remember { mutableStateOf(false) }
     // 镜头是否跟随当前模拟点；用户一拖地图就自动停跟随，避免和用户抢镜头。
     var followLocation by remember { mutableStateOf(true) }
+    var darkMap by remember { mutableStateOf(false) }
 
     fun handleStartClick() {
         val report = SimulationPrecheck.inspect(track, config)
@@ -115,14 +115,10 @@ internal fun MiuixSimulateScreen(
         }
     }
 
-    // 地图单独录一层玻璃采样：面板再采样这一层，才有真正的背景模糊。
-    // 采样层只包地图、不包面板（面板是兄弟节点），避免自采样递归。
-    val mapBackdrop =
-        if (isRuntimeShaderSupported()) {
-            rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
-        } else {
-            null
-        }
+    // 模拟页叠了很多玻璃面板，不能再让它们采样 WebView：HyperOS 4 + WebView 160
+    // 会在 HWUI 的 WebView Overlay(Vulkan) 绘制路径里触发 SIGTRAP。
+    // 这里先只在本页关闭地图采样，编辑/录制页保持原样，用来验证因果。
+    val mapBackdrop: Backdrop? = null
 
     Box(
         modifier = Modifier
@@ -135,11 +131,10 @@ internal fun MiuixSimulateScreen(
             track = track,
             currentLocation = currentLocation,
             satelliteMap = satelliteMap,
+            darkMap = darkMap,
             followTarget = if (followLocation) currentLocation else null,
             onUserInteract = { followLocation = false },
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (mapBackdrop != null) Modifier.layerBackdrop(mapBackdrop) else Modifier),
+            modifier = Modifier.fillMaxSize(),
         )
 
         // 顶栏与路线编辑页共用一套 A3 面板：返回键、标题/状态、底图切换同卡。
@@ -201,6 +196,10 @@ internal fun MiuixSimulateScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                    MapThemeTogglePill(
+                        darkMap = darkMap,
+                        onToggle = { darkMap = !darkMap },
+                    )
                     MapLayerTogglePill(
                         satelliteMap = satelliteMap,
                         onToggle = onToggleSatelliteMap,
