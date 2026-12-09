@@ -71,10 +71,10 @@ cp <仓库>/local.properties <仓库>/.agents/worktrees/<短名>/local.propertie
 另外几点：
 
 - `gradle.properties` 是**入库文件**，worktree 自带，不用复制。
-- 如果本机 `~/.gitconfig` 或仓库配置里的 `GIT_SSH_COMMAND` 用了**相对路径**（例如 `.ssh443-kit/config`），在 worktree 里 `git fetch` / `git push` 会失败，报 `Can't open user config file .ssh443-kit/config`。提交前显式给绝对路径：
+- 如果本机 `~/.gitconfig` 或仓库配置里的 `GIT_SSH_COMMAND` 用了**相对路径**，在 worktree 里 `git fetch` / `git push` 会失败，报 `Can't open user config file <路径>`——相对路径是相对 worktree 根解析的，而配置文件通常只在主检出里。提交前显式给绝对路径：
 
   ```bash
-  export GIT_SSH_COMMAND="ssh.exe -F '<仓库>/.ssh443-kit/config' -o StrictHostKeyChecking=accept-new"
+  export GIT_SSH_COMMAND="ssh.exe -F '<绝对路径>/config' -o StrictHostKeyChecking=accept-new"
   ```
 
 - 每个 worktree 建议配独立的 `GRADLE_USER_HOME`（见 AGENTS.md §2.2.4）。注意两点副作用：
