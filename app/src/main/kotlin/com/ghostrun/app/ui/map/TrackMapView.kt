@@ -104,7 +104,24 @@ internal fun TrackMapView(
     var showKeyDialog by remember { mutableStateOf(false) }
     val keyRevision = AmapRuntimeConfig.revision
 
-    val webView = remember(lifecycleOwner, keyRevision) { createMapWebView(context) }
+    // 系统 WebView 缺失/被禁用时，WebView(context) 会直接抛 MissingWebViewPackageException；
+    // 版本过低则高德 JS API 2.0 会白屏或渲染进程崩溃。先做门禁，别让用户面对无提示白屏。
+    val webViewProblem = remember { checkWebView(context) }
+    if (webViewProblem != null) {
+        WebViewUnavailable(webViewProblem)
+        return
+    }
+    val webViewResult = remember(lifecycleOwner, keyRevision) {
+        runCatching { createMapWebView(context) }
+    }
+    val webView = webViewResult.getOrNull()
+    if (webView == null) {
+        val reason = webViewResult.exceptionOrNull()?.let {
+            "${it.javaClass.simpleName}: ${it.message.orEmpty()}"
+        }.orEmpty()
+        WebViewUnavailable(reason)
+        return
+    }
     LaunchedEffect(keyRevision) {
         if (!AmapRuntimeConfig.isComplete()) {
             error = "未配置高德 Web Key / 安全密钥，点下方按钮导入。"
@@ -159,6 +176,24 @@ internal fun TrackMapView(
                 if (request.isForMainFrame) {
                     error = "地图加载失败：${webError.description}"
                 }
+            }
+
+            /**
+             * WebView 渲染进程崩溃（JS API 2.0 / WebGL 在部分 GPU 上会触发）时，
+             * 默认实现返回 false，系统会连同宿主 App 一起杀掉，表现就是「点模拟直接闪退」。
+             * 返回 true 表示 App 自己处理：保留界面、显示错误，用户返回重进即可重建 WebView。
+             */
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: android.webkit.RenderProcessGoneDetail,
+            ): Boolean {
+                ready = false
+                error = if (detail.didCrash()) {
+                    "地图渲染进程崩溃（WebGL/GPU 不兼容），已保护应用不被系统结束；请返回重进地图页。"
+                } else {
+                    "地图渲染进程被系统回收；请返回重进地图页。"
+                }
+                return true
             }
 
             override fun shouldOverrideUrlLoading(
@@ -257,6 +292,40 @@ internal fun TrackMapView(
 }
 
 @Composable
+private fun WebViewUnavailable(reason: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFEEF1F5)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+        ) {
+            BasicText(
+                text = "系统 WebView 不可用",
+                style = TextStyle(
+                    color = Color(0xFF111827),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            )
+            BasicText(
+                text = "地图页无法创建 WebView。请安装或更新「Android System WebView」后重试。" +
+                    if (reason.isBlank()) "" else "\n\n$reason",
+                style = TextStyle(
+                    color = Color(0xFF4B5563),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Normal,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
 private fun AmapKeyDialog(
     initialKey: String,
     initialSecurityCode: String,
@@ -297,6 +366,23 @@ private fun AmapKeyDialog(
             M3TextButton(onClick = onDismiss) { M3Text("取消") }
         },
     )
+}
+
+/** 地图渲染前提：WebView 存在，且 Chromium 主版本 >= 70（高德 JS API 2.0 / WebGL 的底线）。 */
+private fun checkWebView(context: android.content.Context): String? = try {
+    val pkg = WebView.getCurrentWebViewPackage()
+    if (pkg == null) {
+        "系统 WebView 未安装或未启用，请安装/启用 Android System WebView 后重试。"
+    } else {
+        val major = pkg.versionName?.substringBefore('.')?.toIntOrNull()
+        if (major != null && major < 70) {
+            "系统 WebView 版本过低（Chromium $major，至少需要 70），请更新 Android System WebView 后重试。"
+        } else {
+            null
+        }
+    }
+} catch (t: Throwable) {
+    "读取系统 WebView 版本失败：${t.javaClass.simpleName}: ${t.message.orEmpty()}"
 }
 
 @SuppressLint("SetJavaScriptEnabled")
