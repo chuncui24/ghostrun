@@ -116,11 +116,3 @@ jobs:
           APK=$(ls app/build/outputs/apk/release/*arm64-v8a*.apk)
           echo "build-tools: $BT"
           "$BT/apksigner" verify --print-certs "$APK"
-
-      - name: Upload release APK (arm64-v8a)
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v6
-        with:
-          name: ghostrun-release-arm64
-          path: app/build/outputs/apk/release/*arm64-v8a*.apk
-          if-no-files-found: error

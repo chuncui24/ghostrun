@@ -83,16 +83,6 @@ jobs:
           if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
           Get-ChildItem $src | Select-Object -First 5 Name
 
-      # 直接上传目录：artifact 解压即得 GhostRunEditor/，少一次完整压缩。
-      - name: Upload desktop editor artifact
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v6
-        with:
-          name: ghostrun-editor-windows
-          path: editor/build/jpackage/GhostRunEditor
-          if-no-files-found: error
-          compression-level: 1
-
   desktop-editor-linux:
     name: Package desktop editor (Linux app-image)
     runs-on: ubuntu-latest
@@ -127,12 +117,3 @@ jobs:
           # tar 保留可执行位；zip 会丢权限，绿色包直接给 tar.gz。
           tar -czf ghostrun-editor-linux-x64.tar.gz -C editor/build/jpackage GhostRunEditor
           ls -lh ghostrun-editor-linux-x64.tar.gz
-
-      - name: Upload desktop editor artifact
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v6
-        with:
-          name: ghostrun-editor-linux
-          path: ghostrun-editor-linux-x64.tar.gz
-          if-no-files-found: error
-          compression-level: 1
