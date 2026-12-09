@@ -31,6 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -102,7 +104,15 @@ internal fun TrackMapView(
     var ready by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var showKeyDialog by remember { mutableStateOf(false) }
+    var rendererGeneration by remember { mutableIntStateOf(0) }
+    var rendererCrashCount by remember { mutableIntStateOf(0) }
+    var rendererFatal by remember { mutableStateOf<String?>(null) }
     val keyRevision = AmapRuntimeConfig.revision
+
+    rendererFatal?.let {
+        WebViewUnavailable(it)
+        return
+    }
 
     // 系统 WebView 缺失/被禁用时，WebView(context) 会直接抛 MissingWebViewPackageException；
     // 版本过低则高德 JS API 2.0 会白屏或渲染进程崩溃。先做门禁，别让用户面对无提示白屏。
@@ -111,7 +121,7 @@ internal fun TrackMapView(
         WebViewUnavailable(webViewProblem)
         return
     }
-    val webViewResult = remember(lifecycleOwner, keyRevision) {
+    val webViewResult = remember(lifecycleOwner, keyRevision, rendererGeneration) {
         runCatching { createMapWebView(context) }
     }
     val webView = webViewResult.getOrNull()
@@ -181,7 +191,7 @@ internal fun TrackMapView(
             /**
              * WebView 渲染进程崩溃（JS API 2.0 / WebGL 在部分 GPU 上会触发）时，
              * 默认实现返回 false，系统会连同宿主 App 一起杀掉，表现就是「点模拟直接闪退」。
-             * 返回 true 表示 App 自己处理：保留界面、显示错误，用户返回重进即可重建 WebView。
+             * 返回 true 表示 App 自己处理：先保住进程，再销毁死掉的 WebView 并重建。
              */
             override fun onRenderProcessGone(
                 view: WebView,
@@ -189,9 +199,25 @@ internal fun TrackMapView(
             ): Boolean {
                 ready = false
                 error = if (detail.didCrash()) {
-                    "地图渲染进程崩溃（WebGL/GPU 不兼容），已保护应用不被系统结束；请返回重进地图页。"
+                    "地图渲染进程崩溃（WebGL/GPU 不兼容），正在重建地图…"
                 } else {
-                    "地图渲染进程被系统回收；请返回重进地图页。"
+                    "地图渲染进程被系统回收，正在重建地图…"
+                }
+                val didCrash = detail.didCrash()
+                // 必须等本次回调返回后再销毁/重建，不能在回调里直接 removeView。
+                view.post {
+                    rendererCrashCount += 1
+                    if (rendererCrashCount >= 2) {
+                        rendererFatal = if (didCrash) {
+                            "地图渲染进程连续崩溃（WebGL/GPU 不兼容），已停止重建 WebView。请更新系统 WebView 或改用其他主题后重试。"
+                        } else {
+                            "地图渲染进程连续被系统回收，已停止重建 WebView。请返回重进。"
+                        }
+                    } else {
+                        // 死掉的 WebView 不能再复用，否则后续 evaluateJavascript 会把整个 App 带走。
+                        // 递增 generation 让 Compose 重建一个新的 WebView；旧的由 onRelease 销毁。
+                        rendererGeneration += 1
+                    }
                 }
                 return true
             }
@@ -221,26 +247,30 @@ internal fun TrackMapView(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             bridge.dispose()
-            webView.stopLoading()
-            webView.removeJavascriptInterface(BRIDGE_NAME)
-            webView.loadUrl("about:blank")
-            webView.destroy()
+            // WebView 的实际销毁交给 AndroidView(onRelease)，这里只做不依赖 View 存活的清理。
+            runCatching {
+                webView.stopLoading()
+                webView.removeJavascriptInterface(BRIDGE_NAME)
+            }
         }
     }
 
     Box(modifier = modifier) {
         // 读一次 ready，让首帧初始化也走重组；AndroidView 的 update 块不会可靠地观察状态。
         val mapReady = ready
-        AndroidView(
-            factory = { webView },
-            modifier = Modifier.fillMaxSize(),
-            update = { view ->
-                if (mapReady) {
-                    renderTrack(view, bridge, renderState, track, currentLocation, satelliteMap, onMapClick != null)
-                    renderCamera(bridge, renderState, track, cameraTarget, followTarget)
-                }
-            },
-        )
+        key(rendererGeneration) {
+            AndroidView(
+                factory = { webView },
+                modifier = Modifier.fillMaxSize(),
+                onRelease = { it.destroy() },
+                update = { view ->
+                    if (mapReady) {
+                        renderTrack(view, bridge, renderState, track, currentLocation, satelliteMap, onMapClick != null)
+                        renderCamera(bridge, renderState, track, cameraTarget, followTarget)
+                    }
+                },
+            )
+        }
 
         if (error != null) {
             Box(
