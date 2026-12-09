@@ -6,7 +6,7 @@
 
 **Android 虚拟定位 / 路线模拟**
 
-![version](https://img.shields.io/badge/version-0.6.7-blue)
+![version](https://img.shields.io/badge/version-0.6.8-blue)
 ![minSdk](https://img.shields.io/badge/minSdk-31-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?logo=kotlin&logoColor=white)
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue)
@@ -21,7 +21,7 @@
 > [!CAUTION]
 > 仅供合法合规的开发、调试、学习与研究使用。请勿用于作弊、绕过平台规则或其他违法违规用途；使用者自行承担全部后果。
 
-当前版本 `0.6.7`（versionCode 607）· `core` / `editor` / `app` 三模块 · 三套界面皮肤。
+当前版本 `0.6.8`（versionCode 608）· `core` / `editor` / `app` 三模块 · 三套界面皮肤。
 
 ## 特点
 
