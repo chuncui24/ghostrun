@@ -105,7 +105,7 @@ internal fun TrackMapView(
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnMapClick = rememberUpdatedState(onMapClick)
     val latestOnUserInteract = rememberUpdatedState(onUserInteract)
-    var mapDark by remember { mutableStateOf(darkMap) }
+    var mapDark by remember { mutableStateOf(MapDarkPreference.read(context, darkMap)) }
 
     var ready by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -340,7 +340,11 @@ internal fun TrackMapView(
             onZoomIn = { bridge.zoomBy(1) },
             onZoomOut = { bridge.zoomBy(-1) },
             darkMap = mapDark,
-            onToggleTheme = { mapDark = !mapDark },
+            onToggleTheme = {
+                val next = !mapDark
+                mapDark = next
+                MapDarkPreference.write(context, next)
+            },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 12.dp),
@@ -700,6 +704,23 @@ private fun MiuixMapZoomControl(
                 )
             }
         }
+    }
+}
+
+private const val MAP_PREFS = "ghostrun_mock"
+private const val MAP_DARK_KEY = "map_dark_style"
+
+/** 深浅色地图是全局偏好：在编辑页切过，进模拟/录制页要保持同一个选择。 */
+private object MapDarkPreference {
+    fun read(context: android.content.Context, fallback: Boolean): Boolean =
+        context.getSharedPreferences(MAP_PREFS, android.content.Context.MODE_PRIVATE)
+            .getBoolean(MAP_DARK_KEY, fallback)
+
+    fun write(context: android.content.Context, dark: Boolean) {
+        context.getSharedPreferences(MAP_PREFS, android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(MAP_DARK_KEY, dark)
+            .apply()
     }
 }
 
