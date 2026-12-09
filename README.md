@@ -4,42 +4,43 @@
 
 # GhostRun
 
-**Android 虚拟定位 / 路线模拟**
+**Android 虚拟定位 / 路线模拟 · 桌面路线编辑器（Windows / Linux）**
 
-![version](https://img.shields.io/badge/version-0.6.8-blue)
+![version](https://img.shields.io/badge/version-0.6.9-blue)
 ![minSdk](https://img.shields.io/badge/minSdk-31-3DDC84?logo=android&logoColor=white)
+![platform](https://img.shields.io/badge/platform-Android%20%7C%20Windows%20%7C%20Linux-2ea44f)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?logo=kotlin&logoColor=white)
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue)
 ![UI](https://img.shields.io/badge/UI-Miuix%20%7C%20MD3E%20%7C%20COUI-8957E5)
 
 </div>
 
-把「跑步」变成一段可编排的轨迹：在高德底图上画好路线，定好速度、步频与心率，GhostRun 负责把模拟定位、步数、心率按秒喂给目标应用——**不闪回真实位置、跑完不断线、路线可精确规划**。
+把「跑步」变成一段可编排的轨迹：在高德底图上画好路线，定好速度、步频与心率，GhostRun 负责把模拟定位、步数、心率按秒喂给目标应用——**不闪回真实位置、跑完不断线、路线可精确规划**。Android 端负责模拟，Windows / Linux 桌面端负责画路线、管理路线库与导入导出。
 
 > 重写自 [Acooldog/fuckschoolrun](https://github.com/Acooldog/fuckschoolrun)（fork 自 [ZCShou/GoGoGo](https://github.com/ZCShou/GoGoGo)），**GPL-3.0**，见 [LICENSE](./LICENSE)。
 
 > [!CAUTION]
 > 仅供合法合规的开发、调试、学习与研究使用。请勿用于作弊、绕过平台规则或其他违法违规用途；使用者自行承担全部后果。
 
-当前版本 `0.6.8`（versionCode 608）· `core` / `editor` / `app` 三模块 · 三套界面皮肤。
+当前版本 `0.6.9`（versionCode 609）· `core` / `editor` / `app` 三模块 · 三套界面皮肤。
 
 ## 特点
 
-- **路线可编排** — 浏览器里的高德底图编辑器：拖点画线、途经点、闭环、多路线库；注入用 WGS-84、显示用 GCJ-02，转换只在 `core` 一处实现。
+- **路线可编排** — Windows / Linux 桌面启动器里的高德底图编辑器：拖点画线、途经点、闭环、多路线库；注入用 WGS-84、显示用 GCJ-02，转换只在 `core` 一处实现。
 - **步频是真的** — 模拟运行时以 40 Hz 分发合成运动事件，按步频节拍产出 `STEP_COUNTER` / `STEP_DETECTOR` 与加速度；LSPosed 模块直接注入目标进程，不依赖假传感器。
 - **心率有模型** — Health Connect 心率按「静息 / 稳态 / 爬升 / 恢复」生理模型拟合，带漂移上限与微扰，不是一条死值。
 - **不断线** — 前台服务 + 墓碑恢复让模拟持续；GNSS 引擎带卫星数、横向与海拔抖动，路线跑完可自动续圈（无限跑）。
 - **三套皮肤** — Miuix（HyperOS 4 风格，默认）/ MD3E（Material 3 Expressive）/ COUI（ColorOS 17，基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit) 17），设置里即时切换，偏好保留到下次启动。
 - **HyperOS 4 适配** — 实况通知（进度 + 暂停 / 停止）、省电策略 / 自启动 / 后台弹出页面的跳转引导、最近任务隐身。
-- **纯本地** — 路线、配置、日志都留在本机；只有地图与搜索走网络，不需要账号。
+- **纯本地** — 路线、配置、日志默认都留在本机（日志可选上传 WebDAV 备份）；只有地图与搜索走网络，不需要账号。
 
 ## 获取
 
-- **自己构建**（推荐）：见下方[快速开始](#快速开始)，产物在 `app/build/outputs/apk/release/`。
+- **自己构建**（推荐）：见下方[快速开始](#快速开始)；Android APK 在 `app/build/outputs/apk/release/`，桌面编辑器在 `editor/build/jpackage/GhostRunEditor/`。
 - **Release 页**：最新正式版在 [Releases](https://github.com/chuncui24/ghostrun/releases)。同一次 Release 同时提供 Android APK（`GhostRun-<版本>-arm64-v8a.apk`）、Windows 编辑器（`GhostRunEditor-<版本>-win-x64.zip`）和 Linux 编辑器（`GhostRunEditor-<版本>-linux-x64.tar.gz`），附 `SHA256SUMS.txt`。
-- **CI 产物**：GitHub → Actions → `Android Build` / `Desktop Editor Build` 最近一次成功运行，下载 `ghostrun-release-arm64`（Release APK）、`ghostrun-editor-windows` 或 `ghostrun-editor-linux`（编辑器产物）。
+- **CI 产物**：GitHub → Actions → `Android Build` / `Desktop Editor Build` 最近一次成功运行，下载 `ghostrun-release-arm64`（Release APK）、`ghostrun-editor-windows` 或 `ghostrun-editor-linux`（编辑器产物，Linux 为 tar.gz）。
 
-对外只发 **release arm64-v8a**，不再发 debug 包。
+Android 对外只发 **release arm64-v8a**，不再发 debug 包；桌面端只发 app-image 绿色包。
 
 ## 快速开始
 
@@ -50,8 +51,12 @@
 | JDK | 21（**不要用 25**：Gradle 9.3.1 启动器 / AGP 9.1.1 会在版本解析上报错） |
 | Android SDK | platform 37 + build-tools 36.x |
 | Gradle | 9.3.1（wrapper 已带，指向腾讯镜像） |
+| 桌面端 | Windows 10+ / Linux x64（X11 或 XWayland） |
 
-`build.cmd` 是 Windows 入口；其它平台改用 `./gradlew check` / `:app:assembleRelease`。`editor` 是纯 JVM 本地服务 + 浏览器前端，任何平台都能跑；`jpackage` 打包支持 Windows 和 Linux（Linux 需在 Linux 上执行，不能跨平台打包）。
+`build.cmd` 是 Windows 入口；Linux / macOS 用 `./gradlew`。`editor` 是纯 JVM 本地服务 + 浏览器前端，任何平台都能跑；`jpackage` 打包支持 Windows 和 Linux（各自在本平台执行，不能跨平台打包）。
+
+> [!IMPORTANT]
+> `gradle.properties` 里钉死了维护者本机的 Windows JDK 路径（`D:/AndroidToolchain/jdk21`）。Linux / macOS 跑 `./gradlew` 必须加 `-Dorg.gradle.java.home="$JAVA_HOME"`，否则会找不到该路径。CI 已统一用这个参数覆盖。
 
 ### 1. 克隆与本地配置
 
@@ -61,13 +66,24 @@ cd ghostrun
 Copy-Item local.properties.example local.properties
 ```
 
-- `sdk.dir` 改成你机器上的 Android SDK 路径；
+Linux / macOS 用 `cp local.properties.example local.properties`。
+
+- `sdk.dir` 改成你机器上的 Android SDK 路径（Windows 需转义，Linux / macOS 直接写绝对路径）；
 - 三个高德 Key 留空也能编译，只是地图不可用（申请见 [CREDENTIALS.md](./CREDENTIALS.md)）。
 
 ### 2. 编译与单测
 
+Windows：
+
 ```powershell
-build.cmd            # = gradlew check：core 218 + editor 14 个单测
+build.cmd            # = gradlew check：core（22 个测试类）+ editor 14 个单测
+```
+
+Linux / macOS：
+
+```bash
+export JAVA_HOME=<JDK 21 路径>
+./gradlew check -Dorg.gradle.java.home="$JAVA_HOME"
 ```
 
 ### 3. 出 Release 包
@@ -76,10 +92,18 @@ build.cmd            # = gradlew check：core 218 + editor 14 个单测
 build.cmd release-v8a   # R8 + 资源裁剪，只出 arm64-v8a
 ```
 
+Linux / macOS：
+
+```bash
+./gradlew :app:assembleRelease -Pghostrun.abi=arm64-v8a -Dorg.gradle.java.home="$JAVA_HOME"
+```
+
 > [!TIP]
 > 不要在 Android Studio 的终端直接跑 `gradlew.bat` —— 它默认的 JBR 是 25，会报 `25.0.4.1`。`build.cmd` 会把 `JAVA_HOME` 指到 JDK 21（`JDK` 环境变量可覆盖，SDK 同理用 `ANDROID_SDK`）。
 
 ### 4. 路线编辑器
+
+Windows：
 
 ```powershell
 build.cmd runHttp                 # API 127.0.0.1:8787，页面 127.0.0.1:8788
@@ -89,8 +113,8 @@ build.cmd :editor:packageEditor   # jpackage 出 Windows app-image（GhostRunEdi
 Linux：
 
 ```bash
-./gradlew :editor:runHttp          # 纯本地服务 + 浏览器，任何带 JDK 21 的发行版都能跑
-./gradlew :editor:packageEditorLinux   # 出 app-image：editor/build/jpackage/GhostRunEditor/bin/GhostRunEditor
+./gradlew :editor:runHttp -Dorg.gradle.java.home="$JAVA_HOME"          # 纯本地服务 + 浏览器
+./gradlew :editor:packageEditorLinux -Dorg.gradle.java.home="$JAVA_HOME"   # 出 app-image：editor/build/jpackage/GhostRunEditor/bin/GhostRunEditor
 ```
 
 `packageEditorLinux` 只能在 Linux 上执行；产物是自带运行时的 `tar.gz` 绿色包。运行需要系统有 `libgl1`、`libx11-6`、`libxext6`、`libxrender1`、`fontconfig`（以及用于打开浏览器的 `xdg-utils`），中文界面建议装 `fonts-noto-cjk`。Wayland 会话通过 XWayland 运行。
@@ -115,16 +139,16 @@ Linux：
 | `auto-release.yml` | PR 合入 `main` | 判断是否有可发版改动、patch +1、推 `vX.Y.Z` tag、dispatch `release.yml` | — |
 | `release.yml` | `v*` tag 或手动 dispatch | 构建 Android APK + Windows / Linux 编辑器，合成**一个** GitHub Release；更新日志按 Android / 桌面端（Windows、Linux）分开，并把 README 版本号回写成该版本 | GitHub Release |
 
-`core/**` 与根 Gradle 配置两端共用，改动时两个编译 workflow 都会跑。纯文档改动（`*.md`、`docs/`、`study/`）不触发编译，也不会发版。高德 Key 从仓库 Secrets 注入：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`；未配置时为空字符串，构建照常、地图不可用。
+`core/**` 与根 Gradle 配置各端共用，改动时两个编译 workflow 都会跑（桌面端在 `windows-latest` / `ubuntu-latest` 两个 job 上分别打包）。纯文档改动（`*.md`、`docs/`、`study/`）不触发编译，也不会发版。高德 Key 从仓库 Secrets 注入：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`；未配置时为空字符串，构建照常、地图不可用。
 
-发版默认自动：PR 合入 `main` 后，只要改到 `app/`、`editor/`、`core/` 任一端，就整体发一个 `vX.Y.Z` Release——Android 与桌面端（Windows、Linux）产物在同一个 Release 里，不再分多个发。README 的版本徽章与「当前版本」行由 `release.yml` 自动回写。手动补发用 `scripts/release.ps1 <版本>`。完整流程、tag 规则和一次性配置见 [docs/release.md](./docs/release.md)。
+发版默认自动：PR 合入 `main` 后，只要改到 `app/`、`editor/`、`core/` 任一端，就整体发一个 `vX.Y.Z` Release——Android 与桌面端（Windows、Linux）产物在同一个 Release 里，不再分多个发。README 的版本徽章与「当前版本」行由 `release.yml` 自动回写。手动补发用 `scripts/release.ps1 <版本>`（Linux 上也可直接打 tag）。完整流程、tag 规则和一次性配置见 [docs/release.md](./docs/release.md)。
 
 ## 模块
 
 | 模块 | 技术栈 | 职责 | 单测 |
 |---|---|---|---|
-| `core` | 纯 JVM Kotlin | 几何、WGS-84 / GCJ-02 转换、路线与 `TrackLibrary`、GNSS 模拟、心率模型、JSON 编解码 | 218（15 个测试类） |
-| `editor` | JVM + 浏览器前端 | 本地 HTTP 服务 + 高德 JS 底图编辑器，jpackage 打包（Windows / Linux） | 14 |
+| `core` | 纯 JVM Kotlin | 几何、WGS-84 / GCJ-02 转换、路线与 `TrackLibrary`、GNSS 模拟、心率模型、JSON 编解码 | 22 个测试类 |
+| `editor` | JVM + 浏览器前端 | 本地 HTTP 服务 + 高德 JS 底图编辑器，jpackage 打包（Windows / Linux） | 14（2 个测试类） |
 | `app` | Android / Compose | 三套皮肤、前台模拟服务、LSPosed 模块（Health Connect 心率、StepProvider 步频）、OOBE 与权限引导 | 0（依赖真机） |
 
 ## 高德 Key
@@ -132,8 +156,8 @@ Linux：
 | 键 | 用途 | 类型 |
 |---|---|---|
 | `AMAP_KEY` | 手机端地图 / 定位 / 搜索 | Android Key，绑包名 `com.ghostrun.app` + SHA1 |
-| `AMAP_WEB_KEY` | 编辑器底图 | Web 端（JS API）Key |
-| `AMAP_WEB_SECURITY_CODE` | 编辑器底图 | JS API v2.0 安全密钥 |
+| `AMAP_WEB_KEY` | 编辑器底图 | Web 端（JS API）Key；可写 `local.properties`，也可在启动器设置里填 |
+| `AMAP_WEB_SECURITY_CODE` | 编辑器底图 | JS API v2.0 安全密钥，存储位置同上 |
 
 申请步骤、绑定关系与换签名后的处理见 [CREDENTIALS.md](./CREDENTIALS.md)。
 
@@ -141,7 +165,8 @@ Linux：
 
 - 仅支持 **Android 12+**（`minSdk 31`）；注入与心率拦截依赖 **root / LSPosed**，部分能力需真机验证。
 - `editor` 的 Linux 包依赖 X11 / XWayland 与 `libGL`（见「路线编辑器」）；GNOME 没有传统托盘时「关窗收进托盘」会置灰，属预期降级。
-- 对外只发 arm64-v8a；需要 v7a 可自行跑 `build.cmd release`（双 ABI）。
+- 桌面端不能交叉打包：Windows 包在 Windows 上打，Linux 包在 Linux 上打。
+- Android 对外只发 arm64-v8a；需要 v7a 可自行跑 `build.cmd release`（Windows，双 ABI）或 `./gradlew :app:assembleRelease`（双 ABI）。
 - 地图与搜索需要自备高德 Key；Key 绑包名 + SHA1，换签名后要重新申请。
 
 ## 文档
@@ -164,7 +189,7 @@ Linux：
 ## 反馈与贡献
 
 - 开工前先读 [AGENTS.md](./AGENTS.md)：一个模块 / 一格目录只由一个人改，公共文件同时只允许一个分支动。
-- 提 Issue 请用仓库模板，附上版本号（设置 → 关于）、机型、Android 版本与复现步骤；视觉问题附截图或录屏。
+- 提 Issue 请用仓库模板，附上版本号（设置 → 关于）、机型、Android 版本与复现步骤；桌面端附系统（Windows / Linux）；视觉问题附截图或录屏。
 - 欢迎提交修复、特性与文档改进；主要贡献者与分工见 [CONTRIBUTORS.md](./CONTRIBUTORS.md)。
 - 仓库自带 `AGENTS.md`，AI 助手（Codex / Claude Code 等）可直接按约束开工。
 

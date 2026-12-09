@@ -13,10 +13,12 @@ status: active
 
 ## 快速开始
 
+Windows（PowerShell）：
+
 ```powershell
 cd <仓库根目录>
 
-.\build.cmd check          # 编译 + 全部测试（core 191 + editor 14）
+.\build.cmd check          # 编译 + 全部测试（core 22 个测试类 + editor 14 个单测）
 .\build.cmd runHttp        # 启动编辑器（本地 HTTP 服务，浏览器访问 127.0.0.1:8788）
 \build.cmd :editor:runLauncher   # 启动通用启动器（起服务 + 自动打开系统浏览器）
 \build.cmd :editor:packageEditor # 用 jpackage 打包 Windows app-image（见下方「编辑器启动器与打包」）
@@ -26,7 +28,21 @@ cd <仓库根目录>
 .\build.cmd release-v8a    # Release APK，仅 arm64-v8a
 ```
 
-**不要直接用 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9.3.1 的启动器不支持，会报 `25.0.4.1` 错误。`build.cmd` 会把 `JAVA_HOME` 指向 JDK 21（默认 `D:\AndroidToolchain\jdk21`，可用环境变量 `JDK` 覆盖，Android SDK 同理用 `ANDROID_SDK` 覆盖）。
+Linux / macOS（Bash）：
+
+```bash
+export JAVA_HOME=<JDK 21 路径>
+
+./gradlew check -Dorg.gradle.java.home="$JAVA_HOME"                  # 编译 + 全部测试
+./gradlew :editor:runHttp -Dorg.gradle.java.home="$JAVA_HOME"        # 起 HTTP 后端（127.0.0.1:8787 / 8788）
+./gradlew :editor:runLauncher -Dorg.gradle.java.home="$JAVA_HOME"    # 通用启动器（Compose 窗口 + 托盘）
+./gradlew :editor:packageEditorLinux -Dorg.gradle.java.home="$JAVA_HOME"  # 只能在 Linux 上执行
+./gradlew :app:assembleRelease -Pghostrun.abi=arm64-v8a -Dorg.gradle.java.home="$JAVA_HOME"
+```
+
+**Windows 不要直接用 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9.3.1 的启动器不支持，会报 `25.0.4.1` 错误。`build.cmd` 会把 `JAVA_HOME` 指向 JDK 21（默认 `D:\AndroidToolchain\jdk21`，可用环境变量 `JDK` 覆盖，Android SDK 同理用 `ANDROID_SDK` 覆盖）。
+
+**Linux / macOS** 没有 `build.cmd`，用 `./gradlew`；仓库里的 `gradle.properties` 钉死了维护者本机的 Windows JDK 路径，必须用 `-Dorg.gradle.java.home="$JAVA_HOME"` 覆盖，否则 Gradle 会报该路径无效。
 
 在 Android Studio 里打开项目时，去
 **File → Settings → Build Tools → Gradle → Gradle JVM**
@@ -46,6 +62,10 @@ cd <仓库根目录>
 
 ```powershell
 Copy-Item <仓库>/local.properties <仓库>/.agents/worktrees/<短名>/local.properties
+```
+
+```bash
+cp <仓库>/local.properties <仓库>/.agents/worktrees/<短名>/local.properties
 ```
 
 另外几点：
@@ -73,7 +93,7 @@ Copy-Item <仓库>/local.properties <仓库>/.agents/worktrees/<短名>/local.pr
 | Android SDK | platform-37 + build-tools 36.0.0/36.1.0 + platform-tools |
 | Gradle | 9.3.1（wrapper 指向腾讯镜像） |
 
-`local.properties` 里已写 `sdk.dir`。
+`local.properties` 里已写 `sdk.dir`。Linux 上不要把本机 JDK 路径写进入库的 `gradle.properties`，统一用 `-Dorg.gradle.java.home` 覆盖。
 
 ## 签名与高德 Key
 
@@ -97,7 +117,7 @@ Copy-Item <仓库>/local.properties <仓库>/.agents/worktrees/<短名>/local.pr
 3. **Web 端 JS API Key**（编辑器底图用）：
    - 类型选「Web端(JS API)」
    - 拿到 Key 和安全密钥 `securityJsCode`
-   - 填进 `local.properties` 的 `AMAP_WEB_KEY=` 和 `AMAP_WEB_SECURITY_CODE=`
+   - 填进 `local.properties` 的 `AMAP_WEB_KEY=` 和 `AMAP_WEB_SECURITY_CODE=`，也可以在桌面启动器的设置页里填
 
 `local.properties` 已有模板（见 `local.properties.example`），**不进版本库**。
 每个开发者用自己的高德 Key；完整说明见仓库根目录的 `CREDENTIALS.md`。
@@ -106,14 +126,14 @@ Copy-Item <仓库>/local.properties <仓库>/.agents/worktrees/<短名>/local.pr
 
 | 模块 | 类型 | 职责 | 测试 |
 |---|---|---|---|
-| `core` | 纯 JVM Kotlin | 几何、坐标转换、路线（`Track` / `TrackLibrary` / 录制 / 校验）、模拟引擎（含 LINKED 真实步频联动）、心率模型、JSON 编解码、GPX / TCX 导入 | **256**（18 个测试类） |
-| `editor` | JVM | 路线编辑器 HTTP 后端（API + 静态前端，用系统浏览器访问） | 14 |
-| `app` | Android | Miuix + MD3E 双主题（`app/src/main/.../ui/{miuix,m3e}`）+ Compose + 高德 SDK + 模拟定位 / 录制前台服务 + LSPosed 模块 | 0（依赖真机/Robolectric） |
+| `core` | 纯 JVM Kotlin | 几何、坐标转换、路线（`Track` / `TrackLibrary` / 录制 / 校验）、模拟引擎（含 LINKED 真实步频联动）、心率模型、JSON 编解码、GPX / TCX 导入 | **22 个测试类** |
+| `editor` | JVM | 路线编辑器 HTTP 后端 + Compose Desktop 启动器（API + 静态前端，用系统浏览器访问） | 14（2 个测试类） |
+| `app` | Android | Miuix + MD3E + COUI 三套主题（`app/src/main/.../ui/{miuix,m3e,coui}`）+ Compose + 高德 SDK + 模拟定位 / 录制前台服务 + LSPosed 模块 | 0（依赖真机） |
 
-`core` 是两端共享的：Android 和桌面用同一套轨迹/坐标/模拟逻辑，避免格式漂移。
+`core` 是各端共享的：Android 和 Windows / Linux 桌面用同一套轨迹/坐标/模拟逻辑，避免格式漂移。
 
-> 测试数量以源码为准：`grep -c "@Test"` 统计 `core/src/test` 为 256、`editor/src/test` 为 14；
-> 历史交接文档里出现过的 112 / 121 / 143 / 170 / 186 / 191 / 9 都是各轮次当时的数字，已过时。
+> 测试数量以源码为准：`core/src/test` 当前 **22 个测试类**、`editor/src/test` 当前 **2 个测试类（14 个用例）**；
+> 历史交接文档里出现过的 112 / 121 / 143 / 170 / 186 / 191 / 218 / 256 / 9 都是各轮次当时的数字，已过时。
 
 ## UI 主题与构建变体（2026-12-06 起）
 
@@ -144,9 +164,9 @@ Copy-Item <仓库>/local.properties <仓库>/.agents/worktrees/<短名>/local.pr
 
 ### 构建类
 
-1. **JDK 版本**：AGP 9.1.1 + Gradle 9.3.1 要 JDK 17+，但 Gradle 启动器不认 JDK 25。用 `build.cmd`。
+1. **JDK 版本**：AGP 9.1.1 + Gradle 9.3.1 要 JDK 17+，但 Gradle 启动器不认 JDK 25。Windows 用 `build.cmd`，Linux / macOS 用 `./gradlew` 并加 `-Dorg.gradle.java.home`。
 2. **工作区路径含中文**：AGP 拒绝构建，`gradle.properties` 里加 `android.overridePathCheck=true`。
-3. **`gradle.properties` 里的路径要转义**：`D\:/AndroidToolchain/jdk21`，否则 Lint 报 `PropertyEscape`。
+3. **`gradle.properties` 里的路径要转义**：`D\:/AndroidToolchain/jdk21`，否则 Lint 报 `PropertyEscape`。Linux 上不要改这一行，用命令行 `-D` 覆盖。
 4. **`signingConfigs` 必须在 `buildTypes` 之前**声明，且不能 `create("debug")`（AGP 9 已自动创建）。
 5. **Gradle 内置 `:test` 在 Kotlin 2.4.x 下有 classpath bug**（`ClassNotFoundException`，class 文件完好）。`core` 和 `editor` 都用自定义 `manualTest` 任务绕开，**新增测试类要手动追加到 `args(...)`**。
 
@@ -205,14 +225,16 @@ SensorHub 优先走 StepProvider（读 prefs，实时、不依赖 WRITE_SECURE_S
 
 ## 编辑器启动器与打包（PR2，去 JFX 化第二步）
 
-editor 现在是纯 HTTP 后端 + 静态前端，用系统浏览器打开。入口与打包：
+editor 现在是纯 HTTP 后端 + 静态前端 + Compose Desktop 启动器，用系统浏览器打开。入口与打包：
 
 | 命令 | 作用 |
 |---|---|
 | `build.cmd runHttp` | 起 API(8787) + 静态(8788)，打印 URL（不自动开浏览器，端口写死） |
-| `build.cmd :editor:runLauncher` | **通用启动器**：端口自适应（8787/8788 被占则递增找空闲）、把实际 API 端口写进 `config.js`、用 `java.awt.Desktop` 自动打开默认浏览器；headless/失败时降级为打印 URL |
+| `build.cmd :editor:runLauncher` | **通用启动器**：端口自适应（8787/8788 被占则递增找空闲）、把实际 API 端口写进 `config.js`；headless/失败时降级为打印 URL |
 | `build.cmd :editor:packageEditor` | 用 JDK 自带 **jpackage** 出 Windows `app-image`（零第三方依赖），产物 `editor/build/jpackage/GhostRunEditor/GhostRunEditor.exe` |
 | `./gradlew :editor:packageEditorLinux` | 用 **jpackage** 出 Linux `app-image`，产物 `editor/build/jpackage/GhostRunEditor/bin/GhostRunEditor`；图标用 `editor/packaging/app-icon.png`（Linux 只接受 PNG） |
+
+Linux 上的命令都要加 `-Dorg.gradle.java.home="$JAVA_HOME"`（原因见「快速开始」）。
 
 启动器条目：`editor/src/main/kotlin/com/ghostrun/editor/Launcher.kt`（`LauncherKt`，`application.mainClass`）；
 `HttpMode.kt` 保留供 `runHttp` 单独使用。资源定位：`-Dghostrun.home=<根目录>`，未设时从工作目录向上找含 `editor/frontend` 的根。
@@ -227,7 +249,7 @@ build.cmd :editor:packageEditor -Dghostrun.jpackage.dest=D:\build\ghostrun-edito
 ```
 
 ```bash
-./gradlew :editor:packageEditorLinux -Dghostrun.jpackage.dest=/tmp/ghostrun-editor
+./gradlew :editor:packageEditorLinux -Dghostrun.jpackage.dest=/tmp/ghostrun-editor -Dorg.gradle.java.home="$JAVA_HOME"
 ```
 
 Linux 的 jpackage 不能跨平台打包，必须在 Linux 上执行；运行依赖 `libgl1`、`libx11-6`、`libxext6`、`libxrender1`、`fontconfig` 与 `xdg-utils`。
@@ -251,16 +273,21 @@ Linux 的 jpackage 不能跨平台打包，必须在 Linux 上执行；运行依
 - 导入成功后自动刷新左侧路线列表、选中新路线并「适应窗口」；不覆盖当前路线。
 - 端点测试在 `editor/src/test/kotlin/com/ghostrun/editor/server/EditorApiHandlerTest.kt`，已登记到 `editor/build.gradle.kts` 的 `manualTest args(...)`。
 
-## Debian 移植
+## Linux 桌面端（Ubuntu / Debian）
 
-代码本身零平台依赖。到 Debian 上：
+代码本身零平台依赖。Linux 上用 JDK 21 自带的 jpackage 打 app-image：
 
 ```bash
-sudo apt install openjdk-21-jre
-# editor 已不再依赖 JavaFX（去 JFX 化），直接起 HTTP 后端即可，浏览器访问 127.0.0.1:8788
-gradle :editor:runHttp
+sudo apt install openjdk-21-jdk   # Ubuntu 24.04+ 自带；Ubuntu 22.04 用 Temurin 21 或自备 JDK 21
+export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+
+./gradlew :editor:packageEditorLinux -Dorg.gradle.java.home="$JAVA_HOME"
+tar -czf GhostRunEditor-linux-x64.tar.gz -C editor/build/jpackage GhostRunEditor
 ```
 
-> 如需单文件启动器/打包 exe，见 `docs/editor-dejfx-migration.md` 的 PR2（jpackage，零第三方依赖）。
+产物是 `editor/build/jpackage/GhostRunEditor/bin/GhostRunEditor`，自带裁剪运行时，解压即用（tar 会保留可执行位）。
+运行依赖 `libgl1`、`libx11-6`、`libxext6`、`libxrender1`、`fontconfig` 与 `xdg-utils`，中文界面建议 `fonts-noto-cjk`；Wayland 会话走 XWayland。
 
-Android 端打包照常，`build.cmd` 换成 shell 脚本、路径改掉即可。
+开发态可以不起 GUI，直接 `./gradlew :editor:runHttp -Dorg.gradle.java.home="$JAVA_HOME"`（浏览器访问 127.0.0.1:8788）。
+
+jpackage 不能跨平台打包：Linux 包只能在 Linux 上打，Windows 包只能在 Windows 上打。Android 端打包不限平台（`./gradlew :app:assembleRelease`）。
