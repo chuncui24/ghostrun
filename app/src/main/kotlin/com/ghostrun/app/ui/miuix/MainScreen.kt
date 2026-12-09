@@ -228,6 +228,8 @@ private val ghostRunExpansionRadius = GhostShapes.control
     7 -> "注入作用域"
     8 -> "隐身"
     9 -> "通知"
+    10 -> "地图与高德 Key"
+    11 -> "备份与恢复"
     else -> "设置"
 }
 
@@ -303,6 +305,8 @@ fun MainScreen(
     onWifiBlockModeChange: (com.ghostrun.app.data.WifiBlockMode) -> Unit = {},
     onHideInRecentsChange: (Boolean) -> Unit = {},
     onNotificationStyleChange: (NotificationStyle) -> Unit = {},
+    /** 备份恢复 / 重置 / 清除本地数据后：重新从磁盘读取设置与路线库。 */
+    onReloadFromPreferences: () -> Unit = {},
     onStart: () -> Unit,
     onPause: () -> Unit = {},
     onResume: () -> Unit = {},
@@ -355,6 +359,7 @@ fun MainScreen(
         onHideInRecentsChange = onHideInRecentsChange,
         onNotificationStyleChange = onNotificationStyleChange,
         onOpenOobe = onOpenOobe,
+        onReloadFromPreferences = onReloadFromPreferences,
     )
 
     fun refreshChecks() {

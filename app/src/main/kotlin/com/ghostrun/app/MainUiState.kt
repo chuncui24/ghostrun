@@ -150,6 +150,13 @@ interface MainUiActions {
     /** 通知样式：实况通知 / 小米超级岛二选一。 */
     fun onNotificationStyleChange(style: NotificationStyle)
 
+    /**
+     * 备份恢复 / 重置设置 / 清除全部本地数据之后：重新从磁盘读取全部设置与路线库。
+     *
+     * 只由设置页「备份与恢复」在写盘完成后调用；普通设置项仍走各自的 setter。
+     */
+    fun reloadFromPreferences()
+
     /** 重新进入首次启动引导（issue #30）。 */
     fun onOpenOobe()
 

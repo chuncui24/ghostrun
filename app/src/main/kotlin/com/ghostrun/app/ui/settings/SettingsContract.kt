@@ -53,4 +53,10 @@ class SettingsActions(
     val onNotificationStyleChange: (NotificationStyle) -> Unit = {},
     /** 重新进入首次启动引导（issue #30）；只重放引导，不改配置。 */
     val onOpenOobe: () -> Unit = {},
+    /**
+     * 备份恢复 / 重置设置 / 清除全部本地数据之后：重新从磁盘读取设置与路线库。
+     *
+     * 只由「备份与恢复」页在写盘成功后调用；普通设置项仍走各自 setter，不走这里。
+     */
+    val onReloadFromPreferences: () -> Unit = {},
 )

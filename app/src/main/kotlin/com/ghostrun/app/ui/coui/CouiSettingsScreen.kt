@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
@@ -112,6 +113,7 @@ internal const val COUI_SETTINGS_STAGE_SCOPE = 7
 internal const val COUI_SETTINGS_STAGE_STEALTH = 8
 internal const val COUI_SETTINGS_STAGE_NOTIFICATION = 9
 internal const val COUI_SETTINGS_STAGE_AMAP = 10
+internal const val COUI_SETTINGS_STAGE_BACKUP = 11
 
 @Composable
 internal fun CouiSettingsScreen(
@@ -164,6 +166,10 @@ internal fun CouiSettingsScreen(
 
         COUI_SETTINGS_STAGE_AMAP -> CouiSettingsSubPage("地图与高德 Key", onBack = { onStageChange(0) }) {
             CouiAmapKeySection()
+        }
+
+        COUI_SETTINGS_STAGE_BACKUP -> CouiSettingsSubPage("备份与恢复", onBack = { onStageChange(0) }) {
+            CouiBackupSection(actions)
         }
 
         else -> CouiSettingsHome(actions, onStageChange, scrollState)
@@ -221,6 +227,10 @@ private fun CouiSettingsHome(
                 Divider()
                 CouiCategoryRow("外观", "界面风格、主题明暗配色", Icons.Filled.Palette) {
                     onStageChange(COUI_SETTINGS_STAGE_APPEARANCE)
+                }
+                Divider()
+                CouiCategoryRow("备份与恢复", "导出设置与路线库，或从备份文件恢复", Icons.Filled.Backup) {
+                    onStageChange(COUI_SETTINGS_STAGE_BACKUP)
                 }
                 Divider()
                 CouiCategoryRow("关于", "应用名称、版本信息与相关入口", Icons.Filled.Settings) {

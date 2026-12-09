@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
@@ -124,7 +125,9 @@ import androidx.compose.foundation.layout.width
  * - stage 7 = 注入作用域（LSPosed 预设勾选 + 自定义包名，#41）
  * - stage 8 = 隐身（最近任务里隐藏本应用）
  * - stage 9 = 通知（实况通知 / 小米超级岛二选一）
- * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观、6 关于、7 注入作用域、8 隐身、9 通知
+ * - stage 10 = 地图与高德 Key（Web Key / securityJsCode 配置，不显示完整 Key）
+ * - stage 11 = 备份与恢复（导出 / 恢复 / 重置设置 / 清除全部本地数据）
+ * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观、6 关于、7 注入作用域、8 隐身、9 通知、10 地图与高德 Key、11 备份与恢复
  *
  * stage 由 MainScreen 持有：系统手势返回与子页左上角按钮都通过
  * onStageChange(0) 退回设置主页，避免手势返回绕过子页层级直接跳首页。
@@ -223,6 +226,10 @@ internal fun MiuixSettingsScreen(
 
         10 -> SettingsSubPage(topPadding = topPadding) {
             AmapKeySection()
+        }
+
+        11 -> SettingsSubPage(topPadding = topPadding) {
+            MiuixBackupSection(actions = actions)
         }
 
         else -> SettingsHome(
@@ -405,6 +412,13 @@ private fun SettingsHome(
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {
+            SettingsCategoryRow(
+                icon = Icons.Filled.Backup,
+                title = "备份与恢复",
+                subtitle = "导出设置与路线库，或从备份文件恢复",
+                modifier = categoryRowModifier(11),
+                onClick = { onOpenCategory(11) },
+            )
             SettingsCategoryRow(
                 icon = Icons.Filled.RocketLaunch,
                 title = "首次启动引导",

@@ -161,6 +161,8 @@ fun MainScreen(
     onWifiBlockModeChange: (com.ghostrun.app.data.WifiBlockMode) -> Unit = {},
     onHideInRecentsChange: (Boolean) -> Unit = {},
     onNotificationStyleChange: (NotificationStyle) -> Unit = {},
+    /** 备份恢复 / 重置 / 清除本地数据后：重新从磁盘读取设置与路线库。 */
+    onReloadFromPreferences: () -> Unit = {},
     onStart: () -> Unit,
     onPause: () -> Unit = {},
     onResume: () -> Unit = {},
@@ -215,6 +217,7 @@ fun MainScreen(
         onHideInRecentsChange = onHideInRecentsChange,
         onNotificationStyleChange = onNotificationStyleChange,
         onOpenOobe = onOpenOobe,
+        onReloadFromPreferences = onReloadFromPreferences,
     )
 
     var currentPage by remember { mutableIntStateOf(0) }

@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Extension
@@ -185,6 +186,10 @@ internal fun M3eSettingsScreen(
             M3eAmapKeySection()
         }
 
+        11 -> M3eSubPage(title = "备份与恢复", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+            M3eBackupSection(actions)
+        }
+
         else -> M3eSettingsHome(
             onOpenCategory = onStageChange,
             onOpenOobe = actions.onOpenOobe,
@@ -214,7 +219,7 @@ private fun M3eSettingsHome(
         // SukiSU Nova 的 MD3E 设置首页：每一类是一段独立 Surface，
         // 外层 24dp、内层 6dp 圆角 + 2dp 缝，比「一张大卡 + 分隔线」更像一摞胶囊。
         M3eSegmentedGroup {
-            M3eSegment(index = 0, count = 9) {
+            M3eSegment(index = 0, count = 10) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Speed,
                     title = "配速",
@@ -222,7 +227,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(1) },
                 )
             }
-            M3eSegment(index = 1, count = 9) {
+            M3eSegment(index = 1, count = 10) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Favorite,
                     title = "心率",
@@ -230,7 +235,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(2) },
                 )
             }
-            M3eSegment(index = 2, count = 9) {
+            M3eSegment(index = 2, count = 10) {
                 M3eCategoryRow(
                     icon = Icons.Filled.GpsFixed,
                     title = "GNSS 仿真噪声",
@@ -238,7 +243,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(3) },
                 )
             }
-            M3eSegment(index = 3, count = 9) {
+            M3eSegment(index = 3, count = 10) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Map,
                     title = "地图与高德 Key",
@@ -246,7 +251,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(10) },
                 )
             }
-            M3eSegment(index = 4, count = 9) {
+            M3eSegment(index = 4, count = 10) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Wifi,
                     title = "反检测（WiFi）",
@@ -254,7 +259,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(4) },
                 )
             }
-            M3eSegment(index = 5, count = 9) {
+            M3eSegment(index = 5, count = 10) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Notifications,
                     title = "通知",
@@ -262,7 +267,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(9) },
                 )
             }
-            M3eSegment(index = 6, count = 9) {
+            M3eSegment(index = 6, count = 10) {
                 M3eCategoryRow(
                     icon = Icons.Filled.VisibilityOff,
                     title = "隐身",
@@ -270,7 +275,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(8) },
                 )
             }
-            M3eSegment(index = 7, count = 9) {
+            M3eSegment(index = 7, count = 10) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Layers,
                     title = "注入作用域",
@@ -278,12 +283,20 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(7) },
                 )
             }
-            M3eSegment(index = 8, count = 9) {
+            M3eSegment(index = 8, count = 10) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Palette,
                     title = "主题设置",
                     subtitle = "界面风格、主题色、配色风格与色彩标准",
                     onClick = { onOpenCategory(5) },
+                )
+            }
+            M3eSegment(index = 9, count = 10) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Backup,
+                    title = "备份与恢复",
+                    subtitle = "导出设置与路线库，或从备份文件恢复",
+                    onClick = { onOpenCategory(11) },
                 )
             }
         }

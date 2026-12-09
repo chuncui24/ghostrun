@@ -255,6 +255,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         }
     }
 
+    /**
+     * 备份恢复 / 重置设置 / 清除全部本地数据之后，重新从 SharedPreferences 读取全部状态。
+     *
+     * 与 [loadTrackLibrary] 的「增量补齐」不同：这里路线库是**整体替换**，
+     * 允许恢复成空库（否则清除本地数据后旧路线还挂在 UI 上）。
+     * 运行态（running / paused / 实时进度）不在这里重置：它属于 Service，
+     * 由 Service 自己的进度通道回写，避免 UI 和服务状态短暂打架。
+     */
+    override fun reloadFromPreferences() {
+        val s = settings
+        _uiState.update {
+            it.copy(
+                config = s.toSimulationConfig(),
+                heartRateStrategy = s.heartRateStrategy,
+                lastEnabledMaxSpeedMps = s.lastEnabledMaxSpeedMps,
+                themeMode = s.themeMode,
+                uiTheme = s.uiTheme,
+                monetEnabled = s.monetEnabled,
+                themeKeyColor = s.themeKeyColor,
+                themePaletteStyle = s.themePaletteStyle,
+                themeColorSpec = s.themeColorSpec,
+                useSatelliteMap = s.useSatelliteMap,
+                wifiBlockMode = s.wifiBlockMode,
+                hideInRecents = s.hideInRecents,
+                notificationStyle = s.notificationStyle,
+            )
+        }
+        val lib = runCatching {
+            TrackJsonCodec.decodeLibrary(s.tracksJson.orEmpty())
+        }.getOrElse { TrackLibrary() }.normalized()
+        _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
+    }
+
     /** 对当前选中路线做变换并落盘；无选中则不操作。 */
     private fun updateActiveTrack(transform: (Track) -> Track) {
         val state = _uiState.value
