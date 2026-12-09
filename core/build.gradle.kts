@@ -51,6 +51,7 @@ val manualTest by tasks.registering(JavaExec::class) {
         "com.ghostrun.core.sim.TrackSimulatorTest",
         "com.ghostrun.core.sim.HeartRateModelTest",
         "com.ghostrun.core.io.TrackJsonCodecTest",
+        "com.ghostrun.core.io.BackupCodecTest",
         "com.ghostrun.core.route.TrackGeometryTest",
         "com.ghostrun.core.route.TrackValidatorTest",
         "com.ghostrun.core.sim.SimulationPrecheckTest",

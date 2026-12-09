@@ -1,0 +1,248 @@
+package com.ghostrun.app.data
+
+import android.content.Context
+import android.net.Uri
+import com.ghostrun.core.io.BackupSettings
+import com.ghostrun.core.io.BackupCodec
+import com.ghostrun.core.io.GhostRunBackup
+import com.ghostrun.core.route.TrackLibrary
+import com.ghostrun.core.io.TrackJsonCodec
+import java.io.IOException
+import java.nio.charset.StandardCharsets
+
+/**
+ * 「备份与恢复」的数据层：把 SharedPreferences + 路线库打包成一份 [GhostRunBackup]，
+ * 以及把备份写回磁盘。UI 只负责文件选择（SAF）与弹窗，所有落盘规则都在这里。
+ *
+ * 设计边界（与截图里的说明一致）：
+ * - 备份**不含**：模拟运行状态、定位残留、TestProvider 残留、权限与 LSPosed 开关、缓存。
+ *   这些是瞬时状态或系统层面，恢复后应保持「当前设备真实状态」，不能拿旧快照覆盖。
+ * - 备份**含**：全部用户设置（配速 / 心率 / GNSS / WiFi / 通知 / 隐身 / 注入作用域 / 外观偏好）
+ *   + 完整路线库（含每条路线的 profile 与当前选中项）。
+ * - 备份**不含**设备级凭证（高德 Web Key / securityJsCode）：它们与包名 + SHA1 绑定，
+ *   换设备后无效，也不该散落到下载目录；重置设置也不清它们。
+ *
+ * 恢复 / 重置的刷新由 [com.ghostrun.app.MainViewModel.reloadFromPreferences] 负责，
+ * 这里只管写入，不碰 UI 状态。
+ */
+class BackupStore(context: Context) {
+
+    private val context = context.applicationContext
+    private val prefs = this.context.getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
+
+    // ---------- 导出 ----------
+
+    /** 生成一份当前快照。路线库直接从 `tracks_json` 读，避免与 ViewModel 的内存态脱节。 */
+    fun createBackup(appVersion: String): GhostRunBackup {
+        val library = runCatching {
+            TrackJsonCodec.decodeLibrary(prefs.getString(SettingsStore.KEY_TRACKS_JSON, null).orEmpty())
+        }.getOrElse { TrackLibrary() }
+
+        val builder = SettingsBuilder()
+        for ((key, value) in prefs.all) {
+            if (key in RUNTIME_KEYS || key in LIBRARY_KEYS || key in CREDENTIAL_KEYS) continue
+            when (value) {
+                is String -> builder.strings[key] = value
+                is Int -> builder.ints[key] = value
+                is Long -> builder.longs[key] = value
+                is Float -> builder.floats[key] = value
+                is Boolean -> builder.booleans[key] = value
+                is Set<*> -> builder.stringSets[key] = value.filterIsInstance<String>()
+                // 其它类型（理论上不存在）跳过：宁可少一项，也不让一次备份失败。
+            }
+        }
+
+        return GhostRunBackup(
+            appVersion = appVersion,
+            createdAt = System.currentTimeMillis(),
+            settings = builder.build(),
+            library = library,
+        )
+    }
+
+    /** 把备份写到 SAF 目标文件。UTF-8 纯文本 JSON，覆盖已有内容。 */
+    fun exportBackup(uri: Uri, backup: GhostRunBackup): Result<Unit> = runCatching {
+        val bytes = BackupCodec.encode(backup).toByteArray(StandardCharsets.UTF_8)
+        val stream = context.contentResolver.openOutputStream(uri, "wt")
+            ?: throw IOException("无法打开备份文件写入流")
+        stream.use { it.write(bytes) }
+    }
+
+    // ---------- 导入 ----------
+
+    /** 读取并校验一份备份；失败时返回「不可能恢复」的原因（给弹窗直接展示）。 */
+    fun readBackup(uri: Uri): Result<GhostRunBackup> = runCatching {
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: throw IOException("无法打开备份文件")
+        val text = stream.use { input ->
+            // 备份是纯文本设置 + 路线，正常几十 KB；挡掉误选的大文件，避免 OOM。
+            // 不用 InputStream.readNBytes：它到 Android 33 才进系统 API，minSdk 31 会崩。
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                total += n
+                if (total > MAX_BACKUP_BYTES) {
+                    throw IOException("备份文件超过 ${MAX_BACKUP_BYTES / 1024 / 1024} MB，不是有效的 GhostRun 备份")
+                }
+                out.write(buffer, 0, n)
+            }
+            String(out.toByteArray(), StandardCharsets.UTF_8)
+        }
+        BackupCodec.decode(text)
+    }
+
+    /**
+     * 把备份写回 SharedPreferences。
+     *
+     * @param restoreSettings 是否恢复设置（会先清掉当前的全部「用户设置」键，再写入备份值，
+     *   否则旧键残留会让恢复结果变成两份配置的混合体）。
+     * @param restoreTracks 是否替换路线库（含当前选中项与兼容用的单条 `track_json`）。
+     *
+     * 恢复设置时**跳过 `ui_theme`**：界面风格是当前设备的显示偏好，跨设备恢复不应该
+     * 把正在用 COUI / MD3E 的用户瞬间踢回 Miuix（页面本身也在这次操作里）。
+     * 其它外观偏好（主题明暗、主题色、配色风格）照常恢复。
+     */
+    fun restore(backup: GhostRunBackup, restoreSettings: Boolean, restoreTracks: Boolean): Result<Unit> =
+        runCatching {
+            if (!restoreSettings && !restoreTracks) return@runCatching
+
+            val editor = prefs.edit()
+            if (restoreSettings) {
+                for (key in userSettingKeys()) {
+                    if (key == SettingsStore.KEY_UI_THEME) continue
+                    editor.remove(key)
+                }
+                writeSettings(editor, backup.settings)
+            }
+            if (restoreTracks) {
+                val lib = backup.library.normalized()
+                editor.putString(SettingsStore.KEY_TRACKS_JSON, TrackJsonCodec.encodeLibrary(lib))
+                val active = lib.activeTrackId
+                if (active != null) {
+                    editor.putString(SettingsStore.KEY_ACTIVE_TRACK_ID, active)
+                } else {
+                    editor.remove(SettingsStore.KEY_ACTIVE_TRACK_ID)
+                }
+                val activeTrack = lib.activeTrack
+                if (activeTrack != null) {
+                    editor.putString(SettingsStore.KEY_TRACK_JSON, TrackJsonCodec.encode(activeTrack))
+                } else {
+                    editor.remove(SettingsStore.KEY_TRACK_JSON)
+                }
+            }
+            if (!editor.commit()) throw IOException("设置写入失败")
+        }
+
+    // ---------- 重置 ----------
+
+    /**
+     * 「重置设置」：只清用户设置键，路线库与 OOBE 完成状态保留。
+     *
+     * 保留 `ui_theme` 的理由同 [restore]；保留 `oobe_completed` 是因为它是「是否看过了」
+     * 的体验状态，重置设置后没必要再强制看一遍引导（想重看有「首次启动引导」入口）。
+     */
+    fun resetSettings(): Result<Unit> = runCatching {
+        val editor = prefs.edit()
+        for (key in userSettingKeys()) {
+            if (key in KEEP_ON_RESET) continue
+            editor.remove(key)
+        }
+        if (!editor.commit()) throw IOException("设置重置失败")
+    }
+
+    /** 「清除全部本地数据」：设置 + 路线库 + 运行态一起清空（等同于首次安装后的状态）。 */
+    fun clearAllData(): Result<Unit> = runCatching {
+        if (!prefs.edit().clear().commit()) throw IOException("本地数据清除失败")
+    }
+
+    // ---------- 内部 ----------
+
+    /** 当前 SharedPreferences 里属于「用户可迁移设置」的键（排除运行态、路线库与凭证）。 */
+    private fun userSettingKeys(): List<String> =
+        prefs.all.keys.filter {
+            it !in RUNTIME_KEYS && it !in LIBRARY_KEYS && it !in CREDENTIAL_KEYS
+        }
+
+    private fun writeSettings(editor: android.content.SharedPreferences.Editor, settings: BackupSettings) {
+        for ((key, value) in settings.strings) editor.putString(key, value)
+        for ((key, value) in settings.ints) editor.putInt(key, value)
+        for ((key, value) in settings.longs) editor.putLong(key, value)
+        for ((key, value) in settings.floats) editor.putFloat(key, value)
+        for ((key, value) in settings.booleans) editor.putBoolean(key, value)
+        for ((key, value) in settings.stringSets) editor.putStringSet(key, value.toSet())
+    }
+
+    /** 收集过程中的可变容器；[build] 时拷贝成不可变 Map 交给 [BackupSettings]。 */
+    private class SettingsBuilder {
+        val strings = LinkedHashMap<String, String>()
+        val ints = LinkedHashMap<String, Int>()
+        val longs = LinkedHashMap<String, Long>()
+        val floats = LinkedHashMap<String, Float>()
+        val booleans = LinkedHashMap<String, Boolean>()
+        val stringSets = LinkedHashMap<String, List<String>>()
+
+        fun build() = BackupSettings(
+            strings = strings.toMap(),
+            ints = ints.toMap(),
+            longs = longs.toMap(),
+            floats = floats.toMap(),
+            booleans = booleans.toMap(),
+            stringSets = stringSets.toMap(),
+        )
+    }
+
+    companion object {
+        /** 备份文件读取上限：16 MB。正常备份几十 KB，超过这个量级一定是误选。 */
+        private const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
+
+        /**
+         * 运行态键：属于 Service / 定位帧的瞬时数据，备份没有意义。
+         * 与 [SettingsStore] 的常量一一对应；新增运行态键时记得同步。
+         */
+        private val RUNTIME_KEYS = setOf(
+            SettingsStore.KEY_DISTANCE,
+            SettingsStore.KEY_STEPS,
+            SettingsStore.KEY_RUNNING,
+            SettingsStore.KEY_PAUSED,
+            SettingsStore.KEY_HEART_RATE,
+            SettingsStore.KEY_LINK_STATUS,
+            SettingsStore.KEY_FRAME_LAT_BITS,
+            SettingsStore.KEY_FRAME_LNG_BITS,
+            SettingsStore.KEY_FRAME_ALT,
+            SettingsStore.KEY_FRAME_BEARING,
+            SettingsStore.KEY_FRAME_SATELLITES,
+            SettingsStore.KEY_FRAME_HDOP,
+            SettingsStore.KEY_FRAME_ACCURACY,
+            SettingsStore.KEY_FRAME_SIGNAL_QUALITY,
+            SettingsStore.KEY_FRAME_FIXED,
+        )
+
+        /** 路线库键：由 [GhostRunBackup.library] 单独承载，不混进设置快照。 */
+        private val LIBRARY_KEYS = setOf(
+            SettingsStore.KEY_TRACK_JSON,
+            SettingsStore.KEY_TRACKS_JSON,
+            SettingsStore.KEY_ACTIVE_TRACK_ID,
+        )
+
+        /** 重置设置时保留的键（理由见 [resetSettings]）。 */
+        private val KEEP_ON_RESET = setOf(
+            SettingsStore.KEY_UI_THEME,
+            SettingsStore.KEY_OOBE_COMPLETED,
+        )
+
+        /**
+         * 设备级凭证（高德 Web Key / securityJsCode）：不进备份、不随恢复覆盖、不随重置清除。
+         *
+         * 理由：Key 与包名 + SHA1 绑定，换设备后用别人的 Key 也不生效；把它写进导出文件
+         * 只会把凭证散落到下载目录。用户要换 Key 走「地图与高德 Key」页的入口。
+         * 键名与 [com.ghostrun.app.ui.map.AmapRuntimeConfig] 内部常量保持一致。
+         */
+        private val CREDENTIAL_KEYS = setOf(
+            "amap_web_key",
+            "amap_web_security_code",
+        )
+    }
+}
