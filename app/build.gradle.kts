@@ -11,6 +11,17 @@ plugins {
 val appVersionName = providers.gradleProperty("ghostrun.versionName").orNull ?: "0.6.0"
 val appVersionCode = providers.gradleProperty("ghostrun.versionCode").orNull?.toIntOrNull() ?: 6
 
+// 可选：首次启动的 Web 端高德 Key 默认值。默认空，运行时导入优先；
+// 只在 CI / 开发者显式注入时生效，不把凭证写进仓库。
+val amapWebKey = providers.gradleProperty("ghostrun.amapWebKey").orNull
+    ?: providers.environmentVariable("AMAP_WEB_KEY").orNull
+    ?: ""
+val amapWebSecurityCode = providers.gradleProperty("ghostrun.amapWebSecurityCode").orNull
+    ?: providers.environmentVariable("AMAP_WEB_SECURITY_CODE").orNull
+    ?: ""
+fun String.asBuildConfigString(): String =
+    "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 // 编译时间戳：写入 versionName 后缀与 BuildConfig，方便在 APK / 应用信息里辨认构建产物。
 //
 // 刻意不做成 `SimpleDateFormat(...).format(Date())`：那会在配置阶段每次求值，
@@ -35,7 +46,7 @@ android {
     namespace = "com.ghostrun.app"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
-    // 按 ABI 拆分，减小单包体积（AMap native 库 ~33MB/23MB）。
+    // 按 ABI 拆分保留既有产物命名；原生 SDK 移除后已没有 per-ABI 的 .so 差异。
     splits {
         abi {
             isEnable = true
@@ -54,11 +65,17 @@ android {
         // 把编译日期时间打进产物（应用信息里可直接看到，如 0.2.0-build.20261128-2120）
         versionNameSuffix = if (buildTimeStamp == "dev") "" else "-build.$buildTimeStamp"
 
-        // 高德 Key 从 local.properties 读，不进版本库
-        manifestPlaceholders["AMAP_KEY"] = localProperty("AMAP_KEY")
+        // 只保留中文/英文资源：app 自身只有默认 values，第三方库（Compose/Miuix 等）
+        // 带进来的其它语言配置统一裁掉。显式列 zh-rCN，避免只写 zh 时简体变体被过滤。
+        resourceConfigurations += listOf("zh-rCN", "zh", "en")
+
         // 构建信息，供应用内 / 诊断读取
         buildConfigField("String", "BUILD_TIME", "\"$buildTimeFull\"")
         buildConfigField("String", "VERSION_NAME_BASE", "\"$appVersionName\"")
+        // 老用户从原生 SDK Key 版本升级过来时，先落一个可用的 Web Key 默认值；
+        // 运行时导入仍然优先，保存过空串则视为用户主动清除。
+        buildConfigField("String", "AMAP_WEB_KEY", amapWebKey.asBuildConfigString())
+        buildConfigField("String", "AMAP_WEB_SECURITY_CODE", amapWebSecurityCode.asBuildConfigString())
     }
 
     // UI 主题：m3e / miuix 已合并为同一 App 内的两套可切换主题，
@@ -68,8 +85,8 @@ android {
     // 注意：AGP 9 已自动创建 debug 签名配置，这里用别的名字覆盖它。
     signingConfigs {
         create("ghost") {
-            // 统一签名：debug 和 release 用同一个 keystore，
-            // 这样高德 Key 绑定的 SHA1 在两个构建类型下一致。
+            // 统一签名：debug 和 release 用同一个 keystore。
+            // 高德已改为 Web 端 Key，不再依赖证书 SHA1；统一签名仍便于覆盖安装。
             //
             // 凭证来源优先级（前者覆盖后者）：
             //   1. local.properties（本机开发，永不入库）
@@ -123,6 +140,9 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // 依赖的版本标记文件和 kotlinx-coroutines 调试探针不参与运行，直接排除。
+        resources.excludes += "META-INF/*.version"
+        resources.excludes += "DebugProbesKt.bin"
         // 高德 3D 地图 .so 默认 STORED；开启 legacy packaging 让其在 APK 中走 ZIP 压缩。
         jniLibs {
             useLegacyPackaging = true
@@ -187,8 +207,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
 
-    // 高德地图：3D 地图 + 定位 + 搜索合包
-    implementation(libs.amap)
+    // 高德地图已迁移到 WebView + JS API 2.0；不再引入原生 3D/定位/搜索 SDK。
 
     // LSPosed / libxposed modern API 102
     compileOnly(libs.libxposed.api)
@@ -237,3 +256,7 @@ fun localProperty(key: String): String {
     }
     return ""
 }
+
+/** 把字符串写成 Kotlin/Java 字符串字面量；Key 里偶尔会有反斜杠/引号。 */
+fun quoted(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""

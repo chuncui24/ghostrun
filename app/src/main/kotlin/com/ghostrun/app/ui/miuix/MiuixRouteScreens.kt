@@ -1,5 +1,10 @@
 package com.ghostrun.app.ui.miuix
 
+import com.ghostrun.app.data.AppUiTheme
+import com.ghostrun.app.ui.map.TrackMapView
+import com.ghostrun.app.ui.map.MapPlaceResult
+import com.ghostrun.app.ui.map.MapPlaceSearchSheet
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -351,6 +356,10 @@ internal fun MiuixRouteEditorScreen(
     var notice by remember { mutableStateOf<EditorNotice?>(EditorNotice("点选处理方式后按「应用」生效")) }
     var pendingProcess by remember { mutableIntStateOf(-1) }
     var searchQuery by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchLoading by remember { mutableStateOf(false) }
+    var searchResults by remember { mutableStateOf<List<MapPlaceResult>>(emptyList()) }
+    var searchError by remember { mutableStateOf<String?>(null) }
     var cameraTarget by remember { mutableStateOf<GeoPoint?>(null) }
 
     fun rememberCurrent() {
@@ -374,14 +383,19 @@ internal fun MiuixRouteEditorScreen(
     }
 
     fun doSearch() {
-        if (searchQuery.isNotBlank()) {
-            LocationSearchHelper.search(context, searchQuery) { point, note ->
-                if (point != null) {
-                    cameraTarget = point
-                    notice = EditorNotice("已定位：$note")
-                } else {
-                    notice = EditorNotice(note ?: "未找到目标地点")
-                }
+        if (searchQuery.isBlank()) return
+        searchOpen = true
+        searchLoading = true
+        searchResults = emptyList()
+        searchError = null
+        LocationSearchHelper.searchPlaces(context, searchQuery) { results, error ->
+            searchLoading = false
+            if (results != null) {
+                searchResults = results
+                searchError = null
+                if (results.isEmpty()) searchError = "没有找到匹配的地点"
+            } else {
+                searchError = error ?: "搜索失败，请稍后重试"
             }
         }
     }
@@ -445,7 +459,7 @@ internal fun MiuixRouteEditorScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        AMapTrackView(
+        TrackMapView(
             track = track,
             modifier = Modifier
                 .fillMaxSize()
@@ -472,6 +486,23 @@ internal fun MiuixRouteEditorScreen(
                 }
             },
         )
+
+        if (searchOpen) {
+            MapPlaceSearchSheet(
+                theme = AppUiTheme.MIUIX,
+                results = searchResults,
+                loading = searchLoading,
+                error = searchError,
+                onPick = { result ->
+                    cameraTarget = result.point
+                    searchQuery = result.name
+                    searchOpen = false
+                    notice = EditorNotice("已定位：${result.name}")
+                },
+                onRetry = { doSearch() },
+                onDismiss = { searchOpen = false },
+            )
+        }
 
         // 顶部操作栏：返回键并入面板，一张玻璃卡承载标题/摘要/保存 + 搜索/底图。
         // 面板下垫一层 OS4 surface 渐变，地图上滑时顶部不会直接切断（和列表页的渐进模糊同视觉）。
@@ -773,3 +804,4 @@ internal fun MapLayerTogglePill(
         },
     )
 }
+

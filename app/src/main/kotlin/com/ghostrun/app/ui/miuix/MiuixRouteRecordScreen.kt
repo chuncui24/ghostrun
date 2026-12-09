@@ -1,5 +1,7 @@
 package com.ghostrun.app.ui.miuix
 
+import com.ghostrun.app.ui.map.TrackMapView
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -145,7 +147,7 @@ internal fun MiuixRouteRecordScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        AMapTrackView(
+        TrackMapView(
             track = previewTrack,
             currentLocation = recordingState.currentLocation,
             currentLocationTitle = "当前真实位置",

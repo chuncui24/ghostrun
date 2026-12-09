@@ -8,24 +8,28 @@
 | 键 | 必填 | 用途 | 说明 |
 |---|---|---|---|
 | `sdk.dir` | 是 | Android SDK 路径 | Windows 下反斜杠要转义，如 `D\:\\AndroidToolchain\\sdk`；Linux / macOS 直接写绝对路径，如 `/opt/android-sdk` |
-| `AMAP_KEY` | 否 | 手机端高德 SDK（地图/定位/搜索） | Android 平台 Key，由 `app/build.gradle.kts` 注入 `AndroidManifest` 的 `${AMAP_KEY}` 占位符 |
-| `AMAP_WEB_KEY` | 否 | 编辑器底图（浏览器 / 启动器） | Web 端（JS API）Key；可写在 `local.properties`，也可在桌面启动器设置里填，存到用户配置目录 |
-| `AMAP_WEB_SECURITY_CODE` | 否 | 编辑器底图安全密钥 | 高德 JS API v2.0 起强制，缺失则地图白屏；存储位置同上 |
+| `AMAP_WEB_KEY` | 否 | 桌面编辑器底图；Android 运行时导入 | Web 端（JS API）Key；桌面可写 `local.properties` 或启动器设置，Android 在 App 内导入，不再编译期注入 |
+| `AMAP_WEB_SECURITY_CODE` | 否 | 对应安全密钥 | 高德 JS API 起强制，缺失则地图白屏 |
+| `AMAP_WEB_KEY_ANDROID` | 否 | Android WebView 专用（优先） | 不想和桌面共用配额时单独申请 |
+| `AMAP_WEB_SECURITY_CODE_ANDROID` | 否 | Android 专用安全密钥 | 与 `AMAP_WEB_KEY_ANDROID` 配套 |
+| `AMAP_WEB_SERVICE_KEY` | 否 | 无地图页时的 REST 地理编码 | 「Web服务」类型 Key，和 JS API Key 不同 |
 | `KEYSTORE_PASSWORD` | 否 | 签名 keystore 口令 | 不填时回退到默认自用值（见 `local.properties.example`） |
 | `KEY_ALIAS` | 否 | 签名 key 别名 | 同上 |
 
-API Key 留空时项目照样能编译、单测照样能跑，只是地图相关功能不可用（编辑器会走离线模式）。
+API Key 留空时项目照样能编译、单测照样能跑，只是地图相关功能不可用。
 
 桌面端的高德 Key 读取顺序：启动器设置 → `local.properties`。设置文件在 Windows `%APPDATA%\GhostRun\launcher.properties`、
 Linux `$XDG_CONFIG_HOME/GhostRun/launcher.properties`（缺省 `~/.config/GhostRun`）。
 
-## 2. 申请高德 Key
+## 2. 申请高德 Key（WebView / JS API）
 
 1. 打开 <https://lbs.amap.com> → 控制台 → 应用管理 → 创建应用。
-2. **Android 平台 Key**：包名填 `com.ghostrun.app`，SHA1 填你的签名证书指纹（见第 3 节）。填进 `AMAP_KEY`。
-3. **Web 端（JS API）Key**：创建后拿到 Key 与「安全密钥 securityJsCode」。分别填进 `AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`。
+2. **Web 端（JS API）Key**：创建后拿到 Key 与「安全密钥 securityJsCode」。分别填进 `AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`。
+3. 如需 Android 独立配额，再申请一个 Web 端 Key，填 `AMAP_WEB_KEY_ANDROID` / `AMAP_WEB_SECURITY_CODE_ANDROID`。
+4. 可选 **Web 服务 Key**：类型选「Web服务」，填 `AMAP_WEB_SERVICE_KEY`，只在没有地图页时走 REST 地理编码。
 
-高德 Key 绑定包名 + SHA1；同一台机器上换签名必须去控制台更新，否则地图会拒绝加载。
+Android 地图已不再使用「Android 平台 Key」，不需要绑定包名 + SHA1；Web 端 Key 的安全边界是
+控制台域名白名单（Android 虚拟源 `appassets.androidplatform.net`、桌面 `127.0.0.1`）+ 配额。
 
 ## 3. 签名与 SHA1
 
@@ -43,7 +47,8 @@ keytool -genkeypair -v -keystore keystore/ghostrun.jks -alias ghostrun \
 keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
 ```
 
-把输出的 SHA1 填到高德控制台的 Android Key 绑定里，同时把 `KEYSTORE_PASSWORD` / `KEY_ALIAS` 写进 `local.properties`。
+把输出的 SHA1 填到仍需要 Android 平台 Key 的服务里；只跑 WebView 地图不需要这一步。
+同时把 `KEYSTORE_PASSWORD` / `KEY_ALIAS` 写进 `local.properties`。
 想用别的文件/别名，改 `app/build.gradle.kts` 中 `storeFile` / `keyAlias` 的默认值即可。
 
 ## 4. 给协作的人
@@ -51,7 +56,7 @@ keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
 - 私有仓库：在 GitHub 仓库 Settings → Collaborators 邀请对方，对方用 `gh auth login` 或 PAT clone。
 - 每个人的 `local.properties` 各自填写，**不要**提交任何人的 Key。
 - 桌面端的配置 / 数据目录：Windows `%APPDATA%\GhostRun` + `%LOCALAPPDATA%\GhostRun\data`；Linux `$XDG_CONFIG_HOME/GhostRun` + `$XDG_DATA_HOME/GhostRun/data`。
-- 如果需要免 Key 直接跑的安装包，另外单独发 APK（不要放进仓库：APK 里会烧进构建者的高德 Key）。
+- 如果需要免 Key 直接跑的安装包，另外单独发 APK（不要放进仓库：APK 里会烧进构建者的 Web Key / securityJsCode）。
 
 ## 5. 如果 Key / keystore 泄漏了
 

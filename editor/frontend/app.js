@@ -74,6 +74,37 @@
     return data;
   }
 
+  // ---------- 高德 Web Key 导入 ----------
+  function setupAmapKey() {
+    const mask = $('amapKeyMask');
+    const keyInput = $('amapKeyInput');
+    const secInput = $('amapSecInput');
+    const open = async () => {
+      try {
+        const cfg = await api('GET', '/amap-config');
+        keyInput.value = '';
+        secInput.value = '';
+        keyInput.placeholder = cfg.keyConfigured
+          ? ('已配置（末四位 ' + (cfg.keySuffix || '') + '），重新输入可覆盖')
+          : '请输入 Web 端 Key';
+      } catch (_) { /* 配置读不到也允许直接填 */ }
+      mask.classList.add('open');
+      keyInput.focus();
+    };
+    $('btnAmapKey').addEventListener('click', open);
+    $('btnAmapCancel').addEventListener('click', () => mask.classList.remove('open'));
+    mask.addEventListener('click', (e) => { if (e.target === mask) mask.classList.remove('open'); });
+    $('btnAmapSave').addEventListener('click', async () => {
+      const key = keyInput.value.trim();
+      const sec = secInput.value.trim();
+      if (!key || !sec) { msg('Key 和 securityJsCode 都不能为空', 'err'); return; }
+      try {
+        await api('PUT', '/amap-config', { key, securityCode: sec });
+        location.reload();
+      } catch (e) { msg('保存高德 Key 失败：' + e.message, 'err'); }
+    });
+  }
+
   // ---------- 路线列表 ----------
   async function refreshTracks() {
     try {
@@ -1147,6 +1178,7 @@
     } catch (_) { /* 忽略 */ }
 
     initMap();
+    setupAmapKey();
     await refreshTracks();
 
     // 默认载入第一条，或示例

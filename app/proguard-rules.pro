@@ -17,7 +17,7 @@
     public static ** valueOf(java.lang.String);
 }
 
-# 保留 native 方法名：高德 SDK / androidx.graphics.path 靠 JNI 符号匹配。
+# 保留 native 方法名：androidx.graphics.path 等库靠 JNI 符号匹配。
 -keepclasseswithmembernames class * {
     native <methods>;
 }
@@ -41,14 +41,6 @@
 -keep class * extends io.github.libxposed.api.XposedModule { *; }
 
 # ---------------------------------------------------------------------------
-# 高德 SDK（按类名反射 + JNI 回调 + assets 资源索引）
-# ---------------------------------------------------------------------------
--keep class com.amap.api.** { *; }
--keep class com.autonavi.** { *; }
--keep class com.loc.** { *; }
--keep class com.aps.** { *; }
-
-# ---------------------------------------------------------------------------
 # 本项目：core / data —— 不需要任何 keep（2026-12-06 移除）
 # ---------------------------------------------------------------------------
 # 这里原本有 5 条整包 keep：
@@ -70,8 +62,6 @@
 #     通用 enum 规则覆盖（-keepclassmembers enum * { values(); valueOf(String); }）。
 #
 # 所以这 5 条是纯粹的浪费，删掉后 R8 可以正常摇树。
-# 注意：**不要**因此去动上面 com.amap.** / com.autonavi.** 那几条——
-# 高德 SDK 内部按类名反射 + JNI 回调 + assets 资源索引，收窄会导致地图白屏。
 
 # StepProvider 通过 ContentProvider.call(methodName, ...) 暴露跨进程状态。
 -keep class com.ghostrun.app.provider.StepProvider { *; }
@@ -80,11 +70,3 @@
 -keep class com.ghostrun.app.GhostRunApp { *; }
 -keep class com.ghostrun.app.MainActivity { *; }
 -keep class com.ghostrun.app.service.** { *; }
-
-# ---------------------------------------------------------------------------
-# 高德合包可选依赖：这两个类不在 3dmap-location-search 里，运行时走降级路径。
-# R8 生成的建议见 app/build/outputs/mapping/release/missing_rules.txt。
-# 只精确豁免这两个类，不要扩大到整个 com.amap.** / net.jafama.**。
-# ---------------------------------------------------------------------------
--dontwarn com.amap.ams.gnss.GnssSoftLocator
--dontwarn net.jafama.FastMath

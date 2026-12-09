@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RocketLaunch
@@ -70,6 +71,10 @@ import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
+import com.ghostrun.app.ui.import.MiuixAmapKeyDialog
+import com.ghostrun.app.ui.import.amapKeyStatus
+import com.ghostrun.app.ui.import.amapSecurityStatus
+import com.ghostrun.app.ui.map.AmapRuntimeConfig
 import com.ghostrun.app.ui.theme.ghostColorSpecs
 import com.ghostrun.app.ui.theme.ghostKeyColorOptions
 import com.ghostrun.app.ui.theme.ghostPaletteStyles
@@ -216,6 +221,10 @@ internal fun MiuixSettingsScreen(
             )
         }
 
+        10 -> SettingsSubPage(topPadding = topPadding) {
+            AmapKeySection()
+        }
+
         else -> SettingsHome(
             onOpenCategory = onStageChange,
             onOpenAbout = onOpenAbout,
@@ -226,6 +235,62 @@ internal fun MiuixSettingsScreen(
             bottomPadding = bottomPadding,
             categoryRowModifier = categoryRowModifier,
             aboutRowModifier = aboutRowModifier,
+        )
+    }
+}
+
+/**
+ * 地图与高德 Key：入口在设置主页，内容页只展示「是否已配置」和尾号，不显示完整 Key。
+ */
+@Composable
+private fun AmapKeySection() {
+    val context = LocalContext.current
+    var showDialog by remember { mutableStateOf(false) }
+    val key = AmapRuntimeConfig.key
+    val securityCode = AmapRuntimeConfig.securityCode
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            BasicComponent(
+                title = "Web Key",
+                summary = amapKeyStatus(key),
+            )
+            BasicComponent(
+                title = "安全密钥 securityJsCode",
+                summary = amapSecurityStatus(securityCode),
+            )
+            BasicComponent(
+                title = "导入 / 修改高德 Key",
+                summary = "保存后地图会自动重新加载",
+                onClick = { showDialog = true },
+                endActions = {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+            )
+        }
+        Text(
+            text = "手机端使用高德 JS API 2.0，必须同时配置 Web Key 和 securityJsCode。" +
+                "如果控制台启用了域名白名单，需要允许 WebView 的虚拟源域名 appassets.androidplatform.net。",
+            color = MiuixTheme.colorScheme.onSurfaceSecondary,
+            fontSize = MiuixTheme.textStyles.body2.fontSize,
+        )
+    }
+
+    if (showDialog) {
+        MiuixAmapKeyDialog(
+            show = true,
+            initialKey = key,
+            initialSecurityCode = securityCode,
+            onDismiss = { showDialog = false },
+            onSave = { newKey, newSecurityCode ->
+                AmapRuntimeConfig.save(context, newKey, newSecurityCode)
+                showDialog = false
+            },
         )
     }
 }
@@ -285,6 +350,13 @@ private fun SettingsHome(
                 subtitle = "卫星数、横向与海拔抖动、抖动方向",
                 modifier = categoryRowModifier(3),
                 onClick = { onOpenCategory(3) },
+            )
+            SettingsCategoryRow(
+                icon = Icons.Filled.Map,
+                title = "地图与高德 Key",
+                subtitle = "Web JS API Key、安全密钥与域名白名单说明",
+                modifier = categoryRowModifier(10),
+                onClick = { onOpenCategory(10) },
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.Wifi,

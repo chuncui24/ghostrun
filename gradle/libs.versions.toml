@@ -79,10 +79,7 @@ kotlin-test-junit = { group = "org.jetbrains.kotlin", name = "kotlin-test-junit"
 # org.json：Android 端自带，JVM 桌面端要显式引入
 org-json = { group = "org.json", name = "json", version = "20240303" }
 
-# 高德地图官方合包：3D 地图 + 定位 + 搜索，一条依赖全有。
-# 版本号是三个子 SDK 的拼接（3dmap_loc_search），Maven Central 上 2026-10 还在更新。
-# 坐标系：高德全线 GCJ-02，和 core 的 CoordTransform 对得上。
-amap = { group = "com.amap.api", name = "3dmap-location-search", version = "11.3.100_loc11.3.101_sea9.8.1" }
+# 高德地图已迁移到 WebView + JS API 2.0；不再引入原生 3D/定位/搜索 SDK。
 
 # libxposed: modern Xposed API 102
 libxposed-api = { group = "io.github.libxposed", name = "api", version.ref = "libxposedApi" }

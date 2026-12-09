@@ -6,7 +6,7 @@
          本应用 minSdk 31：33 以下自动退化为不透明材质，这里只解除清单合并限制。 -->
     <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
 
-    <!-- 网络：高德地图瓦片、地点搜索与网络状态判断。
+    <!-- 网络：高德 JS API 地图瓦片、地点搜索与网络状态判断。
          CHANGE_WIFI_STATE 之前声明了但从未调用：SYSTEM_OFF 走 su/svc，
          读 WiFi 状态只需要 ACCESS_WIFI_STATE。 -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -89,17 +89,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.GhostRun"
         android:usesCleartextTraffic="false">
-
-        <!-- 高德地图 Key（从 local.properties 的 AMAP_KEY 读入） -->
-        <meta-data
-            android:name="com.amap.api.v2.apikey"
-            android:value="${AMAP_KEY}" />
-
-        <!-- 高德定位服务，必须声明 -->
-        <service
-            android:name="com.amap.api.location.APSService"
-            android:enabled="true"
-            android:exported="true" />
 
         <!-- LSPosed / Xposed 模块元数据 -->
         <meta-data

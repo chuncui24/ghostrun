@@ -13,18 +13,21 @@
 ## Linux 示例：sdk.dir=/opt/android-sdk
 sdk.dir=D\:\\AndroidToolchain\\sdk
 
-## ---------------- 高德地图 ----------------
+## ---------------- 高德地图（WebView / JS API） ----------------
 ## 1. 去 https://lbs.amap.com 控制台创建应用
-## 2. 「Android 平台」Key：包名填 com.ghostrun.app，
-##    SHA1 填你自己的 keystore 的指纹（默认 keystore 是
-##    keystore/ghostrun.jks，指纹见 CREDENTIALS.md）
-## 3. 「Web端(JS API)」Key：拿 Key + 安全密钥 securityJsCode
+## 2. 「Web端(JS API)」Key：拿 Key + 安全密钥 securityJsCode
+##    手机端 WebView 与桌面编辑器共用；如需隔离配额，可单独申请
+##    AMAP_WEB_KEY_ANDROID + AMAP_WEB_SECURITY_CODE_ANDROID。
+## 3. 可选「Web服务」Key：没有地图页时 LocationSearchHelper 走 REST 地理编码；
+##    不填则只在有地图页时用 JS Geocoder。
 ##
-## 三个值留空也能编译；只是手机端地图/编辑器底图不可用。
+## 三个 JS 值留空也能编译；只是手机端地图/编辑器底图不可用。
 ## 桌面端也可以在启动器设置里填 Web Key（存到用户配置目录，不写进仓库）。
-AMAP_KEY=
 AMAP_WEB_KEY=
 AMAP_WEB_SECURITY_CODE=
+AMAP_WEB_KEY_ANDROID=
+AMAP_WEB_SECURITY_CODE_ANDROID=
+AMAP_WEB_SERVICE_KEY=
 
 ## ---------------- 签名 ----------------
 ## 签名口令默认走 keystore/ghostrun.jks（debug/release 共用），

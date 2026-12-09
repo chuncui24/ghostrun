@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RocketLaunch
@@ -80,6 +81,10 @@ import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
+import com.ghostrun.app.ui.import.M3eAmapKeyDialog
+import com.ghostrun.app.ui.import.amapKeyStatus
+import com.ghostrun.app.ui.import.amapSecurityStatus
+import com.ghostrun.app.ui.map.AmapRuntimeConfig
 import com.ghostrun.app.ui.theme.ghostColorSpecs
 import com.ghostrun.app.ui.theme.ghostPaletteStyles
 import com.ghostrun.app.ui.scope.M3eScopeSelector
@@ -176,6 +181,10 @@ internal fun M3eSettingsScreen(
             M3eNotificationSection(state, actions)
         }
 
+        10 -> M3eSubPage(title = "地图与高德 Key", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+            M3eAmapKeySection()
+        }
+
         else -> M3eSettingsHome(
             onOpenCategory = onStageChange,
             onOpenOobe = actions.onOpenOobe,
@@ -205,7 +214,7 @@ private fun M3eSettingsHome(
         // SukiSU Nova 的 MD3E 设置首页：每一类是一段独立 Surface，
         // 外层 24dp、内层 6dp 圆角 + 2dp 缝，比「一张大卡 + 分隔线」更像一摞胶囊。
         M3eSegmentedGroup {
-            M3eSegment(index = 0, count = 8) {
+            M3eSegment(index = 0, count = 9) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Speed,
                     title = "配速",
@@ -213,7 +222,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(1) },
                 )
             }
-            M3eSegment(index = 1, count = 8) {
+            M3eSegment(index = 1, count = 9) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Favorite,
                     title = "心率",
@@ -221,7 +230,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(2) },
                 )
             }
-            M3eSegment(index = 2, count = 8) {
+            M3eSegment(index = 2, count = 9) {
                 M3eCategoryRow(
                     icon = Icons.Filled.GpsFixed,
                     title = "GNSS 仿真噪声",
@@ -229,7 +238,15 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(3) },
                 )
             }
-            M3eSegment(index = 3, count = 8) {
+            M3eSegment(index = 3, count = 9) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Map,
+                    title = "地图与高德 Key",
+                    subtitle = "Web JS API Key、安全密钥与域名白名单说明",
+                    onClick = { onOpenCategory(10) },
+                )
+            }
+            M3eSegment(index = 4, count = 9) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Wifi,
                     title = "反检测（WiFi）",
@@ -237,7 +254,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(4) },
                 )
             }
-            M3eSegment(index = 4, count = 8) {
+            M3eSegment(index = 5, count = 9) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Notifications,
                     title = "通知",
@@ -245,7 +262,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(9) },
                 )
             }
-            M3eSegment(index = 5, count = 8) {
+            M3eSegment(index = 6, count = 9) {
                 M3eCategoryRow(
                     icon = Icons.Filled.VisibilityOff,
                     title = "隐身",
@@ -253,7 +270,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(8) },
                 )
             }
-            M3eSegment(index = 6, count = 8) {
+            M3eSegment(index = 7, count = 9) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Layers,
                     title = "注入作用域",
@@ -261,7 +278,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(7) },
                 )
             }
-            M3eSegment(index = 7, count = 8) {
+            M3eSegment(index = 8, count = 9) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Palette,
                     title = "主题设置",
@@ -353,6 +370,51 @@ private fun M3eCategoryRow(
 // ---------------------------------------------------------------------------
 // 分类 1：配速
 // ---------------------------------------------------------------------------
+
+@Composable
+private fun M3eAmapKeySection() {
+    val context = LocalContext.current
+    var showDialog by remember { mutableStateOf(false) }
+    val key = AmapRuntimeConfig.key
+    val securityCode = AmapRuntimeConfig.securityCode
+
+    M3eSegmentedGroup {
+        M3eSegment(index = 0, count = 3) {
+            M3eRow(title = "Web Key", subtitle = amapKeyStatus(key))
+        }
+        M3eSegment(index = 1, count = 3) {
+            M3eRow(title = "安全密钥 securityJsCode", subtitle = amapSecurityStatus(securityCode))
+        }
+        M3eSegment(index = 2, count = 3) {
+            M3eRow(
+                title = "导入 / 修改高德 Key",
+                subtitle = "保存后地图会自动重新加载",
+                onClick = { showDialog = true },
+                trailing = { M3eRowChevron() },
+            )
+        }
+    }
+    Text(
+        text = "手机端使用高德 JS API 2.0，必须同时配置 Web Key 和 securityJsCode。" +
+            "如果控制台启用了域名白名单，需要允许 WebView 的虚拟源域名 appassets.androidplatform.net。",
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = LocalTextStyle.current.merge(M3eType.captionLoose),
+        modifier = Modifier.padding(horizontal = M3eSpace.d8, vertical = M3eSpace.d10),
+    )
+
+    if (showDialog) {
+        M3eAmapKeyDialog(
+            show = true,
+            initialKey = key,
+            initialSecurityCode = securityCode,
+            onDismiss = { showDialog = false },
+            onSave = { newKey, newSecurityCode ->
+                AmapRuntimeConfig.save(context, newKey, newSecurityCode)
+                showDialog = false
+            },
+        )
+    }
+}
 
 @Composable
 private fun M3ePacingSection(

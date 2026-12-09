@@ -22,7 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.ghostrun.app.ui.miuix.AMapTrackView
+import com.ghostrun.app.ui.map.TrackMapView
 import com.ghostrun.app.ui.miuix.defaultRecordedTrackName
 import com.ghostrun.app.ui.miuix.formatDuration
 import com.ghostrun.core.geo.GeoPoint
@@ -128,7 +128,7 @@ internal fun CouiRouteRecordScreen(
             .fillMaxSize()
             .statusBarsPadding(),
     ) {
-        AMapTrackView(
+        TrackMapView(
             track = previewTrack,
             currentLocation = recordingState.currentLocation,
             currentLocationTitle = "当前真实位置",

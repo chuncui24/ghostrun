@@ -1,5 +1,7 @@
 package com.ghostrun.app.ui.miuix
 
+import com.ghostrun.app.ui.map.TrackMapView
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -106,6 +108,12 @@ internal fun MiuixSimulateScreen(
     // 镜头是否跟随当前模拟点；用户一拖地图就自动停跟随，避免和用户抢镜头。
     var followLocation by remember { mutableStateOf(true) }
 
+    // 模拟页不能用「整页 layerBackdrop」直接采 WebView：HyperOS 4 + WebView 160 会在
+    // HWUI 的 WebView Overlay(Vulkan) 绘制路径里触发 SIGTRAP。这里改成给玻璃面板一个
+    // **独立的 Compose 背景层**（地图同色系的纵向渐变），只采这一层，不采 WebView，
+    // 既保住面板的 24px 模糊+噪点材质，也不会把地图的 Vulkan 图层带进采样链。
+    val mapGlassBackdrop = rememberLayerBackdrop()
+
     fun handleStartClick() {
         val report = SimulationPrecheck.inspect(track, config)
         if (report.isClean) {
@@ -116,15 +124,6 @@ internal fun MiuixSimulateScreen(
         }
     }
 
-    // 地图单独录一层玻璃采样：面板再采样这一层，才有真正的背景模糊。
-    // 采样层只包地图、不包面板（面板是兄弟节点），避免自采样递归。
-    val mapBackdrop =
-        if (isRuntimeShaderSupported()) {
-            rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
-        } else {
-            null
-        }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -132,15 +131,27 @@ internal fun MiuixSimulateScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        AMapTrackView(
+        // 玻璃面板的采样源：只画一层 surface 渐变，不包含 WebView。
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(mapGlassBackdrop)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            MiuixTheme.colorScheme.surface,
+                            MiuixTheme.colorScheme.surfaceContainerHigh,
+                        ),
+                    ),
+                ),
+        )
+        TrackMapView(
             track = track,
             currentLocation = currentLocation,
             satelliteMap = satelliteMap,
             followTarget = if (followLocation) currentLocation else null,
             onUserInteract = { followLocation = false },
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (mapBackdrop != null) Modifier.layerBackdrop(mapBackdrop) else Modifier),
+            modifier = Modifier.fillMaxSize(),
         )
 
         // 顶栏与路线编辑页共用一套 A3 面板：返回键、标题/状态、底图切换同卡。
@@ -151,7 +162,7 @@ internal fun MiuixSimulateScreen(
                 .height(180.dp),
         )
         MiuixGlassPanel(
-            backdrop = mapBackdrop,
+            backdrop = mapGlassBackdrop,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -227,7 +238,7 @@ internal fun MiuixSimulateScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             MiuixGlassPanel(
-                backdrop = mapBackdrop,
+                backdrop = mapGlassBackdrop,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -289,7 +300,7 @@ internal fun MiuixSimulateScreen(
             }
 
             MiuixGlassPanel(
-                backdrop = mapBackdrop,
+                backdrop = mapGlassBackdrop,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -300,7 +311,7 @@ internal fun MiuixSimulateScreen(
                         tabs = tabs,
                         selectedIndex = selectedTab,
                         onSelect = { selectedTab = it },
-                        backdrop = mapBackdrop,
+                        backdrop = mapGlassBackdrop,
                         modifier = Modifier.fillMaxWidth(),
                     )
 

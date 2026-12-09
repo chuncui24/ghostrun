@@ -124,12 +124,12 @@ keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
 - [ ] `git log --all --full-history -- keystore/ghostrun.jks` 无输出
 - [ ] 已 force-push 新历史，GitHub 网页上旧 commit / blob URL 打不开
 - [ ] 已向 GitHub Support 提交清缓存请求
-- [ ] 已生成新 keystore、更新高德 Key 的 SHA1 绑定、删除旧高德 Key
+- [ ] 已生成新 keystore、重建高德 Web 端 Key（旧 Key 删除）
 - [ ] `local.properties` / `keystore/` / `*.jks` 重新回到 `.gitignore` 红线
 - [ ] workflow 已改造（无 keystore 时只跑单测 / 降级 debug，或改为 secret 注入）
-- [ ] **已轮换高德 Key**：CI 通过 Secrets 注入（`AMAP_KEY` / `AMAP_WEB_KEY` / `AMAP_WEB_SECURITY_CODE`），
+- [ ] **已轮换高德 Key**：CI 通过 Secrets 注入（`AMAP_WEB_KEY` / `AMAP_WEB_SECURITY_CODE` / 可选 `AMAP_WEB_SERVICE_KEY`），
       私有阶段这些 Key 会随 CI 产物（APK / 桌面端压缩包 zip、tar.gz）与构建日志分发/外泄；转公开前必须到高德控制台
-      **重建/更换这三个 Key**，并更新仓库 Secrets。
+      **重建/更换这些 Web 端 Key**，并更新仓库 Secrets。
 - [ ] **已处理 CI Secrets**：开源后 CI 的 `secrets.AMAP_*` 在 fork 里为空（不注入），确认 workflow 空值时仍能编译；
       视情况删除或重置仓库 Secrets。
 - [ ] 主分支保护 ruleset 已核对生效（Require PR；勿勾 status checks，除非已加 skip-success）

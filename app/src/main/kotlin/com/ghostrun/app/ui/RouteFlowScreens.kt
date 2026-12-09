@@ -56,7 +56,10 @@ import com.ghostrun.app.ui.m3e.M3ePillButton
 import com.ghostrun.app.ui.m3e.M3eRadius
 import com.ghostrun.app.ui.m3e.M3eSpace
 import com.ghostrun.app.ui.m3e.M3eType
-import com.ghostrun.app.ui.miuix.AMapTrackView
+import com.ghostrun.app.data.AppUiTheme
+import com.ghostrun.app.ui.map.MapPlaceResult
+import com.ghostrun.app.ui.map.MapPlaceSearchSheet
+import com.ghostrun.app.ui.map.TrackMapView
 import com.ghostrun.app.ui.miuix.LocationSearchHelper
 import com.ghostrun.app.ui.scope.rememberScopeProcessActions
 import com.ghostrun.core.geo.Geo
@@ -91,6 +94,10 @@ fun RouteEditorScreen(
     var processingNote by remember { mutableStateOf<String?>(null) }
     var selectedProcess by remember { mutableIntStateOf(-1) }
     var searchQuery by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchLoading by remember { mutableStateOf(false) }
+    var searchResults by remember { mutableStateOf<List<MapPlaceResult>>(emptyList()) }
+    var searchError by remember { mutableStateOf<String?>(null) }
     var cameraTarget by remember { mutableStateOf<GeoPoint?>(null) }
     val context = LocalContext.current
 
@@ -132,20 +139,25 @@ fun RouteEditorScreen(
     }
 
     fun doSearch() {
-        if (searchQuery.isNotBlank()) {
-            LocationSearchHelper.search(context, searchQuery) { point, note ->
-                if (point != null) {
-                    cameraTarget = point
-                    processingNote = "已定位: $note"
-                } else {
-                    processingNote = note ?: "未找到目标地点"
-                }
+        if (searchQuery.isBlank()) return
+        searchOpen = true
+        searchLoading = true
+        searchResults = emptyList()
+        searchError = null
+        LocationSearchHelper.searchPlaces(context, searchQuery) { results, error ->
+            searchLoading = false
+            if (results != null) {
+                searchResults = results
+                searchError = null
+                if (results.isEmpty()) searchError = "没有找到匹配的地点"
+            } else {
+                searchError = error ?: "搜索失败，请稍后重试"
             }
         }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        AMapTrackView(
+        TrackMapView(
             track = track,
             satelliteMap = satelliteMap,
             modifier = Modifier.fillMaxSize(),
@@ -162,6 +174,23 @@ fun RouteEditorScreen(
                 }
             },
         )
+
+        if (searchOpen) {
+            MapPlaceSearchSheet(
+                theme = AppUiTheme.MD3E,
+                results = searchResults,
+                loading = searchLoading,
+                error = searchError,
+                onPick = { result ->
+                    cameraTarget = result.point
+                    searchQuery = result.name
+                    searchOpen = false
+                    processingNote = "已定位：${result.name}"
+                },
+                onRetry = { doSearch() },
+                onDismiss = { searchOpen = false },
+            )
+        }
 
         M3eMapPanel(
             modifier = Modifier
@@ -381,7 +410,7 @@ fun RouteSimulateScreen(
             .fillMaxSize()
             .statusBarsPadding(),
     ) {
-        AMapTrackView(
+        TrackMapView(
             track = track,
             currentLocation = currentLocation,
             satelliteMap = satelliteMap,

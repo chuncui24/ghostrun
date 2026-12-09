@@ -4,6 +4,7 @@
 > 来源：ux-v2.md / ux-v3.md / ux-v4.md / ready-vs-todo.md / research-runlink.md / research-lsposed-scope.md / research-libxposed-origin.md / naming-conventions.md。
 > 原则：本文件是 UX 唯一真源；之后的 UI 改动先改这里，再改代码。
 > 构建状态（2026-12-06 更新）：`m3e` / `miuix` productFlavors 已移除，两套 UI 合并为同一 App 内的可切换主题（默认 Miuix）。下文各历史章节中的验证命令与产物路径已改写为当前无 flavor 写法；原记录来自旧 flavor 时期。
+> 地图状态（2026-12-07 更新）：Android 地图已从原生高德 SDK 改为 `WebView + 高德 JS API 2.0`，组件名 `AMapTrackView` → `TrackMapView`；下文提到“原生 MapView / AMapTrackView”的段落描述的是历史实现，当前迁移细节见 [amap-webview-migration-assessment.md](../amap-webview-migration-assessment.md) 第 5 章。
 
 ---
 
