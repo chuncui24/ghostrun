@@ -554,6 +554,31 @@
         state.placeSearch = null;
       }
 
+      var settleTimer = null;
+      function markMapBusy(busy) {
+        if (busy && settleTimer) {
+          clearTimeout(settleTimer);
+          settleTimer = null;
+        }
+        bridgeCall('onMapBusy', busy ? 1 : 0);
+      }
+      function scheduleSettle() {
+        if (settleTimer) clearTimeout(settleTimer);
+        // `complete` 正常会在瓦片加载完后触发；这里只是断网/瓦片缺失时的兜底。
+        settleTimer = setTimeout(function () {
+          settleTimer = null;
+          markMapBusy(false);
+        }, 2500);
+      }
+      state.map.on('movestart', function () {
+        if (!state.programmaticCamera) markMapBusy(true);
+      });
+      state.map.on('zoomstart', function () {
+        if (!state.programmaticCamera) markMapBusy(true);
+      });
+      state.map.on('moveend', scheduleSettle);
+      state.map.on('zoomend', scheduleSettle);
+
       state.map.on('click', function (e) {
         if (!state.clickEnabled || !e || !e.lnglat) return;
         bridgeCall('onMapClick', e.lnglat.getLat(), e.lnglat.getLng());
@@ -565,6 +590,7 @@
         if (!state.programmaticCamera) bridgeCall('onUserInteract');
       });
       state.map.on('complete', function () {
+        markMapBusy(false);
         if (state.ready) return;
         state.ready = true;
         flushQueue();

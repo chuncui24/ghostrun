@@ -181,8 +181,9 @@ internal fun TrackMapView(
         WebViewUnavailable(webViewProblem)
         return
     }
-    val webViewResult = remember(lifecycleOwner, keyRevision, rendererGeneration) {
-        runCatching { createMapWebView(context) }
+    val layerController = remember { MapLayerController() }
+    val webViewResult = remember(lifecycleOwner, keyRevision, rendererGeneration, layerController) {
+        runCatching { createMapWebView(context, layerController) }
     }
     val webView = webViewResult.getOrNull()
     if (webView == null) {
@@ -221,6 +222,7 @@ internal fun TrackMapView(
                 latestOnMapClick.value?.invoke(wgs)
             },
             onUserInteract = { latestOnUserInteract.value?.invoke() },
+            onMapBusyCallback = { busy -> layerController.onMapBusy(busy) },
             onErrorCallback = { code, message ->
                 if (code != "UNKNOWN_COMMAND") error = message.ifBlank { "地图加载失败（$code）" }
             },
@@ -605,8 +607,95 @@ private fun checkWebView(context: android.content.Context): String? = try {
     "读取系统 WebView 版本失败：${t.javaClass.simpleName}: ${t.message.orEmpty()}"
 }
 
+/**
+ * 控制 WebView 的渲染层：
+ * - 静息用软件层，避开 HyperOS 4 + WebView 160 上高德 canvas 标注层整层闪；
+ * - 用户拖动（超过 touchSlop）时切硬件层保证跟手；
+ * - 松手后不立刻切回软件层，而是等 JS 报告地图 `complete`（新瓦片加载完）再切，
+ *   避免「滑完地图正在加载新区块时切软件层」造成的二次卡顿。
+ */
+private class MapLayerController {
+    private var view: WebView? = null
+    private var dragging = false
+    private var mapBusy = false
+    private var downX = 0f
+    private var downY = 0f
+    private var pendingRestore: Runnable? = null
+
+    fun attach(target: WebView) {
+        view = target
+        val touchSlop = android.view.ViewConfiguration.get(target.context).scaledTouchSlop
+        target.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    cancelPendingRestore()
+                    dragging = false
+                    downX = event.x
+                    downY = event.y
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (!dragging &&
+                        (kotlin.math.abs(event.x - downX) > touchSlop ||
+                            kotlin.math.abs(event.y - downY) > touchSlop)
+                    ) {
+                        dragging = true
+                        if (target.layerType != android.view.View.LAYER_TYPE_HARDWARE) {
+                            target.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+                        }
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    scheduleRestore(700L)
+                }
+            }
+            false
+        }
+        target.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: android.view.View) = Unit
+            override fun onViewDetachedFromWindow(v: android.view.View) {
+                cancelPendingRestore()
+            }
+        })
+    }
+
+    /** JS 侧 movestart/zoomstart 置 true，complete（瓦片加载完）置 false。 */
+    fun onMapBusy(busy: Boolean) {
+        mapBusy = busy
+        if (busy) {
+            cancelPendingRestore()
+        } else if (!dragging) {
+            scheduleRestore(500L)
+        }
+    }
+
+    private fun scheduleRestore(delayMs: Long) {
+        val target = view ?: return
+        if (dragging || mapBusy) return
+        if (target.layerType == android.view.View.LAYER_TYPE_SOFTWARE) return
+        cancelPendingRestore()
+        val restore = Runnable {
+            if (view === target && target.layerType != android.view.View.LAYER_TYPE_SOFTWARE) {
+                target.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
+            }
+        }
+        pendingRestore = restore
+        target.postDelayed(restore, delayMs)
+    }
+
+    private fun cancelPendingRestore() {
+        val target = view ?: return
+        pendingRestore?.let { target.removeCallbacks(it) }
+        pendingRestore = null
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
-private fun createMapWebView(context: android.content.Context): WebView =
+private fun createMapWebView(
+    context: android.content.Context,
+    layerController: MapLayerController,
+): WebView =
     WebView(context).apply {
         // 静息固定软件层，避开 HyperOS 4 + WebView 160 透明 canvas 标注层整层闪；
         // 只有确认发生拖动后才临时切硬件层，保证跟手。轻点/程序化相机不动硬件层，
@@ -619,48 +708,7 @@ private fun createMapWebView(context: android.content.Context): WebView =
         isHorizontalScrollBarEnabled = false
         isLongClickable = false
         setOnLongClickListener { true }
-
-        val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
-        var dragging = false
-        var downX = 0f
-        var downY = 0f
-        var restoreSoftware: Runnable? = null
-        setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> {
-                    restoreSoftware?.let { removeCallbacks(it) }
-                    restoreSoftware = null
-                    dragging = false
-                    downX = event.x
-                    downY = event.y
-                }
-                android.view.MotionEvent.ACTION_MOVE -> {
-                    if (!dragging &&
-                        (kotlin.math.abs(event.x - downX) > touchSlop ||
-                            kotlin.math.abs(event.y - downY) > touchSlop)
-                    ) {
-                        dragging = true
-                        if (layerType != android.view.View.LAYER_TYPE_HARDWARE) {
-                            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
-                        }
-                    }
-                }
-                android.view.MotionEvent.ACTION_UP,
-                android.view.MotionEvent.ACTION_CANCEL -> {
-                    if (dragging) {
-                        restoreSoftware?.let { removeCallbacks(it) }
-                        val restore = Runnable {
-                            if (layerType != android.view.View.LAYER_TYPE_SOFTWARE) {
-                                setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
-                            }
-                        }
-                        restoreSoftware = restore
-                        postDelayed(restore, 900L)
-                    }
-                }
-            }
-            false
-        }
+        layerController.attach(this)
 
         settings.apply {
             javaScriptEnabled = true
@@ -1241,6 +1289,7 @@ private class MapBridge(
     private val onReady: () -> Unit,
     private val onMapClick: (GeoPoint) -> Unit,
     private val onUserInteract: () -> Unit,
+    private val onMapBusyCallback: (Boolean) -> Unit,
     private val onErrorCallback: (String, String) -> Unit,
     initialDark: Boolean = false,
 ) : MapSearchHandle {
@@ -1421,6 +1470,11 @@ private class MapBridge(
     @JavascriptInterface
     fun onUserInteract() {
         mainHandler.post { if (!disposed) onUserInteract() }
+    }
+
+    @JavascriptInterface
+    fun onMapBusy(busy: Boolean) {
+        mainHandler.post { if (!disposed) onMapBusyCallback(busy) }
     }
 
     @JavascriptInterface
