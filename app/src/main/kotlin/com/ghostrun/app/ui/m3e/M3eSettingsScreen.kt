@@ -82,6 +82,8 @@ import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
+import com.ghostrun.app.ui.common.DeveloperAvatar
+import com.ghostrun.app.ui.common.ghostRunDevelopers
 import com.ghostrun.app.ui.import.M3eAmapKeyDialog
 import com.ghostrun.app.ui.import.amapKeyStatus
 import com.ghostrun.app.ui.import.amapSecurityStatus
@@ -994,6 +996,20 @@ private fun M3eAboutSection() {
     }
 
     M3eAboutHero()
+
+    M3eSectionLabel("开发者")
+    M3eCard {
+        ghostRunDevelopers.forEachIndexed { index, developer ->
+            if (index > 0) M3eDivider()
+            M3eRow(
+                title = developer.displayName,
+                subtitle = "@" + developer.handle,
+                leading = { DeveloperAvatar(developer = developer, size = 36.dp) },
+                onClick = { uriHandler.openUri(developer.profileUrl) },
+                trailing = { M3eRowChevron() },
+            )
+        }
+    }
 
     M3eSectionLabel("应用")
     M3eCard {

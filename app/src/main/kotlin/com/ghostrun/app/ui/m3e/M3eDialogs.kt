@@ -66,17 +66,23 @@ internal fun M3eConfirmDialog(
     extraActionLabel: String? = null,
     onExtraAction: (() -> Unit)? = null,
     extraActionEnabled: Boolean = true,
+    extraContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(M3eRadius.hero),
         title = { Text(text = title, fontWeight = FontWeight.SemiBold) },
         text = {
-            Text(
-                text = text,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = LocalTextStyle.current.merge(M3eType.body),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(M3eSpace.d12)) {
+                Text(
+                    text = text,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = LocalTextStyle.current.merge(M3eType.body),
+                )
+                if (extraContent != null) {
+                    extraContent()
+                }
+            }
         },
         confirmButton = {
             Row {

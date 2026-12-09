@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -60,8 +61,10 @@ import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackRecorderState
 import com.ghostrun.core.sim.SimulationConfig
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import androidx.compose.ui.state.ToggleableState
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
@@ -71,6 +74,7 @@ import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
+import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -207,6 +211,14 @@ private val ghostRunNavMotion = NavMotion(
         easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f),
     ),
 )
+
+/**
+ * GlassDialog 退场动画的时长（OS4 玻璃弹窗，库内约 300ms）。
+ *
+ * 退出模拟时如果「关弹窗」和「NavDisplay 收起页面」同帧发生，两个动画会叠在一起：
+ * 实机上表现为弹窗还没消失，模拟页已经缩成一张浮在列表上的小卡片。离场前等弹窗退干净。
+ */
+private const val dialogLeaveDelayMs = 300L
 
 /**
  * 无缝（Expansion）唯一的圆角令牌：所有源都声明同一组圆角，容器也按同一半径收敛。
@@ -376,6 +388,8 @@ fun MainScreen(
     var scopeExitBusy by remember { mutableStateOf(false) }
     // true = 这次停止之后还要退出模拟页；false = 只停止、留在页面上。
     var scopeStopExitAfter by remember { mutableStateOf(false) }
+    // 弹窗里的勾选项：默认沿用上次选择（首次为 true）。
+    var scopeKillOnExit by remember { mutableStateOf(SettingsStore(scopeExitContext).scopeKillOnExit) }
 
     // miuix-nav 内存栈：NavDisplay 的唯一真源。contentKey 由路由值本身决定，
     // 所以同一个路由值不能在栈里出现两次（否则 reconcile 会抛 IllegalArgumentException）。
@@ -539,7 +553,11 @@ fun MainScreen(
             onStop()
             scopeExitBusy = false
             scopeExitPrompt = false
-            if (leavePage) nav.pop()
+            if (leavePage) {
+                // 先让 GlassDialog 退场，再 pop；同帧执行会和 NavDisplay 的收起转场打架。
+                delay(dialogLeaveDelayMs)
+                nav.pop()
+            }
         }
     }
 
@@ -1063,9 +1081,9 @@ fun MainScreen(
                     dialogStyle = TrackImportDialogStyle.MIUIX,
                 )
 
-                // 退出模拟确认（issue #33）：点遮罩 = 取消（留在模拟页），
-                // 只有点底部动作才真正退出，所以这里不能用 MiuixConfirmDialog
-                // （它把遮罩和 dismiss 按钮合并成同一个 onDismissRequest）。
+                // 退出模拟确认（issue #33）：
+                // - 勾选框决定「是否同时结束作用域进程」，选择会落盘、下次沿用；
+                // - 底部只有「取消 / 结束模拟」两个按钮，长文案不再挤在按钮里。
                 GlassDialog(
                     show = scopeExitPrompt,
                     title = if (scopeStopExitAfter) "结束模拟" else "停止模拟",
@@ -1076,20 +1094,48 @@ fun MainScreen(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = "停止后真实定位会立即恢复。目标 App 如果还在运行，会看到坐标从模拟点跳回真实点（可能被判为异常）。\n\n建议同时结束作用域进程；没有 root 时会退化为只结束后台进程。",
+                            text = "停止后真实定位会立即恢复。目标 App 如果还在运行，会看到坐标从模拟点跳回真实点（可能被判为异常）。",
                             color = MiuixTheme.colorScheme.onSurfaceSecondary,
                             fontSize = MiuixTheme.textStyles.body1.fontSize,
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !scopeExitBusy) {
+                                    val next = !scopeKillOnExit
+                                    scopeKillOnExit = next
+                                    SettingsStore(scopeExitContext).scopeKillOnExit = next
+                                }
+                                .padding(top = 12.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                state = ToggleableState(scopeKillOnExit),
+                                onClick = null,
+                            )
+                            Column(modifier = Modifier.padding(start = 12.dp)) {
+                                Text(
+                                    text = "同时结束作用域进程",
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                    fontSize = MiuixTheme.textStyles.body1.fontSize,
+                                )
+                                Text(
+                                    text = "无 root 权限时仅结束后台进程",
+                                    color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                                    fontSize = MiuixTheme.textStyles.body2.fontSize,
+                                )
+                            }
+                        }
                         MiuixDialogActions(
-                            dismissText = if (scopeStopExitAfter) "仅停止退出" else "仅停止模拟",
+                            dismissText = "取消",
                             confirmText = when {
                                 scopeExitBusy -> "处理中…"
-                                scopeStopExitAfter -> "结束进程并退出"
-                                else -> "结束进程并停止"
+                                scopeStopExitAfter -> "结束模拟"
+                                else -> "停止模拟"
                             },
-                            onDismiss = { finishExitSimulation(killScope = false) },
-                            onConfirm = { finishExitSimulation(killScope = true) },
+                            onDismiss = { if (!scopeExitBusy) scopeExitPrompt = false },
+                            onConfirm = { finishExitSimulation(killScope = scopeKillOnExit) },
                             confirmEnabled = !scopeExitBusy,
                         )
                     }

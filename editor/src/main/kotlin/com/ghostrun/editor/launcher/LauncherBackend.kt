@@ -3,7 +3,8 @@ package com.ghostrun.editor.launcher
 import com.ghostrun.editor.map.AmapWebConfig
 import com.ghostrun.editor.server.EditorApiHandler
 import com.ghostrun.editor.server.EditorApiServer
-import com.sun.net.httpserver.HttpExchange
+import com.ghostrun.editor.server.LocalToken
+import com.ghostrun.editor.server.StaticSite
 import com.sun.net.httpserver.HttpServer
 import java.awt.Desktop
 import java.awt.GraphicsEnvironment
@@ -13,7 +14,6 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.URI
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 
 /**
@@ -81,24 +81,32 @@ object LauncherBackend {
         }
 
         val apiPort = findFreePort(settings.apiPort)
-        val apiServer = EditorApiServer(port = apiPort, handler = EditorApiHandler(dataDir))
+        // 一次性令牌：前端放在 config.js 里带回来，本机其它进程没有就读不到/改不了。
+        val token = LocalToken.random()
+        val apiServer = EditorApiServer(port = apiPort, handler = EditorApiHandler(dataDir), token = token)
         apiServer.start()
         val apiBase = "http://127.0.0.1:$apiPort/api"
         log("API       = $apiBase")
 
+        // 引导文件放 dataDir：安装目录（Program Files）普通用户只读，
+        // 以前写进 frontend/config.js 在安装态会静默失败、端口更新不生效。
+        val configFile = File(dataDir, "config.js")
+        runCatching {
+            configFile.parentFile?.mkdirs()
+            configFile.writeText(
+                "// 由启动器生成，不要手动编辑\n" +
+                    "window.__ghostrunApiBase = '$apiBase';\n" +
+                    "window.__ghostrunToken = '$token';\n",
+                Charsets.UTF_8,
+            )
+        }.onFailure { log("写 config.js 失败：${it.message ?: it.javaClass.simpleName}") }
+
         val webPort = findFreePort(settings.webPort, avoid = apiPort)
         val webServer = HttpServer.create(InetSocketAddress("127.0.0.1", webPort), 0)
-        webServer.createContext("/") { exchange -> serveStatic(exchange, frontendDir, cfg) }
+        webServer.createContext("/") { exchange -> StaticSite.serve(exchange, frontendDir, cfg, configFile) }
         webServer.start()
         val webUrl = "http://127.0.0.1:$webPort/"
         log("前端      = $webUrl")
-
-        // 写引导文件：前端据此找到 API 实际端口
-        File(frontendDir, "config.js").writeText(
-            "// 由启动器生成，不要手动编辑\n" +
-                "window.__ghostrunApiBase = '$apiBase';\n",
-            Charsets.UTF_8,
-        )
 
         return LauncherServices(
             home = home,
@@ -200,50 +208,5 @@ object LauncherBackend {
         } catch (_: Throwable) {
             false
         }
-    }
-
-    /** 静态文件服务：index.html 注入高德 Key。 */
-    private fun serveStatic(exchange: HttpExchange, dir: File, cfg: AmapWebConfig) {
-        var path = exchange.requestURI.path
-        if (path == "/" || path.isEmpty()) path = "/index.html"
-        if (path.contains("..")) {
-            exchange.sendResponseHeaders(400, -1)
-            exchange.close()
-            return
-        }
-
-        val f = File(dir, path.trimStart('/'))
-        if (!f.exists() || !f.isFile) {
-            val body = "404 Not Found: $path".toByteArray()
-            exchange.responseHeaders.add("Content-Type", "text/plain; charset=utf-8")
-            exchange.sendResponseHeaders(404, body.size.toLong())
-            exchange.responseBody.use { it.write(body) }
-            exchange.close()
-            return
-        }
-
-        val bytes = if (f.name == "index.html") {
-            f.readText(Charsets.UTF_8)
-                .replace("__AMAP_KEY__", cfg.key)
-                .replace("__AMAP_SEC__", cfg.securityJsCode)
-                .toByteArray(StandardCharsets.UTF_8)
-        } else {
-            f.readBytes()
-        }
-
-        exchange.responseHeaders.add("Content-Type", contentType(f.name))
-        exchange.sendResponseHeaders(200, bytes.size.toLong())
-        exchange.responseBody.use { it.write(bytes) }
-        exchange.close()
-    }
-
-    private fun contentType(name: String): String = when {
-        name.endsWith(".html") -> "text/html; charset=utf-8"
-        name.endsWith(".js") -> "application/javascript; charset=utf-8"
-        name.endsWith(".css") -> "text/css; charset=utf-8"
-        name.endsWith(".json") -> "application/json; charset=utf-8"
-        name.endsWith(".png") -> "image/png"
-        name.endsWith(".svg") -> "image/svg+xml"
-        else -> "application/octet-stream"
     }
 }

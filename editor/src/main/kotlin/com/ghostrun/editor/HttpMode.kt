@@ -3,11 +3,11 @@ package com.ghostrun.editor
 import com.ghostrun.editor.map.AmapWebConfig
 import com.ghostrun.editor.server.EditorApiHandler
 import com.ghostrun.editor.server.EditorApiServer
-import com.sun.net.httpserver.HttpExchange
+import com.ghostrun.editor.server.LocalToken
+import com.ghostrun.editor.server.StaticSite
 import com.sun.net.httpserver.HttpServer
 import java.io.File
 import java.net.InetSocketAddress
-import java.nio.charset.StandardCharsets
 
 /**
  * 纯 HTTP 模式的编辑器入口。
@@ -37,29 +37,33 @@ fun main() {
     }
 
     // ---- 业务 API ----
-    val apiServer = EditorApiServer(port = 8787, handler = EditorApiHandler(dataDir))
+    val token = LocalToken.random()
+    val apiServer = EditorApiServer(port = 8787, handler = EditorApiHandler(dataDir), token = token)
     val apiUrl = apiServer.start()
     println("API       = ${apiUrl}api")
+
+    // 引导文件放 dataDir（安装目录可能只读），静态服务按 /config.js 优先取它。
+    val configFile = File(dataDir, "config.js")
+    runCatching {
+        configFile.writeText(
+            "// 由启动器生成，不要手动编辑\n" +
+                "window.__ghostrunApiBase = 'http://127.0.0.1:8787/api';\n" +
+                "window.__ghostrunToken = '$token';\n",
+            Charsets.UTF_8,
+        )
+    }
 
     // ---- 静态文件（8788，避开 API 的 8787）----
     val webServer = HttpServer.create(InetSocketAddress("127.0.0.1", 8788), 0)
     webServer.createContext("/") { exchange ->
-        serveStatic(exchange, frontendDir, AmapWebConfig.resolve(rootDir, dataDir))
+        StaticSite.serve(exchange, frontendDir, cfg, configFile)
     }
     webServer.start()
     val webUrl = "http://127.0.0.1:8788/"
     println("前端      = $webUrl")
     println()
     println("打开浏览器访问 $webUrl")
-
-    // 前端需要知道 API 地址，通过一个引导文件传递
-    val bootstrap = File(frontendDir, "config.js")
-    bootstrap.writeText(
-        "// 由启动器生成，不要手动编辑\n" +
-            "window.__ghostrunApiBase = 'http://127.0.0.1:8787/api';\n",
-        Charsets.UTF_8,
-    )
-    println("已生成 ${bootstrap.absolutePath}")
+    println("已生成 ${configFile.absolutePath}")
 
     println()
     println("按 Ctrl+C 退出")
@@ -75,46 +79,3 @@ fun main() {
     latch.await()
 }
 
-/** 静态文件服务：index.html 会注入高德 Key。 */
-private fun serveStatic(exchange: HttpExchange, dir: File, cfg: AmapWebConfig) {
-    var path = exchange.requestURI.path
-    if (path == "/" || path.isEmpty()) path = "/index.html"
-    if (path.contains("..")) {
-        exchange.sendResponseHeaders(400, -1); exchange.close(); return
-    }
-
-    val f = File(dir, path.trimStart('/'))
-    if (!f.exists() || !f.isFile) {
-        val body = "404 Not Found: $path".toByteArray()
-        exchange.responseHeaders.add("Content-Type", "text/plain; charset=utf-8")
-        exchange.sendResponseHeaders(404, body.size.toLong())
-        exchange.responseBody.use { it.write(body) }
-        exchange.close()
-        return
-    }
-
-    val bytes = if (f.name == "index.html") {
-        // 注入 Key
-        f.readText(Charsets.UTF_8)
-            .replace("__AMAP_KEY__", cfg.key)
-            .replace("__AMAP_SEC__", cfg.securityJsCode)
-            .toByteArray(StandardCharsets.UTF_8)
-    } else {
-        f.readBytes()
-    }
-
-    exchange.responseHeaders.add("Content-Type", contentType(f.name))
-    exchange.sendResponseHeaders(200, bytes.size.toLong())
-    exchange.responseBody.use { it.write(bytes) }
-    exchange.close()
-}
-
-private fun contentType(name: String): String = when {
-    name.endsWith(".html") -> "text/html; charset=utf-8"
-    name.endsWith(".js") -> "application/javascript; charset=utf-8"
-    name.endsWith(".css") -> "text/css; charset=utf-8"
-    name.endsWith(".json") -> "application/json; charset=utf-8"
-    name.endsWith(".png") -> "image/png"
-    name.endsWith(".svg") -> "image/svg+xml"
-    else -> "application/octet-stream"
-}

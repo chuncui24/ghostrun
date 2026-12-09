@@ -391,16 +391,20 @@ internal object GnssHub {
         return try {
             val builder = GnssStatus.Builder()
             for (sat in satellites) {
-                // 12 参重载：svid, 星座, cn0, 高度角, 方位角, 有星历, 有历书, 参与解算,
-                // 有载波频率, 载波频率(Hz), 有载波相位, 载波相位
+                // 12 参重载（API 30+）：星座类型, svid, cn0, 高度角, 方位角,
+                // 有星历, 有历书, 参与解算, 有载波频率, 载波频率(Hz), 有基带 cn0, 基带 cn0
+                //
+                // 注意：这个重载是「星座在前、svid 在后」，且星历/历书的布尔顺序也是
+                // hasEphemeris 在前。两个 int 与两个 boolean 类型完全相同，写反了编译器
+                // 不会报错，只会让目标 App 拿到语义错误的 GnssStatus（见下方自检）。
                 builder.addSatellite(
-                    sat.svid,
                     sat.constellationType,
+                    sat.svid,
                     sat.cn0DbHz,
                     sat.elevationDeg,
                     sat.azimuthDeg,
-                    sat.hasAlmanacData,
                     sat.hasEphemerisData,
+                    sat.hasAlmanacData,
                     sat.usedInFix,
                     true,
                     sat.carrierFrequencyHz,
@@ -409,6 +413,25 @@ internal object GnssHub {
                 )
             }
             val status = builder.build()
+            // 自检：逐颗比对回读值，参数顺序写错时能立刻在日志里暴露（只报日志，不抛异常）。
+            for (index in satellites.indices) {
+                val sat = satellites[index]
+                if (status.getConstellationType(index) != sat.constellationType ||
+                    status.getSvid(index) != sat.svid
+                ) {
+                    if (now - lastBuilderWarnAt > 30_000L) {
+                        lastBuilderWarnAt = now
+                        Log.w(
+                            TAG,
+                            "synthetic GnssStatus mismatch: expect (type=" + sat.constellationType +
+                                ", svid=" + sat.svid + "), got (type=" +
+                                status.getConstellationType(index) + ", svid=" +
+                                status.getSvid(index) + ")",
+                        )
+                    }
+                    break
+                }
+            }
             cachedStatus = status
             cachedStatusAt = now
             status

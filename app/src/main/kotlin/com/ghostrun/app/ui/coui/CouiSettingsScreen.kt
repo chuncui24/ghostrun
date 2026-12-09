@@ -75,6 +75,8 @@ import com.ghostrun.app.ui.scope.scopePackageError
 import com.ghostrun.app.ui.scope.toastOnMain
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
+import com.ghostrun.app.ui.common.DeveloperAvatar
+import com.ghostrun.app.ui.common.ghostRunDevelopers
 import com.ghostrun.app.ui.import.CouiAmapKeyDialog
 import com.ghostrun.app.ui.import.amapKeyStatus
 import com.ghostrun.app.ui.import.amapSecurityStatus
@@ -898,6 +900,25 @@ private fun CouiAboutSection() {
         CouiAboutValueRow("构建时间", BuildConfig.BUILD_TIME)
         Divider(startIndent = 16.dp)
         CouiAboutValueRow("应用包名", context.packageName)
+    }
+
+    Group(title = "开发者") {
+        ghostRunDevelopers.forEachIndexed { index, developer ->
+            if (index > 0) Divider(startIndent = 72.dp)
+            Item(
+                icon = { DeveloperAvatar(developer = developer, size = 40.dp) },
+                onClick = { uriHandler.openUri(developer.profileUrl) },
+                title = { CouiText(text = developer.displayName, kind = CouiTextKind.ItemTitle) },
+                summary = {
+                    CouiText(
+                        text = "@" + developer.handle,
+                        kind = CouiTextKind.ItemSummary,
+                        color = CouiTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                trailing = { CouiChevron() },
+            )
+        }
     }
 
     Group(title = "应用") {

@@ -15,8 +15,16 @@ data class AmapWebConfig(
     val key: String,
     val securityJsCode: String,
 ) {
+    /** 只有字母数字才允许拼进 HTML/JS；高德 Key 与安全码本身都满足这个字符集。 */
+    private fun String.safeToken(): String =
+        if (matches(Regex("^[A-Za-z0-9]{8,64}$"))) this else ""
+
+    /** 注入 index.html 用的安全值；非法字符一律清空，避免把引号/标签拼进页面。 */
+    val safeKey: String get() = key.safeToken()
+    val safeSecurityJsCode: String get() = securityJsCode.safeToken()
+
     /** 是否配置完整。缺任何一个都用不了地图。 */
-    fun isComplete(): Boolean = key.isNotBlank() && securityJsCode.isNotBlank()
+    fun isComplete(): Boolean = safeKey.isNotEmpty() && safeSecurityJsCode.isNotEmpty()
 
     companion object {
         /** 高德 JS API 加载地址。 */

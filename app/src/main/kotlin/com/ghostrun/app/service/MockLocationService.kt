@@ -560,7 +560,7 @@ class MockLocationService : Service() {
         broadcastState()
     }
 
-    private fun stopLoop(resetProgress: Boolean = false) {
+    private fun stopLoop(resetProgress: Boolean = false, reason: String = "已停止") {
         val wasActive = running || paused
         running = false
         paused = false
@@ -601,7 +601,7 @@ class MockLocationService : Service() {
                 .putBoolean(KEY_PAUSED, false)
                 .apply()
         }
-        updateNotification("已停止")
+        updateNotification(reason)
         cancelIslandIfAlone()
         publishProgress()
         if (wasActive || resetProgress) broadcastState()
@@ -670,7 +670,12 @@ class MockLocationService : Service() {
             latestBearingDeg = frame.bearingDeg
             latestSpeedMps = frame.speedMps
             _speedHistory.value = (_speedHistory.value + frame.speedMps).takeLast(MAX_SPEED_HISTORY_POINTS)
-            injectLocation(frame)
+            if (!injectLocation(frame)) {
+                // 注入链路已断（权限被撤销 / Provider 被系统回收）：统一收尾，
+                // 否则通知栏还挂「模拟中」、UI 还在转，实际早已不注入（静默失效）。
+                stopLoop(resetProgress = false, reason = "注入失败，已停止")
+                return
+            }
             publishFrameState(frame)
             _currentLocation.value = frame.point
             publishProgress()
@@ -712,6 +717,9 @@ class MockLocationService : Service() {
                 lastTickAt = 0L
                 _currentLocation.value = null
                 clearFrameState()
+                // 跑完必须交还定位：否则 mock provider 会继续挡着真实 GPS，
+                // 直到用户手动「停止」。下次 ACTION_START 会按需重新 register。
+                releaseProvider()
                 updateNotification("已完成")
                 cancelIslandIfAlone()
                 lastGlobalWriteAt = 0L
@@ -732,16 +740,19 @@ class MockLocationService : Service() {
      * 坐标必须是 WGS-84（GPS 原始坐标系），
      * 因为 `LocationManager` 的 TestProvider 接收的就是 WGS-84。
      * 高德地图显示的是 GCJ-02，展示时才转换。
+     *
+     * @return true = 本帧无需注入或注入成功；false = 注入链路已断（Provider 未注册 /
+     *         权限被撤销），调用方必须停止循环，不能留着「看着在跑」的空壳。
      */
-    private fun injectLocation(frame: SimFrame) {
+    private fun injectLocation(frame: SimFrame): Boolean {
         if (RouteRecordingService.isServiceActive.value) {
             android.util.Log.w(TAG, "route recording active, skip injectLocation")
-            return
+            return true
         }
-        val pm = providerManager ?: return
+        val pm = providerManager ?: return false
         if (!pm.isGpsReady) {
             android.util.Log.w(TAG, "test provider not registered, skip injection")
-            return
+            return false
         }
 
         val loc = pm.buildLocation(
@@ -761,8 +772,9 @@ class MockLocationService : Service() {
         if (!ok) {
             // 注入失败通常是权限被撤销（开发者选项里改了模拟位置应用）
             android.util.Log.e(TAG, "injection failed, stopping simulation")
-            running = false
+            return false
         }
+        return true
     }
 
     // ---------- 配置与进度持久化 ----------
@@ -841,6 +853,8 @@ class MockLocationService : Service() {
             hdop = latestGnss.hdop,
             accuracyMeters = latestGnss.accuracyMeters,
             fixed = latestGnss.fixed,
+            // 模块侧靠这个判定「状态是否还活着」：进程被杀后旧串不会再更新。
+            updatedAtMs = System.currentTimeMillis(),
         )
     }
 
