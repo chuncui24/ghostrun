@@ -6,15 +6,20 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,8 +27,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.BottomSheetDefaults as M3BottomSheetDefaults
 import androidx.compose.material3.Button as M3Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet as M3ModalBottomSheet
 import androidx.compose.material3.Text as M3Text
+import androidx.compose.material3.rememberModalBottomSheetState as rememberM3ModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -49,6 +60,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.SettingsStore
+import com.ghostrun.app.ui.coui.CouiActionSheet
 import com.ghostrun.app.ui.import.CouiAmapKeyDialog
 import com.ghostrun.app.ui.import.M3eAmapKeyDialog
 import com.ghostrun.app.ui.import.MiuixAmapKeyDialog
@@ -57,14 +69,19 @@ import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.app.ui.miuix.MiuixGlassPanel
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text as CouiText
+import com.itos.coui.theme.CouiTheme
 import org.json.JSONArray
 import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.DisplayBrightness
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.ByteArrayInputStream
@@ -72,6 +89,7 @@ import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.delay
 
 private const val MAP_HOST = "appassets.androidplatform.net"
 private const val MAP_PATH = "/assets/map/android-map.html"
@@ -143,11 +161,21 @@ internal fun TrackMapView(
             error = "未配置高德 Web Key / 安全密钥，点下方按钮导入。"
         }
     }
+    // 有 Key 也可能因为网络/DNS/域名白名单卡住，不能让用户继续面对无提示白底。
+    LaunchedEffect(ready, error) {
+        if (!ready && error == null) {
+            delay(15_000)
+            if (!ready && error == null) {
+                error = "地图初始化超时：请检查网络、Web Key 是否有域名白名单，或安全密钥是否匹配。"
+            }
+        }
+    }
     val renderState = remember(webView) { RenderState() }
     val bridge = remember(webView) {
         MapBridge(
             webView = webView,
             onReady = {
+                if (BuildConfig.DEBUG) Log.d("GhostRunMap", "bridge ready")
                 error = null
                 ready = true
             },
@@ -157,7 +185,7 @@ internal fun TrackMapView(
                 latestOnMapClick.value?.invoke(wgs)
             },
             onUserInteract = { latestOnUserInteract.value?.invoke() },
-            onError = { code, message ->
+            onErrorCallback = { code, message ->
                 if (code != "UNKNOWN_COMMAND") error = message.ifBlank { "地图加载失败（$code）" }
             },
         )
@@ -178,6 +206,7 @@ internal fun TrackMapView(
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                if (BuildConfig.DEBUG) Log.d("GhostRunMap", "page started: $url size=${view.width}x${view.height}")
                 ready = false
                 renderState.reset()
                 bridge.resetForReload()
@@ -185,6 +214,7 @@ internal fun TrackMapView(
 
             override fun onPageFinished(view: WebView, url: String?) {
                 super.onPageFinished(view, url)
+                if (BuildConfig.DEBUG) Log.d("GhostRunMap", "page finished: $url size=${view.width}x${view.height}")
                 bridge.sendInit()
             }
 
@@ -195,6 +225,7 @@ internal fun TrackMapView(
             ) {
                 super.onReceivedError(view, request, webError)
                 if (request.isForMainFrame) {
+                    if (BuildConfig.DEBUG) Log.d("GhostRunMap", "main frame error ${webError.errorCode}: ${webError.description} url=${request.url}")
                     error = "地图加载失败：${webError.description}"
                 }
             }
@@ -242,9 +273,21 @@ internal fun TrackMapView(
                 return target.host != MAP_HOST && target.toString() != "about:blank"
             }
         }
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+                if (BuildConfig.DEBUG) {
+                    Log.d(
+                        "GhostRunMap",
+                        "console ${consoleMessage.messageLevel()}: ${consoleMessage.message()} " +
+                            "(${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})",
+                    )
+                }
+                return true
+            }
+        }
         // WebView 在 Compose 首帧测量前常常是 0×0；此时 loadUrl，高德会按 0×0 建图，
         // 之后即使布局恢复也不会自动重算，实机表现就是「地图整块空白」。
-        // 这里只登记布局变化，首次 loadUrl 由下面的 LaunchedEffect 等 viewport > 0 再触发。
+        // 这里只登记布局变化，首次 loadUrl 由下面的 post 轮询等真正有尺寸再触发。
         val layoutListener = android.view.View.OnLayoutChangeListener { view, _, _, _, _, oldLeft, oldTop, oldRight, oldBottom ->
             val oldWidth = oldRight - oldLeft
             val oldHeight = oldBottom - oldTop
@@ -259,10 +302,21 @@ internal fun TrackMapView(
         // 页面用默认 WebViewClient 加载，onPageFinished 不回调，map.init 永远不发送，
         // 实机表现就是「页面背景出来了但地图空白、也没有错误提示」。
         val loadRunnable = object : Runnable {
+            private var attempts = 0
+
             override fun run() {
+                attempts += 1
                 if (webView.width > 0 && webView.height > 0) {
+                    if (BuildConfig.DEBUG) Log.d("GhostRunMap", "load url size=${webView.width}x${webView.height} attempts=$attempts")
+                    webView.loadUrl(MAP_BASE_URL)
+                } else if (attempts >= 60) {
+                    // 极端情况下 AndroidView 一直没量出尺寸；不能无限等，先加载页面再靠 resize 修正。
+                    if (BuildConfig.DEBUG) Log.d("GhostRunMap", "load url fallback size=0x0 attempts=$attempts")
                     webView.loadUrl(MAP_BASE_URL)
                 } else {
+                    if (BuildConfig.DEBUG && attempts % 10 == 0) {
+                        Log.d("GhostRunMap", "wait size ${webView.width}x${webView.height} attempts=$attempts")
+                    }
                     webView.postDelayed(this, 16)
                 }
             }
@@ -310,32 +364,6 @@ internal fun TrackMapView(
             )
         }
 
-        if (error != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFFEEF1F5)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
-                ) {
-                    BasicText(
-                        text = error ?: "地图加载失败",
-                        style = TextStyle(
-                            color = Color(0xFF4B5563),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                    )
-                    M3Button(onClick = { showKeyDialog = true }) {
-                        M3Text("导入高德 Key")
-                    }
-                }
-            }
-        }
-
         MiuixMapZoomControl(
             onZoomIn = { bridge.zoomBy(1) },
             onZoomOut = { bridge.zoomBy(-1) },
@@ -346,9 +374,42 @@ internal fun TrackMapView(
                 MapDarkPreference.write(context, next)
             },
             modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 12.dp),
+                .align(Alignment.TopEnd)
+                // 底部参数面板在模拟页最高 360dp，居中放会被整块挡住；
+                // 放到顶栏下方固定位置，所有地图页都能完整看到。
+                .padding(top = 168.dp, end = 12.dp),
         )
+
+        if (error != null) {
+            when (uiTheme) {
+                AppUiTheme.MIUIX -> MiuixMapErrorSheet(
+                    error = error ?: "地图加载失败",
+                    onDismiss = { error = null },
+                    onImport = {
+                        error = null
+                        showKeyDialog = true
+                    },
+                )
+
+                AppUiTheme.COUI -> CouiMapErrorSheet(
+                    error = error ?: "地图加载失败",
+                    onDismiss = { error = null },
+                    onImport = {
+                        error = null
+                        showKeyDialog = true
+                    },
+                )
+
+                AppUiTheme.MD3E -> M3eMapErrorSheet(
+                    error = error ?: "地图加载失败",
+                    onDismiss = { error = null },
+                    onImport = {
+                        error = null
+                        showKeyDialog = true
+                    },
+                )
+            }
+        }
     }
 
     if (showKeyDialog) {
@@ -444,6 +505,10 @@ private fun checkWebView(context: android.content.Context): String? = try {
 @SuppressLint("SetJavaScriptEnabled")
 private fun createMapWebView(context: android.content.Context): WebView =
     WebView(context).apply {
+        // HyperOS 4 + WebView 160 在这台机器上用 Vulkan 合成透明 canvas 图层时，
+        // 高德自带的 POI/文字标签会周期性整层消失（画布内容其实还在）。
+        // 软件层渲染绕开 Vulkan 合成，先保证地图稳定可见。
+        setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
         setBackgroundColor(AndroidColor.TRANSPARENT)
         isScrollContainer = false
         overScrollMode = android.view.View.OVER_SCROLL_NEVER
@@ -642,6 +707,147 @@ private fun renderCamera(
 }
 
 @Composable
+private fun CouiMapErrorSheet(
+    error: String,
+    onDismiss: () -> Unit,
+    onImport: () -> Unit,
+) {
+    val visible = remember(error) { mutableStateOf(true) }
+    CouiActionSheet(
+        visible = visible,
+        title = "地图加载失败",
+        confirmLabel = "导入高德 Key",
+        onConfirm = {
+            visible.value = false
+            onDismiss()
+            onImport()
+        },
+        content = {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CouiText(
+                    text = error,
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                )
+                val currentKey = AmapRuntimeConfig.key
+                if (currentKey.isNotBlank()) {
+                    CouiText(
+                        text = "当前 Web Key 尾号 ${currentKey.takeLast(4)} · " +
+                            if (AmapRuntimeConfig.hasSecurityCode()) {
+                                "securityJsCode 已配置"
+                            } else {
+                                "securityJsCode 缺失"
+                            },
+                        kind = CouiTextKind.ItemSummary,
+                        color = CouiTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun M3eMapErrorSheet(
+    error: String,
+    onDismiss: () -> Unit,
+    onImport: () -> Unit,
+) {
+    val sheetState = rememberM3ModalBottomSheetState(skipPartiallyExpanded = true)
+    M3ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        dragHandle = { M3BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            M3Text(
+                text = "地图加载失败",
+                style = MaterialTheme.typography.titleLarge,
+            )
+            M3Text(
+                text = error,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val currentKey = AmapRuntimeConfig.key
+            if (currentKey.isNotBlank()) {
+                M3Text(
+                    text = "当前 Web Key 尾号 ${currentKey.takeLast(4)} · " +
+                        if (AmapRuntimeConfig.hasSecurityCode()) {
+                            "securityJsCode 已配置"
+                        } else {
+                            "securityJsCode 缺失"
+                        },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            M3Button(
+                onClick = onImport,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                M3Text("导入高德 Key")
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun MiuixMapErrorSheet(
+    error: String,
+    onDismiss: () -> Unit,
+    onImport: () -> Unit,
+) {
+    OverlayBottomSheet(
+        show = true,
+        title = "地图加载失败",
+        onDismissRequest = onDismiss,
+        onDismissFinished = onDismiss,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = error,
+                color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            val currentKey = AmapRuntimeConfig.key
+            if (currentKey.isNotBlank()) {
+                Text(
+                    text = "当前 Web Key 尾号 ${currentKey.takeLast(4)} · " +
+                        if (AmapRuntimeConfig.hasSecurityCode()) {
+                            "securityJsCode 已配置"
+                        } else {
+                            "securityJsCode 缺失"
+                        },
+                    color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Normal,
+                )
+            }
+            MiuixButton(
+                onClick = onImport,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("导入高德 Key")
+            }
+        }
+    }
+}
+
+@Composable
 private fun MiuixMapZoomControl(
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
@@ -729,7 +935,7 @@ private class MapBridge(
     private val onReady: () -> Unit,
     private val onMapClick: (GeoPoint) -> Unit,
     private val onUserInteract: () -> Unit,
-    private val onError: (String, String) -> Unit,
+    private val onErrorCallback: (String, String) -> Unit,
     initialDark: Boolean = false,
 ) : MapSearchHandle {
     private var dark: Boolean = initialDark
@@ -746,7 +952,7 @@ private class MapBridge(
         dispatch(
             "map.init",
             JSONObject()
-                .put("viewMode", "3D")
+                .put("viewMode", "2D")
                 .put("zoom", 16)
                 .put("style", if (dark) "amap://styles/dark" else "amap://styles/normal"),
         )
@@ -885,7 +1091,7 @@ private class MapBridge(
 
     @JavascriptInterface
     fun onError(code: String, message: String) {
-        mainHandler.post { if (!disposed) onError(code, message) }
+        mainHandler.post { if (!disposed) onErrorCallback(code, message) }
     }
 
     @JavascriptInterface
@@ -938,5 +1144,6 @@ internal object MapSearchBus {
         return handle.search(query, onResult)
     }
 }
+
 
 

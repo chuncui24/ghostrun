@@ -32,6 +32,26 @@
     searchPending: {}
   };
 
+  // HyperOS 4 + WebView 160 上，html/body 的 100% / 100vh 会算成 0，
+  // 地图容器高度也变成 0，高德会正常 complete 但整块不可见。
+  // 这里直接用 innerHeight/innerWidth 写像素高度，并把容器固定到视口。
+  function fitViewport() {
+    var h = Number(window.innerHeight) || 0;
+    var w = Number(window.innerWidth) || 0;
+    if (h > 0) {
+      document.documentElement.style.height = h + 'px';
+      document.body.style.height = h + 'px';
+    }
+    var mapEl = document.getElementById('map');
+    if (mapEl && h > 0 && w > 0) {
+      mapEl.style.position = 'fixed';
+      mapEl.style.width = w + 'px';
+      mapEl.style.height = h + 'px';
+    }
+  }
+
+  fitViewport();
+
   function bridgeCall(name) {
     try {
       var bridge = window.GhostRunBridge;
@@ -434,20 +454,41 @@
       return;
     }
     if (!window.AMapLoader || typeof window.AMapLoader.load !== 'function') {
-      showError('NO_LOADER', '高德 JS API 加载失败，请检查网络');
-      return;
+      // 1.4 的 maps 脚本已经同步注入 AMap，这时不需要 Loader。
+      if (!window.AMap || !window.AMap.Map) {
+        showError('NO_LOADER', '高德 JS API 加载失败，请检查网络');
+        return;
+      }
     }
 
-    AMapLoader.load({
-      key: key,
-      version: '2.0',
-      plugins: ['AMap.Geocoder']
-    }).then(function (AMap) {
+    // 优先用 JSAPI 1.4（Canvas2D）：2.0 的矢量渲染强依赖 WebGL，而 HyperOS 4 +
+    // WebView 160 的 Vulkan/WebGL 路径在部分机型上会白屏甚至触发 SIGTRAP。
+    // 1.4 走 Canvas2D，兼容性更好；路线编辑/模拟需要的 Polyline/Marker/Geocoder 都有。
+    var loadPromise;
+    if (window.AMap && window.AMap.Map) {
+      loadPromise = Promise.resolve(window.AMap);
+    } else {
+      loadPromise = AMapLoader.load({
+        key: key,
+        version: '2.0',
+        plugins: ['AMap.Geocoder']
+      });
+    }
+
+    loadPromise.then(function (AMap) {
+      fitViewport();
       var center = payload.center && payload.center.length >= 2
         ? toLngLat(normalizePoint(payload.center))
         : [117.000923, 36.675807];
+      var wants3d = String(payload.viewMode || '2D').toUpperCase() === '3D';
+      var canWebgl = false;
+      try {
+        canWebgl = !!document.createElement('canvas').getContext('webgl');
+      } catch (e) {
+        canWebgl = false;
+      }
       state.map = new AMap.Map('map', {
-        viewMode: payload.viewMode || '3D',
+        viewMode: wants3d && canWebgl ? '3D' : '2D',
         zoom: Number(payload.zoom || 16),
         center: center,
         resizeEnable: true,
@@ -498,6 +539,7 @@
 
   // WebView 尺寸变化（分屏/旋转/首帧延迟布局）后，高德地图不会自己重算画布。
   window.addEventListener('resize', function () {
+    fitViewport();
     if (state.map && typeof state.map.resize === 'function') state.map.resize();
   });
 })();
