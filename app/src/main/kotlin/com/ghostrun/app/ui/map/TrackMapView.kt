@@ -1,7 +1,9 @@
 package com.ghostrun.app.ui.map
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Color as AndroidColor
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -15,10 +17,16 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,12 +34,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.BottomSheetDefaults as M3BottomSheetDefaults
 import androidx.compose.material3.Button as M3Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon as M3Icon
+import androidx.compose.material3.IconButton as M3IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet as M3ModalBottomSheet
+import androidx.compose.material3.SnackbarHost as M3SnackbarHost
+import androidx.compose.material3.SnackbarHostState as M3SnackbarHostState
 import androidx.compose.material3.Text as M3Text
 import androidx.compose.material3.rememberModalBottomSheetState as rememberM3ModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -42,11 +59,15 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -58,6 +79,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ghostrun.app.BuildConfig
+import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.ui.coui.CouiActionSheet
@@ -69,6 +91,7 @@ import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.app.ui.miuix.MiuixGlassPanel
+import com.itos.coui.icons.CouiIcons
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text as CouiText
 import com.itos.coui.theme.CouiTheme
@@ -81,6 +104,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.DisplayBrightness
+import top.yukonga.miuix.kmp.icon.symbol.Location
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -90,6 +114,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val MAP_HOST = "appassets.androidplatform.net"
 private const val MAP_PATH = "/assets/map/android-map.html"
@@ -114,7 +139,8 @@ internal fun TrackMapView(
     cameraTarget: GeoPoint? = null,
     followTarget: GeoPoint? = null,
     satelliteMap: Boolean = false,
-    darkMap: Boolean = false,
+    /** 显式指定地图明暗；null 表示跟随 App 的 themeMode / 系统深浅色。 */
+    darkMap: Boolean? = null,
     onUserInteract: (() -> Unit)? = null,
     onMapClick: ((GeoPoint) -> Unit)? = null,
 ) {
@@ -123,7 +149,17 @@ internal fun TrackMapView(
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnMapClick = rememberUpdatedState(onMapClick)
     val latestOnUserInteract = rememberUpdatedState(onUserInteract)
-    var mapDark by remember { mutableStateOf(MapDarkPreference.read(context, darkMap)) }
+    val settings = remember(context) { SettingsStore(context) }
+    val systemDark = isSystemInDarkTheme()
+    val appDark = when (settings.themeMode) {
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK, AppThemeMode.AMOLED -> true
+        AppThemeMode.SYSTEM -> systemDark
+    }
+    // 手动点过按钮才覆盖自动明暗；旧版本遗留的 map_dark_style 不再读取，
+    // 这样升级后「自动」能重新跟上系统/App 主题。
+    var manualDark by remember { mutableStateOf(MapDarkPreference.read(context)) }
+    val mapDark = manualDark ?: darkMap ?: appDark
 
     var ready by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -158,7 +194,7 @@ internal fun TrackMapView(
     }
     LaunchedEffect(keyRevision) {
         if (!AmapRuntimeConfig.isComplete()) {
-            error = "未配置高德 Web Key / 安全密钥，点下方按钮导入。"
+            error = "未配置有效的高德 Web Key / 安全密钥（均应为 32 位十六进制），点下方按钮导入。"
         }
     }
     // 有 Key 也可能因为网络/DNS/域名白名单卡住，不能让用户继续面对无提示白底。
@@ -193,6 +229,38 @@ internal fun TrackMapView(
 
     LaunchedEffect(bridge, ready, mapDark) {
         if (ready) bridge.setDark(mapDark)
+    }
+    val scope = rememberCoroutineScope()
+    val m3Snackbar = remember { M3SnackbarHostState() }
+    var miuixNotice by remember { mutableStateOf<String?>(null) }
+    var couiNotice by remember { mutableStateOf<String?>(null) }
+    fun showLocateNotice(text: String) {
+        when (uiTheme) {
+            AppUiTheme.MIUIX -> {
+                miuixNotice = text
+                scope.launch {
+                    delay(2400)
+                    if (miuixNotice == text) miuixNotice = null
+                }
+            }
+            AppUiTheme.MD3E -> scope.launch { m3Snackbar.showSnackbar(text) }
+            AppUiTheme.COUI -> {
+                couiNotice = text
+                scope.launch {
+                    delay(2400)
+                    if (couiNotice == text) couiNotice = null
+                }
+            }
+        }
+    }
+    fun locateHere() {
+        val point = currentLocation ?: lastKnownLocation(context)
+        if (point != null) {
+            bridge.moveCamera(point, zoom = 16f, animate = true)
+            showLocateNotice(if (currentLocation != null) "已回到模拟位置" else "已回到当前位置")
+        } else {
+            showLocateNotice("未获得定位：请检查定位权限和系统 GPS")
+        }
     }
 
     DisposableEffect(bridge, webView) {
@@ -308,11 +376,11 @@ internal fun TrackMapView(
                 attempts += 1
                 if (webView.width > 0 && webView.height > 0) {
                     if (BuildConfig.DEBUG) Log.d("GhostRunMap", "load url size=${webView.width}x${webView.height} attempts=$attempts")
-                    webView.loadUrl(MAP_BASE_URL)
+                    webView.loadUrl("$MAP_BASE_URL?v=$keyRevision")
                 } else if (attempts >= 60) {
                     // 极端情况下 AndroidView 一直没量出尺寸；不能无限等，先加载页面再靠 resize 修正。
                     if (BuildConfig.DEBUG) Log.d("GhostRunMap", "load url fallback size=0x0 attempts=$attempts")
-                    webView.loadUrl(MAP_BASE_URL)
+                    webView.loadUrl("$MAP_BASE_URL?v=$keyRevision")
                 } else {
                     if (BuildConfig.DEBUG && attempts % 10 == 0) {
                         Log.d("GhostRunMap", "wait size ${webView.width}x${webView.height} attempts=$attempts")
@@ -370,7 +438,7 @@ internal fun TrackMapView(
             darkMap = mapDark,
             onToggleTheme = {
                 val next = !mapDark
-                mapDark = next
+                manualDark = next
                 MapDarkPreference.write(context, next)
             },
             modifier = Modifier
@@ -379,6 +447,41 @@ internal fun TrackMapView(
                 // 放到顶栏下方固定位置，所有地图页都能完整看到。
                 .padding(top = 168.dp, end = 12.dp),
         )
+
+        MapLocateControl(
+            uiTheme = uiTheme,
+            onClick = { locateHere() },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 320.dp, end = 12.dp),
+        )
+
+        when (uiTheme) {
+            AppUiTheme.MIUIX -> miuixNotice?.let { message ->
+                MiuixMapToast(
+                    text = message,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 360.dp, start = 32.dp, end = 32.dp),
+                )
+            }
+
+            AppUiTheme.MD3E -> M3SnackbarHost(
+                hostState = m3Snackbar,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 360.dp, start = 24.dp, end = 24.dp),
+            )
+
+            AppUiTheme.COUI -> couiNotice?.let { message ->
+                CouiMapNotice(
+                    text = message,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 340.dp, start = 24.dp, end = 24.dp),
+                )
+            }
+        }
 
         if (error != null) {
             when (uiTheme) {
@@ -505,17 +608,59 @@ private fun checkWebView(context: android.content.Context): String? = try {
 @SuppressLint("SetJavaScriptEnabled")
 private fun createMapWebView(context: android.content.Context): WebView =
     WebView(context).apply {
-        // HyperOS 4 + WebView 160 在这台机器上用 Vulkan 合成透明 canvas 图层时，
-        // 高德自带的 POI/文字标签会周期性整层消失（画布内容其实还在）。
-        // 软件层渲染绕开 Vulkan 合成，先保证地图稳定可见。
+        // 静息固定软件层，避开 HyperOS 4 + WebView 160 透明 canvas 标注层整层闪；
+        // 只有确认发生拖动后才临时切硬件层，保证跟手。轻点/程序化相机不动硬件层，
+        // 避免每次触摸都整屏闪一下。
         setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
-        setBackgroundColor(AndroidColor.TRANSPARENT)
+        setBackgroundColor(AndroidColor.rgb(0xEE, 0xF1, 0xF5))
         isScrollContainer = false
         overScrollMode = android.view.View.OVER_SCROLL_NEVER
         isVerticalScrollBarEnabled = false
         isHorizontalScrollBarEnabled = false
         isLongClickable = false
         setOnLongClickListener { true }
+
+        val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+        var dragging = false
+        var downX = 0f
+        var downY = 0f
+        var restoreSoftware: Runnable? = null
+        setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    restoreSoftware?.let { removeCallbacks(it) }
+                    restoreSoftware = null
+                    dragging = false
+                    downX = event.x
+                    downY = event.y
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (!dragging &&
+                        (kotlin.math.abs(event.x - downX) > touchSlop ||
+                            kotlin.math.abs(event.y - downY) > touchSlop)
+                    ) {
+                        dragging = true
+                        if (layerType != android.view.View.LAYER_TYPE_HARDWARE) {
+                            setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+                        }
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) {
+                        restoreSoftware?.let { removeCallbacks(it) }
+                        val restore = Runnable {
+                            if (layerType != android.view.View.LAYER_TYPE_SOFTWARE) {
+                                setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
+                            }
+                        }
+                        restoreSoftware = restore
+                        postDelayed(restore, 900L)
+                    }
+                }
+            }
+            false
+        }
 
         settings.apply {
             javaScriptEnabled = true
@@ -553,6 +698,9 @@ private fun interceptMapAsset(view: WebView, uri: Uri): WebResourceResponse? {
             WebResourceResponse(
                 "text/html",
                 "UTF-8",
+                200,
+                "OK",
+                mapOf("Cache-Control" to "no-store", "Pragma" to "no-cache"),
                 ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)),
             )
         } else {
@@ -563,7 +711,14 @@ private fun interceptMapAsset(view: WebView, uri: Uri): WebResourceResponse? {
                 name.endsWith(".png") -> "image/png"
                 else -> "application/octet-stream"
             }
-            WebResourceResponse(mime, "UTF-8", view.context.assets.open("map/$name"))
+            WebResourceResponse(
+                mime,
+                "UTF-8",
+                200,
+                "OK",
+                mapOf("Cache-Control" to "no-store", "Pragma" to "no-cache"),
+                view.context.assets.open("map/$name"),
+            )
         }
     } catch (_: Throwable) {
         emptyResponse()
@@ -703,6 +858,154 @@ private fun renderCamera(
         bridge.moveCamera(follow, zoom = null, animate = false)
         state.lastFollowPoint = follow
         state.lastFollowAtMs = now
+    }
+}
+
+@Composable
+private fun LocateGlyph(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    // 高德/系统常见的定位图标是“准星”：外圈 + 四向刻度 + 实心中心。
+    // Miuix 的 Location 图标是图钉，中间留白会透出按钮底色，看起来像莫名白点，这里统一画准星。
+    Canvas(modifier = modifier) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val radius = size.minDimension / 2f - 1.dp.toPx()
+        val tick = 3.dp.toPx()
+        val stroke = 1.4.dp.toPx()
+        drawCircle(color = tint, radius = radius, center = center, style = Stroke(width = stroke))
+        drawCircle(color = tint, radius = 2.2.dp.toPx(), center = center)
+        drawLine(tint, Offset(center.x, 0f), Offset(center.x, tick), strokeWidth = stroke)
+        drawLine(tint, Offset(center.x, size.height - tick), Offset(center.x, size.height), strokeWidth = stroke)
+        drawLine(tint, Offset(0f, center.y), Offset(tick, center.y), strokeWidth = stroke)
+        drawLine(tint, Offset(size.width - tick, center.y), Offset(size.width, center.y), strokeWidth = stroke)
+    }
+}
+
+@Composable
+private fun MapLocateControl(
+    uiTheme: AppUiTheme,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when (uiTheme) {
+        AppUiTheme.MIUIX -> MiuixGlassPanel(
+            modifier = modifier.width(46.dp),
+            cornerRadius = 23.dp,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                IconButton(
+                    onClick = onClick,
+                    modifier = Modifier.size(46.dp),
+                ) {
+                    LocateGlyph(
+                        tint = MiuixTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+
+        AppUiTheme.COUI -> Box(
+            modifier = modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(CouiTheme.colorScheme.surface)
+                .border(1.dp, CouiTheme.colorScheme.outlineVariant, CircleShape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            LocateGlyph(
+                tint = CouiTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+
+        AppUiTheme.MD3E -> FilledTonalIconButton(
+            onClick = onClick,
+            modifier = modifier.size(46.dp),
+            shape = CircleShape,
+        ) {
+            M3Icon(
+                imageVector = Icons.Filled.MyLocation,
+                contentDescription = "回到当前位置",
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiuixMapToast(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    // HyperOS / MIUIX 的系统 toast 是深色半透明胶囊，宽度随文案收缩；
+    // 不能用 Miuix Snackbar 的默认全宽 Material 条，否则和 Miuix 页面完全不是一套。
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(26.dp))
+            .background(Color(0xF2292929))
+            .padding(horizontal = 20.dp, vertical = 11.dp),
+    ) {
+        Text(
+            text = text,
+            color = Color.White,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
+    }
+}
+
+@Composable
+private fun CouiMapNotice(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(CouiTheme.colorScheme.surface)
+            .border(1.dp, CouiTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        M3Icon(
+            imageVector = CouiIcons.Filled.Location,
+            contentDescription = null,
+            tint = CouiTheme.colorScheme.accent,
+            modifier = Modifier.size(16.dp),
+        )
+        CouiText(
+            text = text,
+            kind = CouiTextKind.ItemSummary,
+            color = CouiTheme.colorScheme.onSurface,
+            maxLines = 2,
+        )
+    }
+}
+
+private fun lastKnownLocation(context: Context): GeoPoint? {
+    val granted = context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED ||
+        context.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    if (!granted) return null
+    return try {
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return null
+        val candidates = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .mapNotNull { provider ->
+                runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+            }
+        val best = candidates.maxByOrNull { it.time } ?: return null
+        // LocationManager 给的是 WGS-84，交给 moveCamera 统一转 GCJ-02。
+        GeoPoint(best.latitude, best.longitude)
+    } catch (_: SecurityException) {
+        null
+    } catch (_: Exception) {
+        null
     }
 }
 
@@ -914,13 +1217,16 @@ private fun MiuixMapZoomControl(
 }
 
 private const val MAP_PREFS = "ghostrun_mock"
-private const val MAP_DARK_KEY = "map_dark_style"
+// 新 key：只记录用户手动切过的结果。旧 map_dark_style 是早期实现的全局值，故意不再读取，
+// 否则升级后它会继续压住 themeMode，自动明暗永远不生效。
+private const val MAP_DARK_KEY = "map_dark_manual"
 
-/** 深浅色地图是全局偏好：在编辑页切过，进模拟/录制页要保持同一个选择。 */
+/** 手动覆盖地图明暗；null 表示跟随 App / 系统的自动明暗。 */
 private object MapDarkPreference {
-    fun read(context: android.content.Context, fallback: Boolean): Boolean =
-        context.getSharedPreferences(MAP_PREFS, android.content.Context.MODE_PRIVATE)
-            .getBoolean(MAP_DARK_KEY, fallback)
+    fun read(context: android.content.Context): Boolean? {
+        val prefs = context.getSharedPreferences(MAP_PREFS, android.content.Context.MODE_PRIVATE)
+        return if (prefs.contains(MAP_DARK_KEY)) prefs.getBoolean(MAP_DARK_KEY, false) else null
+    }
 
     fun write(context: android.content.Context, dark: Boolean) {
         context.getSharedPreferences(MAP_PREFS, android.content.Context.MODE_PRIVATE)
@@ -943,6 +1249,7 @@ private class MapBridge(
     private val seq = AtomicInteger(0)
     private val searchSeq = AtomicInteger(0)
     private val searches = ConcurrentHashMap<Int, (GeoPoint?, String?) -> Unit>()
+    private val placeSearches = ConcurrentHashMap<Int, (List<MapPlaceResult>?, String?) -> Unit>()
     private var initialized = false
     private var disposed = false
 
@@ -967,11 +1274,15 @@ private class MapBridge(
     fun sendTrackReplace(track: Track) {
         val points = JSONArray()
         track.points.forEach { p ->
+            // Track 持久化的是 WGS-84，高德底图是 GCJ-02。这里是唯一出境口，
+            // 必须逐点转换，否则路线会整体偏移几百米（小米运动健康里显示正常，
+            // 正是因为它的地图按 GCJ-02 绘制）。
+            val display = CoordTransform.wgs84ToGcj02(p.toGeo())
             points.put(
                 JSONArray()
-                    .put(p.lat)
-                    .put(p.lng)
-                    .put(p.alt),
+                    .put(display.lat)
+                    .put(display.lng)
+                    .put(display.alt),
             )
         }
         dispatch(
@@ -984,10 +1295,11 @@ private class MapBridge(
     }
 
     fun sendTrackAppend(point: GeoPoint, loop: Boolean) {
+        val display = CoordTransform.wgs84ToGcj02(point)
         dispatch(
             "track.append",
             JSONObject()
-                .put("point", JSONArray().put(point.lat).put(point.lng).put(point.alt))
+                .put("point", JSONArray().put(display.lat).put(display.lng).put(display.alt))
                 .put("loop", loop),
         )
     }
@@ -998,7 +1310,8 @@ private class MapBridge(
             JSONObject().put(
                 "point",
                 point?.let { p ->
-                    JSONArray().put(p.lat).put(p.lng).put(p.alt)
+                    val display = CoordTransform.wgs84ToGcj02(p)
+                    JSONArray().put(display.lat).put(display.lng).put(display.alt)
                 } ?: JSONObject.NULL,
             ),
         )
@@ -1022,8 +1335,9 @@ private class MapBridge(
     }
 
     fun moveCamera(center: GeoPoint, zoom: Float?, animate: Boolean) {
+        val display = CoordTransform.wgs84ToGcj02(center)
         val payload = JSONObject()
-            .put("center", JSONArray().put(center.lat).put(center.lng))
+            .put("center", JSONArray().put(display.lat).put(display.lng))
             .put("animate", animate)
         if (zoom != null) payload.put("zoom", zoom)
         dispatch("camera.move", payload)
@@ -1050,6 +1364,26 @@ private class MapBridge(
         )
         mainHandler.postDelayed({
             val cb = searches.remove(requestId) ?: return@postDelayed
+            cb(null, "搜索超时，请检查网络或地图是否加载完成")
+        }, 8000)
+        return true
+    }
+
+    override fun searchPlaces(
+        query: String,
+        onResult: (List<MapPlaceResult>?, String?) -> Unit,
+    ): Boolean {
+        if (disposed) return false
+        val requestId = searchSeq.incrementAndGet()
+        placeSearches[requestId] = onResult
+        dispatch(
+            "search.places",
+            JSONObject()
+                .put("requestId", requestId)
+                .put("query", query),
+        )
+        mainHandler.postDelayed({
+            val cb = placeSearches.remove(requestId) ?: return@postDelayed
             cb(null, "搜索超时，请检查网络或地图是否加载完成")
         }, 8000)
         return true
@@ -1117,15 +1451,48 @@ private class MapBridge(
         }
     }
 
+    @JavascriptInterface
+    fun onSearchResults(requestId: Int, itemsJson: String, error: String) {
+        mainHandler.post {
+            val cb = placeSearches.remove(requestId) ?: return@post
+            if (error.isNotBlank()) {
+                cb(null, error)
+                return@post
+            }
+            val results = runCatching {
+                val items = JSONArray(itemsJson)
+                buildList {
+                    for (i in 0 until items.length()) {
+                        val item = items.optJSONObject(i) ?: continue
+                        val lat = item.optDouble("lat", Double.NaN)
+                        val lng = item.optDouble("lng", Double.NaN)
+                        if (!lat.isFinite() || !lng.isFinite()) continue
+                        add(
+                            MapPlaceResult(
+                                name = item.optString("name").ifBlank { "未命名地点" },
+                                address = item.optString("address"),
+                                // 高德返回 GCJ-02；路线/相机一律用 WGS-84。
+                                point = CoordTransform.gcj02ToWgs84(GeoPoint(lat, lng)),
+                            ),
+                        )
+                    }
+                }
+            }.getOrElse { emptyList() }
+            cb(results, null)
+        }
+    }
+
     fun dispose() {
         disposed = true
         searches.clear()
+        placeSearches.clear()
         MapSearchBus.unregister(this)
     }
 }
 
 internal interface MapSearchHandle {
     fun search(query: String, onResult: (GeoPoint?, String?) -> Unit): Boolean
+    fun searchPlaces(query: String, onResult: (List<MapPlaceResult>?, String?) -> Unit): Boolean
 }
 
 internal object MapSearchBus {
@@ -1142,6 +1509,14 @@ internal object MapSearchBus {
     fun search(query: String, onResult: (GeoPoint?, String?) -> Unit): Boolean {
         val handle = current.get() ?: return false
         return handle.search(query, onResult)
+    }
+
+    fun searchPlaces(
+        query: String,
+        onResult: (List<MapPlaceResult>?, String?) -> Unit,
+    ): Boolean {
+        val handle = current.get() ?: return false
+        return handle.searchPlaces(query, onResult)
     }
 }
 

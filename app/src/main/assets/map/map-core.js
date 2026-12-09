@@ -27,6 +27,7 @@
     satellite: false,
     clickEnabled: false,
     geocoder: null,
+    placeSearch: null,
     programmaticCamera: false,
     searchSeq: 0,
     searchPending: {}
@@ -161,7 +162,7 @@
     state.overlays.start = marker(
       toLngLat(state.track.points[0]),
       '<div class="gr-badge gr-start">起</div>',
-      30,
+      10,
       100
     );
     state.map.add(state.overlays.start);
@@ -204,7 +205,7 @@
     var m = marker(
       toLngLat(state.track.points[index]),
       '<div class="gr-waypoint"></div>',
-      16,
+      6,
       80
     );
     state.overlays.waypoints.push(m);
@@ -274,7 +275,7 @@
       state.overlays.current = marker(
         position,
         '<div class="gr-current"></div>',
-        34,
+        14,
         200
       );
       state.map.add(state.overlays.current);
@@ -369,6 +370,53 @@
     });
   }
 
+  function searchPlaces(requestId, query) {
+    if (!state.placeSearch) {
+      bridgeCall('onSearchResults', requestId, '[]', '地点搜索尚未初始化');
+      return;
+    }
+    state.placeSearch.search(query, function (status, result) {
+      if (status !== 'complete') {
+        bridgeCall(
+          'onSearchResults',
+          requestId,
+          '[]',
+          (result && result.info) ? result.info : '地点搜索失败'
+        );
+        return;
+      }
+      var pois = (result && result.poiList && result.poiList.pois) || [];
+      var items = [];
+      for (var i = 0; i < pois.length; i += 1) {
+        var poi = pois[i];
+        if (!poi || !poi.location) continue;
+        items.push({
+          name: poi.name || '未命名地点',
+          address: poi.address || poi.pname || '',
+          lat: poi.location.getLat(),
+          lng: poi.location.getLng()
+        });
+      }
+      bridgeCall('onSearchResults', requestId, JSON.stringify(items), '');
+    });
+  }
+
+
+  function validateKey() {
+    if (!state.geocoder) return;
+    // JS API 1.4 的底图瓦片对无效 Key 很宽松，仍会渲染地图；这里用一次地理编码
+    // 请求做真实校验，只有 Key/域名/安全密钥相关的错误才判为无效，网络错误不误伤。
+    try {
+      state.geocoder.getLocation('北京市', function (status, result) {
+        if (status === 'complete') return;
+        var info = (result && result.info) ? String(result.info) : '';
+        if (/INVALID|USER_KEY|USER_SCODE|USER_DOMAIN|DOMAIN|SCODE/i.test(info)) {
+          showError('INVALID_KEY', '高德 Web Key 无效或未授权当前域名：' + (info || 'INVALID_USER_KEY'));
+        }
+      });
+    } catch (e) { /* ignore */ }
+  }
+
   function handle(frame) {
     if (!frame || !frame.cmd) return;
     var payload = frame.payload || {};
@@ -422,6 +470,9 @@
       case 'search.geocode':
         geocode(payload.requestId, payload.address || '');
         break;
+      case 'search.places':
+        searchPlaces(payload.requestId, payload.query || '');
+        break;
       case 'diagnostics.ping':
         bridgeCall('onDiagnostics', JSON.stringify({
           ready: state.ready,
@@ -471,7 +522,7 @@
       loadPromise = AMapLoader.load({
         key: key,
         version: '2.0',
-        plugins: ['AMap.Geocoder']
+        plugins: ['AMap.Geocoder', 'AMap.PlaceSearch']
       });
     }
 
@@ -497,6 +548,11 @@
         features: ['bg', 'road', 'building', 'point']
       });
       state.geocoder = new AMap.Geocoder({ city: '全国' });
+      try {
+        state.placeSearch = new AMap.PlaceSearch({ city: '全国', pageSize: 12, pageIndex: 1 });
+      } catch (e) {
+        state.placeSearch = null;
+      }
 
       state.map.on('click', function (e) {
         if (!state.clickEnabled || !e || !e.lnglat) return;
@@ -513,6 +569,7 @@
         state.ready = true;
         flushQueue();
         bridgeCall('onReady', JSON.stringify({ version: (AMap && AMap.VERSION) || '2.0' }));
+        validateKey();
       });
     }).catch(function (e) {
       showError('LOAD_FAILED', (e && e.message) || '高德 JS API 初始化失败');

@@ -5,10 +5,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.ghostrun.app.BuildConfig
 
 /**
- * 高德 Web 端（JS API 2.0）Key 的运行时配置。
+ * 高德 Web 端（JS API）Key 的运行时配置。
  *
  * Web Key + securityJsCode 与 Android 原生 SDK 的 Key 不是同一种凭证；
  * 这里只保存 Web 端这一套。保存后 revision 自增，地图 WebView 会重建并重新注入，
@@ -28,23 +27,27 @@ object AmapRuntimeConfig {
 
     fun load(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        // null = 从未保存过，才使用构建期默认值；保存过空串表示用户主动清除。
-        key = (prefs.getString(KEY_AMAP_WEB_KEY, null) ?: BuildConfig.AMAP_WEB_KEY).trim()
-        securityCode = (
-            prefs.getString(KEY_AMAP_WEB_SECURITY_CODE, null)
-                ?: BuildConfig.AMAP_WEB_SECURITY_CODE
-            ).trim()
+        // 运行时配置是唯一真源：不再回退到 BuildConfig，避免「清空/乱填后仍能加载」。
+        // 高德 Web 端 Key / 安全密钥都是 32 位十六进制；格式不对一律按未配置处理。
+        key = prefs.getString(KEY_AMAP_WEB_KEY, null).orEmpty().trim()
+            .takeIf(::isValidCredential).orEmpty()
+        securityCode = prefs.getString(KEY_AMAP_WEB_SECURITY_CODE, null).orEmpty().trim()
+            .takeIf(::isValidCredential).orEmpty()
     }
 
     fun save(context: Context, key: String, securityCode: String) {
-        this.key = key.trim()
-        this.securityCode = securityCode.trim()
+        this.key = key.trim().takeIf(::isValidCredential).orEmpty()
+        this.securityCode = securityCode.trim().takeIf(::isValidCredential).orEmpty()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_AMAP_WEB_KEY, this.key)
             .putString(KEY_AMAP_WEB_SECURITY_CODE, this.securityCode)
             .apply()
         revision++
     }
+
+    /** 高德 Web 端 Key 与 securityJsCode 均为 32 位十六进制。 */
+    private fun isValidCredential(value: String): Boolean =
+        value.length == 32 && value.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
 
     fun isComplete(): Boolean = key.isNotBlank() && securityCode.isNotBlank()
 
