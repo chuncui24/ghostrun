@@ -64,7 +64,7 @@ object LauncherBackend {
             throw IllegalStateException("找不到前端目录 ${frontendDir.absolutePath}（可用 -Dghostrun.home 指定根目录）")
         }
 
-        // 安装版数据在 %LOCALAPPDATA%\GhostRun\data，升级/卸载不碰用户路线
+        // 安装版数据在系统用户目录（Windows %LOCALAPPDATA%\GhostRun\data，Linux ~/.local/share/GhostRun/data），升级/卸载不碰用户路线
         val dataDir = EditorData.resolve(home, log)
 
         // Key 优先级：设置页里填的 > 打包时带的 local.properties（默认值）。
