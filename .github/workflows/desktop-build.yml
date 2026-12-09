@@ -85,6 +85,7 @@ jobs:
 
       # 直接上传目录：artifact 解压即得 GhostRunEditor/，少一次完整压缩。
       - name: Upload desktop editor artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v6
         with:
           name: ghostrun-editor-windows
@@ -128,6 +129,7 @@ jobs:
           ls -lh ghostrun-editor-linux-x64.tar.gz
 
       - name: Upload desktop editor artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v6
         with:
           name: ghostrun-editor-linux
