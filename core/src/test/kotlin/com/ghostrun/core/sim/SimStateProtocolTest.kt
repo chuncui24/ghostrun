@@ -62,6 +62,6 @@ class SimStateProtocolTest {
         assertEquals("170.0000", parts[1])
         assertEquals("2.5000", parts[2])
         assertEquals("1", parts[3])
-        assertEquals(17, parts.size, "6 个旧字段 + 10 个扩展字段")
+        assertEquals(18, parts.size, "旧版 7 字段前缀 + 扩展字段（含 updatedAtMs）")
     }
 }
