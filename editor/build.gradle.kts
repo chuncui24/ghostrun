@@ -219,6 +219,76 @@ val packageEditor by tasks.registering(Exec::class) {
     }
 }
 
+// 打包（Linux）：和 Windows 共用 installDist，但 jpackage 在 Linux 只认 PNG 图标，
+// 也不接受 --win-* 参数。产物是 editor/build/jpackage/GhostRunEditor/bin/GhostRunEditor
+// （jpackage 生成的 shell 启动器，内含运行时，绿色免安装）。
+// 发版由 CI 在 ubuntu-latest 上执行；jpackage 不能跨平台打包，所以这里显式拦 Windows。
+val packageEditorLinux by tasks.registering(Exec::class) {
+    group = "distribution"
+    description = "Builds the Linux app-image with jpackage (zero third-party deps)."
+
+    notCompatibleWithConfigurationCache("jpackage Exec 任务捕获了 script 对象，无法写入配置缓存")
+
+    dependsOn(tasks.named("installDist"))
+
+    val installDir = layout.buildDirectory.dir("install/editor").get().asFile
+    val libDir = File(installDir, "lib")
+    val defaultOut = layout.buildDirectory.dir("jpackage").get().asFile
+    val destRoot: File = (project.findProperty("ghostrun.jpackage.dest") as String?)?.let { File(it) } ?: defaultOut
+    val appName = "GhostRunEditor"
+    val appVersion = (project.findProperty("ghostrun.editor.version") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.4"
+    val iconFile = File(rootProject.projectDir, "editor/packaging/app-icon.png")
+
+    doFirst {
+        if (!System.getProperty("os.name").orEmpty().contains("Linux", ignoreCase = true)) {
+            throw GradleException("packageEditorLinux 只能在 Linux 上执行（jpackage 不支持跨平台打包）")
+        }
+        if (!destRoot.absolutePath.all { it.code < 128 }) {
+            throw GradleException(
+                "jpackage 无法在非 ASCII 路径下打包：" + destRoot.absolutePath + "\n" +
+                    "请设置 -Dghostrun.jpackage.dest=<ASCII 目录> 后重试，或在纯 ASCII 路径的检出/CI 上打包。",
+            )
+        }
+        if (!iconFile.isFile) {
+            throw GradleException("缺少 Linux 应用图标：${iconFile.absolutePath}（Linux jpackage 只接受 PNG）")
+        }
+        fun copyDir(src: File, dst: File) {
+            if (!src.exists()) return
+            src.copyRecursively(dst, overwrite = true)
+        }
+        copyDir(File(rootProject.projectDir, "editor/frontend"), File(libDir, "editor/frontend"))
+        copyDir(File(rootProject.projectDir, "editor/data"), File(libDir, "editor/data"))
+        val lp = File(rootProject.projectDir, "local.properties")
+        if (lp.exists()) lp.copyTo(File(libDir, "local.properties"), overwrite = true)
+        // jpackage 要求 --dest 不存在或为空
+        destRoot.deleteRecursively()
+        destRoot.mkdirs()
+    }
+
+    val jpackageArgs = mutableListOf(
+        "${System.getProperty("java.home")}/bin/jpackage",
+        "--type", "app-image",
+        "--name", appName,
+        "--app-version", appVersion,
+        "--vendor", "GhostRun",
+        "--description", "GhostRun 路线编辑器启动器",
+        "--icon", iconFile.absolutePath,
+        "--dest", destRoot.absolutePath,
+        "--input", libDir.absolutePath,
+        "--main-jar", "editor.jar",
+        "--main-class", "com.ghostrun.editor.LauncherKt",
+        "--java-options", "-Dghostrun.home=\$APPDIR",
+    )
+    commandLine(jpackageArgs)
+
+    doLast {
+        val launcher = File(destRoot, "$appName/bin/$appName")
+        if (!launcher.isFile) throw GradleException("Linux app-image 未生成启动器：${launcher.absolutePath}")
+        println("产物: ${destRoot.absolutePath}")
+        println("启动器: ${launcher.absolutePath}")
+    }
+}
+
 // 单测沿用 core 那套自定义任务模式（Gradle 内置 :test 在 Kotlin 2.4.x 下有 classpath bug）
 val manualTest by tasks.registering(JavaExec::class) {
     group = "verification"

@@ -36,8 +36,8 @@
 ## 获取
 
 - **自己构建**（推荐）：见下方[快速开始](#快速开始)，产物在 `app/build/outputs/apk/release/`。
-- **Release 页**：最新正式版在 [Releases](https://github.com/chuncui24/ghostrun/releases)。同一次 Release 同时提供 Android APK（`GhostRun-<版本>-arm64-v8a.apk`）和 Windows 编辑器（`GhostRunEditor-<版本>-win-x64.zip`），附 `SHA256SUMS.txt`。
-- **CI 产物**：GitHub → Actions → `Android Build` / `Desktop Editor Build` 最近一次成功运行，下载 `ghostrun-release-arm64`（Release APK）或 `ghostrun-editor-windows`（编辑器目录）。
+- **Release 页**：最新正式版在 [Releases](https://github.com/chuncui24/ghostrun/releases)。同一次 Release 同时提供 Android APK（`GhostRun-<版本>-arm64-v8a.apk`）、Windows 编辑器（`GhostRunEditor-<版本>-win-x64.zip`）和 Linux 编辑器（`GhostRunEditor-<版本>-linux-x64.tar.gz`），附 `SHA256SUMS.txt`。
+- **CI 产物**：GitHub → Actions → `Android Build` / `Desktop Editor Build` 最近一次成功运行，下载 `ghostrun-release-arm64`（Release APK）、`ghostrun-editor-windows` 或 `ghostrun-editor-linux`（编辑器产物）。
 
 对外只发 **release arm64-v8a**，不再发 debug 包。
 
@@ -51,7 +51,7 @@
 | Android SDK | platform 37 + build-tools 36.x |
 | Gradle | 9.3.1（wrapper 已带，指向腾讯镜像） |
 
-`build.cmd` 是 Windows 入口；其它平台改用 `./gradlew check` / `:app:assembleRelease`。`editor` 是纯 JVM 本地服务 + 浏览器前端，任何平台都能跑；`jpackage` 打包目前只做 Windows。
+`build.cmd` 是 Windows 入口；其它平台改用 `./gradlew check` / `:app:assembleRelease`。`editor` 是纯 JVM 本地服务 + 浏览器前端，任何平台都能跑；`jpackage` 打包支持 Windows 和 Linux（Linux 需在 Linux 上执行，不能跨平台打包）。
 
 ### 1. 克隆与本地配置
 
@@ -67,7 +67,7 @@ Copy-Item local.properties.example local.properties
 ### 2. 编译与单测
 
 ```powershell
-build.cmd            # = gradlew check：core 218 + editor 9 个单测
+build.cmd            # = gradlew check：core 218 + editor 14 个单测
 ```
 
 ### 3. 出 Release 包
@@ -86,7 +86,16 @@ build.cmd runHttp                 # API 127.0.0.1:8787，页面 127.0.0.1:8788
 build.cmd :editor:packageEditor   # jpackage 出 Windows app-image（GhostRunEditor.exe）
 ```
 
-`packageEditor` 在非 ASCII 路径下会报「目标目录不可写」，用 `-Dghostrun.jpackage.dest=<ASCII 目录>` 指定输出。
+Linux：
+
+```bash
+./gradlew :editor:runHttp          # 纯本地服务 + 浏览器，任何带 JDK 21 的发行版都能跑
+./gradlew :editor:packageEditorLinux   # 出 app-image：editor/build/jpackage/GhostRunEditor/bin/GhostRunEditor
+```
+
+`packageEditorLinux` 只能在 Linux 上执行；产物是自带运行时的 `tar.gz` 绿色包。运行需要系统有 `libgl1`、`libx11-6`、`libxext6`、`libxrender1`、`fontconfig`（以及用于打开浏览器的 `xdg-utils`），中文界面建议装 `fonts-noto-cjk`。Wayland 会话通过 XWayland 运行。
+
+`packageEditor` / `packageEditorLinux` 在非 ASCII 路径下会报「目标目录不可写」，用 `-Dghostrun.jpackage.dest=<ASCII 目录>` 指定输出。
 
 ## 签名
 
@@ -102,20 +111,20 @@ build.cmd :editor:packageEditor   # jpackage 出 Windows app-image（GhostRunEdi
 | Workflow | 触发 | 内容 | 产物 |
 |---|---|---|---|
 | `android-build.yml` | `app/**`、`keystore/**` 或 Android 相关 Gradle 改动 | `:core:manualTest` + `:app:assembleRelease` | `ghostrun-release-arm64` |
-| `desktop-build.yml` | `editor/**` 或 Windows 相关 Gradle 改动 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor` | `ghostrun-editor-windows` |
+| `desktop-build.yml` | `editor/**` 或桌面相关 Gradle 改动 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor` / `:editor:packageEditorLinux` | `ghostrun-editor-windows` / `ghostrun-editor-linux` |
 | `auto-release.yml` | PR 合入 `main` | 判断是否有可发版改动、patch +1、推 `vX.Y.Z` tag、dispatch `release.yml` | — |
-| `release.yml` | `v*` tag 或手动 dispatch | 构建 Android APK + Windows 编辑器，合成**一个** GitHub Release；更新日志按 Android / Windows 分开，并把 README 版本号回写成该版本 | GitHub Release |
+| `release.yml` | `v*` tag 或手动 dispatch | 构建 Android APK + Windows / Linux 编辑器，合成**一个** GitHub Release；更新日志按 Android / 桌面端（Windows、Linux）分开，并把 README 版本号回写成该版本 | GitHub Release |
 
 `core/**` 与根 Gradle 配置两端共用，改动时两个编译 workflow 都会跑。纯文档改动（`*.md`、`docs/`、`study/`）不触发编译，也不会发版。高德 Key 从仓库 Secrets 注入：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`；未配置时为空字符串，构建照常、地图不可用。
 
-发版默认自动：PR 合入 `main` 后，只要改到 `app/`、`editor/`、`core/` 任一端，就整体发一个 `vX.Y.Z` Release——Android 与 Windows 产物在同一个 Release 里，不再分两个发。README 的版本徽章与「当前版本」行由 `release.yml` 自动回写。手动补发用 `scripts/release.ps1 <版本>`。完整流程、tag 规则和一次性配置见 [docs/release.md](./docs/release.md)。
+发版默认自动：PR 合入 `main` 后，只要改到 `app/`、`editor/`、`core/` 任一端，就整体发一个 `vX.Y.Z` Release——Android 与桌面端（Windows、Linux）产物在同一个 Release 里，不再分多个发。README 的版本徽章与「当前版本」行由 `release.yml` 自动回写。手动补发用 `scripts/release.ps1 <版本>`。完整流程、tag 规则和一次性配置见 [docs/release.md](./docs/release.md)。
 
 ## 模块
 
 | 模块 | 技术栈 | 职责 | 单测 |
 |---|---|---|---|
 | `core` | 纯 JVM Kotlin | 几何、WGS-84 / GCJ-02 转换、路线与 `TrackLibrary`、GNSS 模拟、心率模型、JSON 编解码 | 218（15 个测试类） |
-| `editor` | JVM + 浏览器前端 | 本地 HTTP 服务 + 高德 JS 底图编辑器，jpackage 打包 | 9 |
+| `editor` | JVM + 浏览器前端 | 本地 HTTP 服务 + 高德 JS 底图编辑器，jpackage 打包（Windows / Linux） | 14 |
 | `app` | Android / Compose | 三套皮肤、前台模拟服务、LSPosed 模块（Health Connect 心率、StepProvider 步频）、OOBE 与权限引导 | 0（依赖真机） |
 
 ## 高德 Key
@@ -131,7 +140,7 @@ build.cmd :editor:packageEditor   # jpackage 出 Windows app-image（GhostRunEdi
 ## 已知限制
 
 - 仅支持 **Android 12+**（`minSdk 31`）；注入与心率拦截依赖 **root / LSPosed**，部分能力需真机验证。
-- `editor` 的 `jpackage` 只打 Windows；其它平台用 `./gradlew :editor:runHttp` 直接跑。
+- `editor` 的 Linux 包依赖 X11 / XWayland 与 `libGL`（见「路线编辑器」）；GNOME 没有传统托盘时「关窗收进托盘」会置灰，属预期降级。
 - 对外只发 arm64-v8a；需要 v7a 可自行跑 `build.cmd release`（双 ABI）。
 - 地图与搜索需要自备高德 Key；Key 绑包名 + SHA1，换签名后要重新申请。
 

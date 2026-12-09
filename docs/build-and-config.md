@@ -16,7 +16,7 @@ status: active
 ```powershell
 cd <仓库根目录>
 
-.\build.cmd check          # 编译 + 全部测试（core 191 + editor 9）
+.\build.cmd check          # 编译 + 全部测试（core 191 + editor 14）
 .\build.cmd runHttp        # 启动编辑器（本地 HTTP 服务，浏览器访问 127.0.0.1:8788）
 \build.cmd :editor:runLauncher   # 启动通用启动器（起服务 + 自动打开系统浏览器）
 \build.cmd :editor:packageEditor # 用 jpackage 打包 Windows app-image（见下方「编辑器启动器与打包」）
@@ -212,18 +212,25 @@ editor 现在是纯 HTTP 后端 + 静态前端，用系统浏览器打开。入�
 | `build.cmd runHttp` | 起 API(8787) + 静态(8788)，打印 URL（不自动开浏览器，端口写死） |
 | `build.cmd :editor:runLauncher` | **通用启动器**：端口自适应（8787/8788 被占则递增找空闲）、把实际 API 端口写进 `config.js`、用 `java.awt.Desktop` 自动打开默认浏览器；headless/失败时降级为打印 URL |
 | `build.cmd :editor:packageEditor` | 用 JDK 自带 **jpackage** 出 Windows `app-image`（零第三方依赖），产物 `editor/build/jpackage/GhostRunEditor/GhostRunEditor.exe` |
+| `./gradlew :editor:packageEditorLinux` | 用 **jpackage** 出 Linux `app-image`，产物 `editor/build/jpackage/GhostRunEditor/bin/GhostRunEditor`；图标用 `editor/packaging/app-icon.png`（Linux 只接受 PNG） |
 
 启动器条目：`editor/src/main/kotlin/com/ghostrun/editor/Launcher.kt`（`LauncherKt`，`application.mainClass`）；
 `HttpMode.kt` 保留供 `runHttp` 单独使用。资源定位：`-Dghostrun.home=<根目录>`，未设时从工作目录向上找含 `editor/frontend` 的根。
 
 ### 已知限制：jpackage 不能在非 ASCII 路径下打包
 
-本工作区路径含中文「折腾」。jpackage 在非 ASCII 路径下会报「目标目录不可写」。`packageEditor` 会**提前检测并给出明确报错**。
+本工作区路径含中文「折腾」。jpackage 在非 ASCII 路径下会报「目标目录不可写」。`packageEditor` / `packageEditorLinux` 都会**提前检测并给出明确报错**。
 解决办法：在纯 ASCII 路径的检出或 CI runner 上打包，或用 `-Dghostrun.jpackage.dest=<ASCII 目录>` 指定输出目录，例如：
 
 ```bat
 build.cmd :editor:packageEditor -Dghostrun.jpackage.dest=D:\build\ghostrun-editor   :: 输出目录随你改
 ```
+
+```bash
+./gradlew :editor:packageEditorLinux -Dghostrun.jpackage.dest=/tmp/ghostrun-editor
+```
+
+Linux 的 jpackage 不能跨平台打包，必须在 Linux 上执行；运行依赖 `libgl1`、`libx11-6`、`libxext6`、`libxrender1`、`fontconfig` 与 `xdg-utils`。
 
 > 打包时会把 `editor/frontend`、`editor/data`、`local.properties`（若存在）一并打进 app-image 的 `app` 目录，
 > 并通过 `--java-options -Dghostrun.home=$APPDIR` 让启动器在打包后仍能定位资源。
