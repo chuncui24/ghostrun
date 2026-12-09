@@ -65,6 +65,10 @@ import androidx.compose.ui.window.WindowDecoration
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.rememberWindowState
+import com.ghostrun.editor.backup.EditorBackupStore
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -259,9 +263,14 @@ private fun FrameWindowScope.LauncherContent(
             ) {
                 when (controller.screen) {
                     LauncherScreen.Main -> MainScreen(controller, icon)
-                    LauncherScreen.Settings -> SettingsScreen(controller)
+                    LauncherScreen.Settings -> SettingsScreen(controller, window)
                 }
             }
+        }
+
+        // 备份与恢复的模态层盖住整个窗口（含标题栏），避免点到后面的设置项。
+        controller.backupDialog?.let { dialog ->
+            BackupDialogOverlay(dialog, controller, Modifier.fillMaxSize())
         }
     }
 }
@@ -552,7 +561,7 @@ private fun KeyWarningCard(onClick: () -> Unit) {
 // ---------------- 设置页 ----------------
 
 @Composable
-private fun ColumnScope.SettingsScreen(controller: LauncherController) {
+private fun ColumnScope.SettingsScreen(controller: LauncherController, window: java.awt.Window) {
     Column(
         Modifier
             .fillMaxSize()
@@ -677,6 +686,77 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController) {
             }
             Text(
                 text = "在高德开放平台创建「Web端(JS API)」类型 Key，两项都填完保存后重启服务生效；地图必须联网。",
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            )
+
+            SmallTitle(
+                text = "备份与恢复",
+                textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
+            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                insideMargin = PaddingValues(0.dp),
+                colors = CardDefaults.defaultColors(),
+            ) {
+                BackupRow(
+                    title = "导出备份",
+                    subtitle = "启动器设置与路线库导出为 JSON 文件",
+                    onClick = { controller.exportBackup(window) },
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 16.dp),
+                    thickness = 1.dp,
+                    color = MiuixTheme.colorScheme.dividerLine,
+                )
+                BackupRow(
+                    title = "从备份恢复",
+                    subtitle = "选择备份文件，挑选要恢复的内容",
+                    onClick = { controller.chooseBackupToRestore(window) },
+                )
+            }
+            Text(
+                text = "备份不包含高德 Key / 安全密钥；恢复后设置立即生效，路线库整包替换。",
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            )
+
+            SmallTitle(
+                text = "重置",
+                textColor = MiuixTheme.colorScheme.primary,
+                insideMargin = PaddingValues(start = 4.dp, top = 4.dp, bottom = 6.dp),
+            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                insideMargin = PaddingValues(0.dp),
+                colors = CardDefaults.defaultColors(),
+            ) {
+                BackupRow(
+                    title = "重置设置",
+                    subtitle = "只恢复默认端口与启动项，路线库不动",
+                    onClick = controller::askResetSettings,
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 16.dp),
+                    thickness = 1.dp,
+                    color = MiuixTheme.colorScheme.dividerLine,
+                )
+                BackupRow(
+                    title = "清除全部本地数据",
+                    subtitle = "设置、路线库与运行时高德配置都清除",
+                    danger = true,
+                    onClick = controller::askClearAllData,
+                )
+            }
+            Text(
+                text = "重置保留路线库与高德 Key；清除不可撤销，建议先导出备份。",
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
@@ -875,6 +955,259 @@ private fun BackButton(onClick: () -> Unit) {
         }
     }
 }
+
+// ---------------- 备份与恢复 ----------------
+
+/** 设置页里的可点击行：标题 + 副标题，右侧一个轻量的 ›。 */
+@Composable
+private fun BackupRow(
+    title: String,
+    subtitle: String,
+    danger: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = if (danger) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurface,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "›",
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            fontSize = 18.sp,
+        )
+    }
+}
+
+@Composable
+private fun BackupDialogOverlay(
+    dialog: BackupDialog,
+    controller: LauncherController,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.55f))
+            .clickable(onClick = {}),
+        contentAlignment = Alignment.Center,
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            cornerRadius = 20.dp,
+            insideMargin = PaddingValues(20.dp),
+            colors = CardDefaults.defaultColors(),
+        ) {
+            when (dialog) {
+                is BackupDialog.RestorePreview -> RestorePreviewContent(dialog, controller)
+                is BackupDialog.Confirm -> ConfirmBackupContent(dialog.kind, controller)
+                is BackupDialog.Message -> MessageContent(dialog, controller)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.RestorePreviewContent(
+    preview: BackupDialog.RestorePreview,
+    controller: LauncherController,
+) {
+    Text(
+        text = "恢复备份",
+        color = MiuixTheme.colorScheme.onSurface,
+        fontSize = 17.sp,
+        fontWeight = FontWeight.Medium,
+    )
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = "文件：${preview.fileName}",
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
+    )
+    Text(
+        text = "导出时间：${formatBackupTime(preview.backup.createdAt)}" +
+            if (preview.backup.appVersion.isBlank()) "" else " · v${preview.backup.appVersion}",
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
+    )
+    Text(
+        text = "内容：${preview.backup.library.tracks.size} 条路线 · " +
+            "${EditorBackupStore.desktopSettingCount(preview.backup)} 项桌面设置",
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
+    )
+
+    Spacer(Modifier.height(12.dp))
+    SwitchRow(
+        title = "设置",
+        description = "端口、开机自启、关窗收进托盘",
+        checked = preview.restoreSettings,
+        enabled = true,
+        onCheckedChange = controller::setRestoreSettings,
+    )
+    SwitchRow(
+        title = "路线库",
+        description = "整体替换本机 tracks 目录里的路线",
+        checked = preview.restoreTracks,
+        enabled = true,
+        onCheckedChange = controller::setRestoreTracks,
+    )
+
+    Spacer(Modifier.height(14.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DialogCancelButton(onClick = controller::closeBackupDialog)
+        Spacer(Modifier.width(10.dp))
+        Button(
+            onClick = controller::applyRestore,
+            enabled = preview.restoreSettings || preview.restoreTracks,
+            cornerRadius = 12.dp,
+            minHeight = 40.dp,
+            insideMargin = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+            colors = ButtonDefaults.buttonColorsPrimary(),
+        ) {
+            Text("恢复", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.ConfirmBackupContent(kind: BackupConfirmKind, controller: LauncherController) {
+    val clear = kind == BackupConfirmKind.ClearAllData
+    Text(
+        text = if (clear) "清除全部本地数据？" else "重置设置？",
+        color = MiuixTheme.colorScheme.onSurface,
+        fontSize = 17.sp,
+        fontWeight = FontWeight.Medium,
+    )
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = if (clear) {
+            "设置、路线库与运行时高德配置都会删除，且无法撤销。建议先导出备份。"
+        } else {
+            "端口与启动项恢复默认；路线库与高德 Key 保留。"
+        },
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        fontSize = 13.sp,
+        lineHeight = 19.sp,
+    )
+
+    Spacer(Modifier.height(16.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DialogCancelButton(onClick = controller::closeBackupDialog)
+        Spacer(Modifier.width(10.dp))
+        if (clear) {
+            TextButton(
+                text = "清除",
+                onClick = controller::confirmClearAllData,
+                minWidth = 0.dp,
+                minHeight = 40.dp,
+                cornerRadius = 12.dp,
+                insideMargin = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    color = Bad.copy(alpha = 0.14f),
+                    textColor = Bad,
+                ),
+                textStyle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+            )
+        } else {
+            Button(
+                onClick = controller::confirmResetSettings,
+                cornerRadius = 12.dp,
+                minHeight = 40.dp,
+                insideMargin = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) {
+                Text("重置", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.MessageContent(dialog: BackupDialog.Message, controller: LauncherController) {
+    Text(
+        text = dialog.title,
+        color = MiuixTheme.colorScheme.onSurface,
+        fontSize = 17.sp,
+        fontWeight = FontWeight.Medium,
+    )
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = dialog.text,
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        fontSize = 13.sp,
+        lineHeight = 19.sp,
+    )
+    Spacer(Modifier.height(16.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        Button(
+            onClick = controller::closeBackupDialog,
+            cornerRadius = 12.dp,
+            minHeight = 40.dp,
+            insideMargin = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+            colors = ButtonDefaults.buttonColorsPrimary(),
+        ) {
+            Text("知道了", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun DialogCancelButton(onClick: () -> Unit) {
+    TextButton(
+        text = "取消",
+        onClick = onClick,
+        minWidth = 0.dp,
+        minHeight = 40.dp,
+        cornerRadius = 12.dp,
+        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        colors = ButtonDefaults.textButtonColors(
+            color = Color.Transparent,
+            textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        ),
+        textStyle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+    )
+}
+
+private fun formatBackupTime(createdAt: Long): String =
+    if (createdAt <= 0L) {
+        "未知"
+    } else {
+        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(createdAt))
+    }
 
 // ---------------- 共用小件 ----------------
 

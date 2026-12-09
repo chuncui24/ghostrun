@@ -4,7 +4,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.ghostrun.core.io.GhostRunBackup
+import com.ghostrun.editor.backup.EditorBackupStore
 import java.awt.EventQueue
+import java.awt.FileDialog
+import java.awt.Frame
+import java.awt.Window
+import java.io.File
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlin.concurrent.thread
@@ -12,6 +18,25 @@ import kotlin.concurrent.thread
 enum class LauncherPhase { Starting, Ready, Failed }
 
 enum class LauncherScreen { Main, Settings }
+
+/** 设置页「备份与恢复」弹出的模态内容。 */
+sealed interface BackupDialog {
+    /** 恢复前的预览：用户可以只恢复设置、或只恢复路线库。 */
+    data class RestorePreview(
+        val backup: GhostRunBackup,
+        val fileName: String,
+        val restoreSettings: Boolean = true,
+        val restoreTracks: Boolean = true,
+    ) : BackupDialog
+
+    /** 重置 / 清除的二次确认。 */
+    data class Confirm(val kind: BackupConfirmKind) : BackupDialog
+
+    /** 读写失败等提示。 */
+    data class Message(val title: String, val text: String) : BackupDialog
+}
+
+enum class BackupConfirmKind { ResetSettings, ClearAllData }
 
 /**
  * 启动器的状态与动作。
@@ -57,6 +82,18 @@ class LauncherController {
     var copied by mutableStateOf(false)
 
     val logs = mutableStateListOf<String>()
+
+    /** 设置页「备份与恢复」的模态内容；null = 不显示。 */
+    var backupDialog by mutableStateOf<BackupDialog?>(null)
+        private set
+
+    /** 数据目录按启动器同一套规则解析；到真正用到时才解析，避免启动期多一次磁盘探测。 */
+    private val backupStore: EditorBackupStore by lazy {
+        EditorBackupStore(
+            dataDir = EditorData.resolve(LauncherBackend.resolveHome(), ::log),
+            appVersion = LAUNCHER_VERSION,
+        )
+    }
 
     val portsDirty: Boolean
         get() = appliedPorts.first != 0 && (settings.apiPort != appliedPorts.first || settings.webPort != appliedPorts.second)
@@ -229,6 +266,147 @@ class LauncherController {
         LauncherSettingsStore.save(next)
         notice = "安全密钥已保存，重启服务后生效"
     }
+
+    // ---------------- 备份与恢复 ----------------
+
+    /** 导出备份：弹保存对话框，写 JSON；内容含启动器设置与路线库。 */
+    fun exportBackup(owner: Window?) {
+        val target = chooseFile(owner, "导出备份", FileDialog.SAVE) {
+            EditorBackupStore.defaultBackupFileName()
+        } ?: return
+        runCatching { backupStore.exportBackup(target) }
+            .onSuccess { backup ->
+                log("已导出备份：${target.absolutePath}")
+                notice = "备份已导出：${backup.library.tracks.size} 条路线 · ${backup.settings.size} 项设置"
+            }
+            .onFailure {
+                log("导出备份失败：${it.message ?: it.javaClass.simpleName}")
+                backupDialog = BackupDialog.Message("导出失败", it.message ?: "无法写入文件")
+            }
+    }
+
+    /** 选备份文件并解码，成功进入恢复预览。 */
+    fun chooseBackupToRestore(owner: Window?) {
+        val source = chooseFile(owner, "选择备份文件", FileDialog.LOAD) { null } ?: return
+        runCatching { backupStore.readBackup(source) }
+            .onSuccess { backup -> backupDialog = BackupDialog.RestorePreview(backup, source.name) }
+            .onFailure {
+                log("读取备份失败：${it.message ?: it.javaClass.simpleName}")
+                backupDialog = BackupDialog.Message("读取失败", it.message ?: "不是有效的备份文件")
+            }
+    }
+
+    fun setRestoreSettings(value: Boolean) {
+        val current = backupDialog as? BackupDialog.RestorePreview ?: return
+        backupDialog = current.copy(restoreSettings = value)
+    }
+
+    fun setRestoreTracks(value: Boolean) {
+        val current = backupDialog as? BackupDialog.RestorePreview ?: return
+        backupDialog = current.copy(restoreTracks = value)
+    }
+
+    /** 执行恢复；设置里的端口改动沿用启动器的「重启后生效」提示。 */
+    fun applyRestore() {
+        val preview = backupDialog as? BackupDialog.RestorePreview ?: return
+        if (!preview.restoreSettings && !preview.restoreTracks) {
+            backupDialog = null
+            notice = "没有勾选要恢复的内容"
+            return
+        }
+        val before = settings
+        runCatching { backupStore.restore(preview.backup, preview.restoreSettings, preview.restoreTracks) }
+            .onSuccess {
+                settings = LauncherSettingsStore.load()
+                syncAutoStart(before)
+                backupDialog = null
+                notice = buildString {
+                    append("已恢复备份")
+                    if (preview.restoreSettings && portsDirty) append("，端口设置重启服务后生效")
+                }
+                log("已恢复备份：设置=${preview.restoreSettings}，路线库=${preview.restoreTracks}")
+            }
+            .onFailure {
+                log("恢复备份失败：${it.message ?: it.javaClass.simpleName}")
+                backupDialog = BackupDialog.Message("恢复失败", it.message ?: "写入设置失败")
+            }
+    }
+
+    fun askResetSettings() {
+        backupDialog = BackupDialog.Confirm(BackupConfirmKind.ResetSettings)
+    }
+
+    fun askClearAllData() {
+        backupDialog = BackupDialog.Confirm(BackupConfirmKind.ClearAllData)
+    }
+
+    /** 确认「重置设置」：只回默认端口 / 启动项，保留路线库与高德 Key。 */
+    fun confirmResetSettings() {
+        val before = settings
+        runCatching { backupStore.resetSettings() }
+            .onSuccess {
+                settings = LauncherSettingsStore.load()
+                syncAutoStart(before)
+                backupDialog = null
+                notice = "已重置设置，路线库与高德 Key 保留"
+                log("已重置启动器设置")
+            }
+            .onFailure {
+                log("重置设置失败：${it.message ?: it.javaClass.simpleName}")
+                backupDialog = BackupDialog.Message("重置失败", it.message ?: "无法写入设置")
+            }
+    }
+
+    /** 确认「清除全部本地数据」：设置、路线库、运行时高德配置一起删除。 */
+    fun confirmClearAllData() {
+        val before = settings
+        runCatching { backupStore.clearAllData() }
+            .onSuccess {
+                settings = LauncherSettings()
+                syncAutoStart(before)
+                backupDialog = null
+                notice = "已清除全部本地数据"
+                log("已清除全部本地数据（设置 / 路线库 / 运行时高德配置）")
+            }
+            .onFailure {
+                log("清除本地数据失败：${it.message ?: it.javaClass.simpleName}")
+                backupDialog = BackupDialog.Message("清除失败", it.message ?: "有文件无法删除")
+            }
+    }
+
+    fun closeBackupDialog() {
+        backupDialog = null
+    }
+
+    /**
+     * 把开机自启开关同步到系统。
+     *
+     * 设置文件已经写完，系统侧失败时把内存与文件里的 autoStart 退回原值，
+     * 避免 UI 显示「已开启」但注册表 / XDG autostart 里没有。
+     */
+    private fun syncAutoStart(before: LauncherSettings) {
+        if (settings.autoStart == before.autoStart) return
+        val err = AutoStart.apply(settings.autoStart)
+        if (err != null) {
+            log("开机自启同步失败：$err")
+            settings = settings.copy(autoStart = before.autoStart)
+            LauncherSettingsStore.save(settings)
+            notice = err
+        }
+    }
+
+    /** AWT 原生文件对话框（Windows / Linux 都用系统样式，不额外引入 Swing 依赖）。 */
+    private fun chooseFile(owner: Window?, title: String, mode: Int, initialName: () -> String?): File? =
+        runCatching {
+            val dialog = FileDialog(owner as? Frame, title, mode)
+            initialName()?.let { dialog.file = it }
+            dialog.isVisible = true
+            val name = dialog.file ?: return@runCatching null
+            File(dialog.directory ?: "", name)
+        }.getOrElse {
+            log("打开文件对话框失败：${it.message ?: it.javaClass.simpleName}")
+            null
+        }
 
     /** 把启动器窗口唤到前台（托盘左键 / 菜单「显示启动器」用）。 */
     fun showLauncher() {
