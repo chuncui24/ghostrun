@@ -387,6 +387,9 @@
           state.map.setZoom(state.map.getZoom() + Number(payload.delta || 0), false, 200);
         }
         break;
+      case 'map.resize':
+        if (state.map && typeof state.map.resize === 'function') state.map.resize();
+        break;
       case 'layer.set':
         setSatellite(payload.satellite);
         break;
@@ -491,5 +494,10 @@
 
   window.addEventListener('error', function (event) {
     if (event && event.message) bridgeCall('onError', 'JS_ERROR', event.message);
+  });
+
+  // WebView 尺寸变化（分屏/旋转/首帧延迟布局）后，高德地图不会自己重算画布。
+  window.addEventListener('resize', function () {
+    if (state.map && typeof state.map.resize === 'function') state.map.resize();
   });
 })();

@@ -22,11 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button as M3Button
-import androidx.compose.material3.OutlinedTextField as M3OutlinedTextField
 import androidx.compose.material3.Text as M3Text
-import androidx.compose.material3.TextButton as M3TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,9 +37,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -50,6 +49,11 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ghostrun.app.BuildConfig
+import com.ghostrun.app.data.AppUiTheme
+import com.ghostrun.app.data.SettingsStore
+import com.ghostrun.app.ui.import.CouiAmapKeyDialog
+import com.ghostrun.app.ui.import.M3eAmapKeyDialog
+import com.ghostrun.app.ui.import.MiuixAmapKeyDialog
 import com.ghostrun.core.geo.CoordTransform
 import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
@@ -62,6 +66,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.DisplayBrightness
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.ByteArrayInputStream
@@ -98,12 +103,15 @@ internal fun TrackMapView(
     onMapClick: ((GeoPoint) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val uiTheme = remember(context) { SettingsStore(context).uiTheme }
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnMapClick = rememberUpdatedState(onMapClick)
     val latestOnUserInteract = rememberUpdatedState(onUserInteract)
-    val latestDarkMap = rememberUpdatedState(darkMap)
+    var mapDark by remember { mutableStateOf(darkMap) }
 
     var ready by remember { mutableStateOf(false) }
+    var mapLoaded by remember { mutableStateOf(false) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
     var error by remember { mutableStateOf<String?>(null) }
     var showKeyDialog by remember { mutableStateOf(false) }
     var rendererGeneration by remember { mutableIntStateOf(0) }
@@ -147,7 +155,7 @@ internal fun TrackMapView(
                 error = null
                 ready = true
             },
-            initialDark = darkMap,
+            initialDark = mapDark,
             onMapClick = { gcj ->
                 val wgs = CoordTransform.gcj02ToWgs84(gcj)
                 latestOnMapClick.value?.invoke(wgs)
@@ -159,8 +167,8 @@ internal fun TrackMapView(
         )
     }
 
-    LaunchedEffect(bridge, ready, darkMap) {
-        if (ready) bridge.setDark(darkMap)
+    LaunchedEffect(bridge, ready, mapDark) {
+        if (ready) bridge.setDark(mapDark)
     }
 
     DisposableEffect(bridge, webView) {
@@ -238,7 +246,17 @@ internal fun TrackMapView(
                 return target.host != MAP_HOST && target.toString() != "about:blank"
             }
         }
-        webView.loadUrl(MAP_BASE_URL)
+        // WebView 在 Compose 首帧测量前常常是 0×0；此时 loadUrl，高德会按 0×0 建图，
+        // 之后即使布局恢复也不会自动重算，实机表现就是「地图整块空白」。
+        // 这里只登记布局变化，首次 loadUrl 由下面的 LaunchedEffect 等 viewport > 0 再触发。
+        val layoutListener = android.view.View.OnLayoutChangeListener { view, _, _, _, _, oldLeft, oldTop, oldRight, oldBottom ->
+            val oldWidth = oldRight - oldLeft
+            val oldHeight = oldBottom - oldTop
+            if (view.width > 0 && view.height > 0 && (view.width != oldWidth || view.height != oldHeight)) {
+                bridge.notifyViewportChanged()
+            }
+        }
+        webView.addOnLayoutChangeListener(layoutListener)
 
         val observer = object : DefaultLifecycleObserver {
             override fun onResume(owner: LifecycleOwner) {
@@ -253,6 +271,7 @@ internal fun TrackMapView(
 
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            webView.removeOnLayoutChangeListener(layoutListener)
             bridge.dispose()
             // WebView 的实际销毁交给 AndroidView(onRelease)，这里只做不依赖 View 存活的清理。
             runCatching {
@@ -262,13 +281,22 @@ internal fun TrackMapView(
         }
     }
 
+    LaunchedEffect(webView, viewport) {
+        if (!mapLoaded && viewport.width > 0 && viewport.height > 0) {
+            mapLoaded = true
+            webView.loadUrl(MAP_BASE_URL)
+        }
+    }
+
     Box(modifier = modifier) {
         // 读一次 ready，让首帧初始化也走重组；AndroidView 的 update 块不会可靠地观察状态。
         val mapReady = ready
         key(rendererGeneration) {
             AndroidView(
                 factory = { webView },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { viewport = it },
                 onRelease = { it.destroy() },
                 update = { view ->
                     if (mapReady) {
@@ -308,6 +336,8 @@ internal fun TrackMapView(
         MiuixMapZoomControl(
             onZoomIn = { bridge.zoomBy(1) },
             onZoomOut = { bridge.zoomBy(-1) },
+            darkMap = mapDark,
+            onToggleTheme = { mapDark = !mapDark },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 12.dp),
@@ -315,16 +345,41 @@ internal fun TrackMapView(
     }
 
     if (showKeyDialog) {
-        AmapKeyDialog(
-            initialKey = AmapRuntimeConfig.key,
-            initialSecurityCode = AmapRuntimeConfig.securityCode,
-            onDismiss = { showKeyDialog = false },
-            onSave = { k, s ->
-                AmapRuntimeConfig.save(context, k, s)
-                showKeyDialog = false
-                error = null
-            },
-        )
+        when (uiTheme) {
+            AppUiTheme.MIUIX -> MiuixAmapKeyDialog(
+                show = true,
+                initialKey = AmapRuntimeConfig.key,
+                initialSecurityCode = AmapRuntimeConfig.securityCode,
+                onDismiss = { showKeyDialog = false },
+                onSave = { k, s ->
+                    AmapRuntimeConfig.save(context, k, s)
+                    showKeyDialog = false
+                    error = null
+                },
+            )
+            AppUiTheme.COUI -> CouiAmapKeyDialog(
+                show = true,
+                initialKey = AmapRuntimeConfig.key,
+                initialSecurityCode = AmapRuntimeConfig.securityCode,
+                onDismiss = { showKeyDialog = false },
+                onSave = { k, s ->
+                    AmapRuntimeConfig.save(context, k, s)
+                    showKeyDialog = false
+                    error = null
+                },
+            )
+            AppUiTheme.MD3E -> M3eAmapKeyDialog(
+                show = true,
+                initialKey = AmapRuntimeConfig.key,
+                initialSecurityCode = AmapRuntimeConfig.securityCode,
+                onDismiss = { showKeyDialog = false },
+                onSave = { k, s ->
+                    AmapRuntimeConfig.save(context, k, s)
+                    showKeyDialog = false
+                    error = null
+                },
+            )
+        }
     }
 }
 
@@ -360,49 +415,6 @@ private fun WebViewUnavailable(reason: String) {
             )
         }
     }
-}
-
-@Composable
-private fun AmapKeyDialog(
-    initialKey: String,
-    initialSecurityCode: String,
-    onDismiss: () -> Unit,
-    onSave: (String, String) -> Unit,
-) {
-    var key by remember { mutableStateOf(initialKey) }
-    var securityCode by remember { mutableStateOf(initialSecurityCode) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { M3Text("导入高德 Web Key") },
-        text = {
-            Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-                M3Text("在高德控制台「Web 端（JS API）」创建应用后，填入 Key 和安全密钥。")
-                M3OutlinedTextField(
-                    value = key,
-                    onValueChange = { key = it },
-                    label = { M3Text("Key") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                M3OutlinedTextField(
-                    value = securityCode,
-                    onValueChange = { securityCode = it },
-                    label = { M3Text("securityJsCode") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            M3TextButton(
-                enabled = key.isNotBlank() && securityCode.isNotBlank(),
-                onClick = { onSave(key, securityCode) },
-            ) { M3Text("保存并重载") }
-        },
-        dismissButton = {
-            M3TextButton(onClick = onDismiss) { M3Text("取消") }
-        },
-    )
 }
 
 /** 地图渲染前提：WebView 存在，且 Chromium 主版本 >= 70（高德 JS API 2.0 / WebGL 的底线）。 */
@@ -626,6 +638,8 @@ private fun renderCamera(
 private fun MiuixMapZoomControl(
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
+    darkMap: Boolean,
+    onToggleTheme: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     MiuixGlassPanel(
@@ -633,6 +647,27 @@ private fun MiuixMapZoomControl(
         cornerRadius = 23.dp,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            IconButton(
+                onClick = onToggleTheme,
+                modifier = Modifier.size(46.dp),
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.DisplayBrightness.toImageVector(),
+                    contentDescription = if (darkMap) "切换为浅色地图" else "切换为深色地图",
+                    tint = if (darkMap) {
+                        MiuixTheme.colorScheme.primary
+                    } else {
+                        MiuixTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(18.dp)
+                    .height(1.dp)
+                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+            )
             IconButton(
                 onClick = onZoomIn,
                 modifier = Modifier.size(46.dp),
@@ -766,6 +801,11 @@ private class MapBridge(
 
     fun zoomBy(delta: Int) {
         dispatch("camera.zoom", JSONObject().put("delta", delta))
+    }
+
+    fun notifyViewportChanged() {
+        if (disposed) return
+        dispatch("map.resize", JSONObject())
     }
 
     override fun search(query: String, onResult: (GeoPoint?, String?) -> Unit): Boolean {

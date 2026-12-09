@@ -758,22 +758,3 @@ internal fun MapLayerTogglePill(
     )
 }
 
-@Composable
-internal fun MapThemeTogglePill(
-    darkMap: Boolean,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    MiuixOs4Pill(
-        text = if (darkMap) "深色图" else "浅色图",
-        onClick = onToggle,
-        modifier = modifier,
-        minWidth = 92.dp,
-        containerColor = if (darkMap) {
-            lerp(MiuixTheme.colorScheme.surfaceContainerHigh, MiuixTheme.colorScheme.primary, 0.20f)
-        } else {
-            MiuixTheme.colorScheme.surfaceContainerHigh
-        },
-        contentColor = if (darkMap) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-    )
-}

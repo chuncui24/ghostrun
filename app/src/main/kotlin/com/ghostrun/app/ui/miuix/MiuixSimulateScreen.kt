@@ -44,7 +44,8 @@ import com.ghostrun.core.sim.PrecheckSeverity
 import com.ghostrun.core.sim.SimulationConfig
 import com.ghostrun.core.sim.SimulationPrecheck
 import com.ghostrun.core.sim.SimulationPrecheckReport
-import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -103,7 +104,12 @@ internal fun MiuixSimulateScreen(
     var precheckVisible by remember { mutableStateOf(false) }
     // 镜头是否跟随当前模拟点；用户一拖地图就自动停跟随，避免和用户抢镜头。
     var followLocation by remember { mutableStateOf(true) }
-    var darkMap by remember { mutableStateOf(false) }
+
+    // 模拟页不能用「整页 layerBackdrop」直接采 WebView：HyperOS 4 + WebView 160 会在
+    // HWUI 的 WebView Overlay(Vulkan) 绘制路径里触发 SIGTRAP。这里改成给玻璃面板一个
+    // **独立的 Compose 背景层**（地图同色系的纵向渐变），只采这一层，不采 WebView，
+    // 既保住面板的 24px 模糊+噪点材质，也不会把地图的 Vulkan 图层带进采样链。
+    val mapGlassBackdrop = rememberLayerBackdrop()
 
     fun handleStartClick() {
         val report = SimulationPrecheck.inspect(track, config)
@@ -115,11 +121,6 @@ internal fun MiuixSimulateScreen(
         }
     }
 
-    // 模拟页叠了很多玻璃面板，不能再让它们采样 WebView：HyperOS 4 + WebView 160
-    // 会在 HWUI 的 WebView Overlay(Vulkan) 绘制路径里触发 SIGTRAP。
-    // 这里先只在本页关闭地图采样，编辑/录制页保持原样，用来验证因果。
-    val mapBackdrop: Backdrop? = null
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -127,11 +128,24 @@ internal fun MiuixSimulateScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
+        // 玻璃面板的采样源：只画一层 surface 渐变，不包含 WebView。
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(mapGlassBackdrop)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            MiuixTheme.colorScheme.surface,
+                            MiuixTheme.colorScheme.surfaceContainerHigh,
+                        ),
+                    ),
+                ),
+        )
         TrackMapView(
             track = track,
             currentLocation = currentLocation,
             satelliteMap = satelliteMap,
-            darkMap = darkMap,
             followTarget = if (followLocation) currentLocation else null,
             onUserInteract = { followLocation = false },
             modifier = Modifier.fillMaxSize(),
@@ -145,7 +159,7 @@ internal fun MiuixSimulateScreen(
                 .height(180.dp),
         )
         MiuixGlassPanel(
-            backdrop = mapBackdrop,
+            backdrop = mapGlassBackdrop,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -196,10 +210,6 @@ internal fun MiuixSimulateScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                    MapThemeTogglePill(
-                        darkMap = darkMap,
-                        onToggle = { darkMap = !darkMap },
-                    )
                     MapLayerTogglePill(
                         satelliteMap = satelliteMap,
                         onToggle = onToggleSatelliteMap,
@@ -225,7 +235,7 @@ internal fun MiuixSimulateScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             MiuixGlassPanel(
-                backdrop = mapBackdrop,
+                backdrop = mapGlassBackdrop,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -287,7 +297,7 @@ internal fun MiuixSimulateScreen(
             }
 
             MiuixGlassPanel(
-                backdrop = mapBackdrop,
+                backdrop = mapGlassBackdrop,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -298,7 +308,7 @@ internal fun MiuixSimulateScreen(
                         tabs = tabs,
                         selectedIndex = selectedTab,
                         onSelect = { selectedTab = it },
-                        backdrop = mapBackdrop,
+                        backdrop = mapGlassBackdrop,
                         modifier = Modifier.fillMaxWidth(),
                     )
 

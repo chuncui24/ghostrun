@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.ghostrun.app.BuildConfig
 
 /**
  * 高德 Web 端（JS API 2.0）Key 的运行时配置。
@@ -27,8 +28,12 @@ object AmapRuntimeConfig {
 
     fun load(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        key = prefs.getString(KEY_AMAP_WEB_KEY, "").orEmpty()
-        securityCode = prefs.getString(KEY_AMAP_WEB_SECURITY_CODE, "").orEmpty()
+        // null = 从未保存过，才使用构建期默认值；保存过空串表示用户主动清除。
+        key = (prefs.getString(KEY_AMAP_WEB_KEY, null) ?: BuildConfig.AMAP_WEB_KEY).trim()
+        securityCode = (
+            prefs.getString(KEY_AMAP_WEB_SECURITY_CODE, null)
+                ?: BuildConfig.AMAP_WEB_SECURITY_CODE
+            ).trim()
     }
 
     fun save(context: Context, key: String, securityCode: String) {
