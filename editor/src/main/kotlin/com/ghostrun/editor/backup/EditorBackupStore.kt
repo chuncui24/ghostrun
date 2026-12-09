@@ -1,0 +1,176 @@
+package com.ghostrun.editor.backup
+
+import com.ghostrun.core.io.BackupCodec
+import com.ghostrun.core.io.BackupSettings
+import com.ghostrun.core.io.GhostRunBackup
+import com.ghostrun.core.io.TrackJsonCodec
+import com.ghostrun.core.route.TrackLibrary
+import com.ghostrun.editor.launcher.LauncherSettings
+import com.ghostrun.editor.launcher.LauncherSettingsStore
+import com.ghostrun.editor.map.AmapWebConfig
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 桌面端（启动器 + 路线编辑器）的备份与恢复。
+ *
+ * 备份范围与 Android 端保持同一份 JSON 结构（[GhostRunBackup]，schema=1），但桌面端
+ * 只有两类用户数据：
+ * - [LauncherSettingsStore] 的 `launcher.properties`：端口、开机自启、关窗收进托盘；
+ * - 数据目录下的 `tracks` 子目录（每条路线一个 JSON）：完整路线库。
+ *
+ * 刻意不包含高德 Web Key / securityJsCode（`launcher.properties` 与 `data/amap.properties`
+ * 里各存一份）。凭证属于本机环境配置，写进可分享的备份文件会泄露，恢复时也不该被别人的
+ * 备份覆盖；因此 [createBackup] 不写、[restore] 不覆盖、[resetSettings] 不清除。
+ *
+ * 与 Android 的 `BackupStore` 一样，恢复前由 UI 让用户挑选「设置」「路线库」两项内容。
+ */
+class EditorBackupStore(
+    /** 编辑器用户数据目录（含 `tracks/`），即 [com.ghostrun.editor.launcher.EditorData] 的结果。 */
+    private val dataDir: File,
+    private val appVersion: String = "",
+    /** 可注入的 `launcher.properties`，单测用；生产环境就是平台配置目录里的那份。 */
+    private val settingsFile: File = LauncherSettingsStore.file(),
+) {
+
+    private val tracksDir: File get() = File(dataDir, "tracks")
+
+    /** 采集当前桌面端全部可迁移数据（不含凭证与运行状态）。 */
+    fun createBackup(): GhostRunBackup {
+        val settings = LauncherSettingsStore.load(settingsFile)
+        return GhostRunBackup(
+            appVersion = appVersion,
+            createdAt = System.currentTimeMillis(),
+            settings = BackupSettings(
+                ints = linkedMapOf(
+                    "apiPort" to settings.apiPort,
+                    "webPort" to settings.webPort,
+                ),
+                booleans = linkedMapOf(
+                    "autoStart" to settings.autoStart,
+                    "closeToTray" to settings.closeToTray,
+                ),
+            ),
+            library = readLibrary(),
+        )
+    }
+
+    /** 导出到 [target]（UTF-8 / 缩进 2 空格），返回本次写入的快照供 UI 提示。 */
+    fun exportBackup(target: File): GhostRunBackup {
+        val backup = createBackup()
+        target.parentFile?.mkdirs()
+        target.writeText(BackupCodec.encode(backup), Charsets.UTF_8)
+        return backup
+    }
+
+    /**
+     * 读取并解码备份文件。
+     *
+     * @throws IllegalArgumentException 文件不存在、超过 16 MB、不是 GhostRun 备份或 schema 过新。
+     */
+    fun readBackup(source: File): GhostRunBackup {
+        require(source.isFile) { "文件不存在：${source.name}" }
+        if (source.length() > MAX_BACKUP_BYTES) {
+            throw IllegalArgumentException("备份文件超过 16 MB，可能不是 GhostRun 备份")
+        }
+        return BackupCodec.decode(source.readText(Charsets.UTF_8))
+    }
+
+    /** 按用户勾选恢复设置 / 路线库；未勾选的部分保持原样。 */
+    fun restore(backup: GhostRunBackup, restoreSettings: Boolean, restoreTracks: Boolean) {
+        if (restoreSettings) applySettings(backup.settings)
+        if (restoreTracks) replaceLibrary(backup.library)
+    }
+
+    /** 只恢复默认设置：路线库与高德凭证都不动。 */
+    fun resetSettings() {
+        val current = LauncherSettingsStore.load(settingsFile)
+        val defaults = LauncherSettings()
+            .copy(amapKey = current.amapKey, amapSecurityJsCode = current.amapSecurityJsCode)
+            .normalized()
+        LauncherSettingsStore.save(settingsFile, defaults)
+    }
+
+    /** 清除全部本地数据：启动器设置、路线库、运行时高德配置。 */
+    fun clearAllData() {
+        runCatching { settingsFile.delete() }
+        tracksDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
+        runCatching { AmapWebConfig.runtimeFile(dataDir).delete() }
+    }
+
+    /** 读盘组装路线库（坏文件跳过，与 API 的列表逻辑一致）。 */
+    fun readLibrary(): TrackLibrary {
+        val tracks = tracksDir.listFiles { f -> f.isFile && f.extension.equals("json", ignoreCase = true) }
+            ?.sortedBy { it.name }
+            ?.mapNotNull { runCatching { TrackJsonCodec.decodeFile(it) }.getOrNull() }
+            .orEmpty()
+        return TrackLibrary(tracks = tracks).normalized()
+    }
+
+    // ---------------- 内部 ----------------
+
+    private fun applySettings(settings: BackupSettings) {
+        val current = LauncherSettingsStore.load(settingsFile)
+        val next = current.copy(
+            apiPort = settings.ints["apiPort"] ?: current.apiPort,
+            webPort = settings.ints["webPort"] ?: current.webPort,
+            autoStart = settings.booleans["autoStart"] ?: current.autoStart,
+            closeToTray = settings.booleans["closeToTray"] ?: current.closeToTray,
+        ).normalized()
+        LauncherSettingsStore.save(settingsFile, next)
+    }
+
+    /** 路线库整体替换：先删旧 json，再按路线 id 落盘（文件名冲突时自动加后缀）。 */
+    private fun replaceLibrary(library: TrackLibrary) {
+        val tracks = library.tracks
+        if (tracks.size > MAX_TRACKS) {
+            throw IllegalArgumentException("备份里的路线过多（${tracks.size} 条，上限 $MAX_TRACKS）")
+        }
+        tracksDir.mkdirs()
+        tracksDir.listFiles { f -> f.isFile && f.extension.equals("json", ignoreCase = true) }
+            ?.forEach { it.delete() }
+
+        val used = mutableSetOf<String>()
+        tracks.forEachIndexed { index, track ->
+            val base = sanitizeFileName(track.id.ifBlank { "track-${index + 1}" })
+            var name = base
+            var suffix = 2
+            while (name in used || File(tracksDir, "$name.json").exists()) {
+                name = "$base-$suffix"
+                suffix++
+            }
+            used += name
+            TrackJsonCodec.encodeToFile(track, File(tracksDir, "$name.json"))
+        }
+    }
+
+    /** 与 EditorApiHandler 的规则一致：只留字母数字与 . _ -，最多 64 字符。 */
+    private fun sanitizeFileName(s: String): String =
+        s.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64).ifBlank { "track" }
+
+    companion object {
+        const val MAX_BACKUP_BYTES = 16L * 1024 * 1024
+        const val MAX_TRACKS = 4096
+
+        /** 与手机端同一个命名规则，方便两端备份文件放在同一个目录里。 */
+        fun defaultBackupFileName(now: Date = Date()): String =
+            "GhostRun-backup-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(now)}.json"
+
+        /**
+         * 这份备份里对桌面端真正生效的设置项数量。
+         *
+         * Android 备份也带 settings，但键名不同；预览时只数桌面端认识的 4 个键，
+         * 避免出现「显示 20 项设置，恢复后什么都没变」。
+         */
+        fun desktopSettingCount(backup: GhostRunBackup): Int {
+            var count = 0
+            if (backup.settings.ints.containsKey("apiPort")) count++
+            if (backup.settings.ints.containsKey("webPort")) count++
+            if (backup.settings.booleans.containsKey("autoStart")) count++
+            if (backup.settings.booleans.containsKey("closeToTray")) count++
+            return count
+        }
+    }
+}

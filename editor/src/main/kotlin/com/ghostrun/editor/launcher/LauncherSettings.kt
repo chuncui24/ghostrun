@@ -49,8 +49,10 @@ object LauncherSettingsStore {
         return File(dir, "launcher.properties")
     }
 
-    fun load(): LauncherSettings {
-        val f = file()
+    fun load(): LauncherSettings = load(file())
+
+    /** 从指定文件读取；备份 / 恢复 / 单测用，避免只能操作真实的平台配置目录。 */
+    fun load(f: File): LauncherSettings {
         if (!f.isFile) return LauncherSettings()
         return try {
             val p = Properties()
@@ -68,8 +70,12 @@ object LauncherSettingsStore {
         }
     }
 
-    fun save(settings: LauncherSettings) {
+    fun save(settings: LauncherSettings) = save(file(), settings)
+
+    /** 写到指定文件；备份恢复与单测用。 */
+    fun save(f: File, settings: LauncherSettings) {
         runCatching {
+            f.parentFile?.mkdirs()
             val p = Properties()
             p.setProperty("apiPort", settings.apiPort.toString())
             p.setProperty("webPort", settings.webPort.toString())
@@ -77,7 +83,7 @@ object LauncherSettingsStore {
             p.setProperty("closeToTray", settings.closeToTray.toString())
             p.setProperty("amapKey", settings.amapKey)
             p.setProperty("amapSecurityJsCode", settings.amapSecurityJsCode)
-            file().outputStream().use { p.store(it, "GhostRun 启动器设置") }
+            f.outputStream().use { p.store(it, "GhostRun 启动器设置") }
         }
     }
 }
