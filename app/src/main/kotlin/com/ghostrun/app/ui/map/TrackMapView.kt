@@ -37,11 +37,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -110,8 +108,6 @@ internal fun TrackMapView(
     var mapDark by remember { mutableStateOf(darkMap) }
 
     var ready by remember { mutableStateOf(false) }
-    var mapLoaded by remember { mutableStateOf(false) }
-    var viewport by remember { mutableStateOf(IntSize.Zero) }
     var error by remember { mutableStateOf<String?>(null) }
     var showKeyDialog by remember { mutableStateOf(false) }
     var rendererGeneration by remember { mutableIntStateOf(0) }
@@ -258,6 +254,21 @@ internal fun TrackMapView(
         }
         webView.addOnLayoutChangeListener(layoutListener)
 
+        // 必须在 webViewClient 安装完成之后再 loadUrl，且等到 WebView 真正有尺寸。
+        // 之前把 loadUrl 挪到 LaunchedEffect 会和 DisposableEffect 抢跑：
+        // 页面用默认 WebViewClient 加载，onPageFinished 不回调，map.init 永远不发送，
+        // 实机表现就是「页面背景出来了但地图空白、也没有错误提示」。
+        val loadRunnable = object : Runnable {
+            override fun run() {
+                if (webView.width > 0 && webView.height > 0) {
+                    webView.loadUrl(MAP_BASE_URL)
+                } else {
+                    webView.postDelayed(this, 16)
+                }
+            }
+        }
+        webView.post(loadRunnable)
+
         val observer = object : DefaultLifecycleObserver {
             override fun onResume(owner: LifecycleOwner) {
                 webView.onResume()
@@ -272,6 +283,7 @@ internal fun TrackMapView(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             webView.removeOnLayoutChangeListener(layoutListener)
+            webView.removeCallbacks(loadRunnable)
             bridge.dispose()
             // WebView 的实际销毁交给 AndroidView(onRelease)，这里只做不依赖 View 存活的清理。
             runCatching {
@@ -281,22 +293,13 @@ internal fun TrackMapView(
         }
     }
 
-    LaunchedEffect(webView, viewport) {
-        if (!mapLoaded && viewport.width > 0 && viewport.height > 0) {
-            mapLoaded = true
-            webView.loadUrl(MAP_BASE_URL)
-        }
-    }
-
     Box(modifier = modifier) {
         // 读一次 ready，让首帧初始化也走重组；AndroidView 的 update 块不会可靠地观察状态。
         val mapReady = ready
         key(rendererGeneration) {
             AndroidView(
                 factory = { webView },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onSizeChanged { viewport = it },
+                modifier = Modifier.fillMaxSize(),
                 onRelease = { it.destroy() },
                 update = { view ->
                     if (mapReady) {
