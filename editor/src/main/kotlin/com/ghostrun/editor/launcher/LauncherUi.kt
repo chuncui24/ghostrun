@@ -624,7 +624,7 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController) {
                 SwitchRow(
                     title = "开机自启",
                     description = if (AutoStart.isSupported) {
-                        "登录 Windows 后自动启动启动器"
+                        "登录系统后自动启动启动器"
                     } else {
                         "仅安装版可用，开发模式下不可开启"
                     },
