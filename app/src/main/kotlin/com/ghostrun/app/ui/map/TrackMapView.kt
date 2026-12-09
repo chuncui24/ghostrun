@@ -609,18 +609,16 @@ private fun checkWebView(context: android.content.Context): String? = try {
 
 /**
  * 控制 WebView 的渲染层：
- * - 静息用软件层，避开 HyperOS 4 + WebView 160 上高德 canvas 标注层整层闪；
- * - 用户拖动（超过 touchSlop）时切硬件层保证跟手；
- * - 松手后不立刻切回软件层，而是等 JS 报告地图 `complete`（新瓦片加载完）再切，
- *   避免「滑完地图正在加载新区块时切软件层」造成的二次卡顿。
+ * - 初始静息用软件层，避开 HyperOS 4 + WebView 160 上高德 canvas 标注层整层闪；
+ * - 用户第一次拖动（超过 touchSlop）后切硬件层并保持，保证跟手，也避免
+ *   「拖动后回软件层」导致地图停住时整块变空白。实测拖动后再停在硬件层，
+ *   POI/文字标点保持稳定，不再周期性消失。
  */
 private class MapLayerController {
     private var view: WebView? = null
     private var dragging = false
-    private var mapBusy = false
     private var downX = 0f
     private var downY = 0f
-    private var pendingRestore: Runnable? = null
 
     fun attach(target: WebView) {
         view = target
@@ -628,7 +626,6 @@ private class MapLayerController {
         target.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
-                    cancelPendingRestore()
                     dragging = false
                     downX = event.x
                     downY = event.y
@@ -644,50 +641,14 @@ private class MapLayerController {
                         }
                     }
                 }
-                android.view.MotionEvent.ACTION_UP,
-                android.view.MotionEvent.ACTION_CANCEL -> {
-                    dragging = false
-                    scheduleRestore(700L)
-                }
             }
             false
         }
-        target.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: android.view.View) = Unit
-            override fun onViewDetachedFromWindow(v: android.view.View) {
-                cancelPendingRestore()
-            }
-        })
     }
 
-    /** JS 侧 movestart/zoomstart 置 true，complete（瓦片加载完）置 false。 */
+    /** 地图瓦片加载完成后强制整帧重绘，避免硬件层只补画局部区域的观感。 */
     fun onMapBusy(busy: Boolean) {
-        mapBusy = busy
-        if (busy) {
-            cancelPendingRestore()
-        } else if (!dragging) {
-            scheduleRestore(500L)
-        }
-    }
-
-    private fun scheduleRestore(delayMs: Long) {
-        val target = view ?: return
-        if (dragging || mapBusy) return
-        if (target.layerType == android.view.View.LAYER_TYPE_SOFTWARE) return
-        cancelPendingRestore()
-        val restore = Runnable {
-            if (view === target && target.layerType != android.view.View.LAYER_TYPE_SOFTWARE) {
-                target.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
-            }
-        }
-        pendingRestore = restore
-        target.postDelayed(restore, delayMs)
-    }
-
-    private fun cancelPendingRestore() {
-        val target = view ?: return
-        pendingRestore?.let { target.removeCallbacks(it) }
-        pendingRestore = null
+        if (!busy) view?.postInvalidateOnAnimation()
     }
 }
 

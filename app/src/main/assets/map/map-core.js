@@ -568,7 +568,7 @@
         settleTimer = setTimeout(function () {
           settleTimer = null;
           markMapBusy(false);
-        }, 2500);
+        }, 3000);
       }
       state.map.on('movestart', function () {
         if (!state.programmaticCamera) markMapBusy(true);
@@ -576,8 +576,21 @@
       state.map.on('zoomstart', function () {
         if (!state.programmaticCamera) markMapBusy(true);
       });
-      state.map.on('moveend', scheduleSettle);
-      state.map.on('zoomend', scheduleSettle);
+      function refreshMapSize() {
+        // HyperOS WebView 上拖动后瓦片层偶尔只画出一部分，触发一次 resize 让
+        // 高德重新按当前容器尺寸计算瓦片覆盖范围。
+        setTimeout(function () {
+          if (state.map && typeof state.map.resize === 'function') state.map.resize();
+        }, 120);
+      }
+      state.map.on('moveend', function () {
+        scheduleSettle();
+        refreshMapSize();
+      });
+      state.map.on('zoomend', function () {
+        scheduleSettle();
+        refreshMapSize();
+      });
 
       state.map.on('click', function (e) {
         if (!state.clickEnabled || !e || !e.lnglat) return;
