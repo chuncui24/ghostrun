@@ -10,11 +10,13 @@
 
 ```bash
 cd <仓库目录>
-build.cmd                     # = gradlew check：编译 + core/editor 全部单测
+build.cmd                     # Windows：= gradlew check，编译 + core/editor 全部单测
 git pull --rebase             # 开工前同步，减少冲突
 ```
 
-**构建永远是 `build.cmd`，不要直接调 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9 启动器会报 `25.0.4.1` 这类版本号错误。`build.cmd` 把 `JAVA_HOME` 指向 JDK 21（默认 `D:\AndroidToolchain\jdk21`，可用环境变量 `JDK` 覆盖）。
+> Linux / macOS 没有 `build.cmd`，用 `./gradlew check -Dorg.gradle.java.home="$JAVA_HOME"`。`gradle.properties` 钉死了维护者本机的 Windows JDK 路径，必须用 `-D` 覆盖。
+
+**Windows 构建永远是 `build.cmd`，不要直接调 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9 启动器会报 `25.0.4.1` 这类版本号错误。`build.cmd` 把 `JAVA_HOME` 指向 JDK 21（默认 `D:\AndroidToolchain\jdk21`，可用环境变量 `JDK` 覆盖）。
 
 ---
 
@@ -188,16 +190,19 @@ build.cmd apk           :: 两个 ABI 的 Debug APK
 build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0.0.1:8788）
 ```
 
+> Linux / macOS：把 `build.cmd` 换成 `./gradlew`，并加 `-Dorg.gradle.java.home="$JAVA_HOME"`；桌面打包用 `./gradlew :editor:packageEditorLinux`（只能在 Linux 上执行）。
+
 > **云编译（GitHub Actions）**：`.github/workflows/android-build.yml` 在 Ubuntu runner 上跑
 > 等价于 `build.cmd check` 的单测（`:core:manualTest :editor:manualTest`）+ `:app:assembleRelease`。
 > CI **不经过 `build.cmd`**，直接用 `./gradlew`，且必须用 `-Dorg.gradle.java.home="$JAVA_HOME"`
 > 覆盖 `gradle.properties` 里钉死的 Windows JDK 路径。CI 出的是 arm64-v8a Release APK
 > （R8 + 资源收缩，与正式发版同一条链路）且 `AMAP_KEY` 为空，
-> 地图不可用（只为验证编译/签名/可安装）。
+> 地图不可用（只为验证编译/签名/可安装）。桌面端另由 `.github/workflows/desktop-build.yml`
+> 在 `windows-latest` / `ubuntu-latest` 上分别出编辑器包。
 
 ### 4.2 构建失败排查顺序（别乱试）
 
-1. **报 `25.0.4.1` 之类版本号错误** → JDK 不对，你是不是绕过了 `build.cmd`。
+1. **报 `25.0.4.1` 之类版本号错误** → JDK 不对，你是不是绕过了 `build.cmd`（Windows）或没加 `-Dorg.gradle.java.home`（Linux / macOS）。
 2. **报 Gradle `.lck` 拒绝访问** → **不是锁文件问题**，是僵尸 Gradle daemon 占着句柄。`Get-Process java | Stop-Process -Force`（或 `gradlew.bat --stop`）后重跑。**不要删 `.lck` 文件**。
 3. **Lint 报 `WrongConstant`** → 常量必须写字面量，不能用 Kotlin 条件表达式包（Lint 追不到）。参考 `TestProviderManager` 里按 GPS/Network 拆成两个方法的写法。
 4. **路径含中文报错** → `gradle.properties` 里的 `android.overridePathCheck=true` 不能删（仓库克隆在含中文的目录时必踩）。
@@ -221,9 +226,9 @@ build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0
 
 ### 构建 / Gradle / 工具链
 
-- JDK 必须是 21；`build.cmd` 是唯一入口（JDK 25 会让 Gradle 启动失败）。
+- JDK 必须是 21；Windows 用 `build.cmd`，Linux / macOS 用 `./gradlew` 并加 `-Dorg.gradle.java.home="$JAVA_HOME"`（JDK 25 会让 Gradle 启动失败）。
 - 仓库可克隆到任意路径（含中文），`android.overridePathCheck=true` 必须保留。
-- `gradle.properties` 里路径要转义：`D\:/AndroidToolchain/jdk21`，否则 Lint 报 `PropertyEscape`。
+- `gradle.properties` 里路径要转义：`D\:/AndroidToolchain/jdk21`，否则 Lint 报 `PropertyEscape`。Linux 上不要改这一行，用命令行 `-D` 覆盖。
 - `signingConfigs` 必须写在 `buildTypes` **之前**；AGP 9 已自动创建 `debug` 签名配置，重新创建会冲突（项目里叫 `ghost`）。
 - 新增 `manualTest` 测试类要手动登记（见 §4.3）。
 - 构建前如果开着 `runHttp`，先停掉它（否则 Gradle 可能报锁/占用）。
@@ -253,12 +258,12 @@ build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0
 - 步频需要 `WRITE_SECURE_SETTINGS`（`adb shell pm grant com.ghostrun.app android.permission.WRITE_SECURE_SETTINGS`）。`SensorHub` 现在以实时 `StepProvider` 优先、`Settings.Global` 仅作回退。
 - 真实跑步联动需要 `ACTIVITY_RECOGNITION` 权限，未授予会回退固定配速（日志 `start refused: ACTIVITY_RECOGNITION not granted`）。
 - `Service` 里 `stopSelf()` 之后要 `return START_NOT_STICKY`。
-- Miuix / MD3E 已合并为同一 App 内的两套可切换主题，不再有 flavor：源码在 `app/src/main/kotlin/com/ghostrun/app/ui/{miuix,m3e}/`。偏好 `SettingsStore.uiTheme`（key `ui_theme`，默认 Miuix）；切换入口：Miuix「设置 → 外观 → 界面风格」，MD3E「设置」页顶部。
+- Miuix / MD3E / COUI 已合并为同一 App 内的三套可切换主题，不再有 flavor：源码在 `app/src/main/kotlin/com/ghostrun/app/ui/{miuix,m3e,coui}/`。偏好 `SettingsStore.uiTheme`（key `ui_theme`，默认 Miuix）；切换入口：Miuix「设置 → 外观 → 界面风格」，MD3E / COUI「设置」页顶部。
 
 ### Compose / 转场动画（`ui/miuix/MainScreen.kt`）
 
 - **全屏页面转场禁止跨页 alpha**：两个 `fillMaxSize` 页面之间只要出现一帧半透明（`fadeIn`/`fadeOut`），上下两页的文字就会同时可见、互相透视，被用户描述成"控件堆叠"。改任何转场都先读 `docs/layout/UX-FINAL.md` §28。
-- **每个页面必须自带不透明底**：页面根布局原来是透明 `Column`，只有外层容器有背景，所以转场时下层页面文字会透上来。`MainScreen` 里已在 `AnimatedContent` 内容外加 `.graphicsLayer{…}.background(MiuixTheme.colorScheme.background)`，**新页面不要再自己套一层透明根**。
+- **每个页面必须自带不透明底**：根布局原来是透明 `Column`，只有外层容器有背景，所以转场时下层页面文字会透上来。`MainScreen` 里已在 `AnimatedContent` 内容外加 `.graphicsLayer{…}.background(MiuixTheme.colorScheme.background)`，**新页面不要再自己套一层透明根**。
 - **层序要显式**：`targetContentZIndex` 必须按"谁盖住谁"写（进入二级页 `1f`、返回 `-1f`），两页都留 0 时绘制顺序不确定，返回动画会逐帧抖。
 - **预测性返回的 `progress` 只能喂给当前页和正在退出的二级页**，喂给入场页会让入场页跟着缩小变淡（又变成双层）。
 - **底栏绝不能参与布局动画**：`Scaffold` 的 `contentPadding` 底部 = `bottomBar` 的测量高度，用 `AnimatedVisibility` 控制底栏会在退出动画结束时把 padding 从 `H` 突变成 `0`，正在跑的页面转场会整块重排（现象：底栏快收完时页面"往下跳一下"、新页面"要等底栏收完"）。正确做法：底栏常驻组合、只做 `graphicsLayer{ translationY }` 位移；底部留白按路由给（一级页 = 底栏高度，二级页 = 系统导航栏安全区）。详见 `docs/layout/UX-FINAL.md` §29。
@@ -271,7 +276,7 @@ build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0
 
 ## 6. 改动的验收标准（提交前自查）
 
-- [ ] `build.cmd` 绿（core + editor 单测全过）
+- [ ] `build.cmd`（Windows）或 `./gradlew check`（Linux / macOS）绿（core + editor 单测全过）
 - [ ] 文档里引用的测试数量与源码一致（"测试数量唯一真源 = 源码"，别抄旧交接文档）：
       `grep -rc "@Test" core/src/test editor/src/test | awk -F: '{s+=$2} END {print s}'`
       （本文档不写死数字，因为每轮都会变）
@@ -339,7 +344,7 @@ build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0
   - 命令：`adb logcat -d | grep -E "<正则>"`（或 `adb logcat -d -s <TAG>`）
   - **LogFox**（`com.f0x1d.logfox`）按正则筛选，常用：`GhostRunXposed|Synced via`（注入）、
     `TestProvider|removeTestProvider|MockLocation`（mock 注册/注销）、`ghostrun_sim_state`（步频状态）
-- **桌面编辑器 / 构建**：`build.cmd check` 只留 `BUILD SUCCESSFUL/FAILED` + 失败前 30 行；
+- **桌面编辑器 / 构建**：Windows 用 `build.cmd check`，Linux 用 `./gradlew check -Dorg.gradle.java.home="$JAVA_HOME"`；
   CI 用 `gh run view <run-id> --log-failed` 或 Actions 页面日志。
 - **CI/环境类**：贴 Actions 报错原文（如 `Could not find ...`）+ run 链接。
 - 关联：PR #x / Issue #y。本格式为初始约定，按需微调。

@@ -1,13 +1,13 @@
-# GhostRun —— PR 合入 main 后自动发版（Android + Windows 同一个 Release）
+# GhostRun —— PR 合入 main 后自动发版（Android + 桌面端 Windows / Linux 同一个 Release）
 #
 # 流程：
 #   1. 计算本次 push 相对上一次 main 的改动文件；
 #   2. 只要有可发版的改动（app / editor / core / keystore / 根 Gradle 配置）就发一次，
-#      Android 与 Windows 一起发，不再按端分开；
+#      Android 与桌面端（Windows / Linux）一起发，不再按端分开；
 #   3. 从上一个 v* 正式 tag 推导下一个 patch 版本；还没有 v* 时以最新的 android-v* 为基线
 #      （历史双线 → 统一单线的迁移起点，例如 android-v0.6.4 → v0.6.5）；
-#   4. 创建并推送 vX.Y.Z tag，然后 dispatch release.yml：它构建两端产物、建一个 Release，
-#      并把 README 的版本号回写成这个版本。
+#   4. 创建并推送 vX.Y.Z tag，然后 dispatch release.yml：它构建 Android / Windows / Linux 三端产物、
+#      建一个 Release，并把 README 的版本号回写成这个版本。
 #
 # 纯文档 / 纯 CI 改动不触发发版；tag 仍由 release workflow 作为唯一版本来源。
 #
@@ -62,9 +62,9 @@ jobs:
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             case "$f" in
-              # 两端任一有改动都发同一个版本；统一发版，不再按端拆分。
+              # 任一端有改动都发同一个版本；统一发版，不再按端拆分。
               app/*|editor/*|keystore/*) release=true ;;
-              # 共享代码 / 根构建配置：两端都会受影响
+              # 共享代码 / 根构建配置：各端都会受影响
               core/*|gradle/*|gradlew|gradlew.bat|settings.gradle.kts|build.gradle.kts|gradle.properties)
                 release=true
                 ;;

@@ -1,11 +1,11 @@
-# GhostRun —— Android 端 CI（只编译 Android，不碰 Windows 桌面包）
+# GhostRun —— Android 端 CI（只编译 Android，不碰桌面端包）
 #
-# 拆分原则：两端的改动互不触发对方。
+# 拆分原则：Android 与桌面端的改动互不触发对方。
 #   - 只改 app/** 或 Android 相关文件：只跑本 workflow。
 #   - 只改 editor/**：只跑 desktop-build.yml。
-#   - 改 core/**、gradle/**、根 Gradle 配置：两端共用，两个 workflow 都会跑。
+#   - 改 core/**、gradle/**、根 Gradle 配置：各端共用，两个 workflow 都会跑。
 #
-# 发版：统一的 v* tag 触发 release.yml（Android + Windows 合成一个 Release），见 docs/release.md。
+# 发版：统一的 v* tag 触发 release.yml（Android + Windows / Linux 桌面端合成一个 Release），见 docs/release.md。
 #
 # 速度约定（沿用原合并 job 的做法）：
 #   1) 编译 / 单测 / Release APK 放在同一个 Ubuntu job，checkout、JDK、Gradle 缓存只做一次。

@@ -1,4 +1,4 @@
-# GhostRun —— 统一发版：同一个 Release 里同时出 Android APK 与 Windows 编辑器
+# GhostRun —— 统一发版：同一个 Release 里同时出 Android APK 与 Windows / Linux 编辑器
 #
 # 用法：
 #   git tag v0.6.5 && git push origin v0.6.5
@@ -7,6 +7,7 @@
 # 产物（同一个 GitHub Release）：
 #   GhostRun-<version>-arm64-v8a.apk
 #   GhostRunEditor-<version>-win-x64.zip
+#   GhostRunEditor-<version>-linux-x64.tar.gz
 #   SHA256SUMS.txt
 #
 # 版本号唯一来源是 tag：vX.Y.Z（允许 -beta.1 之类的预发布后缀）
@@ -14,7 +15,7 @@
 #   编辑器 jpackage version = X.Y.Z（预发布后缀先剥掉）
 #
 # 发版成功后 publish job 会：
-#   1. 生成 Android / Windows 分开的更新日志（scripts/release-notes.py）；
+#   1. 生成 Android / 桌面端（Windows / Linux）分开的更新日志（scripts/release-notes.py）；
 #   2. 把 README 的版本徽章与「当前版本」行回写成同一版本。
 # 让 Release 说明和 README 都跟着最新版本走，不需要手改。
 name: Release
@@ -204,9 +205,59 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
+  linux:
+    name: Build Linux editor app-image
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Prepare local.properties (sdk.dir + AMap web keys from Secrets)
+        run: |
+          echo "sdk.dir=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" > local.properties
+          echo "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" >> local.properties
+          echo "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" >> local.properties
+          chmod +x gradlew
+
+      - name: Package app-image + tar.gz
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          APP_VERSION: ${{ needs.meta.outputs.core }}
+        run: |
+          ./gradlew :editor:packageEditorLinux "-Pghostrun.repos=central" "-Pghostrun.editor.version=$APP_VERSION" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$JAVA_HOME"
+
+          src=editor/build/jpackage/GhostRunEditor
+          test -x "$src/bin/GhostRunEditor" || { echo "Linux launcher missing at $src/bin/GhostRunEditor"; exit 1; }
+
+          name="GhostRunEditor-$VERSION-linux-x64"
+          mkdir -p dist
+          # tar 保留可执行位；zip 会丢权限，Linux 绿色包直接给 tar.gz。
+          tar -czf "dist/$name.tar.gz" -C editor/build/jpackage GhostRunEditor
+          ls -la dist
+
+      - name: Upload editor artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ghostrun-linux-release
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub Release + sync README
-    needs: [ meta, android, windows ]
+    needs: [ meta, android, windows, linux ]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout main (for README + tags)
@@ -227,14 +278,20 @@ jobs:
           name: ghostrun-windows-release
           path: dist
 
+      - name: Download Linux artifact
+        uses: actions/download-artifact@v6
+        with:
+          name: ghostrun-linux-release
+          path: dist
+
       - name: Checksums
         run: |
           cd dist
           ls -la
-          sha256sum GhostRun-*.apk GhostRunEditor-*.zip > SHA256SUMS.txt
+          sha256sum GhostRun-*.apk GhostRunEditor-*.zip GhostRunEditor-*.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Generate release notes (Android / Windows split)
+      - name: Generate release notes (Android / desktop split)
         env:
           TAG: ${{ needs.meta.outputs.tag }}
         run: |
@@ -247,23 +304,29 @@ jobs:
           if [ -n "$PREV" ]; then
             # 已经统一发版：两端都从上一个统一版本算起。
             ANDROID_BASE="$PREV"
-            WINDOWS_BASE="$PREV"
+            DESKTOP_BASE="$PREV"
           else
             # 首个统一版本：各自回到上一次平台发布，迁移时不丢改动。
             ANDROID_BASE=$(git tag --list 'android-v*' \
               | grep -E '^android-v[0-9]+\.[0-9]+\.[0-9]+$' \
               | sort -V | tail -1)
-            WINDOWS_BASE=$(git tag --list 'windows-v*' \
+            # 桌面端历史上只有 Windows tag；Linux 从本版开始，没有更早的基线。
+            DESKTOP_BASE=$(git tag --list 'windows-v*' \
               | grep -E '^windows-v[0-9]+\.[0-9]+\.[0-9]+$' \
               | sort -V | tail -1)
+            if [ -z "$DESKTOP_BASE" ]; then
+              DESKTOP_BASE=$(git tag --list 'linux-v*' \
+                | grep -E '^linux-v[0-9]+\.[0-9]+\.[0-9]+$' \
+                | sort -V | tail -1)
+            fi
           fi
 
           echo "Android base: ${ANDROID_BASE:-（首个版本）}"
-          echo "Windows base: ${WINDOWS_BASE:-（首个版本）}"
+          echo "Desktop base: ${DESKTOP_BASE:-（首个版本）}"
           python3 scripts/release-notes.py \
             --tag "$TAG" \
             --android-base "$ANDROID_BASE" \
-            --windows-base "$WINDOWS_BASE" \
+            --desktop-base "$DESKTOP_BASE" \
             --repo "${{ github.repository }}" \
             --output RELEASE_NOTES.md
           cat RELEASE_NOTES.md
@@ -277,7 +340,7 @@ jobs:
         run: |
           if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
             echo "release $TAG already exists, upload assets with --clobber"
-            gh release upload "$TAG" dist/*.apk dist/*.zip dist/SHA256SUMS.txt --clobber
+            gh release upload "$TAG" dist/*.apk dist/*.zip dist/*.tar.gz dist/SHA256SUMS.txt --clobber
 
             # 重跑最新版本时把更新日志也刷新；重跑旧版本保留已经发布的说明。
             LATEST_FORMAL=$(git tag --list 'v*' \
@@ -296,7 +359,7 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then
             ARGS+=(--prerelease)
           fi
-          ARGS+=(dist/*.apk dist/*.zip dist/SHA256SUMS.txt)
+          ARGS+=(dist/*.apk dist/*.zip dist/*.tar.gz dist/SHA256SUMS.txt)
 
           gh release create "${ARGS[@]}"
 

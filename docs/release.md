@@ -1,26 +1,27 @@
-# 发版说明（Android + Windows 同一个 Release）
+# 发版说明（Android + Windows / Linux 同一个 Release）
 
-GhostRun 是单仓库、单 Gradle 多模块工程，但发版只走**一条版本线**：一个 `vX.Y.Z` tag → 一个 GitHub Release，里面同时有 Android APK 和 Windows 编辑器。
+GhostRun 是单仓库、单 Gradle 多模块工程，但发版只走**一条版本线**：一个 `vX.Y.Z` tag → 一个 GitHub Release，里面同时有 Android APK 和 Windows / Linux 编辑器。
 
 | 模块 | 端 | 构建产物 | 进哪个 Release |
 |---|---|---|---|
 | `app` | Android | `GhostRun-X.Y.Z-arm64-v8a.apk` | `vX.Y.Z` |
 | `editor` | Windows 桌面编辑器 | `GhostRunEditor-X.Y.Z-win-x64.zip`（解压即用） | 同一个 `vX.Y.Z` |
-| `core` | 两端共用 | 无独立产物 | — |
+| `editor` | Linux 桌面编辑器 | `GhostRunEditor-X.Y.Z-linux-x64.tar.gz`（解压即用） | 同一个 `vX.Y.Z` |
+| `core` | 各端共用 | 无独立产物 | — |
 
 不拆成两个仓库的原因：`editor` 直接依赖 `:core`（路线、坐标系、TrackLibrary 都在这里）。拆仓库要么复制一份 core 造成漂移，要么上 composite build / 私有 Maven，维护成本比收益高。**隔离放在 CI 编译任务上，发布通道合并成一条。**
 
-Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本（此前 `windows-v1.0.x` 是独立线，历史 Release 与 tag 保留不迁移）。旧 tag `android-v0.6.x` / `windows-v1.0.x` 也不重命名，只作为历史记录。
+Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本（此前 `windows-v1.0.x` 是独立线，历史 Release 与 tag 保留不迁移）。Linux 编辑器从本次统一线开始，不另立 tag。旧 tag `android-v0.6.x` / `windows-v1.0.x` 也不重命名，只作为历史记录。
 
 ## 一、CI 怎么分开
 
 | Workflow | 触发路径 | 跑什么 |
 |---|---|---|
 | `android-build.yml` | `app/**`、`keystore/**`、Android 相关 Gradle 配置 | `:core:manualTest` + `:app:assembleRelease` |
-| `desktop-build.yml` | `editor/**`、Windows 相关 Gradle 配置 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor` |
-| 两者都触发 | `core/**`、`gradle/**`、根 `build.gradle.kts` / `settings.gradle.kts` / `gradle.properties` | 因为两端共用这些 |
+| `desktop-build.yml` | `editor/**`、桌面相关 Gradle 配置 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor` / `:editor:packageEditorLinux` |
+| 两者都触发 | `core/**`、`gradle/**`、根 `build.gradle.kts` / `settings.gradle.kts` / `gradle.properties` | 因为各端共用这些 |
 
-只改 Android 不会跑 Windows 打包，只改 Windows 不会跑 APK；改 `core` 时两端都跑，这是正确的——共享代码本来就会同时影响两端。
+只改 Android 不会跑桌面端打包，只改桌面端不会跑 APK；改 `core` 时各端都跑，这是正确的——共享代码本来就会同时影响各端。
 
 > 如果仓库以后开了 required status checks：路径过滤会把没跑的那个 check 留在 “Expected”，PR 会卡住。个人项目建议别设 required；要设就加一个永远成功的 gate job 作为唯一 required check。
 
@@ -29,7 +30,7 @@ Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本
 1. 仓库 Settings → Actions → General：确认 Actions 允许运行；Workflow permissions 选 **Read and write**（`auto-release` 要推 tag、dispatch release workflow；`release` 要建 Release，并把 README 版本号回写推到 `main`）。
 2. Secrets 里配好三个高德 Key：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`。不配也能构建，只是地图不可用。
 3. Android 签名：私有阶段 `keystore/ghostrun.jks` 与口令文件随仓库带，CI 零配置即可签名。**转公开前必须按 [OPEN-SOURCE-CHECKLIST](./OPEN-SOURCE-CHECKLIST.md) 删除并换 key**，否则任何人都能签你的包。
-4. Windows 打包用 JDK 21 自带的 jpackage，不需要 WiX（默认只出 app-image）。
+4. 桌面端打包用 JDK 21 自带的 jpackage，不需要 WiX（默认只出 app-image）；Linux 包必须在 `ubuntu-latest` / Linux runner 上打（jpackage 不能跨平台）。
 5. 如果给 `main` 开了分支保护（要求 PR / 禁止直接 push），要给 GitHub Actions 留 bypass，否则 `release.yml` 的 README 版本回写会推送失败；其余发版步骤不受影响。个人项目默认不开保护。
 
 ## 三、发版：一个 tag、一个 Release
@@ -37,11 +38,11 @@ Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本
 默认不需要手动打 tag。PR 合入 main（即 push main）后，`auto-release.yml` 会：
 
 1. 用 `github.event.before..after` 算出这次合入改了哪些文件；
-2. 只要有可发版的改动就发一次，**Android 与 Windows 一起**，不再按端拆；
+2. 只要有可发版的改动就发一次，**Android 与桌面端一起**，不再按端拆；
 3. 取该线**最新的 `v*` 正式 tag**，patch 号 +1；还没有 `v*` 时以最新 `android-v*` 为迁移基线；
 4. 创建并推送 `vX.Y.Z` tag；
 5. 显式 dispatch `release.yml`；
-6. `release.yml` 的 android / windows 两个 job 分别构建，publish job 生成 **Android / Windows 分开的更新日志**，合成**一个** GitHub Release（APK + 编辑器 zip + `SHA256SUMS.txt`），成功后把 README 的版本徽章和「当前版本」行回写成该版本。
+6. `release.yml` 的 android / windows / linux 三个 job 分别构建，publish job 生成 **Android / 桌面端分开的更新日志**，合成**一个** GitHub Release（APK + 编辑器 zip + 编辑器 tar.gz + `SHA256SUMS.txt`），成功后把 README 的版本徽章和「当前版本」行回写成该版本。
 
 哪些改动会发版：
 
@@ -58,14 +59,14 @@ Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本
 Release 正文由 `scripts/release-notes.py` 生成，固定两段：
 
 - **Android 更新日志**：`base..tag` 里改到 `app/`、`core/`、`gradle/`、根构建文件的非 merge 提交；
-- **Windows 更新日志**：改到 `editor/`、`core/`、`gradle/`、根构建文件的提交。
+- **桌面端更新日志（Windows / Linux）**：改到 `editor/`、`core/`、`gradle/`、根构建文件的提交。
 
-`core/` 与根 Gradle 配置两端共用，改了两端都会列；`docs/`、`.github/`、`scripts/` 以及 `ci / docs / test / style` 类型的提交（只影响开发流程）不进日志。
+`core/` 与根 Gradle 配置各端共用，改了都会列；`docs/`、`.github/`、`scripts/` 以及 `ci / docs / test / style` 类型的提交（只影响开发流程）不进日志。
 
 基线怎么取：
 
-- 已经有统一 `v*` tag：两端都从上一个统一 tag 算起（如 `v0.6.5...v0.6.6`）；
-- 首个统一版本：Android 回到 `android-v*`、Windows 回到 `windows-v*`，迁移时不丢改动；
+- 已经有统一 `v*` tag：各端都从上一个统一 tag 算起（如 `v0.6.5...v0.6.6`）；
+- 首个统一版本：Android 回到 `android-v*`、桌面端回到 `windows-v*`（没有则 `linux-v*`），迁移时不丢改动；
 - 每个分段末尾附该平台的完整 compare 链接。
 
 重跑某个已发布版本时：最新正式 tag 会刷新 Release 正文，旧版本只覆盖附件、保留原说明。
@@ -92,7 +93,7 @@ git tag -a v0.6.6 -m "GhostRun 0.6.6"
 git push origin v0.6.6
 ```
 
-手动 tag 推上去后，`release.yml` 会由 tag push 事件直接触发；它会把两端都构建一遍，和自动发版走同一套逻辑。
+手动 tag 推上去后，`release.yml` 会由 tag push 事件直接触发；它会把各端都构建一遍，和自动发版走同一套逻辑。
 
 发版不需要改 `app/build.gradle.kts` 或 `editor/build.gradle.kts` 的版本号：workflow 会把 tag 解析成 `-Pghostrun.versionName` / `-Pghostrun.versionCode` / `-Pghostrun.editor.version` 注入。本机构建仍用文件里的默认值，tag 才是发版版本的唯一来源。
 
@@ -107,16 +108,24 @@ git push origin v0.6.6
 
 ### 发布产物命名
 
-同一次 Release 的三个附件：
+同一次 Release 的四个附件：
 
 - `GhostRun-0.6.5-arm64-v8a.apk`
 - `GhostRunEditor-0.6.5-win-x64.zip`（解压得到 `GhostRunEditor.exe` 和裁剪 JRE）
+- `GhostRunEditor-0.6.5-linux-x64.tar.gz`（解压得到 `GhostRunEditor/bin/GhostRunEditor` 和裁剪 JRE，保留可执行位）
 - `SHA256SUMS.txt`
 
 Windows 默认只出绿色版 app-image。要 exe/msi 安装包，本机跑：
 
 ```powershell
 build.cmd :editor:packageEditor -Pghostrun.jpackage.type=exe -Pghostrun.jpackage.wix="C:\Program Files (x86)\WiX Toolset v3.14\bin"
+```
+
+Linux 只能在 Linux 上打包（jpackage 不支持跨平台）：
+
+```bash
+./gradlew :editor:packageEditorLinux -Pghostrun.editor.version=0.6.5
+tar -czf GhostRunEditor-0.6.5-linux-x64.tar.gz -C editor/build/jpackage GhostRunEditor
 ```
 
 ## 四、验证与回滚
@@ -142,6 +151,7 @@ git tag -d v0.6.5                    # 删本地 tag
 
 - Android：`build.cmd release-v8a`
 - Windows：`build.cmd :editor:packageEditor`
+- Linux：`./gradlew :editor:packageEditorLinux`
 - 全量检查：`build.cmd`
 
 CI 与本地走同一套 Gradle 任务，区别只是 CI 用 `-P` 注入 tag 版本、用 `-Dorg.gradle.java.home` 覆盖 `gradle.properties` 里钉死的本机 JDK 路径。

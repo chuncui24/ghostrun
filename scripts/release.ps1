@@ -2,7 +2,7 @@
 #
 #   .\scripts\release.ps1 0.6.5
 #
-# 一个 tag 出一个 GitHub Release：Android APK + Windows 编辑器 zip + SHA256SUMS，
+# 一个 tag 出一个 GitHub Release：Android APK + Windows / Linux 编辑器包 + SHA256SUMS，
 # 发版成功后 release workflow 还会把 README 的版本号回写成这个版本。
 #
 # 可选：
@@ -76,7 +76,7 @@ if (-not $AllowNonMain) {
 }
 
 if ($DryRun) {
-    Write-Host "[DryRun] 将创建并推送 tag：$tag（Android + Windows 同一个 Release）"
+    Write-Host "[DryRun] 将创建并推送 tag：$tag（Android + Windows / Linux 同一个 Release）"
     return
 }
 
