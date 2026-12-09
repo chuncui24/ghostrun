@@ -146,6 +146,7 @@ jobs:
           name: ghostrun-android-release
           path: dist/*.apk
           if-no-files-found: error
+          retention-days: 1
 
   windows:
     name: Build Windows editor app-image
@@ -204,6 +205,7 @@ jobs:
           name: ghostrun-windows-release
           path: dist/*.zip
           if-no-files-found: error
+          retention-days: 1
 
   linux:
     name: Build Linux editor app-image
@@ -254,6 +256,7 @@ jobs:
           name: ghostrun-linux-release
           path: dist/*.tar.gz
           if-no-files-found: error
+          retention-days: 1
 
   publish:
     name: Publish GitHub Release + sync README
