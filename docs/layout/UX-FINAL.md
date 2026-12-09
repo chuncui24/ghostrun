@@ -2114,3 +2114,44 @@ Miuix 主题下，OOBE 五页之间切换时整屏先暗一下再亮回来：深
   都能换位；松手后卡片滑入落点，逐帧（10fps）看按钮 Y 值只有一次连续位移，无二次跳。
 - `adb input draganddrop` 的长按前位移会被吞掉，测下滑阈值要用 `motionevent DOWN` →
   800ms → 分段 `MOVE` → `UP`，否则会误判为「拖了但没换位」。
+
+## 71. 作用域进程控制与停止保护（2026-12-09 第三十二轮）
+
+### 71.1 需求
+
+issue #33：模拟页退出时弹窗选择是否杀掉 LSPosed 作用域进程，避免停止模拟后目标 App 还活着、
+真实定位一恢复就被它看到坐标从模拟点跳回真实点（“瞬移”）；首页 diag 同时提供强制停止 / 启动作用域应用；
+模拟开始后提供一键打开目标应用。
+
+### 71.2 实现
+
+- 新增 `xposed/ScopeProcessController.kt`：`forceStop` 走 `su -c am force-stop` 批量杀进程，
+  无 root 时降级 `ActivityManager.killBackgroundProcesses` 并如实返回“前台可能仍在运行”；
+  `launch` 走 `PackageManager.getLaunchIntentForPackage`，无 launcher 时回退 root `monkey -p`。
+  包名先过 `[A-Za-z0-9._]` 白名单再拼 shell，非法项跳过。
+- Manifest：新增 `KILL_BACKGROUND_PROCESSES`（降级通道）；`<queries>` 增加 MAIN/LAUNCHER intent，
+  自定义作用域包名也能被 `getLaunchIntentForPackage` 解析，不申请 QUERY_ALL_PACKAGES。
+- 三套首页（MIUIX / MD3E / COUI）都加「作用域进程」卡：
+  - 「强制停止作用域应用」：结束全部生效目标，需 root；
+  - 「启动作用域应用」：优先云职体育，否则取第一个可启动目标。
+- 三套模拟页在 `running || paused` 时显示「打开目标应用」：模拟跑起来后再拉起目标，才能读到模拟位置。
+- 停止/退出统一走 `requestStop(exitAfter)`：
+  - 点「停止模拟」→ 弹窗选「结束进程并停止」或「仅停止模拟」；
+  - 返回/退出模拟页 → 弹窗选「结束进程并退出」或「仅停止退出」；
+  - 点遮罩 = 取消，留在模拟页。
+- 顺序固定为：先 `forceStop`（await 完成后）再 `onStop`。反过来的话，服务先 unregister，
+  目标 App 会先拿到真实坐标，杀进程已经来不及。
+
+### 71.3 边界
+
+- 无 root：只能结束目标 App 的后台进程；前台进程杀不掉，弹窗和 Toast 都明确说明降级。
+- 作用域为空：弹窗仍可退出，Toast 提示先去 设置 → 注入作用域 勾选目标。
+- 目标未安装 / 没有 launcher activity：停止照常（`am force-stop` 不要求包可见），启动会返回失败原因。
+
+### 71.4 验收
+
+- 运行中在模拟页点停止 / 返回：弹窗出现；选「结束进程」后目标 App 进程消失，再启动时从真实位置开始，
+  不会出现模拟点 → 真实点的坐标跳变。
+- 选「仅停止」：模拟服务停止，页面行为与旧版一致。
+- 首页「作用域进程」卡能停止全部目标、能拉起主目标；作用域为空时按钮置灰并给出提示。
+- 模拟运行中「打开目标应用」可见；未启动时不显示，避免打开后看到真实定位误判模拟失效。

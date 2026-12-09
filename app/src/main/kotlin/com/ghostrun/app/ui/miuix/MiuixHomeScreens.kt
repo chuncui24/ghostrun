@@ -49,6 +49,7 @@ import com.ghostrun.app.home.EnvStatus
 import com.ghostrun.app.home.EnvironmentChecker
 import com.ghostrun.app.home.HyperOsEntry
 import com.ghostrun.app.home.HyperOsSettings
+import com.ghostrun.app.ui.scope.rememberScopeProcessActions
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -215,6 +216,8 @@ internal fun MiuixHomeScreen(
             }
         }
 
+        ScopeProcessCard()
+
         Card(modifier = Modifier.fillMaxWidth()) {
             BasicComponent(
                 title = "权限引导",
@@ -224,6 +227,54 @@ internal fun MiuixHomeScreen(
                 endActions = { MiuixChevron() },
             )
         }
+    }
+}
+
+/**
+ * 首页「作用域进程」卡片（issue #33）。
+ *
+ * 停止和启动都直接作用于当前生效的作用域目标：
+ * - 停止：`su -c am force-stop` 批量结束全部进程，避免停止模拟后目标 App 仍在前台、
+ *   下一秒读到真实坐标造成“瞬移”；
+ * - 启动：优先打开云职体育（未安装/不在作用域时取第一个可启动目标），
+ *   模拟运行中打开才会读到模拟位置。
+ */
+@Composable
+private fun ScopeProcessCard() {
+    val actions = rememberScopeProcessActions()
+    val primary = actions.primary
+    Card(modifier = Modifier.fillMaxWidth()) {
+        BasicComponent(
+            title = "强制停止作用域应用",
+            summary = if (actions.targetCount == 0) {
+                "作用域为空，先在 设置 → 注入作用域 勾选目标"
+            } else {
+                "结束 ${actions.targetCount} 个目标的全部进程（需 root）；停止模拟后避免坐标回落被检测"
+            },
+            endActions = {
+                MiuixOs4Button(
+                    text = if (actions.busy) "处理中" else "停止",
+                    onClick = actions.forceStopAll,
+                    enabled = !actions.busy && actions.targetCount > 0,
+                    minWidth = 0.dp,
+                )
+            },
+        )
+        HorizontalDivider()
+        BasicComponent(
+            title = "启动作用域应用",
+            summary = primary?.let {
+                "打开「${it.label}」；模拟运行中才会读到模拟位置"
+            } ?: "作用域里没有可启动的目标",
+            endActions = {
+                MiuixOs4Button(
+                    text = if (actions.busy) "处理中" else "启动",
+                    onClick = actions.launchPrimary,
+                    enabled = !actions.busy && primary != null,
+                    minWidth = 0.dp,
+                )
+            },
+        )
     }
 }
 

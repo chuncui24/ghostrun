@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.ui.miuix.AMapTrackView
+import com.ghostrun.app.ui.scope.rememberScopeProcessActions
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.sim.PacingMode
@@ -81,6 +82,7 @@ internal fun CouiRouteSimulateScreen(
     var precheckReport by remember { mutableStateOf<SimulationPrecheckReport?>(null) }
     var precheckVisible by remember { mutableStateOf(false) }
     val tabs = listOf("速度", "步频", "步幅", "联动")
+    val scopeActions = rememberScopeProcessActions()
 
     fun requestStart() {
         val report = SimulationPrecheck.inspect(track, config)
@@ -274,6 +276,15 @@ internal fun CouiRouteSimulateScreen(
                     )
                     CouiTextButton(text = "去授权", onClick = onRequestMockPermission)
                 }
+            }
+
+            if ((running || paused) && scopeActions.primary != null) {
+                CouiSecondaryButton(
+                    text = if (scopeActions.busy) "正在打开…" else "打开目标应用",
+                    onClick = scopeActions.launchPrimary,
+                    enabled = !scopeActions.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             Row(

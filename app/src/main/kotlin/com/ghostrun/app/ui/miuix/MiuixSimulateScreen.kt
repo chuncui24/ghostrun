@@ -42,6 +42,7 @@ import com.ghostrun.core.sim.PrecheckSeverity
 import com.ghostrun.core.sim.SimulationConfig
 import com.ghostrun.core.sim.SimulationPrecheck
 import com.ghostrun.core.sim.SimulationPrecheckReport
+import com.ghostrun.app.ui.scope.rememberScopeProcessActions
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
@@ -100,6 +101,8 @@ internal fun MiuixSimulateScreen(
     // - precheckVisible 单独控制 show，让 GlassDialog 退场动画还能播完。
     var precheckReport by remember { mutableStateOf<SimulationPrecheckReport?>(null) }
     var precheckVisible by remember { mutableStateOf(false) }
+    // 作用域进程动作（issue #33）：模拟跑起来后，一键把目标 App 拉起来。
+    val scopeActions = rememberScopeProcessActions()
     // 镜头是否跟随当前模拟点；用户一拖地图就自动停跟随，避免和用户抢镜头。
     var followLocation by remember { mutableStateOf(true) }
 
@@ -435,6 +438,18 @@ internal fun MiuixSimulateScreen(
                 MiuixOs4Button(
                     text = "模拟位置未授权 · 去授权",
                     onClick = onRequestMockPermission,
+                    modifier = Modifier.fillMaxWidth(),
+                    onMap = true,
+                )
+            }
+
+            // 模拟跑起来后再提供「打开目标应用」：这时目标进程一启动就能读到模拟位置。
+            // 未启动时打开只会看到真实定位，反而让人以为模拟没生效，所以只在运行/暂停时显示。
+            if ((running || paused) && scopeActions.primary != null) {
+                MiuixOs4Button(
+                    text = if (scopeActions.busy) "正在打开…" else "打开目标应用",
+                    onClick = scopeActions.launchPrimary,
+                    enabled = !scopeActions.busy,
                     modifier = Modifier.fillMaxWidth(),
                     onMap = true,
                 )

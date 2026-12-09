@@ -1,6 +1,7 @@
 package com.ghostrun.app.ui.m3e
 
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
@@ -51,11 +52,13 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
@@ -71,6 +74,8 @@ import com.ghostrun.app.ui.import.TrackImportDialogs
 import com.ghostrun.app.ui.import.rememberTrackImportController
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
+import com.ghostrun.app.xposed.ScopeProcessController
+import com.ghostrun.app.xposed.ScopeTargets
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.Track
@@ -83,6 +88,7 @@ import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.navigation.CouiNavigationItem
 import com.itos.coui.navigation.NavigationBar as CouiNavigationBar
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -219,6 +225,12 @@ fun MainScreen(
     // 录制页「有未保存轨迹时先弹确认」的触发计数：返回手势/返回键只负责 +1，
     // 由录制页自己决定弹不弹（与 Miuix 侧 recordExitPromptTick 同一做法）。
     var recordExitPromptTick by remember { mutableIntStateOf(0) }
+    // 退出模拟的「是否结束作用域进程」确认（issue #33），与 Miuix 侧同一口径。
+    val scopeExitContext = LocalContext.current
+    val scopeExitScope = rememberCoroutineScope()
+    var scopeExitPrompt by remember { mutableStateOf(false) }
+    var scopeExitBusy by remember { mutableStateOf(false) }
+    var scopeStopExitAfter by remember { mutableStateOf(false) }
 
     // 实况通知 / 常驻通知点进来：直接落到「路径 → 模拟」。
     // 没有可用路线（服务已停、路线被删）时退回路径列表，不硬进空模拟页。
@@ -302,6 +314,38 @@ fun MainScreen(
     var backProgress by remember { mutableFloatStateOf(0f) }
     var backGestureActive by remember { mutableStateOf(false) }
 
+    fun finishExitSimulation(killScope: Boolean) {
+        if (scopeExitBusy) return
+        val leavePage = scopeStopExitAfter
+        scopeExitBusy = true
+        scopeExitScope.launch {
+            if (killScope) {
+                val targets = ScopeTargets.effective(SettingsStore(scopeExitContext))
+                if (targets.isNotEmpty()) {
+                    val report = ScopeProcessController.forceStop(scopeExitContext, targets)
+                    Toast.makeText(scopeExitContext, report.summary(), Toast.LENGTH_LONG).show()
+                }
+            }
+            onStop()
+            scopeExitBusy = false
+            scopeExitPrompt = false
+            if (leavePage) pathStage = 0
+        }
+    }
+
+    fun requestStop(exitAfter: Boolean) {
+        if (running || paused || distanceMeters > 0.0) {
+            scopeStopExitAfter = exitAfter
+            scopeExitPrompt = true
+        } else if (exitAfter) {
+            pathStage = 0
+        } else {
+            onStop()
+        }
+    }
+
+    fun exitSimulation() = requestStop(exitAfter = true)
+
     fun popBack() {
         when {
             showPermissionGuide -> showPermissionGuide = false
@@ -313,6 +357,7 @@ fun MainScreen(
                 // 有进度时只弹确认（录制页自己监听 recordExitPromptTick）；没进度直接退。
                 if (hasUnsavedRecording) recordExitPromptTick++ else exitRecording()
             }
+            pathStage == 2 -> exitSimulation()
             pathStage != 0 -> {
                 if (running || paused) onStop()
                 pathStage = 0
@@ -468,13 +513,13 @@ fun MainScreen(
                             satelliteMap = useSatelliteMap,
                             currentLocation = currentLocation,
                             mockPermission = mockPermission,
-                            onBack = { pathStage = 0 },
+                            onBack = ::exitSimulation,
                             onToggleSatelliteMap = { onUseSatelliteMapChange(!useSatelliteMap) },
                             onConfigChange = onConfigChange,
                             onStart = onStart,
                             onPause = onPause,
                             onResume = onResume,
-                            onStop = onStop,
+                            onStop = { requestStop(exitAfter = false) },
                             onRequestMockPermission = onRequestMockPermission,
                         )
 
@@ -588,6 +633,28 @@ fun MainScreen(
                             ),
                     )
                 }
+            }
+
+            if (scopeExitPrompt) {
+                // 退出模拟确认（issue #33）。三个动作：
+                // - dismiss「取消」：留在模拟页；
+                // - confirm「仅停止退出」：停服务、退页；
+                // - extra「结束进程并退出」：先杀作用域进程，再停服务、退页（推荐）。
+                M3eConfirmDialog(
+                    title = if (scopeStopExitAfter) "结束模拟" else "停止模拟",
+                    text = "停止后真实定位会立即恢复。目标 App 如果还在运行，会看到坐标从模拟点跳回真实点（可能被判为异常）。\n\n建议同时结束作用域进程；没有 root 时会退化为只结束后台进程。",
+                    confirmLabel = if (scopeStopExitAfter) "仅停止退出" else "仅停止模拟",
+                    onConfirm = { finishExitSimulation(killScope = false) },
+                    onDismiss = { if (!scopeExitBusy) scopeExitPrompt = false },
+                    extraActionLabel = when {
+                        scopeExitBusy -> "处理中…"
+                        scopeStopExitAfter -> "结束进程并退出"
+                        else -> "结束进程并停止"
+                    },
+                    onExtraAction = { finishExitSimulation(killScope = true) },
+                    extraActionEnabled = !scopeExitBusy,
+                    confirmEnabled = !scopeExitBusy,
+                )
             }
         }
     }
