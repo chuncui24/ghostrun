@@ -13,11 +13,23 @@
 #
 # 注意：GITHUB_TOKEN 推送的 tag 不会自动触发 tag push workflow（GitHub 防递归），
 # 所以这里用 `gh workflow run` 显式 dispatch，而不是依赖 tag push 事件。
+#
+# ---- 2026-12-09：自动发版改回【手动触发】----
+# 原因：main 每次 push 会连锁触发 Android / Desktop / Auto Release + dispatch Release
+# 共 4 个 run（Desktop 还有 windows-latest ×2 计费），私有库免费额度扛不住；
+# 而且合并要等这些 run 跑完，拖慢节奏。
+# 现在改为 Actions → Auto Release → Run workflow，选版本位后手动发版。
 name: Auto Release
 
 on:
-  push:
-    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "版本位：patch（补丁 +1）/ minor（升次版本）/ major（升主版本）"
+        required: true
+        default: "patch"
+        type: choice
+        options: [ patch, minor, major ]
 
 # 需要 contents: write 推 tag；actions: write 才能 dispatch 其他 workflow。
 permissions:
@@ -31,10 +43,9 @@ concurrency:
 
 jobs:
   detect:
-    name: Detect changes + next version
+    name: Compute next version
     runs-on: ubuntu-latest
     outputs:
-      release: ${{ steps.changes.outputs.release }}
       version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout
@@ -42,40 +53,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Detect whether a release is needed
-        id: changes
-        run: |
-          BEFORE="${{ github.event.before }}"
-          AFTER="${{ github.event.after }}"
-
-          if [[ "$BEFORE" =~ ^0+$ ]]; then
-            RANGE="${AFTER}^..${AFTER}"
-          else
-            RANGE="${BEFORE}..${AFTER}"
-          fi
-          echo "diff range: $RANGE"
-          git diff --name-only "$RANGE" > changed.txt
-          echo '--- changed files ---'
-          cat changed.txt
-
-          release=false
-          while IFS= read -r f; do
-            [ -z "$f" ] && continue
-            case "$f" in
-              # 任一端有改动都发同一个版本；统一发版，不再按端拆分。
-              app/*|editor/*|keystore/*) release=true ;;
-              # 共享代码 / 根构建配置：各端都会受影响
-              core/*|gradle/*|gradlew|gradlew.bat|settings.gradle.kts|build.gradle.kts|gradle.properties)
-                release=true
-                ;;
-            esac
-          done < changed.txt
-
-          echo "release=$release" >> "$GITHUB_OUTPUT"
-          echo "Release needed: $release"
-
-      - name: Compute next patch version
+      # 手动触发：不再按 diff 判断是否发版，由人决定何时发；bump 输入决定升哪一位。
+      - name: Compute next version
         id: version
+        env:
+          BUMP: ${{ inputs.bump }}
         run: |
           latest=$(git tag --list 'v*' \
             | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
@@ -100,14 +82,19 @@ jobs:
           minor="${rest%%.*}"
           patch="${rest#*.}"
 
-          version="${major}.${minor}.$((patch + 1))"
+          case "$BUMP" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            *)     patch=$((patch + 1)) ;;
+          esac
+
+          version="${major}.${minor}.${patch}"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Next unified version: v$version (base=$base)"
+          echo "Next unified version: v$version (base=$base, bump=$BUMP)"
 
   release:
     name: Tag + dispatch unified release
     needs: detect
-    if: needs.detect.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
