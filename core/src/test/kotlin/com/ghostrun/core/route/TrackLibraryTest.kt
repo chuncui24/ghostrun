@@ -74,6 +74,28 @@ class TrackLibraryTest {
     }
 
     @Test
+    fun `move down keeps active id`() {
+        val lib = TrackLibrary(listOf(t("a"), t("b"), t("c")), "c").move(0, 2)
+        assertEquals(listOf("b", "c", "a"), lib.tracks.map { it.id })
+        assertEquals("c", lib.activeTrackId)
+    }
+
+    @Test
+    fun `move up keeps active id`() {
+        val lib = TrackLibrary(listOf(t("a"), t("b"), t("c")), "a").move(2, 0)
+        assertEquals(listOf("c", "a", "b"), lib.tracks.map { it.id })
+        assertEquals("a", lib.activeTrackId)
+    }
+
+    @Test
+    fun `move out of range is a no-op`() {
+        val lib = TrackLibrary(listOf(t("a"), t("b")))
+        assertEquals(listOf("a", "b"), lib.move(0, 5).tracks.map { it.id })
+        assertEquals(listOf("a", "b"), lib.move(-1, 0).tracks.map { it.id })
+        assertEquals(listOf("a", "b"), lib.move(1, 1).tracks.map { it.id })
+    }
+
+    @Test
     fun `normalized fixes missing active id`() {
         val lib = TrackLibrary(listOf(t("a"), t("b")), "zzz").normalized()
         assertEquals("a", lib.activeTrackId)

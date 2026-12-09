@@ -6,8 +6,8 @@ plugins {
 }
 
 // 版本号：本机默认 0.6.0 / versionCode 6。
-// 发版由 CI 从 android-v* tag 注入（-Pghostrun.versionName / -Pghostrun.versionCode），
-// 不再需要为每次发版手改这个文件；本机直接构建仍走下面的默认值。
+// 发版由 CI 从统一的 v* tag 注入（-Pghostrun.versionName / -Pghostrun.versionCode），
+// Android 与 Windows 共用同一个版本号；本机直接构建仍走下面的默认值。
 val appVersionName = providers.gradleProperty("ghostrun.versionName").orNull ?: "0.6.0"
 val appVersionCode = providers.gradleProperty("ghostrun.versionCode").orNull?.toIntOrNull() ?: 6
 

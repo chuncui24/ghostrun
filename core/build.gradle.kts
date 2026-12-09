@@ -62,6 +62,10 @@ val manualTest by tasks.registering(JavaExec::class) {
         "com.ghostrun.core.io.GpxCodecTest",
         "com.ghostrun.core.io.TcxCodecTest",
         "com.ghostrun.core.io.TrackImportTest",
+        "com.ghostrun.core.sim.GnssSynthesisTest",
+        "com.ghostrun.core.sim.NmeaGeneratorTest",
+        "com.ghostrun.core.sim.CompassMathTest",
+        "com.ghostrun.core.sim.SimStateProtocolTest",
     )
 
     // 必须先编译测试类，否则 class 目录是空的

@@ -1,15 +1,15 @@
-# GhostRun —— Windows 桌面编辑器 CI（只打 editor，不碰 Android APK）
+# GhostRun —— 桌面编辑器 CI（Windows + Linux，只打 editor，不碰 Android APK）
 #
 # 触发范围：
 #   - editor/** 改动：只跑本 workflow。
 #   - core/**、gradle/**、根 Gradle 配置：Android 与桌面共用，本 workflow 与 android-build.yml 都会跑。
 #   - app/** 改动不会触发本 workflow。
 #
-# 发版：windows-v* tag 触发 windows-release.yml，见 docs/release.md。
+# 发版：统一的 v* tag 触发 release.yml（Android + Windows + Linux 合成一个 Release），见 docs/release.md。
 #
 # 说明：
-#   - :editor:packageEditor 是 jpackage Exec 任务，默认出 Windows app-image（绿色免安装目录）。
-#   - packageEditor 捕获了 script 对象，无法写入配置缓存，因此显式 --no-configuration-cache。
+#   - :editor:packageEditor 出 Windows app-image；:editor:packageEditorLinux 出 Linux app-image。
+#   - 两个 package 任务都是 jpackage Exec，捕获了 script 对象，无法写入配置缓存，因此显式 --no-configuration-cache。
 #   - jpackage 在非 ASCII 路径下会报「目标目录不可写」；GitHub runner 路径是 ASCII，不受影响。
 name: Desktop Editor Build
 
@@ -89,5 +89,48 @@ jobs:
         with:
           name: ghostrun-editor-windows
           path: editor/build/jpackage/GhostRunEditor
+          if-no-files-found: error
+          compression-level: 1
+
+  desktop-editor-linux:
+    name: Package desktop editor (Linux app-image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Prepare local.properties (sdk.dir + AMap web keys from Secrets)
+        run: |
+          echo "sdk.dir=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" > local.properties
+          echo "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" >> local.properties
+          echo "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" >> local.properties
+          chmod +x gradlew
+
+      - name: Unit tests + build app-image (jpackage)
+        run: ./gradlew :core:manualTest :editor:manualTest :editor:packageEditorLinux "-Pghostrun.repos=central" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$JAVA_HOME"
+
+      - name: Check app-image + pack tarball
+        run: |
+          src=editor/build/jpackage/GhostRunEditor
+          test -x "$src/bin/GhostRunEditor" || { echo "Linux launcher missing at $src/bin/GhostRunEditor"; exit 1; }
+          # tar 保留可执行位；zip 会丢权限，绿色包直接给 tar.gz。
+          tar -czf ghostrun-editor-linux-x64.tar.gz -C editor/build/jpackage GhostRunEditor
+          ls -lh ghostrun-editor-linux-x64.tar.gz
+
+      - name: Upload desktop editor artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ghostrun-editor-linux
+          path: ghostrun-editor-linux-x64.tar.gz
           if-no-files-found: error
           compression-level: 1

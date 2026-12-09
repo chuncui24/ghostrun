@@ -23,6 +23,9 @@ dependencies {
     implementation(libs.miuix.ui.desktop)
     implementation(libs.miuix.icons.symbol.desktop)
 
+    // Win11 无边框窗口的 DWM 效果（圆角 / Mica / 深色边框）只能走 Win32，JNA 调用 dwmapi
+    implementation("net.java.dev.jna:jna:5.19.1")
+
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test.junit)
     testRuntimeOnly(libs.junit)
@@ -120,16 +123,21 @@ val packageEditor by tasks.registering(Exec::class) {
     // 允许用 -Dghostrun.jpackage.dest 覆盖到 ASCII 目录
     val destRoot: File = (project.findProperty("ghostrun.jpackage.dest") as String?)?.let { File(it) } ?: defaultOut
     val appName = "GhostRunEditor"
-    // 桌面端版本号与手机端脱钩，从 1.0 起步。
-    // 发版由 CI 从 windows-v* tag 注入（-Pghostrun.editor.version）；
+    // 桌面端版本号跟随项目统一版本（与 Android 同一个 v* tag），本机默认 0.6.0。
+    // 发版由 CI 从 v* tag 注入（-Pghostrun.editor.version）；
     // jpackage 只接受数字版本，预发布后缀在 workflow 里会先剥掉。
-    val appVersion = (project.findProperty("ghostrun.editor.version") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0"
+    val appVersion = (project.findProperty("ghostrun.editor.version") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.4"
     // app-image（默认）/ exe / msi；只有可安装类型才支持快捷方式、菜单、安装目录选择
     val packageType: String = ((project.findProperty("ghostrun.jpackage.type") as String?) ?: "app-image").lowercase()
     val installer = packageType != "app-image"
     // WiX 3 的 bin 目录（candle.exe / light.exe 所在）；不传则依赖 PATH 里的默认安装
     val wixBin: String? = (project.findProperty("ghostrun.jpackage.wix") as String?)?.takeIf { it.isNotBlank() }
     val iconFile = File(rootProject.projectDir, "editor/packaging/app-icon.ico")
+    // 安装向导视觉资源：ui.wxf 覆盖 WixUI 的 banner/dialog 位图。
+    // jpackage 只把模板文件拷进自己的 config 目录，不会拷额外位图，
+    // 所以这里把 ui.wxf 里的 @@GR_WIX_ART@@ 替换成绝对路径再交给 --resource-dir。
+    val wixResourceSrc = File(rootProject.projectDir, "editor/packaging/wix")
+    val wixResourceOut = layout.buildDirectory.dir("jpackage-resource").get().asFile
 
     doFirst {
         if (!destRoot.absolutePath.all { it.code < 128 }) {
@@ -150,6 +158,22 @@ val packageEditor by tasks.registering(Exec::class) {
         copyDir(File(rootProject.projectDir, "editor/data"), File(libDir, "editor/data"))
         val lp = File(rootProject.projectDir, "local.properties")
         if (lp.exists()) lp.copyTo(File(libDir, "local.properties"), overwrite = true)
+        // 生成安装器资源目录（仅安装包需要）
+        if (installer && wixResourceSrc.isDirectory) {
+            wixResourceOut.deleteRecursively()
+            wixResourceOut.mkdirs()
+            val artAbs = wixResourceSrc.absolutePath.replace('\\', '/')
+            wixResourceSrc.listFiles()?.forEach { f ->
+                when {
+                    f.name == "ui.wxf" ->
+                        File(wixResourceOut, "ui.wxf").writeText(
+                            f.readText().replace("@@GR_WIX_ART@@", artAbs),
+                        )
+                    f.extension.lowercase() in setOf("bmp", "wxl", "wxi", "wxs") ->
+                        f.copyTo(File(wixResourceOut, f.name), overwrite = true)
+                }
+            }
+        }
         // jpackage 要求 --dest 不存在或为空
         destRoot.deleteRecursively()
         destRoot.mkdirs()
@@ -182,6 +206,9 @@ val packageEditor by tasks.registering(Exec::class) {
             "--win-dir-chooser",
         )
     }
+    if (installer && wixResourceSrc.isDirectory) {
+        jpackageArgs += listOf("--resource-dir", wixResourceOut.absolutePath)
+    }
     commandLine(jpackageArgs)
     if (wixBin != null) {
         environment("PATH", wixBin + ";" + (System.getenv("PATH") ?: ""))
@@ -189,6 +216,76 @@ val packageEditor by tasks.registering(Exec::class) {
 
     doLast {
         destRoot.listFiles()?.forEach { println("产物: " + it.absolutePath) }
+    }
+}
+
+// 打包（Linux）：和 Windows 共用 installDist，但 jpackage 在 Linux 只认 PNG 图标，
+// 也不接受 --win-* 参数。产物是 editor/build/jpackage/GhostRunEditor/bin/GhostRunEditor
+// （jpackage 生成的 shell 启动器，内含运行时，绿色免安装）。
+// 发版由 CI 在 ubuntu-latest 上执行；jpackage 不能跨平台打包，所以这里显式拦 Windows。
+val packageEditorLinux by tasks.registering(Exec::class) {
+    group = "distribution"
+    description = "Builds the Linux app-image with jpackage (zero third-party deps)."
+
+    notCompatibleWithConfigurationCache("jpackage Exec 任务捕获了 script 对象，无法写入配置缓存")
+
+    dependsOn(tasks.named("installDist"))
+
+    val installDir = layout.buildDirectory.dir("install/editor").get().asFile
+    val libDir = File(installDir, "lib")
+    val defaultOut = layout.buildDirectory.dir("jpackage").get().asFile
+    val destRoot: File = (project.findProperty("ghostrun.jpackage.dest") as String?)?.let { File(it) } ?: defaultOut
+    val appName = "GhostRunEditor"
+    val appVersion = (project.findProperty("ghostrun.editor.version") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.4"
+    val iconFile = File(rootProject.projectDir, "editor/packaging/app-icon.png")
+
+    doFirst {
+        if (!System.getProperty("os.name").orEmpty().contains("Linux", ignoreCase = true)) {
+            throw GradleException("packageEditorLinux 只能在 Linux 上执行（jpackage 不支持跨平台打包）")
+        }
+        if (!destRoot.absolutePath.all { it.code < 128 }) {
+            throw GradleException(
+                "jpackage 无法在非 ASCII 路径下打包：" + destRoot.absolutePath + "\n" +
+                    "请设置 -Dghostrun.jpackage.dest=<ASCII 目录> 后重试，或在纯 ASCII 路径的检出/CI 上打包。",
+            )
+        }
+        if (!iconFile.isFile) {
+            throw GradleException("缺少 Linux 应用图标：${iconFile.absolutePath}（Linux jpackage 只接受 PNG）")
+        }
+        fun copyDir(src: File, dst: File) {
+            if (!src.exists()) return
+            src.copyRecursively(dst, overwrite = true)
+        }
+        copyDir(File(rootProject.projectDir, "editor/frontend"), File(libDir, "editor/frontend"))
+        copyDir(File(rootProject.projectDir, "editor/data"), File(libDir, "editor/data"))
+        val lp = File(rootProject.projectDir, "local.properties")
+        if (lp.exists()) lp.copyTo(File(libDir, "local.properties"), overwrite = true)
+        // jpackage 要求 --dest 不存在或为空
+        destRoot.deleteRecursively()
+        destRoot.mkdirs()
+    }
+
+    val jpackageArgs = mutableListOf(
+        "${System.getProperty("java.home")}/bin/jpackage",
+        "--type", "app-image",
+        "--name", appName,
+        "--app-version", appVersion,
+        "--vendor", "GhostRun",
+        "--description", "GhostRun 路线编辑器启动器",
+        "--icon", iconFile.absolutePath,
+        "--dest", destRoot.absolutePath,
+        "--input", libDir.absolutePath,
+        "--main-jar", "editor.jar",
+        "--main-class", "com.ghostrun.editor.LauncherKt",
+        "--java-options", "-Dghostrun.home=\$APPDIR",
+    )
+    commandLine(jpackageArgs)
+
+    doLast {
+        val launcher = File(destRoot, "$appName/bin/$appName")
+        if (!launcher.isFile) throw GradleException("Linux app-image 未生成启动器：${launcher.absolutePath}")
+        println("产物: ${destRoot.absolutePath}")
+        println("启动器: ${launcher.absolutePath}")
     }
 }
 

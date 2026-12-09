@@ -1,10 +1,13 @@
-# GhostRun —— PR 合入 main 后自动发版
+# GhostRun —— PR 合入 main 后自动发版（Android + 桌面端 Windows / Linux 同一个 Release）
 #
 # 流程：
 #   1. 计算本次 push 相对上一次 main 的改动文件；
-#   2. 按路径判断哪一端需要发版（app → Android，editor → Windows，core/根 Gradle → 两端）；
-#   3. 从上一个同前缀 tag 推导下一个 patch 版本（0.6.1 → 0.6.2，1.0.1 → 1.0.2）；
-#   4. 创建并推送 tag，然后 dispatch 现有的 release workflow 去构建、建 Release。
+#   2. 只要有可发版的改动（app / editor / core / keystore / 根 Gradle 配置）就发一次，
+#      Android 与桌面端（Windows / Linux）一起发，不再按端分开；
+#   3. 从上一个 v* 正式 tag 推导下一个 patch 版本；还没有 v* 时以最新的 android-v* 为基线
+#      （历史双线 → 统一单线的迁移起点，例如 android-v0.6.4 → v0.6.5）；
+#   4. 创建并推送 vX.Y.Z tag，然后 dispatch release.yml：它构建 Android / Windows / Linux 三端产物、
+#      建一个 Release，并把 README 的版本号回写成这个版本。
 #
 # 纯文档 / 纯 CI 改动不触发发版；tag 仍由 release workflow 作为唯一版本来源。
 #
@@ -28,20 +31,18 @@ concurrency:
 
 jobs:
   detect:
-    name: Detect changed side + next version
+    name: Detect changes + next version
     runs-on: ubuntu-latest
     outputs:
-      android: ${{ steps.changes.outputs.android }}
-      windows: ${{ steps.changes.outputs.windows }}
-      android_version: ${{ steps.version.outputs.android_version }}
-      windows_version: ${{ steps.version.outputs.windows_version }}
+      release: ${{ steps.changes.outputs.release }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
-      - name: Detect which side changed
+      - name: Detect whether a release is needed
         id: changes
         run: |
           BEFORE="${{ github.event.before }}"
@@ -57,59 +58,56 @@ jobs:
           echo '--- changed files ---'
           cat changed.txt
 
-          android=false
-          windows=false
+          release=false
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             case "$f" in
-              app/*|keystore/*) android=true ;;
-              editor/*) windows=true ;;
-              # 共享代码 / 根构建配置：两端都会受影响
+              # 任一端有改动都发同一个版本；统一发版，不再按端拆分。
+              app/*|editor/*|keystore/*) release=true ;;
+              # 共享代码 / 根构建配置：各端都会受影响
               core/*|gradle/*|gradlew|gradlew.bat|settings.gradle.kts|build.gradle.kts|gradle.properties)
-                android=true
-                windows=true
+                release=true
                 ;;
             esac
           done < changed.txt
 
-          echo "android=$android" >> "$GITHUB_OUTPUT"
-          echo "windows=$windows" >> "$GITHUB_OUTPUT"
-          echo "Android release needed: $android"
-          echo "Windows release needed: $windows"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Release needed: $release"
 
       - name: Compute next patch version
         id: version
         run: |
-          next_version() {
-            local prefix="$1"
-            local fallback="$2"
-            local latest base major rest minor patch
-            latest=$(git tag --list "${prefix}-v*" \
-              | grep -E "^${prefix}-v[0-9]+\.[0-9]+\.[0-9]+$" \
+          latest=$(git tag --list 'v*' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V | tail -1)
+
+          if [ -n "$latest" ]; then
+            base="${latest#v}"
+          else
+            # 还没有统一 tag：以最新的 android-v* 为迁移基线（桌面端 1.0.x 线到此并轨）。
+            latest_android=$(git tag --list 'android-v*' \
+              | grep -E '^android-v[0-9]+\.[0-9]+\.[0-9]+$' \
               | sort -V | tail -1)
-            if [ -z "$latest" ]; then
-              base="$fallback"
-            else
-              base="${latest#${prefix}-v}"
-            fi
-            major="${base%%.*}"
-            rest="${base#*.}"
-            minor="${rest%%.*}"
-            patch="${rest#*.}"
-            echo "${major}.${minor}.$((patch + 1))"
-          }
+            base="${latest_android#android-v}"
+          fi
+          if [ -z "$base" ]; then
+            base="0.6.0"
+            echo "::warning::没有任何历史的 android-v* / v* tag，从 0.6.0 起步"
+          fi
 
-          ANDROID_VERSION=$(next_version android 0.6.0)
-          WINDOWS_VERSION=$(next_version windows 1.0.0)
-          echo "android_version=$ANDROID_VERSION" >> "$GITHUB_OUTPUT"
-          echo "windows_version=$WINDOWS_VERSION" >> "$GITHUB_OUTPUT"
-          echo "Next Android: $ANDROID_VERSION"
-          echo "Next Windows: $WINDOWS_VERSION"
+          major="${base%%.*}"
+          rest="${base#*.}"
+          minor="${rest%%.*}"
+          patch="${rest#*.}"
 
-  android:
-    name: Tag + dispatch Android release
+          version="${major}.${minor}.$((patch + 1))"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Next unified version: v$version (base=$base)"
+
+  release:
+    name: Tag + dispatch unified release
     needs: detect
-    if: needs.detect.outputs.android == 'true'
+    if: needs.detect.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -120,9 +118,9 @@ jobs:
       - name: Create tag and dispatch release workflow
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.detect.outputs.android_version }}
+          VERSION: ${{ needs.detect.outputs.version }}
         run: |
-          TAG="android-v$VERSION"
+          TAG="v$VERSION"
           if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
             echo "tag $TAG already exists"
             if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
@@ -133,60 +131,18 @@ jobs:
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -a "$TAG" -m "GhostRun Android $VERSION (auto release)"
+            git tag -a "$TAG" -m "GhostRun $VERSION (auto release)"
             git push origin "$TAG"
           fi
 
           # tag 刚推上去，给 GitHub 一点时间让 ref 可见；失败重试三次。
           for i in 1 2 3; do
-            if gh workflow run android-release.yml --ref "$TAG" -R "${{ github.repository }}"; then
-              echo "dispatched android-release.yml on $TAG"
+            if gh workflow run release.yml --ref "$TAG" -R "${{ github.repository }}"; then
+              echo "dispatched release.yml on $TAG"
               exit 0
             fi
             echo "dispatch failed (attempt $i), retrying..."
             sleep 3
           done
-          echo "::error::failed to dispatch android-release.yml"
-          exit 1
-
-  windows:
-    name: Tag + dispatch Windows release
-    needs: detect
-    if: needs.detect.outputs.windows == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Create tag and dispatch release workflow
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.detect.outputs.windows_version }}
-        run: |
-          TAG="windows-v$VERSION"
-          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            echo "tag $TAG already exists"
-            if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
-              echo "release already published, skip"
-              exit 0
-            fi
-            echo "release missing (previous run likely failed), retry dispatch"
-          else
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -a "$TAG" -m "GhostRun Windows $VERSION (auto release)"
-            git push origin "$TAG"
-          fi
-
-          for i in 1 2 3; do
-            if gh workflow run windows-release.yml --ref "$TAG" -R "${{ github.repository }}"; then
-              echo "dispatched windows-release.yml on $TAG"
-              exit 0
-            fi
-            echo "dispatch failed (attempt $i), retrying..."
-            sleep 3
-          done
-          echo "::error::failed to dispatch windows-release.yml"
+          echo "::error::failed to dispatch release.yml"
           exit 1

@@ -44,7 +44,8 @@ assignees: ""
   - 命令：`adb logcat -d | grep -E "<正则>"`（或 `adb logcat -d -s <TAG>`）
   - **LogFox**（`com.f0x1d.logfox`）按正则筛选，常用：`GhostRunXposed|Synced via`（注入）、
     `TestProvider|removeTestProvider|MockLocation`（mock 注册/注销）、`ghostrun_sim_state`（步频状态）
-- **桌面编辑器 / 构建**：`build.cmd check` 只留 `BUILD SUCCESSFUL/FAILED` + 失败前 30 行；
+- **桌面编辑器 / 构建**：Windows 用 `build.cmd check`，Linux 用 `./gradlew check -Dorg.gradle.java.home="$JAVA_HOME"`；
+  只留 `BUILD SUCCESSFUL/FAILED` + 失败前 30 行；
   CI 用 `gh run view <run-id> --log-failed` 或 Actions 页面日志。
 - **CI/环境类**：贴 Actions 报错原文（如 `Could not find ...`）+ run 链接。
-- 关联：PR #x / Issue #y。
+- 桌面端问题请注明系统（Windows / Linux）与版本；关联：PR #x / Issue #y。

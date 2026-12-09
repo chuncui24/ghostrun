@@ -1,5 +1,6 @@
 package com.ghostrun.app.ui.miuix
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.CubicBezierEasing
@@ -26,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -34,6 +36,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -50,21 +53,26 @@ import com.ghostrun.app.ui.import.TrackImportDialogStyle
 import com.ghostrun.app.ui.import.TrackImportDialogs
 import com.ghostrun.app.ui.import.rememberTrackImportController
 import com.ghostrun.app.home.rememberEnvironmentChecksState
+import com.ghostrun.app.xposed.ScopeProcessController
+import com.ghostrun.app.xposed.ScopeTargets
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackRecorderState
 import com.ghostrun.core.sim.SimulationConfig
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.Back
@@ -280,6 +288,8 @@ fun MainScreen(
     onSelectTrack: (String) -> Unit = {},
     onRenameTrack: (String, String) -> Unit = { _, _ -> },
     onDeleteTrack: (String) -> Unit = {},
+    /** 长按拖拽排序：把第 from 条移到第 to 条（移动后的下标）。 */
+    onMoveTrack: (Int, Int) -> Unit = { _, _ -> },
     onCreateTrack: () -> Unit = {},
     onConfigChange: (SimulationConfig) -> Unit,
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit = {},
@@ -352,6 +362,15 @@ fun MainScreen(
     }
 
     var recordExitPromptTick by remember { mutableIntStateOf(0) }
+    // 退出模拟的「是否结束作用域进程」确认（issue #33）。
+    // 真实定位在 onStop 后立即恢复；目标 App 若还活着，会看到坐标从模拟点跳回真实点，
+    // 这正是要避免的“瞬移”。所以先杀进程、再停模拟，并在弹窗里把选择权交给用户。
+    val scopeExitContext = LocalContext.current
+    val scopeExitScope = rememberCoroutineScope()
+    var scopeExitPrompt by remember { mutableStateOf(false) }
+    var scopeExitBusy by remember { mutableStateOf(false) }
+    // true = 这次停止之后还要退出模拟页；false = 只停止、留在页面上。
+    var scopeStopExitAfter by remember { mutableStateOf(false) }
 
     // miuix-nav 内存栈：NavDisplay 的唯一真源。contentKey 由路由值本身决定，
     // 所以同一个路由值不能在栈里出现两次（否则 reconcile 会抛 IllegalArgumentException）。
@@ -500,10 +519,38 @@ fun MainScreen(
     val hasUnsavedRecording: Boolean =
         recordingState.phase != RecordingPhase.IDLE || recordingState.points.isNotEmpty()
 
-    fun exitSimulation() {
-        if (running || paused) onStop()
-        nav.pop()
+    fun finishExitSimulation(killScope: Boolean) {
+        if (scopeExitBusy) return
+        val leavePage = scopeStopExitAfter
+        scopeExitBusy = true
+        scopeExitScope.launch {
+            if (killScope) {
+                val targets = ScopeTargets.effective(SettingsStore(scopeExitContext))
+                if (targets.isNotEmpty()) {
+                    val report = ScopeProcessController.forceStop(scopeExitContext, targets)
+                    Toast.makeText(scopeExitContext, report.summary(), Toast.LENGTH_LONG).show()
+                }
+            }
+            onStop()
+            scopeExitBusy = false
+            scopeExitPrompt = false
+            if (leavePage) nav.pop()
+        }
     }
+
+    fun requestStop(exitAfter: Boolean) {
+        // 只有真的跑过（运行中/暂停/已有里程）才值得问；直接进模拟页又立刻退出不该被拦。
+        if (running || paused || distanceMeters > 0.0) {
+            scopeStopExitAfter = exitAfter
+            scopeExitPrompt = true
+        } else if (exitAfter) {
+            nav.pop()
+        } else {
+            onStop()
+        }
+    }
+
+    fun exitSimulation() = requestStop(exitAfter = true)
 
     fun exitRecording() {
         onStopRecording()
@@ -714,6 +761,7 @@ fun MainScreen(
                         },
                         onRenameTrack = onRenameTrack,
                         onDeleteTrack = onDeleteTrack,
+                        onMoveTrack = onMoveTrack,
                         scrollConnection = conn,
                         scrollState = routeScrollState,
                         topPadding = topPadding,
@@ -840,7 +888,7 @@ fun MainScreen(
                 onStart = onStart,
                 onPause = onPause,
                 onResume = onResume,
-                onStop = onStop,
+                onStop = { requestStop(exitAfter = false) },
                 onRequestMockPermission = onRequestMockPermission,
             )
 
@@ -1009,6 +1057,38 @@ fun MainScreen(
                     config = config,
                     dialogStyle = TrackImportDialogStyle.MIUIX,
                 )
+
+                // 退出模拟确认（issue #33）：点遮罩 = 取消（留在模拟页），
+                // 只有点底部动作才真正退出，所以这里不能用 MiuixConfirmDialog
+                // （它把遮罩和 dismiss 按钮合并成同一个 onDismissRequest）。
+                GlassDialog(
+                    show = scopeExitPrompt,
+                    title = if (scopeStopExitAfter) "结束模拟" else "停止模拟",
+                    backdrop = null,
+                    onDismissRequest = {
+                        if (!scopeExitBusy) scopeExitPrompt = false
+                    },
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "停止后真实定位会立即恢复。目标 App 如果还在运行，会看到坐标从模拟点跳回真实点（可能被判为异常）。\n\n建议同时结束作用域进程；没有 root 时会退化为只结束后台进程。",
+                            color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                            fontSize = MiuixTheme.textStyles.body1.fontSize,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        )
+                        MiuixDialogActions(
+                            dismissText = if (scopeStopExitAfter) "仅停止退出" else "仅停止模拟",
+                            confirmText = when {
+                                scopeExitBusy -> "处理中…"
+                                scopeStopExitAfter -> "结束进程并退出"
+                                else -> "结束进程并停止"
+                            },
+                            onDismiss = { finishExitSimulation(killScope = false) },
+                            onConfirm = { finishExitSimulation(killScope = true) },
+                            confirmEnabled = !scopeExitBusy,
+                        )
+                    }
+                }
             }
         }
         }

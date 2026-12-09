@@ -61,6 +61,7 @@ import com.ghostrun.app.ui.map.MapPlaceResult
 import com.ghostrun.app.ui.map.MapPlaceSearchSheet
 import com.ghostrun.app.ui.map.TrackMapView
 import com.ghostrun.app.ui.miuix.LocationSearchHelper
+import com.ghostrun.app.ui.scope.rememberScopeProcessActions
 import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
@@ -402,6 +403,7 @@ fun RouteSimulateScreen(
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("速度", "步频", "步幅", "联动")
+    val scopeActions = rememberScopeProcessActions()
 
     Box(
         modifier = Modifier
@@ -619,6 +621,17 @@ fun RouteSimulateScreen(
                         text = "去授权",
                         onClick = onRequestMockPermission,
                         horizontalPadding = M3eSpace.d16,
+                    )
+                }
+            }
+
+            if (running || paused) {
+                if (scopeActions.primary != null) {
+                    M3ePillButton(
+                        text = if (scopeActions.busy) "正在打开…" else "打开目标应用",
+                        onClick = scopeActions.launchPrimary,
+                        enabled = !scopeActions.busy,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }

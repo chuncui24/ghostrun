@@ -3,14 +3,17 @@
 ## ------------------------------------------------------------
 ## 用法：复制为 local.properties，填上自己的值。
 ## local.properties 已写进 .gitignore，永远不会进版本库。
-##   Windows: copy local.properties.example local.properties
-##   Git Bash: cp local.properties.example local.properties
+##   Windows:    copy local.properties.example local.properties
+##   Git Bash:   cp local.properties.example local.properties
+##   Linux/macOS: cp local.properties.example local.properties
 ## ============================================================
 
 ## Android SDK 路径（改成你自己机器上的）
+## Windows 下反斜杠和冒号要转义；Linux / macOS 直接写绝对路径。
+## Linux 示例：sdk.dir=/opt/android-sdk
 sdk.dir=D\:\\AndroidToolchain\\sdk
 
-## ---------------- 高德地图（WebView / JS API 2.0） ----------------
+## ---------------- 高德地图（WebView / JS API） ----------------
 ## 1. 去 https://lbs.amap.com 控制台创建应用
 ## 2. 「Web端(JS API)」Key：拿 Key + 安全密钥 securityJsCode
 ##    手机端 WebView 与桌面编辑器共用；如需隔离配额，可单独申请
@@ -19,6 +22,7 @@ sdk.dir=D\:\\AndroidToolchain\\sdk
 ##    不填则只在有地图页时用 JS Geocoder。
 ##
 ## 三个 JS 值留空也能编译；只是手机端地图/编辑器底图不可用。
+## 桌面端也可以在启动器设置里填 Web Key（存到用户配置目录，不写进仓库）。
 AMAP_WEB_KEY=
 AMAP_WEB_SECURITY_CODE=
 AMAP_WEB_KEY_ANDROID=

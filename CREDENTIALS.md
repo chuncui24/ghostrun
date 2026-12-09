@@ -7,9 +7,9 @@
 
 | 键 | 必填 | 用途 | 说明 |
 |---|---|---|---|
-| `sdk.dir` | 是 | Android SDK 路径 | Windows 下反斜杠要转义，如 `D\:\\AndroidToolchain\\sdk` |
-| `AMAP_WEB_KEY` | 否 | 桌面编辑器底图 / Android WebView 回退 | Web 端（JS API）Key，构建期注入 `BuildConfig`，不落盘 |
-| `AMAP_WEB_SECURITY_CODE` | 否 | 对应安全密钥 | 高德 JS API v2.0 起强制，缺失则地图白屏 |
+| `sdk.dir` | 是 | Android SDK 路径 | Windows 下反斜杠要转义，如 `D\:\\AndroidToolchain\\sdk`；Linux / macOS 直接写绝对路径，如 `/opt/android-sdk` |
+| `AMAP_WEB_KEY` | 否 | 桌面编辑器底图；Android 运行时导入 | Web 端（JS API）Key；桌面可写 `local.properties` 或启动器设置，Android 在 App 内导入，不再编译期注入 |
+| `AMAP_WEB_SECURITY_CODE` | 否 | 对应安全密钥 | 高德 JS API 起强制，缺失则地图白屏 |
 | `AMAP_WEB_KEY_ANDROID` | 否 | Android WebView 专用（优先） | 不想和桌面共用配额时单独申请 |
 | `AMAP_WEB_SECURITY_CODE_ANDROID` | 否 | Android 专用安全密钥 | 与 `AMAP_WEB_KEY_ANDROID` 配套 |
 | `AMAP_WEB_SERVICE_KEY` | 否 | 无地图页时的 REST 地理编码 | 「Web服务」类型 Key，和 JS API Key 不同 |
@@ -18,7 +18,10 @@
 
 API Key 留空时项目照样能编译、单测照样能跑，只是地图相关功能不可用。
 
-## 2. 申请高德 Key（WebView / JS API 2.0）
+桌面端的高德 Key 读取顺序：启动器设置 → `local.properties`。设置文件在 Windows `%APPDATA%\GhostRun\launcher.properties`、
+Linux `$XDG_CONFIG_HOME/GhostRun/launcher.properties`（缺省 `~/.config/GhostRun`）。
+
+## 2. 申请高德 Key（WebView / JS API）
 
 1. 打开 <https://lbs.amap.com> → 控制台 → 应用管理 → 创建应用。
 2. **Web 端（JS API）Key**：创建后拿到 Key 与「安全密钥 securityJsCode」。分别填进 `AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`。
@@ -52,6 +55,7 @@ keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
 
 - 私有仓库：在 GitHub 仓库 Settings → Collaborators 邀请对方，对方用 `gh auth login` 或 PAT clone。
 - 每个人的 `local.properties` 各自填写，**不要**提交任何人的 Key。
+- 桌面端的配置 / 数据目录：Windows `%APPDATA%\GhostRun` + `%LOCALAPPDATA%\GhostRun\data`；Linux `$XDG_CONFIG_HOME/GhostRun` + `$XDG_DATA_HOME/GhostRun/data`。
 - 如果需要免 Key 直接跑的安装包，另外单独发 APK（不要放进仓库：APK 里会烧进构建者的 Web Key / securityJsCode）。
 
 ## 5. 如果 Key / keystore 泄漏了

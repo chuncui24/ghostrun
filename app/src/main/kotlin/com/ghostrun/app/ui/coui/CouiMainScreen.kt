@@ -1,6 +1,7 @@
 package com.ghostrun.app.ui.coui
 
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedContent
@@ -39,11 +40,13 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
@@ -57,6 +60,8 @@ import com.ghostrun.app.ui.import.TrackImportDialogs
 import com.ghostrun.app.ui.import.rememberTrackImportController
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
+import com.ghostrun.app.xposed.ScopeProcessController
+import com.ghostrun.app.xposed.ScopeTargets
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.Track
@@ -64,12 +69,18 @@ import com.ghostrun.core.route.TrackRecorderState
 import com.ghostrun.core.sim.SimulationConfig
 import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.icons.CouiIcons
+import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.CouiDialogDefaults
+import com.itos.coui.dialog.Dialog
 import com.itos.coui.layout.Scaffold
+import com.itos.coui.menu.rememberCouiWindowBackdrop
 import com.itos.coui.navigation.CouiNavigationItem
 import com.itos.coui.navigation.NavigationBar
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text as CouiText
 import com.itos.coui.theme.CouiTheme
+import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -126,6 +137,8 @@ fun CouiMainScreen(
     onSelectTrack: (String) -> Unit = {},
     onRenameTrack: (String, String) -> Unit = { _, _ -> },
     onDeleteTrack: (String) -> Unit = {},
+    /** 长按拖拽排序：把第 from 条移到第 to 条（移动后的下标）。 */
+    onMoveTrack: (Int, Int) -> Unit = { _, _ -> },
     onCreateTrack: () -> Unit = {},
     onConfigChange: (SimulationConfig) -> Unit,
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit = {},
@@ -195,6 +208,12 @@ fun CouiMainScreen(
     var settingsStage by remember { mutableIntStateOf(0) }
     var showPermissionGuide by remember { mutableStateOf(false) }
     var recordExitPromptTick by remember { mutableIntStateOf(0) }
+    // 退出模拟的「是否结束作用域进程」确认（issue #33），与 Miuix / MD3E 同一口径。
+    val scopeExitContext = LocalContext.current
+    val scopeExitScope = rememberCoroutineScope()
+    var scopeExitPrompt by remember { mutableStateOf(false) }
+    var scopeExitBusy by remember { mutableStateOf(false) }
+    var scopeStopExitAfter by remember { mutableStateOf(false) }
 
     LaunchedEffect(openSimulateTick) {
         if (openSimulateTick <= 0) return@LaunchedEffect
@@ -267,6 +286,38 @@ fun CouiMainScreen(
     var backProgress by remember { mutableFloatStateOf(0f) }
     var backGestureActive by remember { mutableStateOf(false) }
 
+    fun finishExitSimulation(killScope: Boolean) {
+        if (scopeExitBusy) return
+        val leavePage = scopeStopExitAfter
+        scopeExitBusy = true
+        scopeExitScope.launch {
+            if (killScope) {
+                val targets = ScopeTargets.effective(SettingsStore(scopeExitContext))
+                if (targets.isNotEmpty()) {
+                    val report = ScopeProcessController.forceStop(scopeExitContext, targets)
+                    Toast.makeText(scopeExitContext, report.summary(), Toast.LENGTH_LONG).show()
+                }
+            }
+            onStop()
+            scopeExitBusy = false
+            scopeExitPrompt = false
+            if (leavePage) pathStage = 0
+        }
+    }
+
+    fun requestStop(exitAfter: Boolean) {
+        if (running || paused || distanceMeters > 0.0) {
+            scopeStopExitAfter = exitAfter
+            scopeExitPrompt = true
+        } else if (exitAfter) {
+            pathStage = 0
+        } else {
+            onStop()
+        }
+    }
+
+    fun exitSimulation() = requestStop(exitAfter = true)
+
     fun popBack() {
         when {
             showPermissionGuide -> showPermissionGuide = false
@@ -278,6 +329,7 @@ fun CouiMainScreen(
             pathStage == 3 -> {
                 if (hasUnsavedRecording) recordExitPromptTick++ else exitRecording()
             }
+            pathStage == 2 -> exitSimulation()
             pathStage != 0 -> {
                 if (running || paused) onStop()
                 pathStage = 0
@@ -410,13 +462,13 @@ fun CouiMainScreen(
                                     satelliteMap = useSatelliteMap,
                                     currentLocation = currentLocation,
                                     mockPermission = mockPermission,
-                                    onBack = { pathStage = 0 },
+                                    onBack = ::exitSimulation,
                                     onToggleSatelliteMap = { onUseSatelliteMapChange(!useSatelliteMap) },
                                     onConfigChange = onConfigChange,
                                     onStart = onStart,
                                     onPause = onPause,
                                     onResume = onResume,
-                                    onStop = onStop,
+                                    onStop = { requestStop(exitAfter = false) },
                                     onRequestMockPermission = onRequestMockPermission,
                                 )
     
@@ -478,6 +530,7 @@ fun CouiMainScreen(
                                     },
                                     onRenameTrack = onRenameTrack,
                                     onDeleteTrack = onDeleteTrack,
+                                    onMoveTrack = onMoveTrack,
                                 )
     
                                 else -> CouiSettingsScreen(
@@ -494,6 +547,39 @@ fun CouiMainScreen(
             }
         }
         }
+
+        // 退出模拟确认（issue #33）。直接用 COUI 官方 Dialog 而不是 CouiConfirmDialog：
+        // 后者的「取消」按钮和点遮罩共用同一个 onDismiss，没法把「仅停止退出」和「取消」分开。
+        val scopeDialogBackdrop = rememberCouiWindowBackdrop()
+        val scopeDialogMaterial = if (
+            CouiDialogDefaults.isMaterialSupported() && scopeDialogBackdrop != null
+        ) {
+            CouiDialogDefaults.material(CouiTheme.isDark)
+        } else {
+            null
+        }
+        Dialog(
+            visible = scopeExitPrompt,
+            onDismissRequest = { if (!scopeExitBusy) scopeExitPrompt = false },
+            title = if (scopeStopExitAfter) "结束模拟" else "停止模拟",
+            message = "停止后真实定位会立即恢复。目标 App 如果还在运行，会看到坐标从模拟点跳回真实点（可能被判为异常）。\n\n建议同时结束作用域进程；没有 root 时会退化为只结束后台进程。",
+            dismissAction = CouiDialogAction(
+                if (scopeStopExitAfter) "仅停止退出" else "仅停止模拟",
+                { finishExitSimulation(killScope = false) },
+            ),
+            confirmAction = CouiDialogAction(
+                text = when {
+                    scopeExitBusy -> "处理中…"
+                    scopeStopExitAfter -> "结束进程并退出"
+                    else -> "结束进程并停止"
+                },
+                onClick = { finishExitSimulation(killScope = true) },
+                enabled = !scopeExitBusy,
+                style = CouiButtonStyle.Primary,
+            ),
+            material = scopeDialogMaterial,
+            backdrop = scopeDialogBackdrop,
+        )
     }
 }
 

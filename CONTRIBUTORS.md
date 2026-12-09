@@ -8,7 +8,7 @@
 
 ## 协作者 / Contributors
 
-- **poorKA** — 参与单 App 双主题合并、Release 瘦身（R8 + 资源裁剪）、App 端 UI / 动画修缮。
+- **poorKA** — 参与单 App 双主题合并、Release 瘦身（R8 + 资源裁剪）、App 端 UI / 动画修缮；Linux 桌面端适配（XDG 配置/数据目录、开机自启）与 Linux 发版链路验证。
 
 ---
 

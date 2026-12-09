@@ -44,6 +44,7 @@ import com.ghostrun.core.sim.PrecheckSeverity
 import com.ghostrun.core.sim.SimulationConfig
 import com.ghostrun.core.sim.SimulationPrecheck
 import com.ghostrun.core.sim.SimulationPrecheckReport
+import com.ghostrun.app.ui.scope.rememberScopeProcessActions
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
@@ -102,6 +103,8 @@ internal fun MiuixSimulateScreen(
     // - precheckVisible 单独控制 show，让 GlassDialog 退场动画还能播完。
     var precheckReport by remember { mutableStateOf<SimulationPrecheckReport?>(null) }
     var precheckVisible by remember { mutableStateOf(false) }
+    // 作用域进程动作（issue #33）：模拟跑起来后，一键把目标 App 拉起来。
+    val scopeActions = rememberScopeProcessActions()
     // 镜头是否跟随当前模拟点；用户一拖地图就自动停跟随，避免和用户抢镜头。
     var followLocation by remember { mutableStateOf(true) }
 
@@ -187,14 +190,14 @@ internal fun MiuixSimulateScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         val (statusText, statusColor) = when {
-                            running -> "运行中" to MiuixTheme.colorScheme.primary
+                            running -> "运行中" to miuixGlassAccent()
                             paused -> "已暂停" to GhostStatusColors.warning
-                            else -> "未启动" to MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            else -> "未启动" to miuixGlassSecondary()
                         }
                         Text(
                             text = track.name.ifBlank { "未命名路线" } + " · " + statusText,
                             color = statusColor,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
@@ -451,6 +454,18 @@ internal fun MiuixSimulateScreen(
                 )
             }
 
+            // 模拟跑起来后再提供「打开目标应用」：这时目标进程一启动就能读到模拟位置。
+            // 未启动时打开只会看到真实定位，反而让人以为模拟没生效，所以只在运行/暂停时显示。
+            if ((running || paused) && scopeActions.primary != null) {
+                MiuixOs4Button(
+                    text = if (scopeActions.busy) "正在打开…" else "打开目标应用",
+                    onClick = scopeActions.launchPrimary,
+                    enabled = !scopeActions.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                    onMap = true,
+                )
+            }
+
             when {
                 running -> {
                     // 暂停与停止同一行：停止是「结束这次模拟」，夹在暂停下面单独一行
@@ -552,14 +567,14 @@ private fun SpeedCurveStrip(
         ) {
             Text(
                 text = "速度变化曲线",
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                fontSize = 11.sp,
+                color = miuixGlassSecondary(),
+                fontSize = 12.sp,
             )
             Text(
                 text = rightSummary,
-                color = if (running) primaryColor else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
+                color = if (running) miuixGlassAccent() else miuixGlassSecondary(),
+                fontSize = 12.sp,
+                fontWeight = if (running) FontWeight.SemiBold else FontWeight.Medium,
             )
         }
 
@@ -662,8 +677,8 @@ private fun SpeedCurveStrip(
             if (speedHistory.isEmpty()) {
                 Text(
                     text = "开始模拟后实时绘制速度曲线",
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    fontSize = 11.sp,
+                    color = miuixGlassSecondary(),
+                    fontSize = 12.sp,
                 )
             }
         }
@@ -751,8 +766,8 @@ private fun FloatingStat(label: String, value: String, modifier: Modifier = Modi
         )
         Text(
             text = label,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            fontSize = 11.sp,
+            color = miuixGlassSecondary(),
+            fontSize = 12.sp,
         )
     }
 }
@@ -770,7 +785,12 @@ private fun FloatingParam(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(text = title, color = MiuixTheme.colorScheme.onBackground)
-            Text(text = valueText, color = MiuixTheme.colorScheme.primary)
+            Text(
+                text = valueText,
+                color = miuixGlassAccent(),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
         }
         Slider(
             value = fraction.toFloat().coerceIn(0f, 1f),

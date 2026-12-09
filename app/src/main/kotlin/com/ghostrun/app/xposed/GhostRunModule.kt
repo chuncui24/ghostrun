@@ -12,7 +12,9 @@ import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
+import com.ghostrun.core.sim.CompassMath
 import com.ghostrun.core.sim.HeartRateHistoryBuffer
+import com.ghostrun.core.sim.SimStateProtocol
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -115,6 +117,21 @@ class GhostRunModule : XposedModule() {
         }
         HealthConnectHeartRateHook.install { method, hookId, hooker ->
             hook(method).setId(hookId).intercept(hooker)
+        }
+        // #75：TestProvider 顶掉真实 GNSS 后，目标 App 的 GnssStatus / NMEA / 罗盘全靠这里补。
+        try {
+            GnssStatusHook.install { method, hookId, hooker ->
+                hook(method).setId(hookId).intercept(hooker)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to install GNSS/NMEA hooks", t)
+        }
+        try {
+            CompassHook.install { method, hookId, hooker ->
+                hook(method).setId(hookId).intercept(hooker)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to install compass hook", t)
         }
     }
 
@@ -366,7 +383,13 @@ class GhostRunModule : XposedModule() {
                    sensor.type == Sensor.TYPE_STEP_DETECTOR ||
                    sensor.type == Sensor.TYPE_ACCELEROMETER ||
                    sensor.type == Sensor.TYPE_LINEAR_ACCELERATION ||
-                   sensor.type == Sensor.TYPE_HEART_RATE
+                   sensor.type == Sensor.TYPE_HEART_RATE ||
+                   // #75：罗盘三套数据源。必须在注册时就换成代理，模拟中途开跑才能立刻改写，
+                   // 否则 App 早已注册原始 listener，只能拿到真实航向。
+                   sensor.type == Sensor.TYPE_ROTATION_VECTOR ||
+                   sensor.type == Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR ||
+                   sensor.type == Sensor.TYPE_ORIENTATION ||
+                   sensor.type == Sensor.TYPE_MAGNETIC_FIELD
         }
     }
 }
@@ -381,7 +404,7 @@ internal class GhostRunSensorProxy(
 ) : SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent) {
-        if (SensorHub.isRunning) {
+        if (SensorHub.isRunning || SensorHub.isCompassActive) {
             when (event.sensor.type) {
                 Sensor.TYPE_STEP_COUNTER -> {
                     val liveSteps = SensorHub.currentSteps
@@ -399,9 +422,61 @@ internal class GhostRunSensorProxy(
                         event.values[0] = SensorHub.currentHeartRateBpm.toFloat()
                     }
                 }
+                Sensor.TYPE_ROTATION_VECTOR,
+                Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR -> rewriteRotationVector(event)
+                Sensor.TYPE_ORIENTATION -> {
+                    if (SensorHub.isCompassActive && event.values.isNotEmpty()) {
+                        event.values[0] = SensorHub.currentBearing
+                    }
+                }
+                Sensor.TYPE_MAGNETIC_FIELD -> rewriteMagneticField(event)
             }
         }
         original.onSensorChanged(event)
+    }
+
+    /**
+     * 把旋转矢量四元数整体转到模拟航向，俯仰/横滚保持不变。
+     *
+     * 部分设备 / 部分 App 只读前 3 个分量，此时把 q 翻转到 w ≥ 0（q 与 -q 是同一姿态），
+     * 让 App 自己补出来的 scalar 和我们算的一致。
+     */
+    private fun rewriteRotationVector(event: SensorEvent) {
+        val v = event.values
+        if (v.size < 3 || !SensorHub.isCompassActive) return
+        val x = v[0]
+        val y = v[1]
+        val z = v[2]
+        val w = if (v.size >= 4) v[3] else CompassMath.scalarFromTruncated(x, y, z)
+        val rotated = CompassMath.rotateRotationVector(
+            x, y, z, w, SensorHub.currentBearing.toDouble(),
+        ) ?: return
+        if (v.size >= 4) {
+            v[0] = rotated[0]
+            v[1] = rotated[1]
+            v[2] = rotated[2]
+            v[3] = rotated[3]
+        } else if (rotated[3] >= 0f) {
+            v[0] = rotated[0]
+            v[1] = rotated[1]
+            v[2] = rotated[2]
+        } else {
+            // 只保留 3 个分量时，等价姿态取 w ≥ 0，避免 App 补出错误的符号
+            v[0] = -rotated[0]
+            v[1] = -rotated[1]
+            v[2] = -rotated[2]
+        }
+    }
+
+    /** 磁场水平分量绕 Z 轴旋转，使磁罗盘（atan2(-x, y)）指向模拟航向。 */
+    private fun rewriteMagneticField(event: SensorEvent) {
+        val v = event.values
+        if (v.size < 2 || !SensorHub.isCompassActive) return
+        val rotated = CompassMath.rotateMagneticField(
+            v[0], v[1], SensorHub.currentBearing.toDouble(),
+        )
+        v[0] = rotated[0]
+        v[1] = rotated[1]
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
@@ -426,10 +501,26 @@ internal object SensorHub {
         private set
 
     @Volatile var isRunning: Boolean = false
+    /** 模拟暂停：不再注入定位，但会话仍在，罗盘保持最后航向而不是跳回真实北。 */
+    @Volatile var isPaused: Boolean = false
     @Volatile var currentSteps: Long = 0L
     @Volatile var currentCadence: Float = 172f
     @Volatile var currentSpeed: Float = 2.8f
     @Volatile var currentHeartRateBpm: Int = 0
+    /** 当前模拟航向（0=正北，顺时针），罗盘与 NMEA RMC 共用。 */
+    @Volatile var currentBearing: Float = 0f
+    /** 当前帧的 GNSS 观测，用于合成 GnssStatus / NMEA。 */
+    @Volatile var currentSatellites: Int = 0
+    @Volatile var currentSignalQuality: Int = 0
+    @Volatile var currentHdop: Float = 0f
+    @Volatile var currentAccuracy: Float = 0f
+    @Volatile var currentFixed: Boolean = false
+    @Volatile var currentLatBits: Long = 0L
+    @Volatile var currentLngBits: Long = 0L
+    @Volatile var currentAltitude: Float = 0f
+
+    /** 罗盘伪装是否生效：运行或暂停期间都保持航向，避免暂停瞬间罗盘跳回真实北。 */
+    val isCompassActive: Boolean get() = isRunning || isPaused
     @Volatile var currentHeartRateStrategy: String = "SMART_PROTECT"
     @Volatile var currentHeartRateProfile: String = "STANDARD"
     @Volatile var currentWifiBlockMode: String = "OFF"
@@ -551,6 +642,16 @@ internal object SensorHub {
         meta["hrStrategy"] = currentHeartRateStrategy
         meta["hrProfile"] = currentHeartRateProfile
         meta["wifiBlock"] = currentWifiBlockMode
+        meta["paused"] = isPaused
+        meta["bearing"] = currentBearing
+        meta["satellites"] = currentSatellites
+        meta["signalQuality"] = currentSignalQuality
+        meta["hdop"] = currentHdop
+        meta["accuracy"] = currentAccuracy
+        meta["fixed"] = currentFixed
+        meta["latBits"] = currentLatBits
+        meta["lngBits"] = currentLngBits
+        meta["altitude"] = currentAltitude
 
         registrations.clear()
         proxies.clear()
@@ -582,6 +683,16 @@ internal object SensorHub {
             currentHeartRateStrategy = meta["hrStrategy"] as? String ?: "SMART_PROTECT"
             currentHeartRateProfile = meta["hrProfile"] as? String ?: "STANDARD"
             currentWifiBlockMode = meta["wifiBlock"] as? String ?: "OFF"
+            isPaused = meta["paused"] as? Boolean ?: false
+            currentBearing = (meta["bearing"] as? Number)?.toFloat() ?: 0f
+            currentSatellites = (meta["satellites"] as? Number)?.toInt() ?: 0
+            currentSignalQuality = (meta["signalQuality"] as? Number)?.toInt() ?: 0
+            currentHdop = (meta["hdop"] as? Number)?.toFloat() ?: 0f
+            currentAccuracy = (meta["accuracy"] as? Number)?.toFloat() ?: 0f
+            currentFixed = meta["fixed"] as? Boolean ?: false
+            currentLatBits = (meta["latBits"] as? Number)?.toLong() ?: 0L
+            currentLngBits = (meta["lngBits"] as? Number)?.toLong() ?: 0L
+            currentAltitude = (meta["altitude"] as? Number)?.toFloat() ?: 0f
 
             val savedRegistrations = list.getOrNull(1) as? List<*> ?: emptyList<Any?>()
             isHotReloadPassThrough = true
@@ -740,6 +851,7 @@ internal object SensorHub {
             if (bundle != null && bundle.containsKey("running")) {
                 applySyncedState(
                     running = bundle.getBoolean("running", false),
+                    paused = bundle.getBoolean("paused", false),
                     steps = bundle.getLong("steps", 0L),
                     cadence = bundle.getFloat("cadence", 172f),
                     speed = bundle.getFloat("speed", 2.8f),
@@ -748,6 +860,16 @@ internal object SensorHub {
                     hrProfile = bundle.getString("hr_profile", "STANDARD") ?: "STANDARD",
                     sourceLabel = "StepProvider",
                     wifiBlock = bundle.getString("wifi_block", "OFF") ?: "OFF",
+                    // #75：同一帧的定位/卫星状态，供 GnssStatus / NMEA / 罗盘合成
+                    bearing = bundle.getFloat("frame_bearing", 0f),
+                    satellites = bundle.getInt("satellites", 0),
+                    signalQuality = bundle.getInt("signal_quality", 0),
+                    hdop = bundle.getFloat("hdop", 0f),
+                    accuracy = bundle.getFloat("accuracy", 0f),
+                    fixed = bundle.getBoolean("fixed", false),
+                    latBits = bundle.getLong("frame_lat_bits", 0L),
+                    lngBits = bundle.getLong("frame_lng_bits", 0L),
+                    altitude = bundle.getFloat("frame_alt", 0f),
                 )
                 return
             }
@@ -759,23 +881,31 @@ internal object SensorHub {
         try {
             val stateStr = android.provider.Settings.Global.getString(
                 context.contentResolver,
-                "ghostrun_sim_state"
+                SimStateProtocol.GLOBAL_KEY,
             )
-            if (!stateStr.isNullOrBlank()) {
-                val parts = stateStr.split(",")
-                if (parts.size >= 4) {
-                    applySyncedState(
-                        running = (parts[3] == "1"),
-                        steps = parts[0].toLongOrNull() ?: 0L,
-                        cadence = parts[1].toFloatOrNull() ?: 172f,
-                        speed = parts[2].toFloatOrNull() ?: 2.8f,
-                        heartRate = parts.getOrNull(4)?.toIntOrNull() ?: 0,
-                        hrStrategy = parts.getOrNull(5)?.takeIf { it.isNotBlank() } ?: "SMART_PROTECT",
-                        hrProfile = parts.getOrNull(6)?.takeIf { it.isNotBlank() } ?: "STANDARD",
-                        sourceLabel = "Settings.Global",
-                        wifiBlock = null,
-                    )
-                }
+            val state = SimStateProtocol.decode(stateStr)
+            if (state != null) {
+                applySyncedState(
+                    running = state.running,
+                    paused = state.paused,
+                    steps = state.steps,
+                    cadence = state.cadenceSpm.toFloat(),
+                    speed = state.speedMps.toFloat(),
+                    heartRate = state.heartRateBpm,
+                    hrStrategy = state.heartRateStrategy,
+                    hrProfile = state.heartRateProfile,
+                    sourceLabel = "Settings.Global",
+                    wifiBlock = null,
+                    bearing = state.bearingDeg.toFloat(),
+                    satellites = state.satellites,
+                    signalQuality = state.signalQuality,
+                    hdop = state.hdop.toFloat(),
+                    accuracy = state.accuracyMeters.toFloat(),
+                    fixed = state.fixed,
+                    latBits = state.latBits,
+                    lngBits = state.lngBits,
+                    altitude = state.altitudeMeters.toFloat(),
+                )
             }
         } catch (t: Throwable) {
             Log.w(TAG, "syncWithGhostRun fallback Settings.Global failed: " + t.message)
@@ -784,6 +914,7 @@ internal object SensorHub {
 
     private fun applySyncedState(
         running: Boolean,
+        paused: Boolean,
         steps: Long,
         cadence: Float,
         speed: Float,
@@ -792,21 +923,41 @@ internal object SensorHub {
         hrProfile: String,
         sourceLabel: String,
         wifiBlock: String? = null,
+        bearing: Float = 0f,
+        satellites: Int = 0,
+        signalQuality: Int = 0,
+        hdop: Float = 0f,
+        accuracy: Float = 0f,
+        fixed: Boolean = false,
+        latBits: Long = 0L,
+        lngBits: Long = 0L,
+        altitude: Float = 0f,
     ) {
         if (wifiBlock != null) currentWifiBlockMode = wifiBlock
         val changed = isRunning != running ||
+            isPaused != paused ||
             currentSteps != steps ||
             currentHeartRateBpm != heartRate ||
             currentHeartRateStrategy != hrStrategy ||
             currentHeartRateProfile != hrProfile
 
         isRunning = running
+        isPaused = paused
         currentSteps = steps
         currentCadence = cadence.coerceIn(60f, 260f)
         currentSpeed = speed
         currentHeartRateBpm = heartRate
         currentHeartRateStrategy = hrStrategy
         currentHeartRateProfile = hrProfile
+        currentBearing = normalizeBearing(bearing)
+        currentSatellites = satellites.coerceIn(0, 32)
+        currentSignalQuality = signalQuality.coerceIn(0, 3)
+        currentHdop = hdop
+        currentAccuracy = accuracy
+        currentFixed = fixed
+        currentLatBits = latBits
+        currentLngBits = lngBits
+        currentAltitude = altitude
 
         if (running && heartRate in 35..220) {
             heartRateHistory.record(System.currentTimeMillis(), heartRate)
@@ -815,9 +966,18 @@ internal object SensorHub {
         if (changed) {
             Log.i(
                 TAG,
-                "Synced via " + sourceLabel + ": running=" + running + ", steps=" + steps + ", cadence=" + cadence + ", hr=" + heartRate + ", hrStrategy=" + hrStrategy + ", hrProfile=" + hrProfile
+                "Synced via " + sourceLabel + ": running=" + running + ", paused=" + paused +
+                    ", steps=" + steps + ", cadence=" + cadence + ", hr=" + heartRate +
+                    ", hrStrategy=" + hrStrategy + ", hrProfile=" + hrProfile +
+                    ", sats=" + satellites + ", bearing=" + bearing,
             )
         }
+    }
+
+    private fun normalizeBearing(value: Float): Float {
+        var d = value % 360f
+        if (d < 0f) d += 360f
+        return d
     }
 
     private fun dispatchSyntheticEvents(nowUptime: Long) {

@@ -1,0 +1,164 @@
+package com.ghostrun.editor.launcher
+
+import java.io.File
+import java.util.Properties
+
+/**
+ * 启动器可调项：端口、开机自启、关闭行为、高德 Key。
+ *
+ * 端口是「起始端口」，被占时仍会自动往后找空闲端口（[LauncherBackend.findFreePort]）。
+ */
+data class LauncherSettings(
+    val apiPort: Int = LauncherBackend.DEFAULT_API_PORT,
+    val webPort: Int = LauncherBackend.DEFAULT_WEB_PORT,
+    val autoStart: Boolean = false,
+    /** 默认关：点 ✕ 直接退出；想常驻托盘的用户自己在设置里打开。 */
+    val closeToTray: Boolean = false,
+    /** 高德 Web 端（JS API）Key；为空时回退 local.properties 里的 AMAP_WEB_KEY。 */
+    val amapKey: String = "",
+    /** 高德安全密钥；为空时回退 local.properties 里的 AMAP_WEB_SECURITY_CODE。 */
+    val amapSecurityJsCode: String = "",
+) {
+    /** 夹到可用范围，并保证两个端口不相等。 */
+    fun normalized(): LauncherSettings {
+        val api = apiPort.takeIf { it in PORT_RANGE } ?: LauncherBackend.DEFAULT_API_PORT
+        var web = webPort.takeIf { it in PORT_RANGE } ?: LauncherBackend.DEFAULT_WEB_PORT
+        if (web == api) web = if (api >= PORT_RANGE.last) api - 1 else api + 1
+        return copy(apiPort = api, webPort = web)
+    }
+
+    private companion object {
+        val PORT_RANGE = 1024..65535
+    }
+}
+
+/** 读写平台配置目录里的 `launcher.properties`（Windows `%APPDATA%\GhostRun`，Linux `$XDG_CONFIG_HOME/GhostRun`）。 */
+object LauncherSettingsStore {
+
+    private val isWindows = System.getProperty("os.name").orEmpty().contains("Windows", ignoreCase = true)
+
+    fun file(): File {
+        val dir = if (isWindows) {
+            System.getenv("APPDATA")?.takeIf { it.isNotBlank() }?.let { File(it, "GhostRun") }
+                ?: File(System.getProperty("user.home"), ".ghostrun")
+        } else {
+            val xdgConfig = System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() }
+            File(xdgConfig?.let { File(it) } ?: File(System.getProperty("user.home"), ".config"), "GhostRun")
+        }
+        dir.mkdirs()
+        return File(dir, "launcher.properties")
+    }
+
+    fun load(): LauncherSettings {
+        val f = file()
+        if (!f.isFile) return LauncherSettings()
+        return try {
+            val p = Properties()
+            f.inputStream().use { p.load(it) }
+            LauncherSettings(
+                apiPort = p.getProperty("apiPort")?.toIntOrNull() ?: LauncherBackend.DEFAULT_API_PORT,
+                webPort = p.getProperty("webPort")?.toIntOrNull() ?: LauncherBackend.DEFAULT_WEB_PORT,
+                autoStart = p.getProperty("autoStart")?.toBooleanStrictOrNull() ?: false,
+                closeToTray = p.getProperty("closeToTray")?.toBooleanStrictOrNull() ?: false,
+                amapKey = p.getProperty("amapKey").orEmpty(),
+                amapSecurityJsCode = p.getProperty("amapSecurityJsCode").orEmpty(),
+            ).normalized()
+        } catch (_: Throwable) {
+            LauncherSettings()
+        }
+    }
+
+    fun save(settings: LauncherSettings) {
+        runCatching {
+            val p = Properties()
+            p.setProperty("apiPort", settings.apiPort.toString())
+            p.setProperty("webPort", settings.webPort.toString())
+            p.setProperty("autoStart", settings.autoStart.toString())
+            p.setProperty("closeToTray", settings.closeToTray.toString())
+            p.setProperty("amapKey", settings.amapKey)
+            p.setProperty("amapSecurityJsCode", settings.amapSecurityJsCode)
+            file().outputStream().use { p.store(it, "GhostRun 启动器设置") }
+        }
+    }
+}
+
+/**
+ * 开机自启：Windows 写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`；
+ * Linux 写 XDG autostart 的 `~/.config/autostart/ghostrun-editor.desktop`。
+ *
+ * 只有安装版（jpackage app-image）能拿到自己的启动器路径；`gradlew runLauncher`
+ * 这种开发态拿不到，此时 UI 会把开关置灰。
+ */
+object AutoStart {
+
+    private const val RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+    private const val VALUE_NAME = "GhostRunEditor"
+    private const val LINUX_DESKTOP_NAME = "ghostrun-editor.desktop"
+
+    private val isWindows = System.getProperty("os.name").orEmpty().contains("Windows", ignoreCase = true)
+
+    /** 当前进程对应的启动器路径；开发态返回 null。 */
+    fun launcherExe(): String? {
+        val appPath = System.getProperty("jpackage.app-path")?.takeIf { it.isNotBlank() }
+        if (appPath != null) return appPath
+        if (!isWindows) return null
+        val cmd = ProcessHandle.current().info().command().orElse(null) ?: return null
+        if (!cmd.endsWith(".exe", ignoreCase = true)) return null
+        val name = File(cmd).name.lowercase()
+        if (name == "java.exe" || name == "javaw.exe" || name == "javac.exe") return null
+        return cmd
+    }
+
+    val isSupported: Boolean get() = launcherExe() != null
+
+    /** 应用开关；成功返回 null，失败返回原因。 */
+    fun apply(enabled: Boolean): String? {
+        val exe = launcherExe() ?: return "开发模式下不支持开机自启（安装版可用）"
+        return if (isWindows) applyWindows(enabled, exe) else applyLinuxXdg(enabled, exe)
+    }
+
+    private fun applyWindows(enabled: Boolean, exe: String): String? = runCatching {
+        val cmd = if (enabled) {
+            listOf("reg", "add", RUN_KEY, "/v", VALUE_NAME, "/t", "REG_SZ", "/d", "\"$exe\"", "/f")
+        } else {
+            listOf("reg", "delete", RUN_KEY, "/v", VALUE_NAME, "/f")
+        }
+        val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().use { it.readText() }
+        val code = p.waitFor()
+        // 关闭时如果本就没有这个值，reg 会返回 1，属于正常
+        if (code == 0 || (!enabled && out.contains("无法找到", ignoreCase = false))) null
+        else out.trim().ifBlank { "reg 退出码 $code" }
+    }.getOrElse { it.message ?: it.javaClass.simpleName }
+
+    private fun applyLinuxXdg(enabled: Boolean, exe: String): String? = runCatching {
+        val desktopFile = linuxDesktopFile()
+        if (!enabled) {
+            if (!desktopFile.exists() || desktopFile.delete()) null
+            else "无法删除 ${desktopFile.absolutePath}"
+        } else {
+            desktopFile.parentFile?.mkdirs()
+            val exec = exe.replace("\\", "\\\\").replace("\"", "\\\"")
+            desktopFile.writeText(
+                """
+                [Desktop Entry]
+                Type=Application
+                Name=GhostRun Editor
+                Comment=GhostRun 路线编辑器
+                Exec="$exec"
+                Terminal=false
+                StartupNotify=false
+                X-GNOME-Autostart-enabled=true
+                """.trimIndent() + "\n",
+                Charsets.UTF_8,
+            )
+            null
+        }
+    }.getOrElse { it.message ?: it.javaClass.simpleName }
+
+    private fun linuxDesktopFile(): File {
+        val xdgConfig = System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() }
+        val base = xdgConfig?.let { File(it) } ?: File(System.getProperty("user.home"), ".config")
+        return File(base, "autostart/$LINUX_DESKTOP_NAME")
+    }
+}

@@ -94,11 +94,12 @@ keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
 
 ## 5. 关闭 / 改造 CI
 
-- 当前 `.github/workflows/android-build.yml` 依赖仓库内 keystore 才能出 APK。
-  开源后 keystore 被删，`assemble-debug` 会失败（`storeFile` 不存在）。做法二选一：
-  - **改 workflow**：删掉 `assemble-debug` job，只保留 `test`（编译 + 单测，不需要 keystore）；或
+- 当前 `.github/workflows/android-build.yml` 会用仓库内 keystore 给 Release APK 签名；`.github/workflows/desktop-build.yml` 不依赖 keystore。
+  开源后 keystore 被删，`:app:assembleRelease` 会因 `storeFile` 不存在而失败。做法二选一：
+  - **改 workflow**：无 keystore 时降级为只跑 `:core:manualTest` + `:app:assembleDebug`（debug 走默认签名），或直接跳过签名步骤；
   - **让 fork 者提供 secret**：在仓库 Settings → Secrets 配 `KEYSTORE_B64` 等，workflow 里临时还原 keystore
-    （此时应改成「无 secret 时跳过 assemble」）。
+    （此时应改成「无 secret 时跳过签名 / assemble」）。
+- Windows / Linux 编辑器打包不依赖 keystore，不受影响。
 - 开源分发时，**由每个 fork 者自备 keystore 与高德 Key**（见 `local.properties.example` 与 `CREDENTIALS.md`）。
 
 ## 6. 开启主分支保护（转 public 后才会强制执行）
@@ -111,7 +112,7 @@ keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
 - 转 public 后**立刻**确认它生效，建议勾选：
   - ✅ **Require a pull request before merging**（核心：改 main 必须走 PR，防直接 push / 误 force-push）
   - ✅（可选）**Block force pushes**（防止再次有人强推改写历史）
-  - ❌ **先不要勾 Require status checks** —— 否则纯文档 PR 因 `paths-ignore` 不触发 CI，
+  - ❌ **先不要勾 Require status checks** —— 否则纯文档 PR 因 `paths` 白名单不触发 CI，
     会永远卡在 "Expected — Waiting for status to be reported" 合不了。
     若确要强制 CI，需先让 workflow 在文档改动时上报一个 skip-success 的 check。
 - 记住：**生效前（私有+Free 过渡期）这套规则拦不住人**，仍须遵守 AGENTS.md §2
@@ -125,12 +126,12 @@ keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
 - [ ] 已向 GitHub Support 提交清缓存请求
 - [ ] 已生成新 keystore、重建高德 Web 端 Key（旧 Key 删除）
 - [ ] `local.properties` / `keystore/` / `*.jks` 重新回到 `.gitignore` 红线
-- [ ] workflow 已改造（无 keystore 时只跑 test，或改为 secret 注入）
+- [ ] workflow 已改造（无 keystore 时只跑单测 / 降级 debug，或改为 secret 注入）
 - [ ] **已轮换高德 Key**：CI 通过 Secrets 注入（`AMAP_WEB_KEY` / `AMAP_WEB_SECURITY_CODE` / 可选 `AMAP_WEB_SERVICE_KEY`），
-      私有阶段这些 Key 会随 CI 产物（APK / 编辑器 zip）与构建日志分发/外泄；转公开前必须到高德控制台
+      私有阶段这些 Key 会随 CI 产物（APK / 桌面端压缩包 zip、tar.gz）与构建日志分发/外泄；转公开前必须到高德控制台
       **重建/更换这些 Web 端 Key**，并更新仓库 Secrets。
 - [ ] **已处理 CI Secrets**：开源后 CI 的 `secrets.AMAP_*` 在 fork 里为空（不注入），确认 workflow 空值时仍能编译；
       视情况删除或重置仓库 Secrets。
 - [ ] 主分支保护 ruleset 已核对生效（Require PR；勿勾 status checks，除非已加 skip-success）
-- [ ] 纯文档改动不触发编译（workflow 已配 paths-ignore .md/docs/study，确认仍生效）
+- [ ] 纯文档改动不触发编译（workflow 用 `paths` 白名单过滤，确认 `*.md`、`docs/`、`study/` 仍不在触发路径里）
 - [ ] README / AGENTS.md §1 已恢复「keystore 绝不入库」的措辞

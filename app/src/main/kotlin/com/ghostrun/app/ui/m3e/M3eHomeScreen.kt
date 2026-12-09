@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.home.EnvCheck
 import com.ghostrun.app.home.EnvStatus
+import com.ghostrun.app.ui.scope.rememberScopeProcessActions
 
 /**
  * MD3E 首页：运行环境自检。
@@ -174,9 +175,50 @@ internal fun M3eHomeScreen(
             )
         }
 
+        // 作用域进程（issue #33）：与 Miuix 首页同文案、同动作。
+        ScopeProcessCard()
+
         // 首页只保留结论、自检和权限入口；诊断细节、设备信息收进设置/关于页，
         // 避免首屏堆成状态报表。
         Spacer(modifier = Modifier.height(M3eSpace.d96))
+    }
+}
+
+@Composable
+private fun ScopeProcessCard() {
+    val actions = rememberScopeProcessActions()
+    val primary = actions.primary
+    M3eSectionLabel(text = "作用域进程")
+    M3eCard {
+        M3eRow(
+            title = "强制停止作用域应用",
+            subtitle = if (actions.targetCount == 0) {
+                "作用域为空，先在 设置 → 注入作用域 勾选目标"
+            } else {
+                "结束 ${actions.targetCount} 个目标的全部进程（需 root）"
+            },
+            trailing = {
+                M3ePillButton(
+                    text = if (actions.busy) "处理中" else "停止",
+                    onClick = actions.forceStopAll,
+                    enabled = !actions.busy && actions.targetCount > 0,
+                    horizontalPadding = M3eSpace.d16,
+                )
+            },
+        )
+        M3eDivider()
+        M3eRow(
+            title = "启动作用域应用",
+            subtitle = primary?.let { "打开「${it.label}」；模拟运行中才会读到模拟位置" } ?: "作用域里没有可启动的目标",
+            trailing = {
+                M3ePillButton(
+                    text = if (actions.busy) "处理中" else "启动",
+                    onClick = actions.launchPrimary,
+                    enabled = !actions.busy && primary != null,
+                    horizontalPadding = M3eSpace.d16,
+                )
+            },
+        )
     }
 }
 

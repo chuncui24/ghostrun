@@ -26,6 +26,7 @@ import androidx.compose.foundation.ScrollState
 import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.home.EnvCheck
 import com.ghostrun.app.home.EnvStatus
+import com.ghostrun.app.ui.scope.rememberScopeProcessActions
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Group
@@ -151,6 +152,8 @@ internal fun CouiHomeScreen(
                 }
             }
 
+            ScopeProcessGroup()
+
             Group {
                 Item(
                     icon = {
@@ -185,3 +188,56 @@ internal val EnvStatus.couiColor: androidx.compose.ui.graphics.Color
         EnvStatus.ERROR -> CouiStatus.error
         EnvStatus.WARN, EnvStatus.PENDING -> CouiStatus.warning
     }
+
+/**
+ * 作用域进程（issue #33）：与 Miuix / MD3E 首页同文案、同动作。
+ * 停止用于模拟退出后切断目标进程，启动用于模拟运行中拉起主目标。
+ */
+@Composable
+private fun ScopeProcessGroup() {
+    val actions = rememberScopeProcessActions()
+    val primary = actions.primary
+    Group(title = "作用域进程") {
+        Item(
+            title = { CouiText(text = "强制停止作用域应用", kind = CouiTextKind.ItemTitle) },
+            summary = {
+                CouiText(
+                    text = if (actions.targetCount == 0) {
+                        "作用域为空，先在 设置 → 注入作用域 勾选目标"
+                    } else {
+                        "结束 ${actions.targetCount} 个目标的全部进程（需 root）"
+                    },
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            trailing = {
+                CouiTextButton(
+                    text = if (actions.busy) "处理中" else "停止",
+                    onClick = actions.forceStopAll,
+                    enabled = !actions.busy && actions.targetCount > 0,
+                    danger = true,
+                )
+            },
+        )
+        Divider()
+        Item(
+            title = { CouiText(text = "启动作用域应用", kind = CouiTextKind.ItemTitle) },
+            summary = {
+                CouiText(
+                    text = primary?.let { "打开「${it.label}」；模拟运行中才会读到模拟位置" }
+                        ?: "作用域里没有可启动的目标",
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            trailing = {
+                CouiTextButton(
+                    text = if (actions.busy) "处理中" else "启动",
+                    onClick = actions.launchPrimary,
+                    enabled = !actions.busy && primary != null,
+                )
+            },
+        )
+    }
+}
