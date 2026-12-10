@@ -105,18 +105,48 @@ class PairingState(context: Context) {
             message = "还没有配对"
             return
         }
+        val endpoint = applyTypedAddress() ?: run {
+            message = "地址格式不对，示例：192.168.1.7:8790"
+            return
+        }
         testing = true
         message = null
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                SyncClient.state(store.host, store.port, store.token)
+                SyncClient.state(endpoint.first, endpoint.second, store.token)
             }
             testing = false
             message = when (result) {
                 is SyncResult.Ok -> "连接正常：电脑上有 ${result.value.tracks} 条路线"
-                is SyncResult.Err -> result.message
+                is SyncResult.Err -> {
+                    // 401 说明电脑端没有这台设备的记录（重置过数据/解除了配对）：
+                    // 把本机状态也清掉，别继续显示「已配对」骗人
+                    if (result.message.contains("配对已失效")) clearPaired()
+                    result.message
+                }
             }
         }
+    }
+
+    /**
+     * 把输入框里的地址落到本地；与已存地址不同时只更新 host/port，保留令牌。
+     * 返回 null 表示地址格式不对。
+     */
+    private fun applyTypedAddress(): Pair<String, Int>? {
+        val endpoint = parseAddress(address) ?: return null
+        if (endpoint.first != store.host || endpoint.second != store.port) {
+            store.updateEndpoint(endpoint.first, endpoint.second)
+            pairedSummary = "${store.pcName} · ${endpoint.first}:${endpoint.second}"
+        }
+        return endpoint
+    }
+
+    private fun clearPaired() {
+        store.clear()
+        paired = false
+        pairedSummary = ""
+        pin = ""
+        syncSummary = null
     }
 
     fun unpair() {
@@ -141,6 +171,10 @@ class PairingState(context: Context) {
             message = "还没有配对"
             return
         }
+        if (applyTypedAddress() == null) {
+            message = "地址格式不对，示例：192.168.1.7:8790"
+            return
+        }
         syncing = true
         message = null
         syncSummary = null
@@ -150,6 +184,7 @@ class PairingState(context: Context) {
             }
             syncing = false
             syncSummary = outcome.summary()
+            if (outcome.failures.any { it.contains("配对已失效") }) clearPaired()
             if (outcome.pulled > 0 || outcome.pushed > 0) onLibraryChanged()
         }
     }

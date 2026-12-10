@@ -83,6 +83,16 @@ class SyncStore(context: Context) {
     }
 
     /**
+     * 只改地址/端口，保留令牌（PR-C2）。
+     *
+     * 电脑重启后 DHCP 可能换一个 IP，令牌仍然有效；让用户改地址即可继续用，
+     * 不必重新走一遍 6 位配对码。
+     */
+    fun updateEndpoint(host: String, port: Int) {
+        prefs.edit().putString(KEY_HOST, host).putInt(KEY_PORT, port).apply()
+    }
+
+    /**
      * 上次同步成功的基线：`id → 指纹`，按「电脑地址:端口」分开存。
      *
      * 分开存是因为换一台电脑重新配对后，旧基线会把「两边都有、但内容不同」误判成

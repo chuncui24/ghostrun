@@ -922,7 +922,8 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
 /**
  * 手机连接（PR-C1）。
  *
- * 服务只在页面打开期间存活：进来 bind 端口 + 生成 PIN，返回 / 退出即释放。
+ * 进来生成一张新 PIN；只要有已配对设备，服务在启动器起来后就会一直跑，
+ * 离开页面只关闭配对窗口，已配对的手机照常同步，重启电脑也不用重配。
  * 页面只展示地址、一次性配对码和已配对设备名，不碰令牌本身。
  */
 @Composable
@@ -1156,10 +1157,10 @@ private fun ColumnScope.SyncScreen(controller: LauncherController) {
                         text = t(
                             "1. 手机和电脑连同一个 Wi-Fi；校园网隔离客户端时，用手机开热点给电脑连。\n" +
                                 "2. 手机 GhostRun「设置 → 与电脑连接」，填上面的地址和配对码。\n" +
-                                "3. 配对成功后离开本页，端口自动关闭；下次配对重新进来生成新码。",
+                                "3. 配对成功后电脑会在后台保持服务，重启电脑也不用重新配对；只有上面「已配对设备」清空才会关端口。",
                             "1. Put the phone and PC on the same Wi-Fi; if the campus network isolates clients, use a phone hotspot.\n" +
                                 "2. In GhostRun open Settings → Connect to PC and enter the address and code above.\n" +
-                                "3. Leaving this page closes the port; come back for a fresh code next time.",
+                                "3. Once paired the PC keeps the service running in the background — no re-pairing after a restart. The port closes only when the paired list above is empty.",
                         ),
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         fontSize = 12.sp,
