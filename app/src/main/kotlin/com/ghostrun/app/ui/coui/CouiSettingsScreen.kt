@@ -380,16 +380,34 @@ private fun CouiPairingSection(onLibraryChanged: () -> Unit) {
                 )
                 Divider()
                 Item(
-                    onClick = { gate.sync() },
+                    onClick = { gate.push() },
                     title = {
                         CouiText(
-                            text = if (state.syncing) "正在同步路线…" else "同步路线",
+                            text = if (state.syncingPush) "正在推送到电脑…" else "推送到电脑",
                             kind = CouiTextKind.ItemTitle,
                         )
                     },
                     summary = {
                         CouiText(
-                            text = state.syncSummary ?: "手机录的推电脑、电脑改的拉下来；电脑端也能主动推/拉",
+                            text = state.pushSummary ?: "把手机上录的路线推到电脑",
+                            kind = CouiTextKind.ItemSummary,
+                            color = CouiTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    trailing = { CouiChevron() },
+                )
+                Divider()
+                Item(
+                    onClick = { gate.pull() },
+                    title = {
+                        CouiText(
+                            text = if (state.syncingPull) "正在从电脑拉取…" else "从电脑拉取",
+                            kind = CouiTextKind.ItemTitle,
+                        )
+                    },
+                    summary = {
+                        CouiText(
+                            text = state.pullSummary ?: "把电脑上改过的路线拉到手机",
                             kind = CouiTextKind.ItemSummary,
                             color = CouiTheme.colorScheme.onSurfaceVariant,
                         )

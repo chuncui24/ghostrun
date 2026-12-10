@@ -15,6 +15,8 @@ import com.ghostrun.app.data.SyncClient
 import com.ghostrun.app.data.SyncResult
 import com.ghostrun.app.data.SyncStore
 import com.ghostrun.app.data.TrackSyncEngine
+import com.ghostrun.app.data.TrackSyncMode
+import com.ghostrun.app.data.TrackSyncOutcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -52,11 +54,20 @@ class PairingState(context: Context) {
 
     var testing by mutableStateOf(false)
 
-    /** 路线库同步中（PR-C2）。 */
-    var syncing by mutableStateOf(false)
+    /** 正在跑的同步方向；null = 空闲。 */
+    var syncingMode by mutableStateOf<TrackSyncMode?>(null)
 
-    /** 上一次同步结果，展示在「同步路线」入口下方。 */
-    var syncSummary by mutableStateOf<String?>(null)
+    /** 是否有同步在跑（任一方向）。 */
+    val syncing: Boolean get() = syncingMode != null
+
+    val syncingPush: Boolean get() = syncingMode == TrackSyncMode.PUSH
+    val syncingPull: Boolean get() = syncingMode == TrackSyncMode.PULL
+
+    /** 上一次「推送到电脑」的结果。 */
+    var pushSummary by mutableStateOf<String?>(null)
+
+    /** 上一次「从电脑拉取」的结果。 */
+    var pullSummary by mutableStateOf<String?>(null)
 
     fun pair(scope: CoroutineScope) {
         if (busy) return
@@ -146,7 +157,8 @@ class PairingState(context: Context) {
         paired = false
         pairedSummary = ""
         pin = ""
-        syncSummary = null
+        pushSummary = null
+        pullSummary = null
     }
 
     fun unpair() {
@@ -155,18 +167,36 @@ class PairingState(context: Context) {
         pairedSummary = ""
         address = ""
         pin = ""
-        syncSummary = null
+        pushSummary = null
+        pullSummary = null
         message = "已清空本机配对信息；电脑端的记录可在「手机连接」里解除"
     }
 
+    /** 手机 → 电脑：只把本地新录/改过的路线推上去。 */
+    fun pushToPc(scope: CoroutineScope, onLibraryChanged: () -> Unit = {}) {
+        syncTracks(scope, TrackSyncMode.PUSH, onLibraryChanged)
+    }
+
+    /** 电脑 → 手机：只把电脑上改过的路线拉下来。 */
+    fun pullFromPc(scope: CoroutineScope, onLibraryChanged: () -> Unit = {}) {
+        syncTracks(scope, TrackSyncMode.PULL, onLibraryChanged)
+    }
+
     /**
-     * 路线库双向同步（PR-C2）。
+     * 路线库单向同步（PR-C2）。
+     *
+     * 手机设置页拆成「推送到电脑」「从电脑拉取」两个入口，不再合并成一个双向动作：
+     * 用户能明确知道这次是覆盖哪一边，结果也分开记。
      *
      * 写盘成功才回调 [onLibraryChanged]：让设置页把 MainViewModel 里的路线列表重新读一遍，
      * 否则用户切回首页还看到同步前的路线。
      */
-    fun syncTracks(scope: CoroutineScope, onLibraryChanged: () -> Unit = {}) {
-        if (syncing) return
+    fun syncTracks(
+        scope: CoroutineScope,
+        mode: TrackSyncMode,
+        onLibraryChanged: () -> Unit = {},
+    ) {
+        if (syncingMode != null) return
         if (!store.isPaired) {
             message = "还没有配对"
             return
@@ -175,15 +205,26 @@ class PairingState(context: Context) {
             message = "地址格式不对，示例：192.168.1.7:8790"
             return
         }
-        syncing = true
+        syncingMode = mode
         message = null
-        syncSummary = null
         scope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                TrackSyncEngine(SettingsStore(appContext), store).run()
+            val outcome = try {
+                withContext(Dispatchers.IO) {
+                    TrackSyncEngine(SettingsStore(appContext), store).run(mode)
+                }
+            } catch (t: Throwable) {
+                TrackSyncOutcome(failures = listOf(t.message ?: t.javaClass.simpleName))
             }
-            syncing = false
-            syncSummary = outcome.summary()
+            syncingMode = null
+            val summary = outcome.summary(mode)
+            when (mode) {
+                TrackSyncMode.PUSH -> pushSummary = summary
+                TrackSyncMode.PULL -> pullSummary = summary
+                TrackSyncMode.BOTH -> {
+                    pushSummary = summary
+                    pullSummary = summary
+                }
+            }
             if (outcome.failures.any { it.contains("配对已失效") }) clearPaired()
             if (outcome.pulled > 0 || outcome.pushed > 0) onLibraryChanged()
         }
@@ -231,11 +272,12 @@ object LocalNetworkPermission {
     }
 }
 
-/** 配对 / 测试 / 同步路线三个动作，已经过本地网络权限闸门。 */
+/** 配对 / 测试 / 推送 / 拉取四个动作，已经过本地网络权限闸门。 */
 class PairingGate(
     val pair: () -> Unit,
     val test: () -> Unit,
-    val sync: () -> Unit,
+    val push: () -> Unit,
+    val pull: () -> Unit,
 )
 
 /**
@@ -274,7 +316,8 @@ fun rememberPairingGate(
         PairingGate(
             pair = { gate { state.pair(scope) } },
             test = { gate { state.test(scope) } },
-            sync = { gate { state.syncTracks(scope, onLibraryChanged) } },
+            push = { gate { state.pushToPc(scope, onLibraryChanged) } },
+            pull = { gate { state.pullFromPc(scope, onLibraryChanged) } },
         )
     }
 }

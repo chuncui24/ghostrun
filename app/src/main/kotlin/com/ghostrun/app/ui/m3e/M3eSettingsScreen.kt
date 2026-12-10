@@ -879,24 +879,31 @@ private fun M3ePairingSection(onLibraryChanged: () -> Unit) {
 
         if (state.paired) {
             M3eSegmentedGroup {
-                M3eSegment(index = 0, count = 4) {
+                M3eSegment(index = 0, count = 5) {
                     M3eRow(title = "已配对", subtitle = state.pairedSummary)
                 }
-                M3eSegment(index = 1, count = 4) {
+                M3eSegment(index = 1, count = 5) {
                     M3eRow(
                         title = if (state.testing) "正在测试连接…" else "测试连接",
                         subtitle = "确认电脑在同一网络、令牌仍然有效",
                         onClick = { gate.test() },
                     )
                 }
-                M3eSegment(index = 2, count = 4) {
+                M3eSegment(index = 2, count = 5) {
                     M3eRow(
-                        title = if (state.syncing) "正在同步路线…" else "同步路线",
-                        subtitle = state.syncSummary ?: "手机录的推电脑、电脑改的拉下来；电脑端也能主动推/拉",
-                        onClick = { gate.sync() },
+                        title = if (state.syncingPush) "正在推送到电脑…" else "推送到电脑",
+                        subtitle = state.pushSummary ?: "把手机上录的路线推到电脑",
+                        onClick = { gate.push() },
                     )
                 }
-                M3eSegment(index = 3, count = 4) {
+                M3eSegment(index = 3, count = 5) {
+                    M3eRow(
+                        title = if (state.syncingPull) "正在从电脑拉取…" else "从电脑拉取",
+                        subtitle = state.pullSummary ?: "把电脑上改过的路线拉到手机",
+                        onClick = { gate.pull() },
+                    )
+                }
+                M3eSegment(index = 4, count = 5) {
                     M3eRow(
                         title = "断开配对",
                         subtitle = "只清手机上的令牌；电脑端可另行解除",

@@ -61,7 +61,7 @@ class SyncStore(context: Context) {
     val isPaired: Boolean
         get() = token.isNotBlank() && host.isNotBlank()
 
-    /** 配对成功后一次性落盘。 */
+    /** 配对成功后一次性落盘：用 commit 同步写入，避免刚配对就被杀进程时令牌还没落盘。 */
     fun save(host: String, port: Int, token: String, pcName: String) {
         prefs.edit()
             .putString(KEY_HOST, host)
@@ -69,7 +69,7 @@ class SyncStore(context: Context) {
             .putString(KEY_TOKEN, token)
             .putString(KEY_PC_NAME, pcName)
             .putLong(KEY_PAIRED_AT, System.currentTimeMillis())
-            .apply()
+            .commit()
     }
 
     fun clear() {
@@ -79,7 +79,7 @@ class SyncStore(context: Context) {
             .remove(KEY_TOKEN)
             .remove(KEY_PC_NAME)
             .remove(KEY_PAIRED_AT)
-            .apply()
+            .commit()
     }
 
     /**
@@ -89,7 +89,7 @@ class SyncStore(context: Context) {
      * 不必重新走一遍 6 位配对码。
      */
     fun updateEndpoint(host: String, port: Int) {
-        prefs.edit().putString(KEY_HOST, host).putInt(KEY_PORT, port).apply()
+        prefs.edit().putString(KEY_HOST, host).putInt(KEY_PORT, port).commit()
     }
 
     /**
