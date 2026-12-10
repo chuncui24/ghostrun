@@ -140,6 +140,18 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Restore release keystore (required for release)
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::KEYSTORE_B64 secret is missing; refusing to build unsigned release"
+            exit 1
+          fi
+          mkdir -p keystore
+          echo "$KEYSTORE_B64" | base64 -d > keystore/ghostrun.jks
+
       - name: Prepare Android SDK + local.properties
         run: |
           SDK_ROOT="/usr/local/lib/android/sdk"
@@ -226,6 +238,18 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
+
+      - name: Restore release keystore (required for release)
+        shell: pwsh
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:KEYSTORE_B64)) {
+            Write-Error "KEYSTORE_B64 secret is missing; refusing to build unsigned release"
+            exit 1
+          }
+          New-Item -ItemType Directory -Force -Path keystore | Out-Null
+          [IO.File]::WriteAllBytes("keystore/ghostrun.jks", [Convert]::FromBase64String($env:KEYSTORE_B64))
 
       - name: Prepare local.properties (sdk.dir + AMap web keys from Secrets)
         shell: pwsh
@@ -383,6 +407,18 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
+
+      - name: Restore release keystore (required for release)
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::KEYSTORE_B64 secret is missing; refusing to build unsigned release"
+            exit 1
+          fi
+          mkdir -p keystore
+          echo "$KEYSTORE_B64" | base64 -d > keystore/ghostrun.jks
 
       - name: Prepare local.properties (sdk.dir + AMap web keys from Secrets)
         run: |

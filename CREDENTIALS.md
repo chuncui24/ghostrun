@@ -51,6 +51,20 @@ keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
 同时把 `KEYSTORE_PASSWORD` / `KEY_ALIAS` 写进 `local.properties`。
 想用别的文件/别名，改 `app/build.gradle.kts` 中 `storeFile` / `keyAlias` 的默认值即可。
 
+## 3.5 CI 发版签名（GitHub Secrets）
+
+正式签名的 keystore 不再入库，由仓库维护者在 Settings → Secrets 配置 4 项：
+
+| Secret | 值 |
+|---|---|
+| `KEYSTORE_B64` | `base64 -w0 keystore/ghostrun.jks` |
+| `KEYSTORE_PASSWORD` | keystore 口令 |
+| `KEY_ALIAS` | key 别名 |
+| `KEY_PASSWORD` | key 口令 |
+
+- 只有 `release.yml`（tag 发版）需要它们；PR / main push 的 CI 没有 Secret 时产出 unsigned 包，属正常。
+- **Secret 不在 git 里**：git 中只有 `${{ secrets.KEYSTORE_B64 }}` 这样的引用，密文存 GitHub 服务器侧，无法读回明文，fork 也不会带过去。
+
 ## 4. 给协作的人
 
 - 私有仓库：在 GitHub 仓库 Settings → Collaborators 邀请对方，对方用 `gh auth login` 或 PAT clone。

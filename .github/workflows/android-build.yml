@@ -97,6 +97,13 @@ jobs:
             "$SDKM/sdkmanager" "platforms;android-37.0" "build-tools;36.1.0" || true
           fi
 
+      # 正式签名由 Secret 提供；PR / fork 无 Secret 时跳过，产出 unsigned 包（仅验编译）。
+      - name: Restore release keystore (optional)
+        if: ${{ secrets.KEYSTORE_B64 != '' }}
+        run: |
+          mkdir -p keystore
+          echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > keystore/ghostrun.jks
+
       - name: Make gradlew executable
         run: chmod +x gradlew
 
@@ -114,6 +121,8 @@ jobs:
           find app/build/outputs/apk -name '*.apk' -exec ls -la {} \;
 
       - name: Verify release signature
+        # 无 keystore（PR / fork）时是 unsigned 包，apksigner 会报 Missing META-INF；跳过。
+        if: ${{ hashFiles('keystore/ghostrun.jks') != '' }}
         run: |
           BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)
           APK=$(ls app/build/outputs/apk/release/*arm64-v8a*.apk)
