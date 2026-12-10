@@ -1,5 +1,6 @@
 package com.ghostrun.editor.launcher
 
+import com.ghostrun.editor.sync.SyncServer
 import java.io.File
 import java.util.Properties
 
@@ -7,10 +8,12 @@ import java.util.Properties
  * 启动器可调项：端口、开机自启、关闭行为、高德 Key。
  *
  * 端口是「起始端口」，被占时仍会自动往后找空闲端口（[LauncherBackend.findFreePort]）。
+ * [syncPort] 是手机配对用的局域网端口，和主 API / 前端分开监听（PR-C1）。
  */
 data class LauncherSettings(
     val apiPort: Int = LauncherBackend.DEFAULT_API_PORT,
     val webPort: Int = LauncherBackend.DEFAULT_WEB_PORT,
+    val syncPort: Int = SyncServer.DEFAULT_PORT,
     val autoStart: Boolean = false,
     /** 默认关：点 ✕ 直接退出；想常驻托盘的用户自己在设置里打开。 */
     val closeToTray: Boolean = false,
@@ -23,13 +26,17 @@ data class LauncherSettings(
     /** 首次启动引导是否已完成；false 时 Launcher 先展示五页 OOBE。 */
     val oobeDone: Boolean = false,
 ) {
-    /** 夹到可用范围，并保证两个端口不相等。 */
+    /** 夹到可用范围，并保证三个端口互不相等。 */
     fun normalized(): LauncherSettings {
         val api = apiPort.takeIf { it in PORT_RANGE } ?: LauncherBackend.DEFAULT_API_PORT
         var web = webPort.takeIf { it in PORT_RANGE } ?: LauncherBackend.DEFAULT_WEB_PORT
         if (web == api) web = if (api >= PORT_RANGE.last) api - 1 else api + 1
+        var sync = syncPort.takeIf { it in PORT_RANGE } ?: SyncServer.DEFAULT_PORT
+        while (sync == api || sync == web) {
+            sync = if (sync >= PORT_RANGE.last) sync - 1 else sync + 1
+        }
         val lang = language.takeIf { it == "system" || it == "zh" || it == "en" } ?: "system"
-        return copy(apiPort = api, webPort = web, language = lang)
+        return copy(apiPort = api, webPort = web, syncPort = sync, language = lang)
     }
 
     private companion object {
@@ -65,6 +72,7 @@ object LauncherSettingsStore {
             LauncherSettings(
                 apiPort = p.getProperty("apiPort")?.toIntOrNull() ?: LauncherBackend.DEFAULT_API_PORT,
                 webPort = p.getProperty("webPort")?.toIntOrNull() ?: LauncherBackend.DEFAULT_WEB_PORT,
+                syncPort = p.getProperty("syncPort")?.toIntOrNull() ?: SyncServer.DEFAULT_PORT,
                 autoStart = p.getProperty("autoStart")?.toBooleanStrictOrNull() ?: false,
                 closeToTray = p.getProperty("closeToTray")?.toBooleanStrictOrNull() ?: false,
                 amapKey = p.getProperty("amapKey").orEmpty(),
@@ -86,6 +94,7 @@ object LauncherSettingsStore {
             val p = Properties()
             p.setProperty("apiPort", settings.apiPort.toString())
             p.setProperty("webPort", settings.webPort.toString())
+            p.setProperty("syncPort", settings.syncPort.toString())
             p.setProperty("autoStart", settings.autoStart.toString())
             p.setProperty("closeToTray", settings.closeToTray.toString())
             p.setProperty("amapKey", settings.amapKey)

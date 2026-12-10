@@ -308,6 +308,7 @@ val manualTest by tasks.registering(JavaExec::class) {
         "com.ghostrun.editor.map.WebMercatorTest",
         "com.ghostrun.editor.server.EditorApiHandlerTest",
         "com.ghostrun.editor.backup.EditorBackupStoreTest",
+        "com.ghostrun.editor.sync.SyncPairingTest",
     )
 
     dependsOn(tasks.named("compileTestKotlin"), tasks.named("compileKotlin"))

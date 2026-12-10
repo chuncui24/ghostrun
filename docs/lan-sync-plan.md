@@ -171,3 +171,27 @@ GET  /api/logs              → 导出日志（需 token）
 - **兼容性**：`profile` 为可空字段，旧数据无感；但需确认 `TrackLibrary` 序列化也兼容。
 - **坐标系**：部分国内工具导出的 GPX 实为 GCJ-02，会偏移 —— 文档需注明「仅支持标准 WGS-84」。
 - **mDNS 兼容**：部分校园 AP 隔离客户端，必须保留手工 IP 兜底。
+
+## 8. 实现记录：PR-C1 配对通道（2026-12-10）
+
+PR-C1 只做「通道 + 配对 + 鉴权」，路线与参数的 pull/push 留给 PR-C2。落地时和 §5 草案有两处有意偏差：
+
+1. **服务端放在电脑，不在手机。** 编辑器已有 HTTP 服务与数据目录；手机端当服务端要额外处理前台服务、Doze 与 IP 变化。手机当客户端只需要一次 PIN 交换 + `HttpURLConnection`。
+2. **独立端口 8790，不复用主 API（8787）。** 主 API 暴露到局域网等于把整个路线库交出去；同步服务只挂 `/api/info`、`/api/pair`、`/api/sync/state`，未配对时唯一可访问的是 `/api/info`。
+
+| 端 | 文件 | 作用 |
+|---|---|---|
+| editor | `editor/.../sync/SyncPairing.kt` | 6 位 PIN（5 分钟、错 3 次关闭）+ 令牌签发 / 校验 / 持久化（`paired-devices.properties`） |
+| editor | `editor/.../sync/SyncServer.kt` | 0.0.0.0:8790；拒绝带 `Origin` 的浏览器请求；令牌头 `X-GhostRun-Token` |
+| editor | `editor/.../sync/LanAddress.kt` | 枚举局域网 IPv4，私有网段优先、虚拟网卡后置 |
+| editor | `LauncherController` / `LauncherUi` | 「手机连接」页面：地址、配对码倒计时、已配对设备、解除 |
+| app | `app/.../data/SyncStore.kt` | 保存 host / port / token / 设备 id |
+| app | `app/.../data/SyncClient.kt` | `/api/info`、`/api/pair`、`/api/sync/state` |
+| app | `app/.../ui/settings/PairingState.kt` | 三套主题共用的配对状态机 |
+| app | Miuix / MD3E / COUI 设置页 | 各自 stage 12 / 16 / 16 的「与电脑连接」 |
+
+协议常量：`apiVersion = 1`、`schema = 1`。手机发现 `apiVersion` 不一致时直接提示升级，不做兼容猜测。
+
+明文 HTTP：`app/src/main/res/xml/network_security_config.xml` 放开明文，原因写在文件头；范围收敛在「用户自己配对的内网地址 + 5 分钟配对窗口」。要更严格可换自签 TLS + 配对时固定证书指纹，协议不用改。
+
+风险更新：mDNS 暂未接入（§7 的 AP 隔离结论没变），C1 先用「手输 IP + PORT」跑通；C2 再评估 mDNS / 热点兜底的优先级。
