@@ -89,16 +89,17 @@ jobs:
           REPO="${{ github.repository }}"
 
           # 1) 已发布过的 Release（重跑旧版本）：按 tag 能查到
+          #    gh api 遇到 404 会把错误 JSON 打到 stdout，必须校验成纯数字才认
           ID=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '.id' 2>/dev/null || true)
 
           # 2) draft Release：只能从列表里按 tag_name + draft 找
-          if [ -z "$ID" ]; then
+          if ! [[ "$ID" =~ ^[0-9]+$ ]]; then
             ID=$(gh api "repos/$REPO/releases?per_page=100" \
               --jq "[.[] | select(.draft == true and .tag_name == \"$TAG\")][0].id // empty")
           fi
 
           # 3) 都没有就新建一个 draft
-          if [ -z "$ID" ]; then
+          if ! [[ "$ID" =~ ^[0-9]+$ ]]; then
             PRE=false
             if [ "$PRERELEASE" = "true" ]; then PRE=true; fi
             ID=$(gh api --method POST "repos/$REPO/releases" \
@@ -110,6 +111,11 @@ jobs:
             echo "created draft release $ID"
           else
             echo "reuse existing release $ID"
+          fi
+
+          if ! [[ "$ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::解析 release id 失败：$ID"
+            exit 1
           fi
 
           echo "release_id=$ID" >> "$GITHUB_OUTPUT"
