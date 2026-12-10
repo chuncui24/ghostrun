@@ -70,29 +70,28 @@ android {
 
     // signingConfigs 必须在 buildTypes 之前声明，否则 buildTypes 里引用不到。
     // 注意：AGP 9 已自动创建 debug 签名配置，这里用别的名字覆盖它。
+    // 签名：keystore 不再入库（2026-12-10 开源准备）。凭证来源优先级（前者覆盖后者）：
+    //   1. local.properties 的 KEYSTORE_FILE / KEYSTORE_PASSWORD / KEY_ALIAS（本机开发，永不入库）
+    //   2. 默认自用值（仅本机历史遗留，最后兜底）
+    // 找不到 keystore 时不配置签名 → 该变体产出 unsigned 包，便于 fork / CI 无凭证也能编译。
+    val signingKeystore = rootProject.file(
+        propOr("KEYSTORE_FILE", "keystore/ghostrun.jks"),
+    )
     signingConfigs {
-        create("ghost") {
-            // 统一签名：debug 和 release 用同一个 keystore。
-            // 高德已改为 Web 端 Key，不再依赖证书 SHA1；统一签名仍便于覆盖安装。
-            //
-            // 凭证来源优先级（前者覆盖后者）：
-            //   1. local.properties（本机开发，永不入库）
-            //   2. keystore/ghostrun.properties（私有阶段随仓库一起，方便 CI/他人零配置；
-            //      开源前删除，见 docs/OPEN-SOURCE-CHECKLIST.md）
-            //   3. 默认自用值（仅本机历史遗留，最后兜底）
-            storeFile = rootProject.file("keystore/ghostrun.jks")
-            storePassword = propOr("KEYSTORE_PASSWORD", "ghostrun")
-            keyAlias = propOr("KEY_ALIAS", "ghostrun")
-            keyPassword = propOr("KEYSTORE_PASSWORD", "ghostrun")
-            if (storePassword == "ghostrun" || keyAlias == "ghostrun") {
-                // 兜底口令是本机历史遗留（仓库自带的临时 keystore 就是用它生成的）。
-                // 不能直接删掉——删了本机就构建不出来；但必须吵一下，
-                // 免得「忘了配 secret」变成静默用弱口令签出正式包。
-                logger.warn(
-                    "[GhostRun] 签名凭证走的是 fallback 口令/别名（ghostrun）。" +
-                        "正式发布前请在 local.properties 配 KEYSTORE_PASSWORD / KEY_ALIAS，" +
-                        "并按 docs/OPEN-SOURCE-CHECKLIST.md 移除入库的 keystore。",
-                )
+        if (signingKeystore.exists()) {
+            create("ghost") {
+                // 统一签名：debug 和 release 用同一个 keystore。
+                storeFile = signingKeystore
+                storePassword = propOr("KEYSTORE_PASSWORD", "ghostrun")
+                keyAlias = propOr("KEY_ALIAS", "ghostrun")
+                keyPassword = propOr("KEYSTORE_PASSWORD", "ghostrun")
+                // 只把「口令还是默认弱口令 ghostrun」当风险；alias 叫 ghostrun 是正常命名，不告警。
+                if (storePassword == "ghostrun") {
+                    logger.warn(
+                        "[GhostRun] 签名口令走的是默认值（ghostrun）。" +
+                            "请在 local.properties 配 KEYSTORE_PASSWORD，或换成自己的 keystore。",
+                    )
+                }
             }
         }
     }
@@ -105,10 +104,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("ghost")
+            if (signingKeystore.exists()) signingConfig = signingConfigs.getByName("ghost")
         }
         debug {
-            signingConfig = signingConfigs.getByName("ghost")
+            if (signingKeystore.exists()) signingConfig = signingConfigs.getByName("ghost")
         }
     }
 
@@ -207,10 +206,9 @@ dependencies {
 
 /**
  * 按优先级读一个构建属性：
- *   1. local.properties
- *   2. keystore/ghostrun.properties（私有阶段随仓库放的临时凭证文件）
+ *   1. local.properties（推荐：fork / 本机都用自己的）
+ *   2. keystore/ghostrun.properties（本机可选，不再入库；存在才读）
  *   3. fallback
- * 用于签名口令/别名，保证「本机零改、CI 零 secret」都能构建。
  */
 fun propOr(key: String, fallback: String): String =
     localProperty(key).ifEmpty { keystoreProperty(key) }.ifEmpty { fallback }

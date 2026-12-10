@@ -44,6 +44,12 @@
 
 Android 对外只发 **release arm64-v8a**，不再发 debug 包；桌面端只发 app-image 绿色包。
 
+> **官方包唯一来源**：本仓库的 [Releases](https://github.com/chuncui24/ghostrun/releases) 页面。
+> 本项目不上架任何应用商店，其他地方出现的同名包请勿安装。
+>
+> 说明：仓库历史里出现过早期开发阶段使用的签名 key（项目初始随机生成，已停用，且已从工作树移除）。
+> 它不是任何官方发布的签名凭据，请勿用于任何分发。自行构建 / fork 请使用自己的 keystore。
+
 ## 快速开始
 
 ### 环境要求

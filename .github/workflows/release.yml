@@ -140,6 +140,18 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Restore release keystore (required for release)
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::KEYSTORE_B64 secret is missing; refusing to build unsigned release"
+            exit 1
+          fi
+          mkdir -p keystore
+          echo "$KEYSTORE_B64" | base64 -d > keystore/ghostrun.jks
+
       - name: Prepare Android SDK + local.properties
         run: |
           SDK_ROOT="/usr/local/lib/android/sdk"
@@ -150,6 +162,9 @@ jobs:
           echo "AMAP_KEY=${{ secrets.AMAP_KEY }}" >> local.properties
           echo "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" >> local.properties
           echo "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" >> local.properties
+          echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> local.properties
+          echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> local.properties
+          echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> local.properties
 
           if ls -d "$SDK_ROOT"/platforms/android-37* >/dev/null 2>&1 \
              && [ -f "$SDK_ROOT/build-tools/36.1.0/source.properties" ]; then
@@ -227,12 +242,27 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Restore release keystore (required for release)
+        shell: pwsh
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:KEYSTORE_B64)) {
+            Write-Error "KEYSTORE_B64 secret is missing; refusing to build unsigned release"
+            exit 1
+          }
+          New-Item -ItemType Directory -Force -Path keystore | Out-Null
+          [IO.File]::WriteAllBytes("keystore/ghostrun.jks", [Convert]::FromBase64String($env:KEYSTORE_B64))
+
       - name: Prepare local.properties (sdk.dir + AMap web keys from Secrets)
         shell: pwsh
         run: |
           "sdk.dir=$env:ANDROID_SDK_ROOT" | Out-File -Encoding ascii local.properties
           "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" | Out-File -Encoding ascii -Append local.properties
           "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" | Out-File -Encoding ascii -Append local.properties
+          "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" | Out-File -Encoding ascii -Append local.properties
+          "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" | Out-File -Encoding ascii -Append local.properties
+          "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" | Out-File -Encoding ascii -Append local.properties
 
       - name: Package app-image + zip
         shell: pwsh
@@ -384,11 +414,26 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Restore release keystore (required for release)
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::KEYSTORE_B64 secret is missing; refusing to build unsigned release"
+            exit 1
+          fi
+          mkdir -p keystore
+          echo "$KEYSTORE_B64" | base64 -d > keystore/ghostrun.jks
+
       - name: Prepare local.properties (sdk.dir + AMap web keys from Secrets)
         run: |
           echo "sdk.dir=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" > local.properties
           echo "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" >> local.properties
           echo "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" >> local.properties
+          echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> local.properties
+          echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> local.properties
+          echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> local.properties
           chmod +x gradlew
 
       - name: Package app-image + tar.gz

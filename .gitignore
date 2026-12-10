@@ -43,15 +43,10 @@ _mcp-readme.md
 RELEASE_NOTES.md
 
 # ---- 签名与凭证 ----
-# 【私有阶段例外 · 开源前必须回退】
-# 目前私有库为方便 CI/他人零配置构建，临时纳入 keystore/ghostrun.jks 与其口令文件
-# keystore/ghostrun.properties。开源发布前必须删除这两者并恢复本节原始忽略规则
-# （详见 docs/OPEN-SOURCE-CHECKLIST.md，且必须重写 git 历史 + 更换签名 key）。
-# 下面先整体忽略，再用白名单放行这两个文件。
-# 注意 gitignore 的语义：负向规则必须放在所有匹配该路径的规则之后，且要先放行目录本身。
-keystore/*
-!keystore/ghostrun.jks
-!keystore/ghostrun.properties
+# 签名私钥与口令永不入库（2026-12-10 开源准备：撤销私有阶段临时例外）。
+# fork 者自备 keystore，用本机 local.properties 指向路径即可（见 CREDENTIALS.md）。
+keystore/
+*.jks
 keystore.properties
 *.keystore
 *.p12

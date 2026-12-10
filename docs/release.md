@@ -33,7 +33,13 @@ Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本
 
 1. 仓库 Settings → Actions → General：确认 Actions 允许运行；Workflow permissions 选 **Read and write**（`auto-release` 要推 tag、dispatch release workflow；`release` 要建 Release，并把 README 版本号回写推到 `main`）。
 2. Secrets 里配好三个高德 Key：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`。不配也能构建，只是地图不可用。
-3. Android 签名：私有阶段 `keystore/ghostrun.jks` 与口令文件随仓库带，CI 零配置即可签名。**转公开前必须按 [OPEN-SOURCE-CHECKLIST](./OPEN-SOURCE-CHECKLIST.md) 删除并换 key**，否则任何人都能签你的包。
+3. Android 签名（2026-12-10 起 keystore 不再入库）：正式签名由 4 个 Secret 提供，仅 `release.yml`（tag 发版）使用：
+   - `KEYSTORE_B64`：`base64 -w0 keystore/ghostrun.jks` 的结果
+   - `KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`
+   - `release.yml` 的每个构建 job 会**强制**还原 keystore；缺 `KEYSTORE_B64` 直接 fail，避免出 unsigned 正式包。
+   - **PR / main push 的 CI 不带 Secret → 产出 unsigned 包**（只验编译，不上传 artifact，不占配额）。
+   - fork 天然拿不到这些 Secret，其 CI 同样产出 unsigned——属预期行为，贡献者本地用自己的 key 签名。
+   - 换 key / 密钥轮换见 [OPEN-SOURCE-CHECKLIST](./OPEN-SOURCE-CHECKLIST.md)。
 4. 桌面端打包用 JDK 21 自带的 jpackage，不需要 WiX（默认只出 app-image）；Linux 包必须在 `ubuntu-latest` / Linux runner 上打，Windows ARM64 包必须在 `windows-11-arm` + ARM64 JDK 上打（jpackage 不能跨平台，也不能用 x64 JDK 代替）。
 5. 如果给 `main` 开了分支保护（要求 PR / 禁止直接 push），要给 GitHub Actions 留 bypass，否则 `release.yml` 的 README 版本回写会推送失败；其余发版步骤不受影响。个人项目默认不开保护。
 

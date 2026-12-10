@@ -30,7 +30,6 @@ on:
       - "settings.gradle.kts"
       - "build.gradle.kts"
       - "gradle.properties"
-      - "keystore/**"
       - "local.properties.example"
       - ".github/workflows/android-build.yml"
   push:
@@ -44,7 +43,6 @@ on:
       - "settings.gradle.kts"
       - "build.gradle.kts"
       - "gradle.properties"
-      - "keystore/**"
       - "local.properties.example"
       - ".github/workflows/android-build.yml"
   workflow_dispatch:
@@ -88,6 +86,9 @@ jobs:
           echo "AMAP_KEY=${{ secrets.AMAP_KEY }}" >> local.properties
           echo "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" >> local.properties
           echo "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" >> local.properties
+          echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> local.properties
+          echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> local.properties
+          echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> local.properties
 
           # 镜像自带 android-37.x 与 build-tools 36.1.0；真缺了才调 sdkmanager。
           if ls -d "$SDK_ROOT"/platforms/android-37* >/dev/null 2>&1 \
@@ -98,6 +99,19 @@ jobs:
             yes | "$SDKM/sdkmanager" --licenses >/dev/null 2>&1 || true
             "$SDKM/sdkmanager" "platforms;android-37.0" "build-tools;36.1.0" || true
           fi
+
+      # 正式签名由 Secret 提供；PR / fork 无 Secret 时跳过，产出 unsigned 包（仅验编译）。
+      # 注意：GitHub 不允许在 if: 里引用 secrets，所以先落到 env 再判断。
+      - name: Restore release keystore (optional)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "no KEYSTORE_B64 secret; skip signing (unsigned build)"
+            exit 0
+          fi
+          mkdir -p keystore
+          echo "$KEYSTORE_B64" | base64 -d > keystore/ghostrun.jks
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -116,6 +130,8 @@ jobs:
           find app/build/outputs/apk -name '*.apk' -exec ls -la {} \;
 
       - name: Verify release signature
+        # 无 keystore（PR / fork）时是 unsigned 包，apksigner 会报 Missing META-INF；跳过。
+        if: ${{ hashFiles('keystore/ghostrun.jks') != '' }}
         run: |
           BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)
           APK=$(ls app/build/outputs/apk/release/*arm64-v8a*.apk)
