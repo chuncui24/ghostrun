@@ -557,7 +557,7 @@
       map.on('complete', () => {
         state.mapReady = true;
         setDot('dotMap', true, '就绪');
-        msg('地图就绪 · 点击加点，滚轮缩放，右键平移');
+        msg('地图就绪 · 左键点击加点，左键拖动平移，滚轮缩放');
         // 底图样式必须等地图渲染完成后再套，提前 setMapStyle 会被忽略
         applyMapStyle();
         // 画已有轨迹
@@ -581,7 +581,7 @@
         $('sZoom').textContent = map.getZoom().toFixed(1);
       });
 
-      // 右键平移：禁用地图默认右键菜单
+      // 屏蔽地图默认右键菜单，避免编辑时误触
       map.on('rightclick', (e) => {
         e && e.preventDefault && e.preventDefault();
       });

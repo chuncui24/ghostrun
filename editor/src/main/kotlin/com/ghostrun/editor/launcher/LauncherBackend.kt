@@ -107,7 +107,7 @@ object LauncherBackend {
         webServer.createContext("/") { exchange -> StaticSite.serve(exchange, frontendDir, cfg, configFile) }
         webServer.start()
         val webUrl = "http://127.0.0.1:$webPort/"
-        log("前端      = $webUrl")
+        log(tr(lang, "前端      = $webUrl", "Frontend  = $webUrl"))
 
         return LauncherServices(
             home = home,
