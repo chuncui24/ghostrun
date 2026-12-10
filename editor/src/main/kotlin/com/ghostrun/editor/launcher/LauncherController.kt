@@ -75,6 +75,10 @@ class LauncherController {
     /** 已生效的设置（端口跟真正 bind 的端口比对，用来提示「重启后生效」）。 */
     var settings by mutableStateOf(LauncherSettingsStore.load())
         private set
+
+    /** 首次启动（或用户手动重置引导后）显示五页 OOBE；完成后才起本地服务。 */
+    var showOobe by mutableStateOf(!settings.oobeDone)
+        private set
     private var appliedPorts by mutableStateOf(0 to 0)
 
     /** 一次性提示（复制成功 / 打开浏览器失败等），UI 4 秒后自动清掉。 */
@@ -111,6 +115,7 @@ class LauncherController {
 
     /** 起服务（后台线程）。只起本地服务，不自动打开浏览器。 */
     fun start() {
+        if (showOobe) return
         if (started) return
         started = true
         onEdt {
@@ -118,6 +123,20 @@ class LauncherController {
             errorMessage = null
         }
         thread(isDaemon = true, name = "ghostrun-launcher-start") { startInternal() }
+    }
+
+    /**
+     * OOBE 完成：把第 4/5 页的表单落盘，标记 oobeDone，收起引导并首次启动服务。
+     * 端口若改过，服务直接用新端口 bind，不需要再重启一次。
+     */
+    fun completeOobe(next: LauncherSettings) {
+        val before = settings
+        val done = next.copy(oobeDone = true).normalized()
+        settings = done
+        LauncherSettingsStore.save(done)
+        showOobe = false
+        syncAutoStart(before)
+        start()
     }
 
     /** 重启：先停服务再起（端口被占 / 改完端口时用）。 */

@@ -97,7 +97,8 @@ private val Bad = Color(0xFFE74C3C)
 
 private val CaptionHeight = 44.dp
 private val WindowWidth = 420.dp
-private val WindowHeight = 500.dp
+// OOBE 五页需要 640 高；主界面沿用同一窗口高度，避免完成引导时再改窗口尺寸。
+private val WindowHeight = 640.dp
 private val ContentPadding = 20.dp
 private val WindowCorner = 12.dp
 
@@ -171,6 +172,21 @@ fun LauncherWindow(
         transparent = MicaEnabled,
     ) {
         var micaActive by remember { mutableStateOf(false) }
+        // Compose Desktop 在 Windows 高 DPI 下把逻辑尺寸当成物理像素，150% 时 420×640
+        // 只显示左上角。按 Compose 实际密度把真实窗口放大到 630×960，内容才完整。
+        val uiDensity = androidx.compose.ui.platform.LocalDensity.current.density
+        LaunchedEffect(window, uiDensity) {
+            if (uiDensity > 1.05) {
+                delay(350)
+                // Compose 在 150% 下把窗口逻辑尺寸按 1:1 当成物理像素，必须自己放大到 630×960。
+                window.setSize((WindowWidth.value * uiDensity).toInt(), (WindowHeight.value * uiDensity).toInt())
+                val screen = java.awt.Toolkit.getDefaultToolkit().screenSize
+                window.setLocation(
+                    ((screen.width - window.width) / 2).coerceAtLeast(0),
+                    ((screen.height - window.height) / 2).coerceAtLeast(0),
+                )
+            }
+        }
         // Win11 21H2+ 给无边框窗口加系统圆角 / Mica；窗口刚创建时 HWND 可能还没准备好，重试几次。
         LaunchedEffect(window) {
             repeat(5) {
@@ -231,6 +247,15 @@ private fun FrameWindowScope.LauncherContent(
     onMinimize: () -> Unit,
     onClose: () -> Unit,
 ) {
+    if (controller.showOobe) {
+        OobeScreen(
+            icon = icon,
+            initial = controller.settings,
+            onFinish = controller::completeOobe,
+        )
+        return
+    }
+
     // 提示 4 秒自动消失；复制成功 1.8 秒后恢复「复制」
     LaunchedEffect(controller.notice) {
         if (controller.notice != null) {

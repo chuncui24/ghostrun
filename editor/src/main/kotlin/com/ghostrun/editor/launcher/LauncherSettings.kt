@@ -18,13 +18,18 @@ data class LauncherSettings(
     val amapKey: String = "",
     /** 高德安全密钥；为空时回退 local.properties 里的 AMAP_WEB_SECURITY_CODE。 */
     val amapSecurityJsCode: String = "",
+    /** OOBE 选择：system / zh / en。目前只影响 OOBE 后续页，主界面仍以中文为主。 */
+    val language: String = "system",
+    /** 首次启动引导是否已完成；false 时 Launcher 先展示五页 OOBE。 */
+    val oobeDone: Boolean = false,
 ) {
     /** 夹到可用范围，并保证两个端口不相等。 */
     fun normalized(): LauncherSettings {
         val api = apiPort.takeIf { it in PORT_RANGE } ?: LauncherBackend.DEFAULT_API_PORT
         var web = webPort.takeIf { it in PORT_RANGE } ?: LauncherBackend.DEFAULT_WEB_PORT
         if (web == api) web = if (api >= PORT_RANGE.last) api - 1 else api + 1
-        return copy(apiPort = api, webPort = web)
+        val lang = language.takeIf { it == "system" || it == "zh" || it == "en" } ?: "system"
+        return copy(apiPort = api, webPort = web, language = lang)
     }
 
     private companion object {
@@ -64,6 +69,8 @@ object LauncherSettingsStore {
                 closeToTray = p.getProperty("closeToTray")?.toBooleanStrictOrNull() ?: false,
                 amapKey = p.getProperty("amapKey").orEmpty(),
                 amapSecurityJsCode = p.getProperty("amapSecurityJsCode").orEmpty(),
+                language = p.getProperty("language") ?: "system",
+                oobeDone = p.getProperty("oobeDone")?.toBooleanStrictOrNull() ?: false,
             ).normalized()
         } catch (_: Throwable) {
             LauncherSettings()
@@ -83,6 +90,8 @@ object LauncherSettingsStore {
             p.setProperty("closeToTray", settings.closeToTray.toString())
             p.setProperty("amapKey", settings.amapKey)
             p.setProperty("amapSecurityJsCode", settings.amapSecurityJsCode)
+            p.setProperty("language", settings.language)
+            p.setProperty("oobeDone", settings.oobeDone.toString())
             f.outputStream().use { p.store(it, "GhostRun 启动器设置") }
         }
     }
