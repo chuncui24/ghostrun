@@ -91,6 +91,7 @@ import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.PairingState
+import com.ghostrun.app.ui.settings.rememberPairingGate
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.app.ui.common.DeveloperAvatar
@@ -837,6 +838,7 @@ private fun M3ePairingSection() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember { PairingState(context) }
+    val gate = rememberPairingGate(state, scope)
     var address by remember { mutableStateOf(state.address) }
     var pin by remember { mutableStateOf("") }
 
@@ -866,7 +868,7 @@ private fun M3ePairingSection() {
                     onClick = {
                         state.address = address
                         state.pin = pin
-                        state.pair(scope)
+                        gate.pair()
                     },
                     primary = true,
                     enabled = !state.busy,
@@ -884,7 +886,7 @@ private fun M3ePairingSection() {
                     M3eRow(
                         title = if (state.testing) "正在测试连接…" else "测试连接",
                         subtitle = "确认电脑在同一网络、令牌仍然有效",
-                        onClick = { state.test(scope) },
+                        onClick = { gate.test() },
                     )
                 }
                 M3eSegment(index = 2, count = 3) {

@@ -82,6 +82,7 @@ import com.ghostrun.app.ui.scope.rememberScopeEditorState
 import com.ghostrun.app.ui.scope.scopePackageError
 import com.ghostrun.app.ui.scope.toastOnMain
 import com.ghostrun.app.ui.settings.PairingState
+import com.ghostrun.app.ui.settings.rememberPairingGate
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.app.ui.common.DeveloperAvatar
@@ -310,6 +311,7 @@ private fun CouiPairingSection() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember { PairingState(context) }
+    val gate = rememberPairingGate(state, scope)
     var address by remember { mutableStateOf(state.address) }
     var pin by remember { mutableStateOf("") }
 
@@ -339,7 +341,7 @@ private fun CouiPairingSection() {
                 onClick = {
                     state.address = address
                     state.pin = pin
-                    state.pair(scope)
+                    gate.pair()
                 },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !state.busy,
@@ -360,7 +362,7 @@ private fun CouiPairingSection() {
                 )
                 Divider()
                 Item(
-                    onClick = { state.test(scope) },
+                    onClick = { gate.test() },
                     title = {
                         CouiText(
                             text = if (state.testing) "正在测试连接…" else "测试连接",

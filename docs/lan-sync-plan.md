@@ -194,4 +194,8 @@ PR-C1 只做「通道 + 配对 + 鉴权」，路线与参数的 pull/push 留给
 
 明文 HTTP：`app/src/main/res/xml/network_security_config.xml` 放开明文，原因写在文件头；范围收敛在「用户自己配对的内网地址 + 5 分钟配对窗口」。要更严格可换自签 TLS + 配对时固定证书指纹，协议不用改。
 
+Android 17（API 37）的「本地网络保护」：没授 `ACCESS_LOCAL_NETWORK` 时，应用发往 192.168/10.x/172.16 的 socket 会被系统静默丢弃，表现和「两端不在同一 Wi-Fi」一样是 3 秒超时；`adb shell curl` 不受这条限制，拿着 shell 能通就断定网络没问题会误判。清单里已声明该权限，配对页在真正发请求前用 `rememberPairingGate` 申请，拒绝时给明确提示。老系统不认识这条权限，`required()` 直接返回 false，行为不变。
+
+Windows 侧还有一层独立的坑：jpackage 打出来的程序没有防火墙规则，WLAN 被判定为「公用网络」时 8790 的入站会被整段丢弃。排查时先看 `Get-NetTCPConnection -LocalPort 8790` 是否在听，再从手机 `curl http://<ip>:8790/api/info` 验证，两步都通才轮到 PIN。
+
 风险更新：mDNS 暂未接入（§7 的 AP 隔离结论没变），C1 先用「手输 IP + PORT」跑通；C2 再评估 mDNS / 热点兜底的优先级。

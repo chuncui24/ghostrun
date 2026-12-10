@@ -1,9 +1,15 @@
 package com.ghostrun.app.ui.settings
 
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import com.ghostrun.app.data.SyncClient
 import com.ghostrun.app.data.SyncResult
 import com.ghostrun.app.data.SyncStore
@@ -134,5 +140,61 @@ class PairingState(context: Context) {
                 text to SyncStore.DEFAULT_PORT
             }
         }
+    }
+}
+
+/**
+ * Android 17（API 37）的「本地网络保护」：应用没有 `ACCESS_LOCAL_NETWORK` 授权时，
+ * 发往私有网段的 socket 会被系统静默丢弃——表现出来就是 3 秒连接超时，
+ * 和「两端不在同一 Wi-Fi」长得一模一样（shell 里的 curl 不受这个限制，容易误判）。
+ */
+object LocalNetworkPermission {
+
+    const val ID = "android.permission.ACCESS_LOCAL_NETWORK"
+
+    /** 老系统没有这条权限定义，视为不需要申请。 */
+    fun required(context: Context): Boolean {
+        val declared = runCatching { context.packageManager.getPermissionInfo(ID, 0) }.isSuccess
+        if (!declared) return false
+        return context.checkSelfPermission(ID) != PackageManager.PERMISSION_GRANTED
+    }
+}
+
+/** 配对 / 测试两个动作，已经过本地网络权限闸门。 */
+class PairingGate(val pair: () -> Unit, val test: () -> Unit)
+
+/**
+ * 把「申请本地网络权限」和「配对 / 测试」绑在一起，三套主题共用。
+ *
+ * 授权前不直接发请求：被系统拦掉只会得到一个误导性的超时提示。
+ */
+@Composable
+fun rememberPairingGate(state: PairingState, scope: CoroutineScope): PairingGate {
+    val context = LocalContext.current
+    val pending = remember { mutableStateOf<(() -> Unit)?>(null) }
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val action = pending.value
+        pending.value = null
+        if (granted) {
+            action?.invoke()
+        } else {
+            state.message = "没给「本地网络」权限，系统会拦掉发往电脑的请求"
+        }
+    }
+    fun gate(action: () -> Unit) {
+        if (LocalNetworkPermission.required(context)) {
+            pending.value = action
+            launcher.launch(LocalNetworkPermission.ID)
+        } else {
+            action()
+        }
+    }
+    return remember(state, scope) {
+        PairingGate(
+            pair = { gate { state.pair(scope) } },
+            test = { gate { state.test(scope) } },
+        )
     }
 }

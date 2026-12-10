@@ -79,6 +79,7 @@ import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.PairingState
+import com.ghostrun.app.ui.settings.rememberPairingGate
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.app.ui.import.MiuixAmapKeyDialog
@@ -328,6 +329,7 @@ private fun SyncSection() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember { PairingState(context) }
+    val gate = rememberPairingGate(state, scope)
     val addressState = rememberTextFieldState(initialText = state.address)
     val pinState = rememberTextFieldState(initialText = "")
 
@@ -371,7 +373,7 @@ private fun SyncSection() {
                     onClick = {
                         state.address = addressState.text.toString()
                         state.pin = pinState.text.toString()
-                        state.pair(scope)
+                        gate.pair()
                     },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !state.busy,
@@ -389,7 +391,7 @@ private fun SyncSection() {
                 BasicComponent(
                     title = if (state.testing) "正在测试连接…" else "测试连接",
                     summary = "确认电脑还在同一网络、令牌仍然有效",
-                    onClick = { state.test(scope) },
+                    onClick = { gate.test() },
                 )
                 BasicComponent(
                     title = "断开配对",
