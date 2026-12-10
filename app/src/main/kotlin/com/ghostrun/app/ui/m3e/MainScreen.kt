@@ -377,7 +377,9 @@ fun MainScreen(
                 if (running || paused) onStop()
                 pathStage = 0
             }
-            else -> settingsStage = 0
+            // 法律文档（阶段 12–15）返回上一层是「关于」，而不是直接退回设置首页。
+            else -> settingsStage =
+                if (settingsStage in M3E_LEGAL_DOC_STAGES) M3E_SETTINGS_STAGE_ABOUT else 0
         }
     }
 

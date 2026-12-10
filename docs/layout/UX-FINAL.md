@@ -2156,3 +2156,38 @@ issue #33：模拟页退出时弹窗选择是否杀掉 LSPosed 作用域进程�
 - 选「仅停止」：模拟服务停止，页面行为与旧版一致。
 - 首页「作用域进程」卡能停止全部目标、能拉起主目标；作用域为空时按钮置灰并给出提示。
 - 模拟运行中「打开目标应用」可见；未启动时不显示，避免打开后看到真实定位误判模拟失效。
+
+## 72. 关于页新增四份法律文档（2026-12-10 第三十三轮）
+
+用户给的参考截图是一页只有四行的「用户协议 / 免责声明 / 隐私政策 / 开源代码声明」，
+要求手机端关于页按这个口径补齐。落点是**三套主题的关于页各加一组「法律信息」**，
+点行进入全文页；四份文档共用一份内容真源，排版各走自己的规范，不跨体系混搭。
+
+### 72.1 内容真源
+
+- 新增 `app/src/main/kotlin/com/ghostrun/app/ui/common/LegalDocuments.kt`：
+  `GhostRunLegal` 持有四份 `LegalDocument`（id / title / summary / updated / blocks），
+  内容块只有 `Heading` / `Paragraph` / `Bullets` 三种。id 固定为 terms、disclaimer、
+  privacy、opensource。
+- 文案口径按应用现状写：本地优先、无账号、无统计上报；GPL-3.0 与上游来源；
+  Root + LSPosed 风险；高德地图是唯一网络访问；权限逐条对应 AndroidManifest。
+- 「关于」页的四行直接遍历 `GhostRunLegal.documents` 生成，改文案只动这个文件。
+
+### 72.2 三套主题的入口与全文页
+
+- **Miuix**：`MiuixAboutScreen` 新增「法律信息」玻璃卡；新增路由
+  `MiuixRoute.AboutDoc(docId)`，全文页复用 `MiuixTabPage`（Glass 顶栏 + OS4 渐变模糊带）
+  与 `MiuixLegalDocScreen` 正文。
+- **MD3E**：关于页（设置阶段 6）新增「法律信息」卡；全文页占设置阶段 12–15，
+  复用 `M3eSubPage` 外壳与 `M3eLegalDocContent`。
+- **COUI**：关于页新增 `Group("法律信息")`；全文页占设置阶段 12–15，
+  复用 `CouiSettingsSubPage`，正文全部走 `CouiText` 的 ItemTitle / ItemSummary / GroupFooter。
+- 三处返回栈一致：全文页返回 → 关于页（不是设置首页）。Miuix 由 nav 栈 pop，
+  MD3E / COUI 在 `popBack()` 里把阶段 12–15 映射回阶段 6。
+
+### 72.3 排版与验收
+
+- 全文页不重复标题：标题在顶栏，正文第一行只留「最后更新：2026-12-10」。
+- 章节标题 16–17sp SemiBold；正文 14sp / 23sp 行高；项目符号 6–8dp 悬挂缩进。
+- 验收：三套主题关于页都能看到四行；点任一行进入全文页，手势返回与顶栏返回都回到
+  关于页；release arm64-v8a 构建通过。
