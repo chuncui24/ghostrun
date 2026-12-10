@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成按端拆分的 Release 更新日志（Android / 桌面端（Windows、Linux）分开）。
+"""生成按端拆分的 Release 更新日志（Android / 桌面端（Windows）分开）。
 
 release.yml 的 publish job 调用；也可以本地手动跑：
 
@@ -10,7 +10,7 @@ release.yml 的 publish job 调用；也可以本地手动跑：
 规则：
 - 以 base..tag 的非 merge 提交为素材（没有 base 时视为首个版本）；
 - Android 端：`app/`、`core/`、`gradle/`、根构建文件；
-- 桌面端（Windows / Linux）：`editor/`、`core/`、`gradle/`、根构建文件；
+- 桌面端（Windows）：`editor/`、`core/`、`gradle/`、根构建文件；
 - `core/` 与根构建文件是两端共用，改了两端都列；
 - 文档（`docs/`、`*.md`）、CI（`.github/`）、脚本（`scripts/`）不进任何一端；
 - `ci / docs / test / style` 类型的提交（只影响开发流程）不写进日志。
@@ -125,7 +125,7 @@ def main() -> int:
         "--windows-base",
         dest="desktop_base",
         default="",
-        help="桌面端（Windows / Linux）上一次发布 tag；--windows-base 为旧别名",
+        help="桌面端（Windows）上一次发布 tag；--windows-base 为旧别名",
     )
     parser.add_argument("--repo", default="chuncui24/ghostrun", help="owner/repo")
     parser.add_argument(
@@ -150,8 +150,8 @@ def main() -> int:
     lines.append(
         f"同一个 GitHub Release：Android APK（`GhostRun-{version}-arm64-v8a.apk`）、"
         f"Windows x64 / ARM64 编辑器（`GhostRunEditor-{version}-win-x64.zip`、"
-        f"`GhostRunEditor-{version}-win-arm64.zip`）"
-        f"与 Linux 编辑器（`GhostRunEditor-{version}-linux-x64.tar.gz`）。"
+        f"`GhostRunEditor-{version}-win-arm64.zip`）。"
+        f"Linux 桌面编辑器请本地 `make editor-linux` 构建。"
     )
     lines.append("")
     if not android_items and not desktop_items:
@@ -170,7 +170,7 @@ def main() -> int:
     )
     lines.extend(
         render_section(
-            "桌面端更新日志（Windows / Linux）",
+            "桌面端更新日志（Windows）",
             desktop_items,
             args.desktop_base,
             args.tag,

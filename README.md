@@ -37,8 +37,8 @@
 ## 获取
 
 - **自己构建**（推荐）：见下方[快速开始](#快速开始)；Android APK 在 `app/build/outputs/apk/release/`，桌面编辑器在 `editor/build/jpackage/GhostRunEditor/`。
-- **Release 页**：最新正式版在 [Releases](https://github.com/chuncui24/ghostrun/releases)。同一次 Release 同时提供 Android APK（`GhostRun-<版本>-arm64-v8a.apk`）、Windows 编辑器（`GhostRunEditor-<版本>-win-x64.zip` 与 `GhostRunEditor-<版本>-win-arm64.zip`）和 Linux 编辑器（`GhostRunEditor-<版本>-linux-x64.tar.gz`），附 `SHA256SUMS.txt`。
-- **CI 一键三端（临时包）**：GitHub → Actions → `Build All (三端)` → `Run workflow`，选分支后点一次，Android / Windows x64 / Windows ARM64 / Linux 四个 job 并行构建；在同一次 run 的 Artifacts 里下载 `ghostrun-release-arm64`（Release APK）、`ghostrun-editor-windows`（Windows x64 zip）、`ghostrun-editor-windows-arm64`（Windows ARM64 zip）、`ghostrun-editor-linux`（Linux tar.gz）。产物保留 1 天，要长期保存或对外发布请走 Release。
+- **Release 页**：最新正式版在 [Releases](https://github.com/chuncui24/ghostrun/releases)。同一次 Release 提供 Android APK（`GhostRun-<版本>-arm64-v8a.apk`）、Windows 编辑器（`GhostRunEditor-<版本>-win-x64.zip` 与 `GhostRunEditor-<版本>-win-arm64.zip`），附 `SHA256SUMS.txt`。Linux 桌面编辑器不在 Release 里提供，请在 Linux 上本地 `make editor-linux` 构建。
+- **CI 一键构建（临时包）**：GitHub → Actions → `Build All (三端)` → `Run workflow`，选分支后点一次，Android / Windows x64 / Windows ARM64 三个 job 并行构建；在同一次 run 的 Artifacts 里下载 `ghostrun-release-arm64`（Release APK）、`ghostrun-editor-windows`（Windows x64 zip）、`ghostrun-editor-windows-arm64`（Windows ARM64 zip）。产物保留 1 天，要长期保存或对外发布请走 Release。Linux 桌面版本地构建，不进 CI。
 - **单端 CI**：也可以单独运行 `Android Build` 或 `Desktop Editor Build`，手动运行同样会上传对应 artifact（PR 检查为省配额不上传）。
 - **Fork / 新仓库首次启用**：如果 Actions 页提示 workflows 被禁用，点一次 `I understand my workflows, go ahead and enable them`（允许工作流），之后 `Build All (三端)` 的按钮才可用。
 
@@ -91,7 +91,8 @@ Linux / macOS：
 
 ```bash
 export JAVA_HOME=<JDK 21 路径>
-./gradlew check -Dorg.gradle.java.home="$JAVA_HOME"
+make check            # 等价上一条（见仓库根 Makefile；make 无参打印所有目标）
+# 或者直接：./gradlew check -Dorg.gradle.java.home="$JAVA_HOME"
 ```
 
 ### 3. 出 Release 包
@@ -121,9 +122,12 @@ build.cmd :editor:packageEditor   # jpackage 出 Windows app-image（GhostRunEdi
 Linux：
 
 ```bash
-./gradlew :editor:runHttp -Dorg.gradle.java.home="$JAVA_HOME"          # 纯本地服务 + 浏览器
-./gradlew :editor:packageEditorLinux -Dorg.gradle.java.home="$JAVA_HOME"   # 出 app-image：editor/build/jpackage/GhostRunEditor/bin/GhostRunEditor
+make editor                # 纯本地服务 + 浏览器，等价 :editor:runHttp
+make editor-linux          # 打 app-image：editor/build/jpackage/GhostRunEditor/bin/GhostRunEditor
+# 或者直接：./gradlew :editor:packageEditorLinux -Dorg.gradle.java.home="$JAVA_HOME"
 ```
+
+> Linux 桌面编辑器**不再由 CI 出包**（省 CI 配额），请在 Linux 上本地 `make editor-linux` 自出；官方 Release 只提供 Windows x64 / ARM64 桌面包。
 
 `packageEditorLinux` 只能在 Linux 上执行；产物是自带运行时的 `tar.gz` 绿色包。运行需要系统有 `libgl1`、`libx11-6`、`libxext6`、`libxrender1`、`fontconfig`（以及用于打开浏览器的 `xdg-utils`），中文界面建议装 `fonts-noto-cjk`。Wayland 会话通过 XWayland 运行。
 
@@ -142,15 +146,15 @@ Linux：
 
 | Workflow | 触发 | 内容 | 产物 |
 |---|---|---|---|
-| `build-all.yml` | 手动 `Run workflow`（一键） | 并行调用 `android-build.yml` + `desktop-build.yml`，一次构建三端（Windows 含 x64 / ARM64） | `ghostrun-release-arm64` / `ghostrun-editor-windows` / `ghostrun-editor-windows-arm64` / `ghostrun-editor-linux`（保留 1 天） |
+| `build-all.yml` | 手动 `Run workflow`（一键） | 并行调用 `android-build.yml` + `desktop-build.yml`，一次构建 APK + Windows 桌面（x64 / ARM64） | `ghostrun-release-arm64` / `ghostrun-editor-windows` / `ghostrun-editor-windows-arm64`（保留 1 天） |
 | `android-build.yml` | `app/**`、`keystore/**` 或 Android 相关 Gradle 改动；也可手动 | `:core:manualTest` + `:app:assembleRelease` | `ghostrun-release-arm64`（仅手动运行上传） |
-| `desktop-build.yml` | `editor/**` 或桌面相关 Gradle 改动；也可手动 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor`（Windows x64 / ARM64）/ `:editor:packageEditorLinux` | `ghostrun-editor-windows` / `ghostrun-editor-windows-arm64` / `ghostrun-editor-linux`（仅手动运行上传） |
+| `desktop-build.yml` | `editor/**` 或桌面相关 Gradle 改动；也可手动 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor`（Windows x64 / ARM64） | `ghostrun-editor-windows` / `ghostrun-editor-windows-arm64`（仅手动运行上传） |
 | `auto-release.yml` | 手动 dispatch（选 patch / minor / major） | 推 `vX.Y.Z` tag，再 dispatch `release.yml` | — |
-| `release.yml` | `v*` tag 或手动 dispatch | 构建 Android APK + Windows x64/ARM64 与 Linux 编辑器，合成**一个** GitHub Release；更新日志按 Android / 桌面端（Windows、Linux）分开，并把 README 版本号回写成该版本 | GitHub Release |
+| `release.yml` | `v*` tag 或手动 dispatch | 构建 Android APK + Windows x64/ARM64 编辑器，合成**一个** GitHub Release；更新日志按 Android / 桌面端（Windows）分开，并把 README 版本号回写成该版本 | GitHub Release |
 
-`core/**` 与根 Gradle 配置各端共用，改动时两个编译 workflow 都会跑（桌面端在 `windows-latest` / `windows-11-arm` / `ubuntu-latest` 三个 job 上分别打包）。纯文档改动（`*.md`、`docs/`、`study/`）不触发编译，也不会发版。想一次拿齐三端包，用 `Build All (三端)` 手动跑一次即可，PR 仍按路径过滤、不会额外烧额度。高德 Key 从仓库 Secrets 注入：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`；未配置时为空字符串，构建照常、地图不可用。
+`core/**` 与根 Gradle 配置各端共用，改动时两个编译 workflow 都会跑（桌面端在 `windows-latest` / `windows-11-arm` 两个 job 上分别打包；Linux 桌面版本地构建，CI 不再出包）。纯文档改动（`*.md`、`docs/`、`study/`）不触发编译，也不会发版。想一次拿齐 APK + Windows 桌面（x64 / ARM64），用 `Build All (三端)` 手动跑一次即可，PR 仍按路径过滤、不会额外烧额度。高德 Key 从仓库 Secrets 注入：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`；未配置时为空字符串，构建照常、地图不可用。
 
-发版是手动的：Actions → `Auto Release` → `Run workflow`，选 `patch` / `minor` / `major` 后，它会推 `vX.Y.Z` tag 并 dispatch `release.yml`——Android 与桌面端（Windows、Linux）产物在同一个 Release 里，不再分多个发。README 的版本徽章与「当前版本」行由 `release.yml` 自动回写。也可以直接打并推 `vX.Y.Z` tag 触发 `release.yml`。完整流程、tag 规则和一次性配置见 [docs/release.md](./docs/release.md)。
+发版是手动的：Actions → `Auto Release` → `Run workflow`，选 `patch` / `minor` / `major` 后，它会推 `vX.Y.Z` tag 并 dispatch `release.yml`——Android 与桌面端（Windows）产物在同一个 Release 里，不再分多个发。README 的版本徽章与「当前版本」行由 `release.yml` 自动回写。也可以直接打并推 `vX.Y.Z` tag 触发 `release.yml`。完整流程、tag 规则和一次性配置见 [docs/release.md](./docs/release.md)。
 
 ## 模块
 
