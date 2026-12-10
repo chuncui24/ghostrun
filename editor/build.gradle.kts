@@ -292,8 +292,20 @@ val packageEditor by tasks.registering(Exec::class) {
     }
 
     doLast {
-        verifyPackagedRuntime(File(destRoot, appName), jpackageHome)
-        destRoot.listFiles()?.forEach { println("产物: " + it.absolutePath) }
+        val artifacts = destRoot.listFiles().orEmpty()
+        if (installer) {
+            // 安装包产物是单个 exe/msi，没有 app-image 的 runtime/release 可查；
+            // jpackage 自身已由 jpackageHome 固定为 JDK 21，这里只确认安装器真的产出了。
+            val installerFile = artifacts.firstOrNull {
+                it.isFile && (it.extension.equals("exe", true) || it.extension.equals("msi", true))
+            }
+            if (installerFile == null) {
+                throw GradleException("安装包未生成：" + destRoot.absolutePath)
+            }
+        } else {
+            verifyPackagedRuntime(File(destRoot, appName), jpackageHome)
+        }
+        artifacts.forEach { println("产物: " + it.absolutePath) }
     }
 }
 
