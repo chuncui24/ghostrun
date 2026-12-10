@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -144,6 +145,7 @@ fun LauncherWindow(
         size = DpSize(WindowWidth, WindowHeight),
         position = WindowPosition(Alignment.Center),
     )
+    val lang = UiLang.resolve(controller.settings.language)
 
     LaunchedEffect(Unit) {
         controller.bind(
@@ -165,7 +167,7 @@ fun LauncherWindow(
         onCloseRequest = close,
         state = windowState,
         visible = visibility.visible,
-        title = "GhostRun 路线编辑器",
+        title = tr(lang, "GhostRun 路线编辑器", "GhostRun Route Editor"),
         icon = icon,
         decoration = WindowDecoration.Undecorated(),
         resizable = false,
@@ -226,14 +228,16 @@ fun LauncherWindow(
                 onError = Color.White,
             ),
         ) {
-            LauncherContent(
-                controller = controller,
-                icon = icon,
-                window = window,
-                mica = micaActive,
-                onMinimize = { windowState.isMinimized = true },
-                onClose = close,
-            )
+            CompositionLocalProvider(LocalUiLang provides lang) {
+                LauncherContent(
+                    controller = controller,
+                    icon = icon,
+                    window = window,
+                    mica = micaActive,
+                    onMinimize = { windowState.isMinimized = true },
+                    onClose = close,
+                )
+            }
         }
     }
 }
@@ -326,7 +330,7 @@ private fun FrameWindowScope.CaptionBar(
                 Image(painter = icon, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "GhostRun 路线编辑器",
+                    text = t("GhostRun 路线编辑器", "GhostRun Route Editor"),
                     color = MiuixTheme.colorScheme.onSurface,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
@@ -416,9 +420,9 @@ private fun ColumnScope.MainScreen(controller: LauncherController, icon: Painter
         ) {
             Text(
                 text = when (controller.phase) {
-                    LauncherPhase.Starting -> "正在启动…"
-                    LauncherPhase.Ready -> "打开编辑器"
-                    LauncherPhase.Failed -> "重试"
+                    LauncherPhase.Starting -> t("正在启动…", "Starting…")
+                    LauncherPhase.Ready -> t("打开编辑器", "Open editor")
+                    LauncherPhase.Failed -> t("重试", "Retry")
                 },
                 color = Color.White,
                 fontSize = 16.sp,
@@ -435,16 +439,16 @@ private fun ColumnScope.MainScreen(controller: LauncherController, icon: Painter
             // 三栏等宽，保证「设置」严格落在窗口正中，而不是被两边文案长度带偏。
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 LinkButton(
-                    text = if (controller.showLogs) "收起日志" else "查看日志",
+                    text = if (controller.showLogs) t("收起日志", "Hide logs") else t("查看日志", "View logs"),
                     onClick = { controller.showLogs = !controller.showLogs },
                 )
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                LinkButton(text = "设置", onClick = controller::openSettings)
+                LinkButton(text = t("设置", "Settings"), onClick = controller::openSettings)
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 LinkButton(
-                    text = if (controller.phase == LauncherPhase.Failed) "重启服务" else "退出",
+                    text = if (controller.phase == LauncherPhase.Failed) t("重启服务", "Restart service") else t("退出", "Quit"),
                     onClick = if (controller.phase == LauncherPhase.Failed) controller::restart else controller::quit,
                 )
             }
@@ -466,7 +470,7 @@ private fun ServiceCard(controller: LauncherController, icon: Painter) {
             Spacer(Modifier.width(12.dp))
             Column {
                 Text(
-                    text = "本地服务",
+                    text = t("本地服务", "Local service"),
                     color = MiuixTheme.colorScheme.onSurface,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
@@ -474,7 +478,7 @@ private fun ServiceCard(controller: LauncherController, icon: Painter) {
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "编辑器与 API 跑在这台电脑上",
+                    text = t("编辑器与 API 跑在这台电脑上", "Editor and API run on this computer"),
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
@@ -518,9 +522,9 @@ private fun StatusLine(controller: LauncherController) {
         LauncherPhase.Failed -> Bad
     }
     val statusText = when (controller.phase) {
-        LauncherPhase.Starting -> "正在启动服务…"
-        LauncherPhase.Ready -> "服务运行中"
-        LauncherPhase.Failed -> "启动失败"
+        LauncherPhase.Starting -> t("正在启动服务…", "Starting service…")
+        LauncherPhase.Ready -> t("服务运行中", "Service running")
+        LauncherPhase.Failed -> t("启动失败", "Failed to start")
     }
 
     Row(
@@ -538,20 +542,24 @@ private fun StatusLine(controller: LauncherController) {
         Spacer(Modifier.weight(1f))
         if (controller.phase == LauncherPhase.Ready && controller.webUrl.isNotBlank()) {
             LinkButton(
-                text = if (controller.copied) "已复制" else "复制链接",
+                text = if (controller.copied) t("已复制", "Copied") else t("复制链接", "Copy link"),
                 onClick = controller::copyUrl,
             )
         }
     }
 }
 
-private fun secondaryLine(controller: LauncherController): String = when (controller.phase) {
-    LauncherPhase.Starting -> "正在准备本地服务…"
-    LauncherPhase.Ready -> buildString {
-        append("API 127.0.0.1:${controller.apiPort}")
-        if (controller.portShifted) append(" · 端口被占，已自动换端口")
+@Composable
+private fun secondaryLine(controller: LauncherController): String {
+    val lang = uiLang()
+    return when (controller.phase) {
+        LauncherPhase.Starting -> tr(lang, "正在准备本地服务…", "Preparing local service…")
+        LauncherPhase.Ready -> buildString {
+            append("API 127.0.0.1:${controller.apiPort}")
+            if (controller.portShifted) append(tr(lang, " · 端口被占，已自动换端口", " · port busy, switched automatically"))
+        }
+        LauncherPhase.Failed -> controller.errorMessage ?: tr(lang, "未知错误", "Unknown error")
     }
-    LauncherPhase.Failed -> controller.errorMessage ?: "未知错误"
 }
 
 /** 未配置 Key 的提示卡：仍是一张卡片，只是文字用警告色。 */
@@ -567,14 +575,14 @@ private fun KeyWarningCard(onClick: () -> Unit) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(Warn))
             Spacer(Modifier.width(10.dp))
             Text(
-                text = "未配置高德 Key，地图不可用",
+                text = t("未配置高德 Key，地图不可用", "AMap key missing — map unavailable"),
                 color = Warn,
                 fontSize = 13.sp,
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "去设置 ›",
+                text = t("去设置 ›", "Open settings ›"),
                 color = Warn,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
@@ -599,7 +607,7 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "设置",
+                text = t("设置", "Settings"),
                 color = MiuixTheme.colorScheme.onSurface,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Medium,
@@ -609,7 +617,7 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
             }
             if (controller.portsDirty) {
                 Text(
-                    "端口待生效",
+                    t("端口待生效", "Port pending"),
                     color = Warn,
                     fontSize = 12.sp,
                     modifier = Modifier.align(Alignment.CenterEnd).padding(end = 6.dp),
@@ -621,7 +629,7 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
         ) {
             SmallTitle(
-                text = "服务端口",
+                text = t("界面语言", "Language"),
                 textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 insideMargin = PaddingValues(start = 4.dp, top = 12.dp, bottom = 6.dp),
             )
@@ -631,7 +639,48 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
                 insideMargin = PaddingValues(0.dp),
                 colors = CardDefaults.defaultColors(),
             ) {
-                SettingRow(label = "API 端口") {
+                LanguageRow(
+                    title = t("跟随系统", "Follow system"),
+                    description = t("按系统显示语言自动选择", "Use the system display language"),
+                    selected = controller.settings.language == "system",
+                    onSelect = { controller.setLanguage("system") },
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 16.dp),
+                    thickness = 1.dp,
+                    color = MiuixTheme.colorScheme.dividerLine,
+                )
+                LanguageRow(
+                    title = "简体中文",
+                    description = t("启动器与编辑器全部中文", "Chinese for the launcher and editor"),
+                    selected = controller.settings.language == "zh",
+                    onSelect = { controller.setLanguage("zh") },
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 16.dp),
+                    thickness = 1.dp,
+                    color = MiuixTheme.colorScheme.dividerLine,
+                )
+                LanguageRow(
+                    title = "English",
+                    description = t("启动器与编辑器全部英文", "English for the launcher and editor"),
+                    selected = controller.settings.language == "en",
+                    onSelect = { controller.setLanguage("en") },
+                )
+            }
+
+            SmallTitle(
+                text = t("服务端口", "Service ports"),
+                textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
+            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                insideMargin = PaddingValues(0.dp),
+                colors = CardDefaults.defaultColors(),
+            ) {
+                SettingRow(label = t("API 端口", "API port")) {
                     PortField(controller.settings.apiPort, controller::updateApiPort)
                 }
                 HorizontalDivider(
@@ -639,13 +688,13 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
                     thickness = 1.dp,
                     color = MiuixTheme.colorScheme.dividerLine,
                 )
-                SettingRow(label = "Web 端口") {
+                SettingRow(label = t("Web 端口", "Web port")) {
                     PortField(controller.settings.webPort, controller::updateWebPort)
                 }
             }
 
             SmallTitle(
-                text = "启动与关闭",
+                text = t("启动与关闭", "Startup & closing"),
                 textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
             )
@@ -656,11 +705,11 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
                 colors = CardDefaults.defaultColors(),
             ) {
                 SwitchRow(
-                    title = "开机自启",
+                    title = t("开机自启", "Launch at startup"),
                     description = if (AutoStart.isSupported) {
-                        "登录系统后自动启动启动器"
+                        t("登录系统后自动启动启动器", "Start the launcher after you sign in")
                     } else {
-                        "仅安装版可用，开发模式下不可开启"
+                        t("仅安装版可用，开发模式下不可开启", "Installed build only (unavailable in dev mode)")
                     },
                     checked = controller.settings.autoStart,
                     enabled = AutoStart.isSupported,
@@ -672,8 +721,8 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
                     color = MiuixTheme.colorScheme.dividerLine,
                 )
                 SwitchRow(
-                    title = "关窗收进托盘",
-                    description = "关闭窗口时收进托盘，而不是退出进程",
+                    title = t("关窗收进托盘", "Close to tray"),
+                    description = t("关闭窗口时收进托盘，而不是退出进程", "Hide to tray instead of quitting"),
                     checked = controller.settings.closeToTray,
                     enabled = isTraySupported,
                     onCheckedChange = controller::setCloseToTray,
@@ -681,7 +730,7 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
             }
 
             SmallTitle(
-                text = "高德地图",
+                text = t("高德地图", "AMap"),
                 textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
             )
@@ -694,7 +743,7 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
                 KeyField(
                     label = "Web Key",
                     value = controller.settings.amapKey,
-                    placeholder = "高德 Web端(JS API) Key",
+                    placeholder = t("高德 Web端(JS API) Key", "AMap Web (JS API) key"),
                     onValue = controller::updateAmapKey,
                 )
                 HorizontalDivider(
@@ -703,14 +752,17 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
                     color = MiuixTheme.colorScheme.dividerLine,
                 )
                 KeyField(
-                    label = "安全密钥",
+                    label = t("安全密钥", "Security code"),
                     value = controller.settings.amapSecurityJsCode,
                     placeholder = "securityJsCode",
                     onValue = controller::updateAmapSecurityJsCode,
                 )
             }
             Text(
-                text = "在高德开放平台创建「Web端(JS API)」类型 Key，两项都填完保存后重启服务生效；地图必须联网。",
+                text = t(
+                    "在高德开放平台创建「Web端(JS API)」类型 Key，两项都填完保存后重启服务生效；地图必须联网。",
+                    "Create a Web (JS API) key in the AMap console. Fill both fields, save, then restart the service. The map needs network access.",
+                ),
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
@@ -718,7 +770,7 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
             )
 
             SmallTitle(
-                text = "备份与恢复",
+                text = t("备份与恢复", "Backup & restore"),
                 textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
             )
@@ -729,8 +781,8 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
                 colors = CardDefaults.defaultColors(),
             ) {
                 BackupRow(
-                    title = "导出备份",
-                    subtitle = "启动器设置与路线库导出为 JSON 文件",
+                    title = t("导出备份", "Export backup"),
+                    subtitle = t("启动器设置与路线库导出为 JSON 文件", "Export launcher settings and routes as a JSON file"),
                     onClick = { controller.exportBackup(window) },
                 )
                 HorizontalDivider(
@@ -739,13 +791,16 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
                     color = MiuixTheme.colorScheme.dividerLine,
                 )
                 BackupRow(
-                    title = "从备份恢复",
-                    subtitle = "选择备份文件，挑选要恢复的内容",
+                    title = t("从备份恢复", "Restore from backup"),
+                    subtitle = t("选择备份文件，挑选要恢复的内容", "Pick a backup file, then choose what to restore"),
                     onClick = { controller.chooseBackupToRestore(window) },
                 )
             }
             Text(
-                text = "备份不包含高德 Key / 安全密钥；恢复后设置立即生效，路线库整包替换。",
+                text = t(
+                    "备份不包含高德 Key / 安全密钥；恢复后设置立即生效，路线库整包替换。",
+                    "Backups exclude the AMap key and security code. Settings apply immediately; routes are replaced wholesale.",
+                ),
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
@@ -753,7 +808,7 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
             )
 
             SmallTitle(
-                text = "重置",
+                text = t("重置", "Reset"),
                 textColor = MiuixTheme.colorScheme.primary,
                 insideMargin = PaddingValues(start = 4.dp, top = 4.dp, bottom = 6.dp),
             )
@@ -764,8 +819,8 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
                 colors = CardDefaults.defaultColors(),
             ) {
                 BackupRow(
-                    title = "重置设置",
-                    subtitle = "只恢复默认端口与启动项，路线库不动",
+                    title = t("重置设置", "Reset settings"),
+                    subtitle = t("只恢复默认端口与启动项，路线库不动", "Restore default ports and startup options; keep routes"),
                     onClick = controller::askResetSettings,
                 )
                 HorizontalDivider(
@@ -774,14 +829,17 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
                     color = MiuixTheme.colorScheme.dividerLine,
                 )
                 BackupRow(
-                    title = "清除全部本地数据",
-                    subtitle = "设置、路线库与运行时高德配置都清除",
+                    title = t("清除全部本地数据", "Clear all local data"),
+                    subtitle = t("设置、路线库与运行时高德配置都清除", "Remove settings, routes, and runtime AMap config"),
                     danger = true,
                     onClick = controller::askClearAllData,
                 )
             }
             Text(
-                text = "重置保留路线库与高德 Key；清除不可撤销，建议先导出备份。",
+                text = t(
+                    "重置保留路线库与高德 Key；清除不可撤销，建议先导出备份。",
+                    "Reset keeps routes and the AMap key. Clearing cannot be undone — export a backup first.",
+                ),
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
@@ -790,7 +848,10 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
 
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "端口被占用时自动往后找空闲端口；开机自启仅在安装版可用。",
+                text = t(
+                    "端口被占用时自动往后找空闲端口；开机自启仅在安装版可用。",
+                    "Ports shift automatically when busy. Launch at startup works in the installed build only.",
+                ),
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
@@ -815,10 +876,10 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LinkButton(text = "重启服务", onClick = controller::restart)
+            LinkButton(text = t("重启服务", "Restart service"), onClick = controller::restart)
             Spacer(Modifier.width(28.dp))
             LinkButton(
-                text = "查看日志",
+                text = t("查看日志", "View logs"),
                 onClick = {
                     controller.showLogs = true
                     controller.closeSettings()
@@ -877,6 +938,51 @@ private fun SwitchRow(
             onCheckedChange = onCheckedChange,
             enabled = enabled,
         )
+    }
+}
+
+/** 语言单选项：左侧圆点，右侧标题 + 说明；和 OOBE 的语言页同一套视觉。 */
+@Composable
+private fun LanguageRow(
+    title: String,
+    description: String,
+    selected: Boolean,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .border(1.dp, if (selected) Accent else PanelBorder, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(Accent))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = MiuixTheme.colorScheme.onSurface,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = description,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+        }
     }
 }
 
@@ -1057,28 +1163,33 @@ private fun ColumnScope.RestorePreviewContent(
     controller: LauncherController,
 ) {
     Text(
-        text = "恢复备份",
+        text = t("恢复备份", "Restore backup"),
         color = MiuixTheme.colorScheme.onSurface,
         fontSize = 17.sp,
         fontWeight = FontWeight.Medium,
     )
     Spacer(Modifier.height(8.dp))
     Text(
-        text = "文件：${preview.fileName}",
+        text = t("文件：${preview.fileName}", "File: ${preview.fileName}"),
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         fontSize = 12.sp,
         lineHeight = 17.sp,
     )
     Text(
-        text = "导出时间：${formatBackupTime(preview.backup.createdAt)}" +
+        text = t("导出时间：", "Exported: ") + formatBackupTime(preview.backup.createdAt, uiLang()) +
             if (preview.backup.appVersion.isBlank()) "" else " · v${preview.backup.appVersion}",
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         fontSize = 12.sp,
         lineHeight = 17.sp,
     )
     Text(
-        text = "内容：${preview.backup.library.tracks.size} 条路线 · " +
+        text = t("内容：", "Contents: ") + t(
+            "${preview.backup.library.tracks.size} 条路线",
+            "${preview.backup.library.tracks.size} routes",
+        ) + " · " + t(
             "${EditorBackupStore.desktopSettingCount(preview.backup)} 项桌面设置",
+            "${EditorBackupStore.desktopSettingCount(preview.backup)} desktop settings",
+        ),
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         fontSize = 12.sp,
         lineHeight = 17.sp,
@@ -1086,15 +1197,15 @@ private fun ColumnScope.RestorePreviewContent(
 
     Spacer(Modifier.height(12.dp))
     SwitchRow(
-        title = "设置",
-        description = "端口、开机自启、关窗收进托盘",
+        title = t("设置", "Settings"),
+        description = t("端口、开机自启、关窗收进托盘", "Ports, launch at startup, close to tray"),
         checked = preview.restoreSettings,
         enabled = true,
         onCheckedChange = controller::setRestoreSettings,
     )
     SwitchRow(
-        title = "路线库",
-        description = "整体替换本机 tracks 目录里的路线",
+        title = t("路线库", "Routes"),
+        description = t("整体替换本机 tracks 目录里的路线", "Replace every route in the local tracks folder"),
         checked = preview.restoreTracks,
         enabled = true,
         onCheckedChange = controller::setRestoreTracks,
@@ -1116,7 +1227,7 @@ private fun ColumnScope.RestorePreviewContent(
             insideMargin = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
             colors = ButtonDefaults.buttonColorsPrimary(),
         ) {
-            Text("恢复", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(t("恢复", "Restore"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -1125,7 +1236,7 @@ private fun ColumnScope.RestorePreviewContent(
 private fun ColumnScope.ConfirmBackupContent(kind: BackupConfirmKind, controller: LauncherController) {
     val clear = kind == BackupConfirmKind.ClearAllData
     Text(
-        text = if (clear) "清除全部本地数据？" else "重置设置？",
+        text = if (clear) t("清除全部本地数据？", "Clear all local data?") else t("重置设置？", "Reset settings?"),
         color = MiuixTheme.colorScheme.onSurface,
         fontSize = 17.sp,
         fontWeight = FontWeight.Medium,
@@ -1133,9 +1244,15 @@ private fun ColumnScope.ConfirmBackupContent(kind: BackupConfirmKind, controller
     Spacer(Modifier.height(8.dp))
     Text(
         text = if (clear) {
-            "设置、路线库与运行时高德配置都会删除，且无法撤销。建议先导出备份。"
+            t(
+                "设置、路线库与运行时高德配置都会删除，且无法撤销。建议先导出备份。",
+                "Settings, routes, and runtime AMap config will be deleted permanently. Export a backup first.",
+            )
         } else {
-            "端口与启动项恢复默认；路线库与高德 Key 保留。"
+            t(
+                "端口与启动项恢复默认；路线库与高德 Key 保留。",
+                "Ports and startup options return to defaults; routes and the AMap key are kept.",
+            )
         },
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         fontSize = 13.sp,
@@ -1152,7 +1269,7 @@ private fun ColumnScope.ConfirmBackupContent(kind: BackupConfirmKind, controller
         Spacer(Modifier.width(10.dp))
         if (clear) {
             TextButton(
-                text = "清除",
+                text = t("清除", "Clear"),
                 onClick = controller::confirmClearAllData,
                 minWidth = 0.dp,
                 minHeight = 40.dp,
@@ -1172,7 +1289,7 @@ private fun ColumnScope.ConfirmBackupContent(kind: BackupConfirmKind, controller
                 insideMargin = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                 colors = ButtonDefaults.buttonColorsPrimary(),
             ) {
-                Text("重置", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(t("重置", "Reset"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -1205,7 +1322,7 @@ private fun ColumnScope.MessageContent(dialog: BackupDialog.Message, controller:
             insideMargin = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
             colors = ButtonDefaults.buttonColorsPrimary(),
         ) {
-            Text("知道了", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(t("知道了", "Got it"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -1213,7 +1330,7 @@ private fun ColumnScope.MessageContent(dialog: BackupDialog.Message, controller:
 @Composable
 private fun DialogCancelButton(onClick: () -> Unit) {
     TextButton(
-        text = "取消",
+        text = t("取消", "Cancel"),
         onClick = onClick,
         minWidth = 0.dp,
         minHeight = 40.dp,
@@ -1227,9 +1344,9 @@ private fun DialogCancelButton(onClick: () -> Unit) {
     )
 }
 
-private fun formatBackupTime(createdAt: Long): String =
+private fun formatBackupTime(createdAt: Long, lang: UiLang): String =
     if (createdAt <= 0L) {
-        "未知"
+        tr(lang, "未知", "Unknown")
     } else {
         SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(createdAt))
     }
@@ -1263,7 +1380,7 @@ private fun LogPanel(logs: List<String>, modifier: Modifier = Modifier) {
             .verticalScroll(scroll),
     ) {
         Text(
-            text = "运行日志",
+            text = t("运行日志", "Runtime log"),
             color = MiuixTheme.colorScheme.onSurfaceSecondary,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,

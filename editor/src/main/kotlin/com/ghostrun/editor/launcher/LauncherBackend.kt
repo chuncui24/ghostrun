@@ -58,10 +58,11 @@ object LauncherBackend {
         val home = resolveHome()
         val frontendDir = File(home, "editor/frontend")
 
+        val lang = UiLang.resolve(settings.language)
         log("home      = ${home.absolutePath}")
         log("frontend  = ${frontendDir.absolutePath}")
         if (!frontendDir.exists()) {
-            throw IllegalStateException("找不到前端目录 ${frontendDir.absolutePath}（可用 -Dghostrun.home 指定根目录）")
+            throw IllegalStateException(tr(lang, "找不到前端目录 ${frontendDir.absolutePath}（可用 -Dghostrun.home 指定根目录）", "Frontend folder not found: ${frontendDir.absolutePath} (set -Dghostrun.home)") )
         }
 
         // 安装版数据在系统用户目录（Windows %LOCALAPPDATA%\GhostRun\data，Linux ~/.local/share/GhostRun/data），升级/卸载不碰用户路线
@@ -75,9 +76,9 @@ object LauncherBackend {
             securityJsCode = settings.amapSecurityJsCode.trim().ifBlank { fileCfg.securityJsCode },
         )
         val keyConfigured = cfg.isComplete()
-        log("amap key  = " + if (keyConfigured) "***${cfg.key.takeLast(4)}" else "(未配置)")
+        log("amap key  = " + if (keyConfigured) "***${cfg.key.takeLast(4)}" else tr(lang, "(未配置)", "(not set)"))
         if (!keyConfigured) {
-            log("警告：未配置 AMAP_WEB_KEY / AMAP_WEB_SECURITY_CODE，地图将不可用")
+            log(tr(lang, "警告：未配置 AMAP_WEB_KEY / AMAP_WEB_SECURITY_CODE，地图将不可用", "Warning: AMAP_WEB_KEY / AMAP_WEB_SECURITY_CODE not set — the map will be unavailable"))
         }
 
         val apiPort = findFreePort(settings.apiPort)
@@ -99,7 +100,7 @@ object LauncherBackend {
                     "window.__ghostrunToken = '$token';\n",
                 Charsets.UTF_8,
             )
-        }.onFailure { log("写 config.js 失败：${it.message ?: it.javaClass.simpleName}") }
+        }.onFailure { log(tr(lang, "写 config.js 失败：${it.message ?: it.javaClass.simpleName}", "Failed to write config.js: ${it.message ?: it.javaClass.simpleName}")) }
 
         val webPort = findFreePort(settings.webPort, avoid = apiPort)
         val webServer = HttpServer.create(InetSocketAddress("127.0.0.1", webPort), 0)
@@ -150,18 +151,18 @@ object LauncherBackend {
     }
 
     /** 用系统默认浏览器打开 [url]；失败时带上原因，方便在启动器里直接显示。 */
-    fun openBrowser(url: String): OpenResult {
-        if (url.isBlank()) return OpenResult.Failed("地址为空")
+    fun openBrowser(url: String, lang: UiLang = UiLang.Zh): OpenResult {
+        if (url.isBlank()) return OpenResult.Failed(tr(lang, "地址为空", "Empty URL"))
         val errors = mutableListOf<String>()
 
         // 1) AWT Desktop（跨平台首选）
         try {
             if (GraphicsEnvironment.isHeadless()) {
-                errors += "headless 环境"
+                errors += tr(lang, "headless 环境", "headless environment")
             } else if (!Desktop.isDesktopSupported()) {
-                errors += "Desktop API 不可用"
+                errors += tr(lang, "Desktop API 不可用", "Desktop API unavailable")
             } else if (!Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-                errors += "系统不支持 BROWSE"
+                errors += tr(lang, "系统不支持 BROWSE", "BROWSE action unsupported")
             } else {
                 Desktop.getDesktop().browse(URI(url))
                 return OpenResult.Ok
@@ -181,7 +182,7 @@ object LauncherBackend {
             val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
             val finished = p.waitFor(900, TimeUnit.MILLISECONDS)
             if (!finished || p.exitValue() == 0) return OpenResult.Ok
-            errors += "系统命令退出码 ${p.exitValue()}"
+            errors += tr(lang, "系统命令退出码 ${p.exitValue()}", "system command exit code ${p.exitValue()}")
         } catch (t: Throwable) {
             errors += "系统命令: ${t.message ?: t.javaClass.simpleName}"
         }

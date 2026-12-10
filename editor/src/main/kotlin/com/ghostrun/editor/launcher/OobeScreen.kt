@@ -66,9 +66,6 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private enum class Scene { Welcome, Step, Done }
-private enum class Lang { Zh, En }
-
-private fun tr(lang: Lang, zh: String, en: String): String = if (lang == Lang.En) en else zh
 
 private class FormState(initial: LauncherSettings) {
     var languageIndex by mutableStateOf(
@@ -261,12 +258,12 @@ fun OobeScreen(
     }
 
     val lang = when (form.languageIndex) {
-        0 -> systemLang()
-        1 -> Lang.Zh
-        else -> Lang.En
+        0 -> systemUiLang()
+        1 -> UiLang.Zh
+        else -> UiLang.En
     }
 
-    CompositionLocalProvider(LocalForm provides form, LocalLang provides lang) {
+    CompositionLocalProvider(LocalForm provides form, LocalUiLang provides lang) {
         Box(
             Modifier
                 .size(420.dp, 640.dp)
@@ -556,7 +553,7 @@ private fun StepCrossfade(step: Int) {
 
 @Composable
 private fun StepPage(step: Int, modifier: Modifier = Modifier) {
-    val lang = LocalLang.current
+    val lang = LocalUiLang.current
     val title = when (step) {
         2 -> tr(lang, "语言设置", "Language")
         3 -> tr(lang, "免责声明", "Disclaimer")
@@ -604,7 +601,7 @@ private fun StepPage(step: Int, modifier: Modifier = Modifier) {
 @Composable
 private fun ColumnScope.LanguagePage() {
     val form = LocalForm.current
-    val lang = LocalLang.current
+    val lang = LocalUiLang.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 18.dp,
@@ -616,7 +613,7 @@ private fun ColumnScope.LanguagePage() {
             description = tr(
                 lang,
                 "使用系统显示语言（当前为简体中文）",
-                "Use the system display language (currently ${if (systemLang() == Lang.Zh) "Simplified Chinese" else "English"})",
+                "Use the system display language (currently ${if (systemUiLang() == UiLang.Zh) "Simplified Chinese" else "English"})",
             ),
             selected = form.languageIndex == 0,
             onSelect = { form.languageIndex = 0 },
@@ -690,7 +687,7 @@ private fun LanguageOptionRow(
 @Composable
 private fun ColumnScope.DisclaimerPage() {
     val form = LocalForm.current
-    val lang = LocalLang.current
+    val lang = LocalUiLang.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 18.dp,
@@ -743,7 +740,7 @@ private fun ColumnScope.DisclaimerPage() {
 @Composable
 private fun ColumnScope.BasicsPage() {
     val form = LocalForm.current
-    val lang = LocalLang.current
+    val lang = LocalUiLang.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 18.dp,
@@ -795,7 +792,7 @@ private fun ColumnScope.BasicsPage() {
 @Composable
 private fun ColumnScope.AmapPage() {
     val form = LocalForm.current
-    val lang = LocalLang.current
+    val lang = LocalUiLang.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 18.dp,
@@ -861,12 +858,8 @@ private fun ColumnScope.AmapPage() {
 }
 
 // 简单地把表单塞进 CompositionLocal，避免每个页面都写一长串参数。
-private fun systemLang(): Lang =
-    if (java.util.Locale.getDefault().language.startsWith("zh")) Lang.Zh else Lang.En
-
 private val LocalForm = androidx.compose.runtime.staticCompositionLocalOf<FormState> {
     error("form not provided")
 }
 
-private val LocalLang = androidx.compose.runtime.staticCompositionLocalOf { Lang.Zh }
 

@@ -82,7 +82,9 @@ class EditorApiServer(
                 exchange.responseHeaders.add("Vary", "Origin")
             }
             exchange.responseHeaders.add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-            exchange.responseHeaders.add("Access-Control-Allow-Headers", "Content-Type")
+            // 前端每个请求都带 X-GhostRun-Token，跨端口取 API 时浏览器会先发预检；
+            // 这里不放行这个头，预检就会失败、前端所有请求都变成 Failed to fetch。
+            exchange.responseHeaders.add("Access-Control-Allow-Headers", "Content-Type, X-GhostRun-Token")
 
             if (exchange.requestMethod.equals("OPTIONS", ignoreCase = true)) {
                 exchange.sendResponseHeaders(204, -1)
