@@ -37,8 +37,8 @@
 ## 获取
 
 - **自己构建**（推荐）：见下方[快速开始](#快速开始)；Android APK 在 `app/build/outputs/apk/release/`，桌面编辑器在 `editor/build/jpackage/GhostRunEditor/`。
-- **Release 页**：最新正式版在 [Releases](https://github.com/chuncui24/ghostrun/releases)。同一次 Release 同时提供 Android APK（`GhostRun-<版本>-arm64-v8a.apk`）、Windows 编辑器（`GhostRunEditor-<版本>-win-x64.zip`）和 Linux 编辑器（`GhostRunEditor-<版本>-linux-x64.tar.gz`），附 `SHA256SUMS.txt`。
-- **CI 产物**：GitHub → Actions → `Android Build` / `Desktop Editor Build` 最近一次成功运行，下载 `ghostrun-release-arm64`（Release APK）、`ghostrun-editor-windows` 或 `ghostrun-editor-linux`（编辑器产物，Linux 为 tar.gz）。
+- **Release 页**：最新正式版在 [Releases](https://github.com/chuncui24/ghostrun/releases)。同一次 Release 同时提供 Android APK（`GhostRun-<版本>-arm64-v8a.apk`）、Windows 编辑器（`GhostRunEditor-<版本>-win-x64.zip` 与 `GhostRunEditor-<版本>-win-arm64.zip`）和 Linux 编辑器（`GhostRunEditor-<版本>-linux-x64.tar.gz`），附 `SHA256SUMS.txt`。
+- **CI 产物**：GitHub → Actions → `Android Build` / `Desktop Editor Build` 最近一次成功运行，下载 `ghostrun-release-arm64`（Release APK）、`ghostrun-editor-windows` / `ghostrun-editor-windows-arm64` 或 `ghostrun-editor-linux`（编辑器产物，Linux 为 tar.gz）。
 
 Android 对外只发 **release arm64-v8a**，不再发 debug 包；桌面端只发 app-image 绿色包。
 
@@ -51,9 +51,9 @@ Android 对外只发 **release arm64-v8a**，不再发 debug 包；桌面端只�
 | JDK | 21（**不要用 25**：Gradle 9.3.1 启动器 / AGP 9.1.1 会在版本解析上报错） |
 | Android SDK | platform 37 + build-tools 36.x |
 | Gradle | 9.3.1（wrapper 已带，指向腾讯镜像） |
-| 桌面端 | Windows 10+ / Linux x64（X11 或 XWayland） |
+| 桌面端 | Windows 10/11 x64 或 Windows on ARM（ARM64）/ Linux x64（X11 或 XWayland） |
 
-`build.cmd` 是 Windows 入口；Linux / macOS 用 `./gradlew`。`editor` 是纯 JVM 本地服务 + 浏览器前端，任何平台都能跑；`jpackage` 打包支持 Windows 和 Linux（各自在本平台执行，不能跨平台打包）。
+`build.cmd` 是 Windows 入口；Linux / macOS 用 `./gradlew`。`editor` 是纯 JVM 本地服务 + 浏览器前端，任何平台都能跑；`jpackage` 打包支持 Windows（x64 / ARM64）和 Linux（各自在本平台执行，不能跨平台打包）。
 
 > [!IMPORTANT]
 > `gradle.properties` 里钉死了维护者本机的 Windows JDK 路径（`D:/AndroidToolchain/jdk21`）。Linux / macOS 跑 `./gradlew` 必须加 `-Dorg.gradle.java.home="$JAVA_HOME"`，否则会找不到该路径。CI 已统一用这个参数覆盖。
@@ -135,11 +135,11 @@ Linux：
 | Workflow | 触发 | 内容 | 产物 |
 |---|---|---|---|
 | `android-build.yml` | `app/**`、`keystore/**` 或 Android 相关 Gradle 改动 | `:core:manualTest` + `:app:assembleRelease` | `ghostrun-release-arm64` |
-| `desktop-build.yml` | `editor/**` 或桌面相关 Gradle 改动 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor` / `:editor:packageEditorLinux` | `ghostrun-editor-windows` / `ghostrun-editor-linux` |
+| `desktop-build.yml` | `editor/**` 或桌面相关 Gradle 改动 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor` / `:editor:packageEditorLinux` | `ghostrun-editor-windows` / `ghostrun-editor-windows-arm64` / `ghostrun-editor-linux` |
 | `auto-release.yml` | PR 合入 `main` | 判断是否有可发版改动、patch +1、推 `vX.Y.Z` tag、dispatch `release.yml` | — |
-| `release.yml` | `v*` tag 或手动 dispatch | 构建 Android APK + Windows / Linux 编辑器，合成**一个** GitHub Release；更新日志按 Android / 桌面端（Windows、Linux）分开，并把 README 版本号回写成该版本 | GitHub Release |
+| `release.yml` | `v*` tag 或手动 dispatch | 构建 Android APK + Windows x64/ARM64 与 Linux 编辑器，合成**一个** GitHub Release；更新日志按 Android / 桌面端（Windows、Linux）分开，并把 README 版本号回写成该版本 | GitHub Release |
 
-`core/**` 与根 Gradle 配置各端共用，改动时两个编译 workflow 都会跑（桌面端在 `windows-latest` / `ubuntu-latest` 两个 job 上分别打包）。纯文档改动（`*.md`、`docs/`、`study/`）不触发编译，也不会发版。高德 Key 从仓库 Secrets 注入：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`；未配置时为空字符串，构建照常、地图不可用。
+`core/**` 与根 Gradle 配置各端共用，改动时两个编译 workflow 都会跑（桌面端在 `windows-latest` / `windows-11-arm` / `ubuntu-latest` 三个 job 上分别打包）。纯文档改动（`*.md`、`docs/`、`study/`）不触发编译，也不会发版。高德 Key 从仓库 Secrets 注入：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`；未配置时为空字符串，构建照常、地图不可用。
 
 发版默认自动：PR 合入 `main` 后，只要改到 `app/`、`editor/`、`core/` 任一端，就整体发一个 `vX.Y.Z` Release——Android 与桌面端（Windows、Linux）产物在同一个 Release 里，不再分多个发。README 的版本徽章与「当前版本」行由 `release.yml` 自动回写。手动补发用 `scripts/release.ps1 <版本>`（Linux 上也可直接打 tag）。完整流程、tag 规则和一次性配置见 [docs/release.md](./docs/release.md)。
 
@@ -166,6 +166,7 @@ Linux：
 - 仅支持 **Android 12+**（`minSdk 31`）；注入与心率拦截依赖 **root / LSPosed**，部分能力需真机验证。
 - `editor` 的 Linux 包依赖 X11 / XWayland 与 `libGL`（见「路线编辑器」）；GNOME 没有传统托盘时「关窗收进托盘」会置灰，属预期降级。
 - 桌面端不能交叉打包：Windows 包在 Windows 上打，Linux 包在 Linux 上打。
+- Windows 包分 x64 / ARM64 两种：**Windows on ARM（Snapdragon X 系列、Windows 11 26H1 ARM64 设备）必须下 `win-arm64`**；x64 包在纯 ARM64 系统上会在启动器阶段报 `Failed to launch JVM`（issue #96）。
 - Android 对外只发 arm64-v8a；需要 v7a 可自行跑 `build.cmd release`（Windows，双 ABI）或 `./gradlew :app:assembleRelease`（双 ABI）。
 - 地图与搜索需要自备高德 Key；Key 绑包名 + SHA1，换签名后要重新申请。
 

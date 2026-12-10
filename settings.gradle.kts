@@ -58,7 +58,14 @@ dependencyResolutionManagement {
 
 rootProject.name = "GhostRun"
 
-include(":app")
+// 只构建桌面端时跳过 :app：GitHub 的 windows-11-arm runner 不预装 Android SDK，
+// 但 AGP 在配置阶段就要求 sdk.dir，哪怕只跑 :editor:packageEditor 也会失败。
+//   ./gradlew :editor:packageEditor -Pghostrun.editorOnly=true
+// 普通构建 / 发版不传这个参数，行为不变。
+val editorOnly = providers.gradleProperty("ghostrun.editorOnly").orNull?.toBoolean() ?: false
+if (!editorOnly) {
+    include(":app")
+}
 include(":core")
 include(":editor")
 

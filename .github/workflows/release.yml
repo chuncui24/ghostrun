@@ -7,6 +7,7 @@
 # 产物（同一个 GitHub Release）：
 #   GhostRun-<version>-arm64-v8a.apk
 #   GhostRunEditor-<version>-win-x64.zip
+#   GhostRunEditor-<version>-win-arm64.zip
 #   GhostRunEditor-<version>-linux-x64.tar.gz
 #   SHA256SUMS.txt
 #
@@ -207,6 +208,84 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Windows on ARM（Snapdragon X 系列 / Windows 11 26H1）必须用原生 ARM64 包：
+  # x64 的 jpackage 启动器在纯 ARM64 系统上会直接弹「Failed to launch JVM」（issue #96）。
+  # GitHub 的 windows-11-arm runner 不预装 Android SDK，因此用 editorOnly 跳过 :app。
+  windows-arm64:
+    name: Build Windows ARM64 editor app-image
+    needs: meta
+    runs-on: windows-11-arm
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+
+      - name: Set up Microsoft OpenJDK 21 (ARM64)
+        shell: pwsh
+        run: |
+          # Temurin 21 的 Windows ARM64 目前仍停在 21.0.12（未包含 2026-11 的安全更新）；
+          # Microsoft Build of OpenJDK 21.0.13.1 有原生 windows-aarch64 包，且带 jmods，jpackage 可用。
+          $zip = Join-Path $env:RUNNER_TEMP "jdk21-arm64.zip"
+          $dir = Join-Path $env:RUNNER_TEMP "jdk21-arm64"
+          Invoke-WebRequest -Uri "https://aka.ms/download-jdk/microsoft-jdk-21.0.13.1-windows-aarch64.zip" -OutFile $zip
+          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $jdkHome = (Get-ChildItem -LiteralPath $dir -Directory | Select-Object -First 1).FullName
+          "JAVA_HOME=$jdkHome" | Out-File -Encoding utf8 -Append $env:GITHUB_ENV
+          "$jdkHome\bin" | Out-File -Encoding utf8 -Append $env:GITHUB_PATH
+          & "$jdkHome\bin\java.exe" -version
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Package ARM64 app-image + zip
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          APP_VERSION: ${{ needs.meta.outputs.core }}
+        run: |
+          ./gradlew :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editorOnly=true" "-Pghostrun.editor.version=$env:APP_VERSION" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+
+          $src = "editor/build/jpackage/GhostRunEditor"
+          if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
+
+          # 确认产物真的是 ARM64：jvm.dll 的 PE Machine 必须是 0xAA64（ARM64）。
+          $jvm = Join-Path $src "runtime\bin\server\jvm.dll"
+          if (-not (Test-Path $jvm)) { throw "ARM64 runtime missing jvm.dll: $jvm" }
+          $bytes = [System.IO.File]::ReadAllBytes($jvm)
+          $pe = [BitConverter]::ToUInt32($bytes, 0x3C)
+          $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+          if ($machine -ne 0xAA64) { throw ("jvm.dll is not ARM64: PE Machine=0x{0:X4}" -f $machine) }
+
+          # 冒烟测试：能在 ARM64 runner 上拉起 JVM 并保持运行，才继续打包。
+          $p = Start-Process -FilePath (Join-Path $src "GhostRunEditor.exe") -PassThru
+          Start-Sleep -Seconds 10
+          if ($p.HasExited) { throw "ARM64 launcher exited early: code=$($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+
+          $name = "GhostRunEditor-$env:VERSION-win-arm64"
+          $dist = Join-Path (Get-Location) "dist"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+
+          $target = Join-Path $dist $name
+          if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+          Copy-Item -LiteralPath $src -Destination $target -Recurse
+
+          Compress-Archive -LiteralPath $target -DestinationPath (Join-Path $dist "$name.zip") -CompressionLevel Optimal
+          Remove-Item -Recurse -Force $target
+
+          Get-ChildItem -LiteralPath $dist | Select-Object Name, Length
+
+      - name: Upload ARM64 editor artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ghostrun-windows-arm64-release
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 1
+
   linux:
     name: Build Linux editor app-image
     needs: meta
@@ -260,7 +339,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release + sync README
-    needs: [ meta, android, windows, linux ]
+    needs: [ meta, android, windows, windows-arm64, linux ]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout main (for README + tags)
@@ -279,6 +358,12 @@ jobs:
         uses: actions/download-artifact@v6
         with:
           name: ghostrun-windows-release
+          path: dist
+
+      - name: Download Windows ARM64 artifact
+        uses: actions/download-artifact@v6
+        with:
+          name: ghostrun-windows-arm64-release
           path: dist
 
       - name: Download Linux artifact
@@ -421,3 +506,4 @@ jobs:
           done
           echo "::error::README 同步推送失败（检查 main 分支保护是否允许 GitHub Actions 推送）"
           exit 1
+
