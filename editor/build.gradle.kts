@@ -107,6 +107,67 @@ configurations.named("runtimeClasspath") {
 //   可用 -Pghostrun.jpackage.wix=<WiX bin 目录> 指定）。
 // 已知限制：jpackage 在非 ASCII 路径（本工作区含「折腾」）下报「目标目录不可写」，
 //   此类环境请设 -Dghostrun.jpackage.dest=<ASCII 目录>，或在纯 ASCII 路径的检出/CI 上打包。
+// ---- jpackage 用哪份 JDK（issue #107） ----
+// jpackage 用它自己那份 JDK 生成 runtime：直接取 System.getProperty("java.home") 时，
+// 只要 Gradle daemon 跑在 JDK25/17 上，产物 runtime 就会跟着错。这里按
+// -Pghostrun.jpackage.java.home → JAVA_HOME → 当前 JVM 的顺序解析，并且只接受 21：
+// 显式属性无效直接失败，环境变量/当前 JVM 不匹配则继续找，全都不是 21 就报错，
+// 宁可构建失败，也不再悄悄打出一个 runtime 版本不对的包。
+val requiredJavaMajor = 21
+
+fun javaMajorOf(home: File): String? =
+    File(home, "release").takeIf { it.isFile }?.readText(Charsets.UTF_8)
+        ?.let { Regex("JAVA_VERSION=\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
+        ?.substringBefore('.')
+
+fun jpackageExecutable(home: File): File {
+    val windows = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
+    return File(home, "bin/" + if (windows) "jpackage.exe" else "jpackage")
+}
+
+fun resolveJpackageHome(): File {
+    val explicit = (project.findProperty("ghostrun.jpackage.java.home") as String?)?.trim()?.takeIf { it.isNotEmpty() }
+    if (explicit != null) {
+        val home = File(explicit)
+        val major = javaMajorOf(home)
+        if (!jpackageExecutable(home).isFile) {
+            throw GradleException("-Pghostrun.jpackage.java.home=$explicit 下没有 bin/jpackage")
+        }
+        if (major != "$requiredJavaMajor") {
+            throw GradleException("-Pghostrun.jpackage.java.home 指向 JDK ${major ?: "未知"}，必须是 JDK $requiredJavaMajor：$explicit")
+        }
+        return home
+    }
+    val rejected = mutableListOf<String>()
+    for (home in listOfNotNull(
+        System.getenv("JAVA_HOME")?.trim()?.takeIf { it.isNotEmpty() }?.let(::File),
+        File(System.getProperty("java.home")),
+    )) {
+        val major = javaMajorOf(home)
+        if (jpackageExecutable(home).isFile && major == "$requiredJavaMajor") return home
+        rejected += "${home.absolutePath}（JDK ${major ?: "未知"}）"
+    }
+    throw GradleException(
+        "找不到 JDK $requiredJavaMajor 的 jpackage，候选：" + rejected.joinToString("；") +
+            "\n请用 -Pghostrun.jpackage.java.home=<JDK$requiredJavaMajor> 指定，或让 JAVA_HOME 指向 JDK$requiredJavaMajor。",
+    )
+}
+
+val jpackageHome: File = resolveJpackageHome()
+
+/** 打完检查 app-image 内置 runtime 的版本；不是 21 直接失败，避免产物悄悄带上错的 JDK。 */
+fun verifyPackagedRuntime(appDir: File, home: File) {
+    val text = File(appDir, "runtime/release").takeIf { it.isFile }?.readText(Charsets.UTF_8).orEmpty()
+    val version = Regex("JAVA_VERSION=\"([^\"]+)\"").find(text)?.groupValues?.get(1)
+    if (version?.substringBefore('.') != "$requiredJavaMajor") {
+        throw GradleException(
+            "app-image 的 runtime 是 JDK ${version ?: "未知"}，要求 JDK $requiredJavaMajor；" +
+                "jpackage 来自 ${home.absolutePath}",
+        )
+    }
+    println("app-image runtime: JDK $version（jpackage: ${home.absolutePath}）")
+}
+
 val packageEditor by tasks.registering(Exec::class) {
     group = "distribution"
     description = "Builds the Windows app-image / installer with jpackage (zero third-party deps)."
@@ -180,7 +241,7 @@ val packageEditor by tasks.registering(Exec::class) {
     }
 
     val jpackageArgs = mutableListOf(
-        "${System.getProperty("java.home")}/bin/jpackage",
+        jpackageExecutable(jpackageHome).absolutePath,
         "--type", packageType,
         "--name", appName,
         "--app-version", appVersion,
@@ -215,6 +276,7 @@ val packageEditor by tasks.registering(Exec::class) {
     }
 
     doLast {
+        verifyPackagedRuntime(File(destRoot, appName), jpackageHome)
         destRoot.listFiles()?.forEach { println("产物: " + it.absolutePath) }
     }
 }
@@ -266,7 +328,7 @@ val packageEditorLinux by tasks.registering(Exec::class) {
     }
 
     val jpackageArgs = mutableListOf(
-        "${System.getProperty("java.home")}/bin/jpackage",
+        jpackageExecutable(jpackageHome).absolutePath,
         "--type", "app-image",
         "--name", appName,
         "--app-version", appVersion,
@@ -284,6 +346,7 @@ val packageEditorLinux by tasks.registering(Exec::class) {
     doLast {
         val launcher = File(destRoot, "$appName/bin/$appName")
         if (!launcher.isFile) throw GradleException("Linux app-image 未生成启动器：${launcher.absolutePath}")
+        verifyPackagedRuntime(File(destRoot, appName), jpackageHome)
         println("产物: ${destRoot.absolutePath}")
         println("启动器: ${launcher.absolutePath}")
     }

@@ -271,7 +271,7 @@ jobs:
           VERSION: ${{ needs.meta.outputs.version }}
           APP_VERSION: ${{ needs.meta.outputs.core }}
         run: |
-          ./gradlew :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editor.version=$env:APP_VERSION" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+          ./gradlew :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editor.version=$env:APP_VERSION" "-Pghostrun.jpackage.java.home=$env:JAVA_HOME" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
 
           $src = "editor/build/jpackage/GhostRunEditor"
           if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
@@ -345,7 +345,7 @@ jobs:
           VERSION: ${{ needs.meta.outputs.version }}
           APP_VERSION: ${{ needs.meta.outputs.core }}
         run: |
-          ./gradlew :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editorOnly=true" "-Pghostrun.editor.version=$env:APP_VERSION" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+          ./gradlew :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editorOnly=true" "-Pghostrun.editor.version=$env:APP_VERSION" "-Pghostrun.jpackage.java.home=$env:JAVA_HOME" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
 
           $src = "editor/build/jpackage/GhostRunEditor"
           if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
