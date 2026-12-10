@@ -1,11 +1,12 @@
 # 发版说明（Android + Windows / Linux 同一个 Release）
 
-GhostRun 是单仓库、单 Gradle 多模块工程，但发版只走**一条版本线**：一个 `vX.Y.Z` tag → 一个 GitHub Release，里面同时有 Android APK 和 Windows / Linux 编辑器。
+GhostRun 是单仓库、单 Gradle 多模块工程，但发版只走**一条版本线**：一个 `vX.Y.Z` tag → 一个 GitHub Release，里面同时有 Android APK 和 Windows x64 / ARM64 / Linux 编辑器。
 
 | 模块 | 端 | 构建产物 | 进哪个 Release |
 |---|---|---|---|
 | `app` | Android | `GhostRun-X.Y.Z-arm64-v8a.apk` | `vX.Y.Z` |
-| `editor` | Windows 桌面编辑器 | `GhostRunEditor-X.Y.Z-win-x64.zip`（解压即用） | 同一个 `vX.Y.Z` |
+| `editor` | Windows x64 桌面编辑器 | `GhostRunEditor-X.Y.Z-win-x64.zip`（解压即用） | 同一个 `vX.Y.Z` |
+| `editor` | Windows ARM64 桌面编辑器 | `GhostRunEditor-X.Y.Z-win-arm64.zip`（解压即用） | 同一个 `vX.Y.Z` |
 | `editor` | Linux 桌面编辑器 | `GhostRunEditor-X.Y.Z-linux-x64.tar.gz`（解压即用） | 同一个 `vX.Y.Z` |
 | `core` | 各端共用 | 无独立产物 | — |
 
@@ -19,12 +20,12 @@ Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本
 |---|---|---|
 | `build-all.yml` | 手动 `Run workflow`（一键三端） | 并行调用下面两个 workflow；产物保留 1 天，仅用于验证 |
 | `android-build.yml` | `app/**`、`keystore/**`、Android 相关 Gradle 配置；也可手动 | `:core:manualTest` + `:app:assembleRelease` |
-| `desktop-build.yml` | `editor/**`、桌面相关 Gradle 配置；也可手动 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor` / `:editor:packageEditorLinux` |
+| `desktop-build.yml` | `editor/**`、桌面相关 Gradle 配置；也可手动 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor`（Windows x64 / ARM64，ARM64 加 `-Pghostrun.editorOnly=true`）/ `:editor:packageEditorLinux` |
 | 两者都触发 | `core/**`、`gradle/**`、根 `build.gradle.kts` / `settings.gradle.kts` / `gradle.properties` | 因为各端共用这些 |
 
 只改 Android 不会跑桌面端打包，只改桌面端不会跑 APK；改 `core` 时各端都跑，这是正确的——共享代码本来就会同时影响各端。
 
-想一次性拿三端包，不用分别点两个 workflow：Actions → `Build All (三端)` → `Run workflow`，选分支后只点一次；`android` 与 `desktop` 两个 job 并行，同一次 run 的 Artifacts 里同时有 APK、Windows zip 和 Linux tar.gz。它只在手动触发时运行，PR 仍是按路径过滤，不会额外烧 CI 额度。构建工作流只在手动 / 被 `build-all` 调用时上传 artifact，PR 检查不上传。
+想一次性拿齐三端包，不用分别点两个 workflow：Actions → `Build All (三端)` → `Run workflow`，选分支后只点一次；`android` 与 `desktop` 两个 job 并行，`desktop` 里再并行 Windows x64 / Windows ARM64 / Linux 三个 job；同一次 run 的 Artifacts 里同时有 APK、Windows x64 zip、Windows ARM64 zip 和 Linux tar.gz。它只在手动触发时运行，PR 仍是按路径过滤，不会额外烧 CI 额度。构建工作流只在手动 / 被 `build-all` 调用时上传 artifact，PR 检查不上传。
 
 > 如果仓库以后开了 required status checks：路径过滤会把没跑的那个 check 留在 “Expected”，PR 会卡住。个人项目建议别设 required；要设就加一个永远成功的 gate job 作为唯一 required check。
 
@@ -33,7 +34,7 @@ Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本
 1. 仓库 Settings → Actions → General：确认 Actions 允许运行；Workflow permissions 选 **Read and write**（`auto-release` 要推 tag、dispatch release workflow；`release` 要建 Release，并把 README 版本号回写推到 `main`）。
 2. Secrets 里配好三个高德 Key：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`。不配也能构建，只是地图不可用。
 3. Android 签名：私有阶段 `keystore/ghostrun.jks` 与口令文件随仓库带，CI 零配置即可签名。**转公开前必须按 [OPEN-SOURCE-CHECKLIST](./OPEN-SOURCE-CHECKLIST.md) 删除并换 key**，否则任何人都能签你的包。
-4. 桌面端打包用 JDK 21 自带的 jpackage，不需要 WiX（默认只出 app-image）；Linux 包必须在 `ubuntu-latest` / Linux runner 上打（jpackage 不能跨平台）。
+4. 桌面端打包用 JDK 21 自带的 jpackage，不需要 WiX（默认只出 app-image）；Linux 包必须在 `ubuntu-latest` / Linux runner 上打，Windows ARM64 包必须在 `windows-11-arm` + ARM64 JDK 上打（jpackage 不能跨平台，也不能用 x64 JDK 代替）。
 5. 如果给 `main` 开了分支保护（要求 PR / 禁止直接 push），要给 GitHub Actions 留 bypass，否则 `release.yml` 的 README 版本回写会推送失败；其余发版步骤不受影响。个人项目默认不开保护。
 
 ## 三、发版：一个 tag、一个 Release
@@ -44,7 +45,7 @@ Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本
 2. 按选择的版本位算出下一个 `X.Y.Z`；
 3. 创建并推送 `vX.Y.Z` tag；
 4. 显式 dispatch `release.yml`；
-5. `release.yml` 的 android / windows / linux 三个 job 分别构建，publish job 生成 **Android / 桌面端分开的更新日志**，合成**一个** GitHub Release（APK + 编辑器 zip + 编辑器 tar.gz + `SHA256SUMS.txt`），成功后把 README 的版本徽章和「当前版本」行回写成该版本。
+5. `release.yml` 的 android / windows / windows-arm64 / linux 四个 job 分别构建，publish job 生成 **Android / 桌面端分开的更新日志**，合成**一个** GitHub Release（APK + 编辑器 x64/ARM64 zip + 编辑器 tar.gz + `SHA256SUMS.txt`），成功后把 README 的版本徽章和「当前版本」行回写成该版本。
 
 版本位由人决定，不再按改动路径自动判断；纯文档、纯 CI 的 PR 不会产生 Release。连续手动触发时 `auto-release` 排队执行，后一个 run 能读到前一个刚推的 tag，不会撞版本。
 
@@ -102,10 +103,11 @@ git push origin v0.6.6
 
 ### 发布产物命名
 
-同一次 Release 的四个附件：
+同一次 Release 的五个附件：
 
 - `GhostRun-0.6.5-arm64-v8a.apk`
 - `GhostRunEditor-0.6.5-win-x64.zip`（解压得到 `GhostRunEditor.exe` 和裁剪 JRE）
+- `GhostRunEditor-0.6.5-win-arm64.zip`（Windows on ARM / Snapdragon X 系列用这个，解压即用）
 - `GhostRunEditor-0.6.5-linux-x64.tar.gz`（解压得到 `GhostRunEditor/bin/GhostRunEditor` 和裁剪 JRE，保留可执行位）
 - `SHA256SUMS.txt`
 
@@ -144,8 +146,11 @@ git tag -d v0.6.5                    # 删本地 tag
 ## 六、本地构建不变
 
 - Android：`build.cmd release-v8a`
-- Windows：`build.cmd :editor:packageEditor`
+- Windows x64：`build.cmd :editor:packageEditor`
+- Windows ARM64（在 ARM64 Windows 上）：`./gradlew :editor:packageEditor -Pghostrun.editorOnly=true -Dorg.gradle.java.home="$env:JAVA_HOME"`
 - Linux：`./gradlew :editor:packageEditorLinux`
 - 全量检查：`build.cmd`
+
+> Windows ARM64 必须用原生 ARM64 JDK 打包；用 x64 JDK 打出来的包在 ARM64 系统上仍会报 `Failed to launch JVM`。`editorOnly=true` 用于跳过 `:app`（ARM64 runner 通常没装 Android SDK）。
 
 CI 与本地走同一套 Gradle 任务，区别只是 CI 用 `-P` 注入 tag 版本、用 `-Dorg.gradle.java.home` 覆盖 `gradle.properties` 里钉死的本机 JDK 路径。
