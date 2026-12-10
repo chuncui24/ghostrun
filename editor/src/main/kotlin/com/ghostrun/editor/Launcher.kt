@@ -5,6 +5,7 @@ import androidx.compose.ui.window.application
 import com.ghostrun.editor.launcher.GhostRunTray
 import com.ghostrun.editor.launcher.LauncherBackend
 import com.ghostrun.editor.launcher.LauncherController
+import com.ghostrun.editor.launcher.LauncherCrashLog
 import com.ghostrun.editor.launcher.LauncherVisibility
 import com.ghostrun.editor.launcher.LauncherWindow
 import com.ghostrun.editor.launcher.SingleInstance
@@ -24,6 +25,15 @@ import java.util.concurrent.CountDownLatch
  * 打包 exe 时 mainClass 指向它（LauncherKt）。
  */
 fun main() {
+    // 启动兜底：先装未捕获异常处理器，再把整个启动包一层，任何早期崩溃（含 Compose/Skiko
+    // 初始化）都会落一份 crash.log，避免只有 jpackage 那句误导性的 "Failed to launch JVM"。
+    LauncherCrashLog.install()
+    LauncherCrashLog.launch("LauncherKt.main") {
+        runLauncher()
+    }
+}
+
+private fun runLauncher() {
     val controller = LauncherController()
 
     // 单实例：第二次双击只通知已有实例打开浏览器，不再起第二个服务
