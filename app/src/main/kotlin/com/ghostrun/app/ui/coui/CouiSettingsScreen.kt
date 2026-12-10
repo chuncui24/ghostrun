@@ -931,17 +931,6 @@ private fun CouiAppearanceSection(state: SettingsState, actions: SettingsActions
                 )
             },
         )
-        Divider()
-        Item(
-            title = { CouiText(text = "日志 WebDAV 上传（规划中）", kind = CouiTextKind.ItemTitle) },
-            summary = {
-                CouiText(
-                    text = "后续支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
-                    kind = CouiTextKind.ItemSummary,
-                    color = CouiTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-        )
     }
 }
 

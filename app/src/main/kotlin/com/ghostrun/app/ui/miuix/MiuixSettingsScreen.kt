@@ -1317,11 +1317,6 @@ private fun AppearanceSection(
                 title = "AMOLED 纯黑",
                 summary = "Miuix 跟随官方 Dark 色板，不提供纯黑；需要纯黑请切到 MD3E 主题。",
             )
-
-            BasicComponent(
-                title = "日志 WebDAV 上传（规划中）",
-                summary = "后续将支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
-            )
         }
     }
 }

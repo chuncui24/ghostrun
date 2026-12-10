@@ -1134,15 +1134,6 @@ private fun M3eAppearanceSection(
             )
         }
     }
-
-    Spacer(modifier = Modifier.height(M3eSpace.d10))
-
-    M3eCard {
-        M3eRow(
-            title = "日志 WebDAV 上传（规划中）",
-            subtitle = "后续将支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
-        )
-    }
 }
 
 // ---------------------------------------------------------------------------
