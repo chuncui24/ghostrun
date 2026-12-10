@@ -30,6 +30,17 @@ if not exist "%JDK%\bin\java.exe" (
     exit /b 1
 )
 
+REM 只认 JDK 21：issue #107 的成因就是外部 JAVA_HOME 指向 JDK 25，第 21 行把它当成了 JDK，
+REM 于是 jpackage 打出的 app-image 内嵌 runtime 也变成 25。这里读 release 里的 JAVA_VERSION 兜底。
+set "JDK_RELEASE="
+for /f "tokens=2 delims==" %%v in ('findstr /b /c:"JAVA_VERSION=" "%JDK%\release" 2^>nul') do set "JDK_RELEASE=%%v"
+set "JDK_MAJOR=%JDK_RELEASE:~1,2%"
+if not "%JDK_MAJOR%"=="21" (
+    echo ERROR: "%JDK%" is JDK %JDK_MAJOR%, GhostRun requires JDK 21
+    echo Set JDK=D:\AndroidToolchain\jdk21 ^(or unset JAVA_HOME^) and retry
+    exit /b 1
+)
+
 set "JAVA_HOME=%JDK%"
 set "PATH=%JDK%\bin;%PATH%"
 set "ANDROID_SDK_ROOT=%ANDROID_SDK%"
@@ -56,7 +67,8 @@ if /I "%ARG%"=="release" goto RELEASE
 if /I "%ARG%"=="release-v8a" goto RELEASE_V8A
 
 echo Task = %*
-call gradlew.bat %* --console=plain %GR_STAMP_ARGS%
+REM 打包任务显式带上 JDK 21 的 jpackage，避免 Gradle daemon 的 java.home 与之不一致
+call gradlew.bat %* --console=plain %GR_STAMP_ARGS% -Pghostrun.jpackage.java.home=%JDK%
 exit /b %ERRORLEVEL%
 
 :APK

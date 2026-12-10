@@ -63,7 +63,7 @@ jobs:
           "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" | Out-File -Encoding ascii -Append local.properties
 
       - name: Unit tests + build app-image (jpackage)
-        run: ./gradlew :core:manualTest :editor:manualTest :editor:packageEditor "-Pghostrun.repos=central" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+        run: ./gradlew :core:manualTest :editor:manualTest :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.jpackage.java.home=$env:JAVA_HOME" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
 
       - name: Check app-image exists
         shell: pwsh
@@ -116,7 +116,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Unit tests + build ARM64 app-image (jpackage)
-        run: ./gradlew :core:manualTest :editor:manualTest :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editorOnly=true" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+        run: ./gradlew :core:manualTest :editor:manualTest :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editorOnly=true" "-Pghostrun.jpackage.java.home=$env:JAVA_HOME" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
 
       - name: Verify ARM64 runtime
         shell: pwsh
