@@ -85,10 +85,11 @@ android {
                 storePassword = propOr("KEYSTORE_PASSWORD", "ghostrun")
                 keyAlias = propOr("KEY_ALIAS", "ghostrun")
                 keyPassword = propOr("KEYSTORE_PASSWORD", "ghostrun")
-                if (storePassword == "ghostrun" || keyAlias == "ghostrun") {
+                // 只把「口令还是默认弱口令 ghostrun」当风险；alias 叫 ghostrun 是正常命名，不告警。
+                if (storePassword == "ghostrun") {
                     logger.warn(
-                        "[GhostRun] 签名凭证走的是 fallback 口令/别名（ghostrun）。" +
-                            "请在 local.properties 配 KEYSTORE_PASSWORD / KEY_ALIAS，或换成自己的 keystore。",
+                        "[GhostRun] 签名口令走的是默认值（ghostrun）。" +
+                            "请在 local.properties 配 KEYSTORE_PASSWORD，或换成自己的 keystore。",
                     )
                 }
             }
