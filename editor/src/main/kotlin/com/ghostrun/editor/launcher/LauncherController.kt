@@ -9,6 +9,7 @@ import com.ghostrun.editor.backup.EditorBackupStore
 import com.ghostrun.editor.sync.LanAddress
 import com.ghostrun.editor.sync.SyncPairing
 import com.ghostrun.editor.sync.SyncServer
+import com.ghostrun.editor.sync.SyncTrackStore
 import org.json.JSONObject
 import java.awt.EventQueue
 import java.awt.FileDialog
@@ -310,6 +311,7 @@ class LauncherController {
                     pairing = syncPairing,
                     deviceName = launcherHostName(),
                     version = LAUNCHER_VERSION,
+                    tracks = SyncTrackStore(EditorData.resolve(LauncherBackend.resolveHome(), ::log)),
                     stateProvider = ::syncStateSnapshot,
                     onPaired = { device ->
                         onEdt {

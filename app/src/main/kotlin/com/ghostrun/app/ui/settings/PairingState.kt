@@ -10,9 +10,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.SyncClient
 import com.ghostrun.app.data.SyncResult
 import com.ghostrun.app.data.SyncStore
+import com.ghostrun.app.data.TrackSyncEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -25,6 +27,8 @@ import kotlinx.coroutines.withContext
  * 网络请求丢到 IO 线程，状态回主线程写 Compose State。
  */
 class PairingState(context: Context) {
+
+    private val appContext = context.applicationContext
 
     private val store = SyncStore(context)
 
@@ -47,6 +51,12 @@ class PairingState(context: Context) {
     )
 
     var testing by mutableStateOf(false)
+
+    /** 路线库同步中（PR-C2）。 */
+    var syncing by mutableStateOf(false)
+
+    /** 上一次同步结果，展示在「同步路线」入口下方。 */
+    var syncSummary by mutableStateOf<String?>(null)
 
     fun pair(scope: CoroutineScope) {
         if (busy) return
@@ -115,7 +125,33 @@ class PairingState(context: Context) {
         pairedSummary = ""
         address = ""
         pin = ""
+        syncSummary = null
         message = "已清空本机配对信息；电脑端的记录可在「手机连接」里解除"
+    }
+
+    /**
+     * 路线库双向同步（PR-C2）。
+     *
+     * 写盘成功才回调 [onLibraryChanged]：让设置页把 MainViewModel 里的路线列表重新读一遍，
+     * 否则用户切回首页还看到同步前的路线。
+     */
+    fun syncTracks(scope: CoroutineScope, onLibraryChanged: () -> Unit = {}) {
+        if (syncing) return
+        if (!store.isPaired) {
+            message = "还没有配对"
+            return
+        }
+        syncing = true
+        message = null
+        syncSummary = null
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                TrackSyncEngine(SettingsStore(appContext), store).run()
+            }
+            syncing = false
+            syncSummary = outcome.summary()
+            if (outcome.pulled > 0 || outcome.pushed > 0) onLibraryChanged()
+        }
     }
 
     companion object {
@@ -160,16 +196,24 @@ object LocalNetworkPermission {
     }
 }
 
-/** 配对 / 测试两个动作，已经过本地网络权限闸门。 */
-class PairingGate(val pair: () -> Unit, val test: () -> Unit)
+/** 配对 / 测试 / 同步路线三个动作，已经过本地网络权限闸门。 */
+class PairingGate(
+    val pair: () -> Unit,
+    val test: () -> Unit,
+    val sync: () -> Unit,
+)
 
 /**
- * 把「申请本地网络权限」和「配对 / 测试」绑在一起，三套主题共用。
+ * 把「申请本地网络权限」和「配对 / 测试 / 同步」绑在一起，三套主题共用。
  *
  * 授权前不直接发请求：被系统拦掉只会得到一个误导性的超时提示。
  */
 @Composable
-fun rememberPairingGate(state: PairingState, scope: CoroutineScope): PairingGate {
+fun rememberPairingGate(
+    state: PairingState,
+    scope: CoroutineScope,
+    onLibraryChanged: () -> Unit = {},
+): PairingGate {
     val context = LocalContext.current
     val pending = remember { mutableStateOf<(() -> Unit)?>(null) }
     val launcher = rememberLauncherForActivityResult(
@@ -191,10 +235,11 @@ fun rememberPairingGate(state: PairingState, scope: CoroutineScope): PairingGate
             action()
         }
     }
-    return remember(state, scope) {
+    return remember(state, scope, onLibraryChanged) {
         PairingGate(
             pair = { gate { state.pair(scope) } },
             test = { gate { state.test(scope) } },
+            sync = { gate { state.syncTracks(scope, onLibraryChanged) } },
         )
     }
 }

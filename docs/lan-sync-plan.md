@@ -141,6 +141,8 @@ App：NsdManager 注册 _ghostrun._tcp，附带设备名 + 端口
 
 ### 5.3 接口草案
 
+> C1/C2 已按实现调整，实际协议以 §9.1 为准。
+
 ```
 GET  /api/info              → {name, version, hasRoute}
 POST /api/pair              → {pin} → {token}
@@ -199,3 +201,51 @@ Android 17（API 37）的「本地网络保护」：没授 `ACCESS_LOCAL_NETWORK
 Windows 侧还有一层独立的坑：jpackage 打出来的程序没有防火墙规则，WLAN 被判定为「公用网络」时 8790 的入站会被整段丢弃。排查时先看 `Get-NetTCPConnection -LocalPort 8790` 是否在听，再从手机 `curl http://<ip>:8790/api/info` 验证，两步都通才轮到 PIN。
 
 风险更新：mDNS 暂未接入（§7 的 AP 隔离结论没变），C1 先用「手输 IP + PORT」跑通；C2 再评估 mDNS / 热点兜底的优先级。
+
+## 9. 实现记录：PR-C2 路线库同步（2026-12-11）
+
+在 C1 通道上接「路线库双向同步」。只同步路线本身（`id / name / points / loop / createdAt / profile`）；两端的设置项集合几乎不重叠（电脑端只有端口/自启/托盘，手机端是模拟参数），全量同步设置既没有语义也会互相覆盖，因此 C2 不做设置同步。
+
+### 9.1 接口（需要 `X-GhostRun-Token`）
+
+```
+GET /api/sync/tracks          → {schema, tracks:[{id,name,hash,pointCount}]}
+GET /api/sync/tracks/{id}     → {hash, track:{…单条路线 JSON（WGS-84）…}}
+PUT /api/sync/tracks/{id}     → {baseHash, track} → {hash}
+                                 baseHash 与磁盘当前指纹不一致 → 409 {error:"conflict", hash:<当前指纹>}
+```
+
+- `hash` 由 `core.sync.TrackFingerprint` 计算：按固定顺序拼 id/name/loop/createdAt/profile/点序列后取 SHA-256。不能直接哈希 `TrackJsonCodec.encode()` 的字符串——`JSONObject` 底层是 HashMap，字段顺序在不同 JVM 上不保证一致。
+- 上行业务体上限 4MB（配对请求仍是 8KB）；路径 id 与 body 里的 track.id 不一致直接 400，避免写到别的文件名下。
+
+### 9.2 同步规则（`core.sync.TrackSyncPlanner`，纯函数）
+
+| 本地 | 远端 | 动作 |
+|---|---|---|
+| 与基线一致 | 变了 | 拉取 |
+| 变了 | 与基线一致 | 推送 |
+| 两端都变且不相同 | — | 冲突，跳过（不自动合并） |
+| 只有一端有、从未同步 | — | 有的一端推给另一端 |
+| 一端删除、另一端没改 | — | 保持现状（C2 不传播删除） |
+| 一端删除、另一端改过 | — | 冲突 |
+
+基线按「电脑地址:端口」分开存（`last_synced` 里的 JSON 对象），换电脑重新配对后所有路线按首次同步处理，不会被旧基线误判成冲突。
+
+### 9.3 文件
+
+| 端 | 文件 | 作用 |
+|---|---|---|
+| core | `core/.../sync/TrackFingerprint.kt` | 两端一致的内容指纹 |
+| core | `core/.../sync/TrackSyncPlanner.kt` | 拉/推/冲突决策，纯函数 |
+| editor | `editor/.../sync/SyncTrackStore.kt` | 复用 `dataDir/tracks/*.json`，写入带乐观锁、临时文件替换 |
+| editor | `editor/.../sync/SyncServer.kt` | 新增三条 `/api/sync/tracks*` 路由 |
+| app | `app/.../data/SyncClient.kt` | 列表 / 单条读取 / 上行写入 |
+| app | `app/.../data/TrackSyncEngine.kt` | 按计划执行并写回 `tracks_json` |
+| app | `app/.../ui/settings/PairingState.kt` | 「同步路线」动作，三主题共用 |
+
+### 9.4 已知边界
+
+- 删除不传播、冲突不自动合并（留给 C3：按点序列做三方合并或让用户选一边）；
+- 同步是手动触发（设置页点「同步路线」），没有后台自动同步；
+- 同名路线允许共存（按 id 识别），列表里可能出现两条同名，属于用户数据本身的状态。
+

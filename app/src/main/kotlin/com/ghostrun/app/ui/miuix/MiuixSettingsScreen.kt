@@ -246,7 +246,7 @@ internal fun MiuixSettingsScreen(
         }
 
         12 -> SettingsSubPage(topPadding = topPadding) {
-            SyncSection()
+            SyncSection(onLibraryChanged = actions.onReloadFromPreferences)
         }
 
         else -> SettingsHome(
@@ -325,11 +325,11 @@ private fun AmapKeySection() {
  * 只做配对与连通性测试；路线 / 参数同步在 PR-C2 接到这个通道上。
  */
 @Composable
-private fun SyncSection() {
+private fun SyncSection(onLibraryChanged: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember { PairingState(context) }
-    val gate = rememberPairingGate(state, scope)
+    val gate = rememberPairingGate(state, scope, onLibraryChanged)
     val addressState = rememberTextFieldState(initialText = state.address)
     val pinState = rememberTextFieldState(initialText = "")
 
@@ -392,6 +392,11 @@ private fun SyncSection() {
                     title = if (state.testing) "正在测试连接…" else "测试连接",
                     summary = "确认电脑还在同一网络、令牌仍然有效",
                     onClick = { gate.test() },
+                )
+                BasicComponent(
+                    title = if (state.syncing) "正在同步路线…" else "同步路线",
+                    summary = state.syncSummary ?: "手机录的路线推到电脑，电脑改过的拉下来",
+                    onClick = { gate.sync() },
                 )
                 BasicComponent(
                     title = "断开配对",

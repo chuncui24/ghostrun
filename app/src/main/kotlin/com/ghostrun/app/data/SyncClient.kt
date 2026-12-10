@@ -5,6 +5,7 @@ import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.URLEncoder
 import java.net.UnknownHostException
 
 /** 电脑端 `/api/info` 的返回。 */
@@ -27,22 +28,54 @@ data class EditorState(
     val tracks: Int,
 )
 
+/** 电脑端一条路线的元数据（PR-C2）：只够判断拉/推/冲突，不含点序列。 */
+data class RemoteTrackMeta(
+    val id: String,
+    val name: String,
+    val hash: String,
+    val pointCount: Int,
+)
+
+/** 电脑端路线库快照。 */
+data class RemoteTrackLibrary(
+    val schema: Int,
+    val tracks: List<RemoteTrackMeta>,
+)
+
+/** 电脑端单条路线：原始 JSON（WGS-84，与磁盘同格式）+ 指纹。 */
+data class RemoteTrack(
+    val hash: String,
+    val json: String,
+)
+
+sealed interface PushTrackResult {
+    data class Ok(val hash: String) : PushTrackResult
+
+    /** 电脑上这条路线在拉取之后被改过；调用方应重新规划而不是覆盖。 */
+    data class Conflict(val remoteHash: String) : PushTrackResult
+
+    data class Err(val message: String) : PushTrackResult
+}
+
 sealed interface SyncResult<out T> {
     data class Ok<T>(val value: T) : SyncResult<T>
     data class Err(val message: String) : SyncResult<Nothing>
 }
 
 /**
- * 手机 → 电脑的局域网客户端（PR-C1）。
+ * 手机 → 电脑的局域网客户端。
  *
- * 只连用户自己配对过的地址，走明文 HTTP（局域网内、配对窗口 5 分钟）。
- * 超时压得比较短：配对是「人站在电脑前操作」的场景，卡住要立刻给反馈，
- * 不能让 UI 转圈十几秒。
+ * C1 只做配对与连通性；C2 起加上路线库的列表 / 单条读取 / 上行写入，
+ * 全部走同一个长期令牌，且只连用户自己配对过的地址（明文 HTTP、局域网内）。
+ * 超时压得比较短：这是「人站在电脑前操作」的场景，卡住要立刻给反馈。
  */
 object SyncClient {
 
     private const val CONNECT_TIMEOUT_MS = 3_000
     private const val READ_TIMEOUT_MS = 6_000
+
+    /** 单条路线上行可能几十万点，读超时放宽到 20 秒。 */
+    private const val UPLOAD_TIMEOUT_MS = 20_000
     private const val TOKEN_HEADER = "X-GhostRun-Token"
 
     fun info(host: String, port: Int): SyncResult<EditorInfo> =
@@ -91,6 +124,75 @@ object SyncClient {
             EditorState(schema = json.optInt("schema"), tracks = json.optInt("tracks"))
         }
 
+    /** 路线库元数据列表。 */
+    fun tracks(host: String, port: Int, token: String): SyncResult<RemoteTrackLibrary> =
+        request(host, port, "GET", "/api/sync/tracks", null, token).map { json ->
+            val arr = json.optJSONArray("tracks")
+            val list = ArrayList<RemoteTrackMeta>(arr?.length() ?: 0)
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id")
+                    val hash = o.optString("hash")
+                    if (id.isBlank() || hash.isBlank()) continue
+                    list += RemoteTrackMeta(
+                        id = id,
+                        name = o.optString("name").ifBlank { "未命名路线" },
+                        hash = hash,
+                        pointCount = o.optInt("pointCount"),
+                    )
+                }
+            }
+            RemoteTrackLibrary(schema = json.optInt("schema"), tracks = list)
+        }
+
+    fun track(host: String, port: Int, token: String, id: String): SyncResult<RemoteTrack> {
+        val path = "/api/sync/tracks/" + URLEncoder.encode(id, Charsets.UTF_8.name())
+        return request(host, port, "GET", path, null, token).map { json ->
+            RemoteTrack(
+                hash = json.optString("hash"),
+                json = json.optJSONObject("track")?.toString() ?: "{}",
+            )
+        }
+    }
+
+    /**
+     * 把一条路线写到电脑上。
+     *
+     * [baseHash] 是拉取时看到的远端指纹，电脑拿它做乐观锁：内容变了返回 409。
+     */
+    fun pushTrack(
+        host: String,
+        port: Int,
+        token: String,
+        id: String,
+        baseHash: String?,
+        trackJson: String,
+    ): PushTrackResult {
+        val path = "/api/sync/tracks/" + URLEncoder.encode(id, Charsets.UTF_8.name())
+        val body = JSONObject()
+            .put("baseHash", baseHash ?: JSONObject.NULL)
+            .put("track", runCatching { JSONObject(trackJson) }.getOrNull() ?: JSONObject())
+            .toString()
+        return when (val raw = rawRequest(host, port, "PUT", path, body, token, UPLOAD_TIMEOUT_MS)) {
+            is SyncResult.Err -> PushTrackResult.Err(raw.message)
+            is SyncResult.Ok -> {
+                val response = raw.value
+                when {
+                    response.code in 200..299 && response.json.optBoolean("ok", false) ->
+                        PushTrackResult.Ok(response.json.optString("hash"))
+
+                    response.code == 409 && response.json.optString("error") == "conflict" ->
+                        PushTrackResult.Conflict(response.json.optString("hash"))
+
+                    else -> PushTrackResult.Err(failureMessage(response.code, response.json))
+                }
+            }
+        }
+    }
+
+    private data class RawResponse(val code: Int, val json: JSONObject)
+
     private fun request(
         host: String,
         port: Int,
@@ -98,7 +200,27 @@ object SyncClient {
         path: String,
         body: String?,
         token: String?,
-    ): SyncResult<JSONObject> {
+    ): SyncResult<JSONObject> = when (val raw = rawRequest(host, port, method, path, body, token)) {
+        is SyncResult.Err -> raw
+        is SyncResult.Ok -> {
+            val response = raw.value
+            if (response.code in 200..299 && response.json.optBoolean("ok", false)) {
+                SyncResult.Ok(response.json)
+            } else {
+                SyncResult.Err(failureMessage(response.code, response.json))
+            }
+        }
+    }
+
+    private fun rawRequest(
+        host: String,
+        port: Int,
+        method: String,
+        path: String,
+        body: String?,
+        token: String?,
+        readTimeoutMs: Int = READ_TIMEOUT_MS,
+    ): SyncResult<RawResponse> {
         val url = runCatching { URL("http://$host:$port$path") }.getOrElse {
             return SyncResult.Err("地址格式不对：$host:$port")
         }
@@ -107,7 +229,7 @@ object SyncClient {
             connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
+                readTimeout = readTimeoutMs
                 useCaches = false
                 setRequestProperty("Accept", "application/json")
                 if (body != null) {
@@ -125,11 +247,7 @@ object SyncClient {
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
-            if (code in 200..299 && json.optBoolean("ok", false)) {
-                SyncResult.Ok(json)
-            } else {
-                SyncResult.Err(failureMessage(code, json))
-            }
+            SyncResult.Ok(RawResponse(code, json))
         } catch (t: Throwable) {
             SyncResult.Err(networkMessage(t))
         } finally {
@@ -147,6 +265,10 @@ object SyncClient {
         "origin_not_allowed" -> "电脑拒绝了这次请求"
         "invalid_request" -> "参数不合法，检查地址与 6 位配对码"
         "not_found" -> "电脑端没有这个接口，可能版本太旧"
+        "sync_not_ready" -> "电脑端还没准备好路线同步，请更新电脑端"
+        "track_not_found" -> "电脑上已经没有这条路线"
+        "invalid_track" -> "电脑认为这条路线不合法：${json.optString("message").ifBlank { "格式错误" }}"
+        "body_too_large" -> "路线太大，电脑端拒收"
         else -> "电脑返回错误（HTTP $code）"
     }
 
@@ -164,4 +286,7 @@ object SyncClient {
 
     /** 与编辑器 `SyncServer.API_VERSION` 对齐。 */
     const val API_VERSION = 1
+
+    /** 与编辑器 `SyncServer.SCHEMA_VERSION` 对齐：路线库同步的数据结构版本。 */
+    const val SCHEMA_VERSION = 1
 }

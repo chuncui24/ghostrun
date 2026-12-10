@@ -233,7 +233,7 @@ internal fun M3eSettingsScreen(
             onBack = { onStageChange(0) },
             scrollState = subPageScrollState,
         ) {
-            M3ePairingSection()
+            M3ePairingSection(onLibraryChanged = actions.onReloadFromPreferences)
         }
 
         in M3E_LEGAL_DOC_STAGES -> {
@@ -834,11 +834,11 @@ private fun M3eStealthSection(
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun M3ePairingSection() {
+private fun M3ePairingSection(onLibraryChanged: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember { PairingState(context) }
-    val gate = rememberPairingGate(state, scope)
+    val gate = rememberPairingGate(state, scope, onLibraryChanged)
     var address by remember { mutableStateOf(state.address) }
     var pin by remember { mutableStateOf("") }
 
@@ -879,17 +879,24 @@ private fun M3ePairingSection() {
 
         if (state.paired) {
             M3eSegmentedGroup {
-                M3eSegment(index = 0, count = 3) {
+                M3eSegment(index = 0, count = 4) {
                     M3eRow(title = "已配对", subtitle = state.pairedSummary)
                 }
-                M3eSegment(index = 1, count = 3) {
+                M3eSegment(index = 1, count = 4) {
                     M3eRow(
                         title = if (state.testing) "正在测试连接…" else "测试连接",
                         subtitle = "确认电脑在同一网络、令牌仍然有效",
                         onClick = { gate.test() },
                     )
                 }
-                M3eSegment(index = 2, count = 3) {
+                M3eSegment(index = 2, count = 4) {
+                    M3eRow(
+                        title = if (state.syncing) "正在同步路线…" else "同步路线",
+                        subtitle = state.syncSummary ?: "手机录的路线推到电脑，电脑改过的拉下来",
+                        onClick = { gate.sync() },
+                    )
+                }
+                M3eSegment(index = 3, count = 4) {
                     M3eRow(
                         title = "断开配对",
                         subtitle = "只清手机上的令牌；电脑端可另行解除",

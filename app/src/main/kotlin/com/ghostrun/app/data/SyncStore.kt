@@ -82,6 +82,33 @@ class SyncStore(context: Context) {
             .apply()
     }
 
+    /**
+     * 上次同步成功的基线：`id → 指纹`，按「电脑地址:端口」分开存。
+     *
+     * 分开存是因为换一台电脑重新配对后，旧基线会把「两边都有、但内容不同」误判成
+     * 「只有一端改过」。按端点隔离后，新电脑上所有路线都按「首次同步」处理。
+     */
+    fun loadLastSynced(endpoint: String): Map<String, String> {
+        val raw = prefs.getString(KEY_LAST_SYNCED, null)?.takeIf { it.isNotBlank() } ?: return emptyMap()
+        val root = runCatching { org.json.JSONObject(raw) }.getOrNull() ?: return emptyMap()
+        val obj = root.optJSONObject(endpoint) ?: return emptyMap()
+        val out = LinkedHashMap<String, String>(obj.length())
+        for (key in obj.keys()) {
+            val value = obj.optString(key)
+            if (value.isNotBlank()) out[key] = value
+        }
+        return out
+    }
+
+    fun saveLastSynced(endpoint: String, baselines: Map<String, String>) {
+        val raw = prefs.getString(KEY_LAST_SYNCED, null)?.takeIf { it.isNotBlank() }
+        val root = raw?.let { runCatching { org.json.JSONObject(it) }.getOrNull() } ?: org.json.JSONObject()
+        val obj = org.json.JSONObject()
+        for ((key, value) in baselines) obj.put(key, value)
+        root.put(endpoint, obj)
+        prefs.edit().putString(KEY_LAST_SYNCED, root.toString()).apply()
+    }
+
     companion object {
         private const val PREFS = "ghostrun_sync"
         private const val KEY_DEVICE_ID = "device_id"
@@ -90,6 +117,7 @@ class SyncStore(context: Context) {
         private const val KEY_TOKEN = "token"
         private const val KEY_PC_NAME = "pc_name"
         private const val KEY_PAIRED_AT = "paired_at"
+        private const val KEY_LAST_SYNCED = "last_synced"
 
         /** 和编辑器 `SyncServer.DEFAULT_PORT` 保持一致。 */
         const val DEFAULT_PORT = 8790

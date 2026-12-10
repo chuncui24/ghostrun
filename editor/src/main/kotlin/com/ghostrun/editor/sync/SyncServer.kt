@@ -2,10 +2,14 @@ package com.ghostrun.editor.sync
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import com.ghostrun.core.io.TrackJsonCodec
+import com.ghostrun.core.sync.TrackFingerprint
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.net.InetSocketAddress
+import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
 
@@ -21,14 +25,19 @@ import java.util.concurrent.Executors
  *   GET  /api/info        设备名 / 版本 / 配对窗口是否打开（无需令牌）
  *   POST /api/pair        {pin, deviceId, deviceName} → {token}
  *   GET  /api/sync/state  同步状态（需要 X-GhostRun-Token）
+ *   GET  /api/sync/tracks           路线元数据列表（需要令牌）
+ *   GET  /api/sync/tracks/{id}      单条路线 + 指纹（需要令牌）
+ *   PUT  /api/sync/tracks/{id}      {baseHash, track} 上行写入（需要令牌，带乐观锁）
  *
- * 数据面（pull/push 路线与参数）在 PR-C2 接进来，这里先把通道和鉴权跑通。
+ * 数据面从 PR-C2 起接在 `/api/sync/tracks*` 上；没有传 [tracks] 时这些路由返回 404，
+ * 单测里只测配对通道时不必准备数据目录。
  */
 class SyncServer(
     private val preferredPort: Int,
     private val pairing: SyncPairing,
     private val deviceName: String,
     private val version: String,
+    private val tracks: SyncTrackStore? = null,
     private val stateProvider: () -> JSONObject = { JSONObject() },
     private val onPaired: (SyncPairing.Device) -> Unit = {},
     private val log: (String) -> Unit = {},
@@ -94,6 +103,8 @@ class SyncServer(
                 method == "GET" && path == "/api/info" -> handleInfo(exchange)
                 method == "POST" && path == "/api/pair" -> handlePair(exchange)
                 method == "GET" && path == "/api/sync/state" -> handleState(exchange)
+                method == "GET" && path == "/api/sync/tracks" -> handleTracks(exchange)
+                path.startsWith(TRACKS_PREFIX) -> handleTrackById(exchange, method, path.removePrefix(TRACKS_PREFIX))
                 else -> respondJson(exchange, 404, error("not_found"))
             }
         } catch (t: Throwable) {
@@ -177,17 +188,126 @@ class SyncServer(
         respondJson(exchange, 200, body)
     }
 
+    /** 路线元数据列表：只回 id/name/hash/pointCount，手机据指纹决定拉推。 */
+    private fun handleTracks(exchange: HttpExchange) {
+        if (!authorized(exchange)) return
+        val store = tracks ?: run {
+            respondJson(exchange, 404, error("sync_not_ready"))
+            return
+        }
+        val arr = JSONArray()
+        for (meta in store.list()) {
+            arr.put(
+                JSONObject()
+                    .put("id", meta.id)
+                    .put("name", meta.name)
+                    .put("hash", meta.hash)
+                    .put("pointCount", meta.pointCount),
+            )
+        }
+        respondJson(
+            exchange,
+            200,
+            JSONObject().put("ok", true).put("schema", SCHEMA_VERSION).put("tracks", arr),
+        )
+    }
+
+    private fun handleTrackById(exchange: HttpExchange, method: String, rawId: String) {
+        if (!authorized(exchange)) return
+        val store = tracks ?: run {
+            respondJson(exchange, 404, error("sync_not_ready"))
+            return
+        }
+        val id = runCatching { URLDecoder.decode(rawId, StandardCharsets.UTF_8.name()) }.getOrElse { rawId }
+        if (id.isBlank() || id.length > MAX_TRACK_ID || '/' in id) {
+            respondJson(exchange, 400, error("invalid_request"))
+            return
+        }
+        when (method) {
+            "GET" -> {
+                val track = store.read(id) ?: run {
+                    respondJson(exchange, 404, error("track_not_found"))
+                    return
+                }
+                respondJson(
+                    exchange,
+                    200,
+                    JSONObject()
+                        .put("ok", true)
+                        .put("schema", SCHEMA_VERSION)
+                        .put("hash", TrackFingerprint.of(track))
+                        .put("track", TrackJsonCodec.encodeObject(track)),
+                )
+            }
+
+            "PUT" -> {
+                val raw = readBody(exchange, MAX_TRACK_BODY) ?: run {
+                    respondJson(exchange, 413, error("body_too_large"))
+                    return
+                }
+                val src = runCatching { JSONObject(raw) }.getOrNull() ?: run {
+                    respondJson(exchange, 400, error("invalid_json"))
+                    return
+                }
+                val trackObj = src.optJSONObject("track") ?: run {
+                    respondJson(exchange, 400, error("invalid_request"))
+                    return
+                }
+                val track = try {
+                    TrackJsonCodec.decodeObject(trackObj)
+                } catch (t: Throwable) {
+                    respondJson(exchange, 400, error("invalid_track").put("message", t.message.orEmpty()))
+                    return
+                }
+                val baseHash = src.optString("baseHash").takeIf { it.isNotBlank() }
+                when (val result = store.write(id, track, baseHash)) {
+                    is SyncTrackStore.WriteResult.Ok -> {
+                        log("收到路线：${track.name}（${track.points.size} 点）")
+                        respondJson(exchange, 200, JSONObject().put("ok", true).put("hash", result.hash))
+                    }
+
+                    is SyncTrackStore.WriteResult.Conflict -> {
+                        respondJson(
+                            exchange,
+                            409,
+                            JSONObject()
+                                .put("ok", false)
+                                .put("error", "conflict")
+                                .put("hash", result.currentHash),
+                        )
+                    }
+
+                    is SyncTrackStore.WriteResult.Invalid -> {
+                        respondJson(
+                            exchange,
+                            400,
+                            error("invalid_track").put("message", result.message),
+                        )
+                    }
+                }
+            }
+
+            else -> respondJson(exchange, 404, error("not_found"))
+        }
+    }
+
+    private fun authorized(exchange: HttpExchange): Boolean {
+        if (pairing.verify(exchange.requestHeaders.getFirst(TOKEN_HEADER)) != null) return true
+        respondJson(exchange, 401, error("unauthorized"))
+        return false
+    }
+
     /** 有上限地读请求体：配对请求最多几 KB，不需要 readBytes 那种无上限读取。 */
-    private fun readBody(exchange: HttpExchange): String? {
+    private fun readBody(exchange: HttpExchange, limit: Int = MAX_BODY): String? {
         val out = ByteArrayOutputStream()
-        val buf = ByteArray(2048)
+        val buf = ByteArray(8192)
         var total = 0
         exchange.requestBody.use { input ->
             while (true) {
                 val n = input.read(buf)
                 if (n < 0) break
                 total += n
-                if (total > MAX_BODY) return null
+                if (total > limit) return null
                 out.write(buf, 0, n)
             }
         }
@@ -212,13 +332,18 @@ class SyncServer(
         /** 协议版本：手机端发现不匹配时提示升级，不做向前兼容猜测。 */
         const val API_VERSION = 1
 
-        /** 同步快照的 schema 版本（C2 用）。 */
+        /** 同步快照的 schema 版本（C2 起用于路线库同步）。 */
         const val SCHEMA_VERSION = 1
 
         private const val SERVICE = "ghostrun-editor"
         private const val PORT_TRIES = 20
         private val PORT_RANGE = 1024..65535
         private const val MAX_BODY = 8 * 1024
+
+        /** 上行一条路线可能几十万点，8KB 不够；4MB 对正常录制的路线绰绰有余。 */
+        private const val MAX_TRACK_BODY = 4 * 1024 * 1024
+        private const val MAX_TRACK_ID = 128
+        private const val TRACKS_PREFIX = "/api/sync/tracks/"
 
         private val DEVICE_ID = Regex("^[A-Za-z0-9_-]{6,64}$")
     }

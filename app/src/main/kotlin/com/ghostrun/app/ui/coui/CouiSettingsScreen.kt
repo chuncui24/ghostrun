@@ -199,7 +199,7 @@ internal fun CouiSettingsScreen(
         }
 
         COUI_SETTINGS_STAGE_PAIRING -> CouiSettingsSubPage("与电脑连接", onBack = { onStageChange(0) }) {
-            CouiPairingSection()
+            CouiPairingSection(onLibraryChanged = actions.onReloadFromPreferences)
         }
 
         in COUI_LEGAL_DOC_STAGES -> {
@@ -307,11 +307,11 @@ private fun CouiSettingsHome(
 // ------------------------------------------------------------------ 与电脑连接
 
 @Composable
-private fun CouiPairingSection() {
+private fun CouiPairingSection(onLibraryChanged: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember { PairingState(context) }
-    val gate = rememberPairingGate(state, scope)
+    val gate = rememberPairingGate(state, scope, onLibraryChanged)
     var address by remember { mutableStateOf(state.address) }
     var pin by remember { mutableStateOf("") }
 
@@ -372,6 +372,24 @@ private fun CouiPairingSection() {
                     summary = {
                         CouiText(
                             text = "确认电脑在同一网络、令牌仍然有效",
+                            kind = CouiTextKind.ItemSummary,
+                            color = CouiTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    trailing = { CouiChevron() },
+                )
+                Divider()
+                Item(
+                    onClick = { gate.sync() },
+                    title = {
+                        CouiText(
+                            text = if (state.syncing) "正在同步路线…" else "同步路线",
+                            kind = CouiTextKind.ItemTitle,
+                        )
+                    },
+                    summary = {
+                        CouiText(
+                            text = state.syncSummary ?: "手机录的路线推到电脑，电脑改过的拉下来",
                             kind = CouiTextKind.ItemSummary,
                             color = CouiTheme.colorScheme.onSurfaceVariant,
                         )

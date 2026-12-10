@@ -1,0 +1,151 @@
+package com.ghostrun.app.data
+
+import com.ghostrun.core.io.TrackJsonCodec
+import com.ghostrun.core.route.TrackLibrary
+import com.ghostrun.core.sync.SyncTrackMeta
+import com.ghostrun.core.sync.TrackFingerprint
+import com.ghostrun.core.sync.TrackSyncPlanner
+
+/** 一次路线同步的结果，直接拿去渲染一行提示。 */
+data class TrackSyncOutcome(
+    val pulled: Int = 0,
+    val pushed: Int = 0,
+    val conflicts: List<String> = emptyList(),
+    val failures: List<String> = emptyList(),
+) {
+    val ok: Boolean get() = failures.isEmpty()
+
+    fun summary(): String = buildString {
+        if (failures.isNotEmpty() && pulled == 0 && pushed == 0 && conflicts.isEmpty()) {
+            append("同步失败：").append(failures.first())
+            if (failures.size > 1) append("（另有 ${failures.size - 1} 条）")
+            return@buildString
+        }
+        append("同步完成：拉取 ").append(pulled).append(" 条、推送 ").append(pushed).append(" 条")
+        if (conflicts.isNotEmpty()) {
+            append("；").append(conflicts.size).append(" 条两端都改过，已跳过：")
+                .append(conflicts.take(3).joinToString("、"))
+            if (conflicts.size > 3) append(" 等")
+        }
+        if (failures.isNotEmpty()) {
+            append("；").append(failures.size).append(" 条失败：").append(failures.first())
+        }
+    }
+}
+
+/**
+ * 手机侧的路线库同步执行器（PR-C2）。
+ *
+ * 决策在 [TrackSyncPlanner] 里（纯函数、有单测），这里只负责「按计划发请求、写回本地」：
+ * - 拉取：`GET /api/sync/tracks/{id}`，解码后替换本地同 id 路线；
+ * - 推送：`PUT /api/sync/tracks/{id}`，带上上次同步基线做乐观锁，409 就记为冲突；
+ * - 基线：每成功一条就更新 `id → 指纹`，下次同步靠它区分「谁改的」。
+ *
+ * 删除不传播（C2 约定）：本地删掉、电脑没改时什么都不做，避免把手机清库当成批量删除。
+ */
+class TrackSyncEngine(
+    private val settings: SettingsStore,
+    private val sync: SyncStore,
+) {
+
+    fun run(): TrackSyncOutcome {
+        if (!sync.isPaired) return TrackSyncOutcome(failures = listOf("还没有配对，先在上面填地址和配对码"))
+
+        val host = sync.host
+        val port = sync.port
+        val token = sync.token
+        val endpoint = "$host:$port"
+
+        var library = runCatching {
+            TrackJsonCodec.decodeLibrary(settings.tracksJson.orEmpty())
+        }.getOrElse { TrackLibrary() }.normalized()
+
+        val localMeta = library.tracks.map {
+            SyncTrackMeta(
+                id = it.id,
+                name = it.name,
+                hash = TrackFingerprint.of(it),
+                pointCount = it.points.size,
+            )
+        }
+
+        val remote = when (val result = SyncClient.tracks(host, port, token)) {
+            is SyncResult.Err -> return TrackSyncOutcome(failures = listOf(result.message))
+            is SyncResult.Ok -> result.value
+        }
+        if (remote.schema != SyncClient.SCHEMA_VERSION) {
+            return TrackSyncOutcome(
+                failures = listOf("电脑端路线库格式是 v${remote.schema}，手机只认 v${SyncClient.SCHEMA_VERSION}，请把两端都更新"),
+            )
+        }
+
+        val lastSynced = sync.loadLastSynced(endpoint)
+        val remoteMeta = remote.tracks.map {
+            SyncTrackMeta(id = it.id, name = it.name, hash = it.hash, pointCount = it.pointCount)
+        }
+        val plan = TrackSyncPlanner.plan(localMeta, remoteMeta, lastSynced)
+        val baselines = lastSynced.toMutableMap()
+        baselines.putAll(plan.synced)
+
+        val failures = mutableListOf<String>()
+        var pulled = 0
+        var pushed = 0
+        val conflicts = plan.conflicts.toMutableList()
+
+        for (action in plan.pulls) {
+            when (val result = SyncClient.track(host, port, token, action.id)) {
+                is SyncResult.Err -> failures += "${action.name}：${result.message}"
+                is SyncResult.Ok -> {
+                    val track = runCatching { TrackJsonCodec.decode(result.value.json) }.getOrNull()
+                    if (track == null || track.id != action.id) {
+                        failures += "${action.name}：电脑端返回的路线解析失败"
+                    } else {
+                        library = library.replace(track)
+                        baselines[track.id] = result.value.hash.ifBlank { TrackFingerprint.of(track) }
+                        pulled++
+                    }
+                }
+            }
+        }
+
+        for (action in plan.pushes) {
+            val track = library.tracks.firstOrNull { it.id == action.id } ?: continue
+            val result = SyncClient.pushTrack(
+                host = host,
+                port = port,
+                token = token,
+                id = track.id,
+                baseHash = lastSynced[track.id],
+                trackJson = TrackJsonCodec.encode(track),
+            )
+            when (result) {
+                is PushTrackResult.Ok -> {
+                    baselines[track.id] = result.hash.ifBlank { TrackFingerprint.of(track) }
+                    pushed++
+                }
+
+                is PushTrackResult.Conflict -> conflicts += action.name
+                is PushTrackResult.Err -> failures += "${action.name}：${result.message}"
+            }
+        }
+
+        if (pulled > 0 || pushed > 0) persist(library)
+        // 基线即使这次没传输也要落盘：首次同步时「两端一致」的路线靠它建立基线
+        sync.saveLastSynced(endpoint, baselines)
+
+        return TrackSyncOutcome(
+            pulled = pulled,
+            pushed = pushed,
+            conflicts = conflicts.distinct(),
+            failures = failures,
+        )
+    }
+
+    /** 与 [com.ghostrun.app.MainViewModel.saveLibraryState] 同一套落盘规则（含旧字段兼容）。 */
+    private fun persist(library: TrackLibrary) {
+        val normalized = library.normalized()
+        settings.tracksJson = TrackJsonCodec.encodeLibrary(normalized)
+        settings.activeTrackId = normalized.activeTrackId
+        settings.trackJson = normalized.activeTrack?.let { TrackJsonCodec.encode(it) }
+    }
+}
