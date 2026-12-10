@@ -213,6 +213,8 @@ GET /api/sync/tracks          → {schema, tracks:[{id,name,hash,pointCount}]}
 GET /api/sync/tracks/{id}     → {hash, track:{…单条路线 JSON（WGS-84）…}}
 PUT /api/sync/tracks/{id}     → {baseHash, track} → {hash}
                                  baseHash 与磁盘当前指纹不一致 → 409 {error:"conflict", hash:<当前指纹>}
+GET /api/sync/commands?wait=25 → {command:{id,mode} | null}   手机长轮询电脑发起的同步
+POST /api/sync/commands/{id}/result → {ok, summary}            手机回报执行结果
 ```
 
 - `hash` 由 `core.sync.TrackFingerprint` 计算：按固定顺序拼 id/name/loop/createdAt/profile/点序列后取 SHA-256。不能直接哈希 `TrackJsonCodec.encode()` 的字符串——`JSONObject` 底层是 HashMap，字段顺序在不同 JVM 上不保证一致。
@@ -261,5 +263,22 @@ PUT /api/sync/tracks/{id}     → {baseHash, track} → {hash}
 2. **解除最后一台设备才关端口。** `revokeSyncDevice()` 在列表清空且不在配对页时停止服务；退出程序照旧停。
 3. **手机可改地址不重配对。** `SyncStore.updateEndpoint()` 只改 host/port、保留令牌；「测试连接」和「同步路线」都会先把输入框地址落盘，电脑 DHCP 换 IP 后直接改地址即可。
 4. **401 不再装死。** 测试或同步收到「配对已失效」（电脑重置数据 / 解除过配对）时，手机清空本地配对状态并提示重新配对，不再保留一个假的「已配对」。
+
+## 11. 双向触发：手机推电脑 / 电脑推手机（2026-12-11）
+
+C2 原先只有手机设置页一个「同步路线」按钮，电脑改完路线得跑去手机上点一下。现在两端都能发起：
+
+- **手机 → 电脑**：设置页「同步路线」，`TrackSyncMode.BOTH`，推拉都做（原有）。
+- **电脑 → 手机**：电脑「手机连接」页多了「推送到手机」和「从手机拉取」，分别让手机只 `PULL` / 只 `PUSH`。
+
+传输仍然只有「电脑监听 8790、手机当客户端」一条路：手机不是服务端，锁屏/后台也起不了稳定监听。所以电脑侧不是直接连手机，而是把命令排进 `SyncServer` 的队列：
+
+1. 电脑点按钮 → `SyncServer.requestSync(mode)` 生成一个命令（同一时间只保留一条）；
+2. 手机 App 前台时在 `MainViewModel` 里长轮询 `GET /api/sync/commands?wait=25`（`onResume` 启动、`onStop` 停）；
+3. 手机取到命令，按 `mode` 跑同一个 `TrackSyncEngine`，再 `POST /api/sync/commands/{id}/result`；
+4. 电脑把结果文案写回「手机连接」页；60 秒没等到就提示「手机没有响应」。
+
+边界：手机必须开着 GhostRun（前台）且在同一 Wi-Fi；这是有意的取舍——为了局域网同步常驻一个前台服务/通知不值得。命令只投递一次，手机取走后崩溃不会重放，电脑重点一次即可。手机端 `TrackSyncEngine` 加了进程内互斥锁，电脑命令和设置页手动同步撞车时串行执行。
+
 
 

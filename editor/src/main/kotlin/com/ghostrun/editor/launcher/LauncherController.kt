@@ -134,6 +134,15 @@ class LauncherController {
 
     var syncCopied by mutableStateOf(false)
 
+    /** 电脑发起的同步：等待/结果文案，显示在「手机连接」页。 */
+    var syncCommandStatus by mutableStateOf<String?>(null)
+        private set
+
+    var syncCommandRunning by mutableStateOf(false)
+        private set
+
+    private var syncCommandId: String? = null
+
     private var syncServer: SyncServer? = null
 
     /** 配对记录放在用户数据目录，跟着路线库走；卸载不删（和路线同规则）。 */
@@ -334,6 +343,18 @@ class LauncherController {
                             log(tr(lang, "手机配对成功：${device.name}", "Phone paired: ${device.name}"))
                         }
                     },
+                    onCommandResult = { id, summary ->
+                        onEdt {
+                            if (id == syncCommandId) {
+                                syncCommandRunning = false
+                                syncCommandStatus = tr(
+                                    lang,
+                                    "手机回报：$summary",
+                                    "Phone reported: $summary",
+                                )
+                            }
+                        }
+                    },
                     log = ::log,
                 )
                 val bound = server.start()
@@ -426,6 +447,64 @@ class LauncherController {
         log(tr(lang, "已解除一台设备的配对", "Unpaired one device"))
         // 最后一台也解除后，没必要继续占着 8790：下次配对时再起
         if (syncDevices.isEmpty() && screen != LauncherScreen.Sync) stopSyncServer()
+    }
+
+    /**
+     * 电脑侧发起同步（PR-C2 反向触发）。
+     *
+     * 手机不是服务端，电脑连不进去；这里把命令排进 8790 的队列，
+     * 手机前台长轮询取走后跑同一套 `TrackSyncEngine`，再把结果回报到这一页。
+     *
+     * [mode] 是手机视角：`pull` = 手机从电脑拉（电脑推送），
+     * `push` = 手机推给电脑（电脑拉取），`both` = 双向。
+     */
+    fun requestPhoneSync(mode: String) {
+        if (syncCommandRunning) return
+        val server = syncServer
+        if (server == null) {
+            notice = tr(lang, "手机连接服务还没起，稍等一下", "Phone sync service is not running yet")
+            return
+        }
+        if (syncDevices.isEmpty()) {
+            notice = tr(lang, "还没有已配对的手机", "No paired phone yet")
+            return
+        }
+        val id = server.requestSync(mode)
+        syncCommandId = id
+        syncCommandRunning = true
+        syncCommandStatus = when (mode) {
+            "pull" -> tr(
+                lang,
+                "已请求：等手机拉取电脑上的路线…",
+                "Requested — waiting for the phone to pull from this PC…",
+            )
+
+            "push" -> tr(
+                lang,
+                "已请求：等手机把路线推上来…",
+                "Requested — waiting for the phone to push its tracks…",
+            )
+
+            else -> tr(
+                lang,
+                "已请求双向同步：等手机响应…",
+                "Requested a two-way sync — waiting for the phone…",
+            )
+        }
+        // 手机不在前台/不在同一网络时不会取命令，给一个明确的超时，而不是一直转圈
+        thread(isDaemon = true, name = "ghostrun-sync-command-timeout") {
+            Thread.sleep(SYNC_COMMAND_TIMEOUT_MS)
+            onEdt {
+                if (syncCommandId == id && syncCommandRunning) {
+                    syncCommandRunning = false
+                    syncCommandStatus = tr(
+                        lang,
+                        "手机没有响应：确认手机开着 GhostRun，且和电脑在同一个 Wi-Fi",
+                        "No response — keep GhostRun open on the phone and on the same Wi-Fi",
+                    )
+                }
+            }
+        }
     }
 
     private fun stopSyncServer() {
@@ -742,6 +821,9 @@ class LauncherController {
 
     private companion object {
         const val MAX_LOG_LINES = 200
+
+        /** 手机前台长轮询最长 30 秒；给 60 秒兜底，留出一次同步本身的时间。 */
+        const val SYNC_COMMAND_TIMEOUT_MS = 60_000L
         val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
     }
 }

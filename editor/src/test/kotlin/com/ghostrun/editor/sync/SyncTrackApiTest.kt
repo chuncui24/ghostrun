@@ -40,7 +40,10 @@ class SyncTrackApiTest {
         createdAt = 1_700_000_000_000L,
     )
 
-    private fun startServer(pairing: SyncPairing): SyncServer {
+    private fun startServer(
+        pairing: SyncPairing,
+        onCommandResult: (String, String) -> Unit = { _, _ -> },
+    ): SyncServer {
         val s = SyncServer(
             preferredPort = 0,
             pairing = pairing,
@@ -48,6 +51,7 @@ class SyncTrackApiTest {
             version = "0.0.0-test",
             tracks = SyncTrackStore(dataDir),
             stateProvider = { JSONObject().put("tracks", 0) },
+            onCommandResult = onCommandResult,
         )
         s.start()
         server = s
@@ -68,11 +72,12 @@ class SyncTrackApiTest {
         path: String,
         body: String? = null,
         token: String? = null,
+        readTimeoutMs: Int = 3000,
     ): Response {
         val conn = (URL("http://127.0.0.1:$port$path").openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 3000
-            readTimeout = 3000
+            readTimeout = readTimeoutMs
             if (body != null) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -282,5 +287,50 @@ class SyncTrackApiTest {
         val pulled = call(s.boundPort, "GET", "/api/sync/tracks/t1", token = token)
         val decoded = TrackJsonCodec.decodeObject(pulled.json.optJSONObject("track"))
         assertEquals("电脑改过", decoded.name)
+    }
+
+    @Test
+    fun `电脑发起的同步命令经长轮询交给手机并回报结果`() {
+        val pairing = newPairing()
+        val received = java.util.concurrent.atomic.AtomicReference<JSONObject>()
+        val reported = java.util.concurrent.atomic.AtomicReference<String?>()
+        val s = startServer(pairing) { _, summary -> reported.set(summary) }
+        val token = pair(s.boundPort, pairing)
+
+        val poller = Thread {
+            received.set(
+                call(
+                    s.boundPort,
+                    "GET",
+                    "/api/sync/commands?wait=5",
+                    token = token,
+                    readTimeoutMs = 10_000,
+                ).json,
+            )
+        }
+        poller.start()
+        Thread.sleep(300)
+        val id = s.requestSync("pull")
+        poller.join(12_000)
+
+        val command = received.get()?.optJSONObject("command")
+        assertEquals(id, command?.optString("id"))
+        assertEquals("pull", command?.optString("mode"))
+
+        val result = call(
+            s.boundPort,
+            "POST",
+            "/api/sync/commands/$id/result",
+            """{"ok":true,"summary":"已从电脑拉取 2 条"}""",
+            token,
+        )
+        assertEquals(200, result.code)
+        assertEquals("已从电脑拉取 2 条", reported.get())
+    }
+
+    @Test
+    fun `未带令牌不能取同步命令`() {
+        val s = startServer(newPairing())
+        assertEquals(401, call(s.boundPort, "GET", "/api/sync/commands?wait=0").code)
     }
 }

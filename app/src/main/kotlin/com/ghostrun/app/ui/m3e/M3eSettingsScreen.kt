@@ -892,7 +892,7 @@ private fun M3ePairingSection(onLibraryChanged: () -> Unit) {
                 M3eSegment(index = 2, count = 4) {
                     M3eRow(
                         title = if (state.syncing) "正在同步路线…" else "同步路线",
-                        subtitle = state.syncSummary ?: "手机录的路线推到电脑，电脑改过的拉下来",
+                        subtitle = state.syncSummary ?: "手机录的推电脑、电脑改的拉下来；电脑端也能主动推/拉",
                         onClick = { gate.sync() },
                     )
                 }

@@ -389,7 +389,7 @@ private fun CouiPairingSection(onLibraryChanged: () -> Unit) {
                     },
                     summary = {
                         CouiText(
-                            text = state.syncSummary ?: "手机录的路线推到电脑，电脑改过的拉下来",
+                            text = state.syncSummary ?: "手机录的推电脑、电脑改的拉下来；电脑端也能主动推/拉",
                             kind = CouiTextKind.ItemSummary,
                             color = CouiTheme.colorScheme.onSurfaceVariant,
                         )

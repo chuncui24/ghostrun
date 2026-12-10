@@ -1146,6 +1146,53 @@ private fun ColumnScope.SyncScreen(controller: LauncherController) {
                                 }
                             }
                         }
+
+                        SmallTitle(
+                            text = t("路线同步", "Track sync"),
+                            textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
+                        )
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = 18.dp,
+                            insideMargin = PaddingValues(16.dp),
+                            colors = CardDefaults.defaultColors(),
+                        ) {
+                            Text(
+                                text = t(
+                                    "电脑上改完路线可以推给手机；手机上录的新路线也可以拉回电脑。手机需开着 GhostRun（前台）。",
+                                    "Push edits from this PC to the phone, or pull new recordings back. Keep GhostRun open in the foreground on the phone.",
+                                ),
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                LinkButton(
+                                    text = t("推送到手机", "Push to phone"),
+                                    onClick = { controller.requestPhoneSync("pull") },
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                LinkButton(
+                                    text = t("从手机拉取", "Pull from phone"),
+                                    onClick = { controller.requestPhoneSync("push") },
+                                )
+                            }
+                            controller.syncCommandStatus?.let { status ->
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = status,
+                                    color = if (controller.syncCommandRunning) {
+                                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurface
+                                    },
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                )
+                            }
+                        }
                     }
 
                     SmallTitle(

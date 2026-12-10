@@ -19,10 +19,15 @@ import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.SettingsStore
+import com.ghostrun.app.data.SyncClient
+import com.ghostrun.app.data.SyncResult
+import com.ghostrun.app.data.SyncStore
+import com.ghostrun.app.data.TrackSyncEngine
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.location.MockLocationPermission
 import com.ghostrun.app.service.MockLocationService
 import com.ghostrun.app.service.RouteRecordingService
+import com.ghostrun.app.ui.settings.LocalNetworkPermission
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.io.TrackJsonCodec
 import com.ghostrun.core.route.Track
@@ -30,12 +35,17 @@ import com.ghostrun.core.route.TrackLibrary
 import com.ghostrun.core.route.TrackPoint
 import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.SimulationConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 主界面状态与业务动作的唯一持有者（issue #24）。
@@ -53,6 +63,10 @@ import kotlinx.coroutines.launch
 class MainViewModel(application: Application) : AndroidViewModel(application), MainUiActions {
 
     private val settings = SettingsStore(application)
+
+    /** 手机端配对信息（PR-C2）：电脑主动发起同步时，前台长轮询它的命令。 */
+    private val syncStore = SyncStore(application)
+    private var syncCommandJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         MainUiState(
@@ -161,9 +175,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
             IntentFilter(MainActivity.ACTION_SIM_STATE),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+
+        startSyncCommandListener()
+    }
+
+    /**
+     * 电脑主动同步：手机在前台时挂一条长轮询，电脑点「推送到手机 / 从手机拉取」后
+     * 手机取到命令、跑同一套 [TrackSyncEngine]，再把结果回报给电脑。
+     *
+     * 只在 App 前台跑（[MainActivity.onResume] 启动、[MainActivity.onStop] 停），
+     * 不做常驻后台服务：局域网同步是「人坐在电脑前」的场景，没必要为它常驻通知。
+     */
+    fun startSyncCommandListener() {
+        if (syncCommandJob?.isActive == true) return
+        syncCommandJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            while (isActive) {
+                if (!syncStore.isPaired || LocalNetworkPermission.required(app)) {
+                    delay(5_000)
+                    continue
+                }
+                val command = withContext(Dispatchers.IO) {
+                    SyncClient.nextCommand(syncStore.host, syncStore.port, syncStore.token)
+                }
+                when (command) {
+                    is SyncResult.Err -> delay(5_000)
+                    is SyncResult.Ok -> {
+                        val cmd = command.value ?: continue
+                        val outcome = withContext(Dispatchers.IO) {
+                            TrackSyncEngine(settings, syncStore).run(cmd.mode)
+                        }
+                        withContext(Dispatchers.IO) {
+                            SyncClient.reportCommand(
+                                host = syncStore.host,
+                                port = syncStore.port,
+                                token = syncStore.token,
+                                id = cmd.id,
+                                mode = cmd.mode,
+                                outcome = outcome,
+                            )
+                        }
+                        if (outcome.pulled > 0 || outcome.pushed > 0) reloadFromPreferences()
+                        // 401 说明配对已失效；慢一点重试，让设置页的提示先被看到
+                        if (outcome.failures.any { it.contains("配对已失效") }) delay(30_000)
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopSyncCommandListener() {
+        syncCommandJob?.cancel()
+        syncCommandJob = null
     }
 
     override fun onCleared() {
+        stopSyncCommandListener()
         pendingConfigPersist?.let { mainHandler.removeCallbacks(it) }
         mainHandler.removeCallbacksAndMessages(null)
         runCatching { getApplication<Application>().unregisterReceiver(serviceReceiver) }

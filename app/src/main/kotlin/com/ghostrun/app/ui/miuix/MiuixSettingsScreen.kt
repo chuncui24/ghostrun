@@ -395,7 +395,7 @@ private fun SyncSection(onLibraryChanged: () -> Unit) {
                 )
                 BasicComponent(
                     title = if (state.syncing) "正在同步路线…" else "同步路线",
-                    summary = state.syncSummary ?: "手机录的路线推到电脑，电脑改过的拉下来",
+                    summary = state.syncSummary ?: "手机录的推电脑、电脑改的拉下来；电脑端也能主动推/拉",
                     onClick = { gate.sync() },
                 )
                 BasicComponent(

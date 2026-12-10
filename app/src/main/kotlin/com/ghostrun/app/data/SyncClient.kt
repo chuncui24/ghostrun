@@ -57,6 +57,12 @@ sealed interface PushTrackResult {
     data class Err(val message: String) : PushTrackResult
 }
 
+/** 电脑发起的同步命令（PR-C2）：手机取走后按 [mode] 跑同步。 */
+data class SyncCommand(
+    val id: String,
+    val mode: TrackSyncMode,
+)
+
 sealed interface SyncResult<out T> {
     data class Ok<T>(val value: T) : SyncResult<T>
     data class Err(val message: String) : SyncResult<Nothing>
@@ -123,6 +129,56 @@ object SyncClient {
         request(host, port, "GET", "/api/sync/state", null, token).map { json ->
             EditorState(schema = json.optInt("schema"), tracks = json.optInt("tracks"))
         }
+
+    /**
+     * 长轮询电脑发起的同步命令（PR-C2 反向触发）。
+     *
+     * 没有命令时服务端会挂到 [waitSeconds] 秒再回 `command: null`；
+     * 读超时必须比服务端等待长，否则手机先超时、命令还在服务端排队。
+     */
+    fun nextCommand(
+        host: String,
+        port: Int,
+        token: String,
+        waitSeconds: Int = 25,
+    ): SyncResult<SyncCommand?> {
+        val wait = waitSeconds.coerceIn(1, 30)
+        return request(
+            host = host,
+            port = port,
+            method = "GET",
+            path = "/api/sync/commands?wait=$wait",
+            body = null,
+            token = token,
+            readTimeoutMs = wait * 1000 + 8_000,
+        ).map { json ->
+            json.optJSONObject("command")?.let { command ->
+                val id = command.optString("id")
+                if (id.isBlank()) {
+                    null
+                } else {
+                    SyncCommand(id = id, mode = TrackSyncMode.fromWire(command.optString("mode")))
+                }
+            }
+        }
+    }
+
+    /** 回报命令执行结果；电脑端用它更新「手机连接」页的状态文案。 */
+    fun reportCommand(
+        host: String,
+        port: Int,
+        token: String,
+        id: String,
+        mode: TrackSyncMode,
+        outcome: TrackSyncOutcome,
+    ): SyncResult<Unit> {
+        val path = "/api/sync/commands/" + URLEncoder.encode(id, Charsets.UTF_8.name()) + "/result"
+        val body = JSONObject()
+            .put("ok", outcome.ok)
+            .put("summary", outcome.summary(mode))
+            .toString()
+        return request(host, port, "POST", path, body, token, UPLOAD_TIMEOUT_MS).map { }
+    }
 
     /** 路线库元数据列表。 */
     fun tracks(host: String, port: Int, token: String): SyncResult<RemoteTrackLibrary> =
@@ -200,7 +256,10 @@ object SyncClient {
         path: String,
         body: String?,
         token: String?,
-    ): SyncResult<JSONObject> = when (val raw = rawRequest(host, port, method, path, body, token)) {
+        readTimeoutMs: Int = READ_TIMEOUT_MS,
+    ): SyncResult<JSONObject> = when (
+        val raw = rawRequest(host, port, method, path, body, token, readTimeoutMs)
+    ) {
         is SyncResult.Err -> raw
         is SyncResult.Ok -> {
             val response = raw.value

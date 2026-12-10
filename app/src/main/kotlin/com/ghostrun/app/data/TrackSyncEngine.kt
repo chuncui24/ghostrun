@@ -15,13 +15,19 @@ data class TrackSyncOutcome(
 ) {
     val ok: Boolean get() = failures.isEmpty()
 
-    fun summary(): String = buildString {
+    fun summary(mode: TrackSyncMode = TrackSyncMode.BOTH): String = buildString {
         if (failures.isNotEmpty() && pulled == 0 && pushed == 0 && conflicts.isEmpty()) {
             append("同步失败：").append(failures.first())
             if (failures.size > 1) append("（另有 ${failures.size - 1} 条）")
             return@buildString
         }
-        append("同步完成：拉取 ").append(pulled).append(" 条、推送 ").append(pushed).append(" 条")
+        append(
+            when (mode) {
+                TrackSyncMode.PULL -> "手机拉取 $pulled 条"
+                TrackSyncMode.PUSH -> "手机推送 $pushed 条"
+                TrackSyncMode.BOTH -> "同步完成：拉取 $pulled 条、推送 $pushed 条"
+            },
+        )
         if (conflicts.isNotEmpty()) {
             append("；").append(conflicts.size).append(" 条两端都改过，已跳过：")
                 .append(conflicts.take(3).joinToString("、"))
@@ -33,6 +39,22 @@ data class TrackSyncOutcome(
     }
 }
 
+/** 同步方向（手机视角）：电脑端发命令时用它决定只推、只拉还是双向。 */
+enum class TrackSyncMode(val wire: String) {
+    BOTH("both"),
+    PUSH("push"),
+    PULL("pull"),
+    ;
+
+    companion object {
+        fun fromWire(value: String): TrackSyncMode =
+            entries.firstOrNull { it.wire == value } ?: BOTH
+    }
+}
+
+/** 同一时刻只允许一个同步在跑：设置页手动同步与电脑命令可能撞在一起。 */
+private val SYNC_LOCK = Any()
+
 /**
  * 手机侧的路线库同步执行器（PR-C2）。
  *
@@ -41,6 +63,9 @@ data class TrackSyncOutcome(
  * - 推送：`PUT /api/sync/tracks/{id}`，带上上次同步基线做乐观锁，409 就记为冲突；
  * - 基线：每成功一条就更新 `id → 指纹`，下次同步靠它区分「谁改的」。
  *
+ * [mode] 支持单向：电脑点「推送到手机」时手机只 PULL，点「从手机拉取」时只 PUSH；
+ * 手机设置页的手动同步是 BOTH。
+ *
  * 删除不传播（C2 约定）：本地删掉、电脑没改时什么都不做，避免把手机清库当成批量删除。
  */
 class TrackSyncEngine(
@@ -48,7 +73,11 @@ class TrackSyncEngine(
     private val sync: SyncStore,
 ) {
 
-    fun run(): TrackSyncOutcome {
+    fun run(mode: TrackSyncMode = TrackSyncMode.BOTH): TrackSyncOutcome = synchronized(SYNC_LOCK) {
+        runLocked(mode)
+    }
+
+    private fun runLocked(mode: TrackSyncMode): TrackSyncOutcome {
         if (!sync.isPaired) return TrackSyncOutcome(failures = listOf("还没有配对，先在上面填地址和配对码"))
 
         val host = sync.host
@@ -92,40 +121,44 @@ class TrackSyncEngine(
         var pushed = 0
         val conflicts = plan.conflicts.toMutableList()
 
-        for (action in plan.pulls) {
-            when (val result = SyncClient.track(host, port, token, action.id)) {
-                is SyncResult.Err -> failures += "${action.name}：${result.message}"
-                is SyncResult.Ok -> {
-                    val track = runCatching { TrackJsonCodec.decode(result.value.json) }.getOrNull()
-                    if (track == null || track.id != action.id) {
-                        failures += "${action.name}：电脑端返回的路线解析失败"
-                    } else {
-                        library = library.replace(track)
-                        baselines[track.id] = result.value.hash.ifBlank { TrackFingerprint.of(track) }
-                        pulled++
+        if (mode != TrackSyncMode.PUSH) {
+            for (action in plan.pulls) {
+                when (val result = SyncClient.track(host, port, token, action.id)) {
+                    is SyncResult.Err -> failures += "${action.name}：${result.message}"
+                    is SyncResult.Ok -> {
+                        val track = runCatching { TrackJsonCodec.decode(result.value.json) }.getOrNull()
+                        if (track == null || track.id != action.id) {
+                            failures += "${action.name}：电脑端返回的路线解析失败"
+                        } else {
+                            library = library.replace(track)
+                            baselines[track.id] = result.value.hash.ifBlank { TrackFingerprint.of(track) }
+                            pulled++
+                        }
                     }
                 }
             }
         }
 
-        for (action in plan.pushes) {
-            val track = library.tracks.firstOrNull { it.id == action.id } ?: continue
-            val result = SyncClient.pushTrack(
-                host = host,
-                port = port,
-                token = token,
-                id = track.id,
-                baseHash = lastSynced[track.id],
-                trackJson = TrackJsonCodec.encode(track),
-            )
-            when (result) {
-                is PushTrackResult.Ok -> {
-                    baselines[track.id] = result.hash.ifBlank { TrackFingerprint.of(track) }
-                    pushed++
-                }
+        if (mode != TrackSyncMode.PULL) {
+            for (action in plan.pushes) {
+                val track = library.tracks.firstOrNull { it.id == action.id } ?: continue
+                val result = SyncClient.pushTrack(
+                    host = host,
+                    port = port,
+                    token = token,
+                    id = track.id,
+                    baseHash = lastSynced[track.id],
+                    trackJson = TrackJsonCodec.encode(track),
+                )
+                when (result) {
+                    is PushTrackResult.Ok -> {
+                        baselines[track.id] = result.hash.ifBlank { TrackFingerprint.of(track) }
+                        pushed++
+                    }
 
-                is PushTrackResult.Conflict -> conflicts += action.name
-                is PushTrackResult.Err -> failures += "${action.name}：${result.message}"
+                    is PushTrackResult.Conflict -> conflicts += action.name
+                    is PushTrackResult.Err -> failures += "${action.name}：${result.message}"
+                }
             }
         }
 
