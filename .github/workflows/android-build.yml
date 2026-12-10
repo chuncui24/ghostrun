@@ -98,11 +98,17 @@ jobs:
           fi
 
       # 正式签名由 Secret 提供；PR / fork 无 Secret 时跳过，产出 unsigned 包（仅验编译）。
+      # 注意：GitHub 不允许在 if: 里引用 secrets，所以先落到 env 再判断。
       - name: Restore release keystore (optional)
-        if: ${{ secrets.KEYSTORE_B64 != '' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "no KEYSTORE_B64 secret; skip signing (unsigned build)"
+            exit 0
+          fi
           mkdir -p keystore
-          echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > keystore/ghostrun.jks
+          echo "$KEYSTORE_B64" | base64 -d > keystore/ghostrun.jks
 
       - name: Make gradlew executable
         run: chmod +x gradlew
