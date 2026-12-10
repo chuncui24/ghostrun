@@ -18,13 +18,18 @@ data class LauncherSettings(
     val amapKey: String = "",
     /** 高德安全密钥；为空时回退 local.properties 里的 AMAP_WEB_SECURITY_CODE。 */
     val amapSecurityJsCode: String = "",
+    /** 界面语言：system / zh / en。启动器、托盘、OOBE 与编辑器前端共用这一个值。 */
+    val language: String = "system",
+    /** 首次启动引导是否已完成；false 时 Launcher 先展示五页 OOBE。 */
+    val oobeDone: Boolean = false,
 ) {
     /** 夹到可用范围，并保证两个端口不相等。 */
     fun normalized(): LauncherSettings {
         val api = apiPort.takeIf { it in PORT_RANGE } ?: LauncherBackend.DEFAULT_API_PORT
         var web = webPort.takeIf { it in PORT_RANGE } ?: LauncherBackend.DEFAULT_WEB_PORT
         if (web == api) web = if (api >= PORT_RANGE.last) api - 1 else api + 1
-        return copy(apiPort = api, webPort = web)
+        val lang = language.takeIf { it == "system" || it == "zh" || it == "en" } ?: "system"
+        return copy(apiPort = api, webPort = web, language = lang)
     }
 
     private companion object {
@@ -64,6 +69,8 @@ object LauncherSettingsStore {
                 closeToTray = p.getProperty("closeToTray")?.toBooleanStrictOrNull() ?: false,
                 amapKey = p.getProperty("amapKey").orEmpty(),
                 amapSecurityJsCode = p.getProperty("amapSecurityJsCode").orEmpty(),
+                language = p.getProperty("language") ?: "system",
+                oobeDone = p.getProperty("oobeDone")?.toBooleanStrictOrNull() ?: false,
             ).normalized()
         } catch (_: Throwable) {
             LauncherSettings()
@@ -83,6 +90,8 @@ object LauncherSettingsStore {
             p.setProperty("closeToTray", settings.closeToTray.toString())
             p.setProperty("amapKey", settings.amapKey)
             p.setProperty("amapSecurityJsCode", settings.amapSecurityJsCode)
+            p.setProperty("language", settings.language)
+            p.setProperty("oobeDone", settings.oobeDone.toString())
             f.outputStream().use { p.store(it, "GhostRun 启动器设置") }
         }
     }
@@ -117,13 +126,17 @@ object AutoStart {
 
     val isSupported: Boolean get() = launcherExe() != null
 
-    /** 应用开关；成功返回 null，失败返回原因。 */
-    fun apply(enabled: Boolean): String? {
-        val exe = launcherExe() ?: return "开发模式下不支持开机自启（安装版可用）"
-        return if (isWindows) applyWindows(enabled, exe) else applyLinuxXdg(enabled, exe)
+    /** 应用开关；成功返回 null，失败返回原因（按 [lang] 出中英文）。 */
+    fun apply(enabled: Boolean, lang: UiLang = UiLang.Zh): String? {
+        val exe = launcherExe() ?: return tr(
+            lang,
+            "开发模式下不支持开机自启（安装版可用）",
+            "Launch at startup needs the installed build (dev mode is not supported)",
+        )
+        return if (isWindows) applyWindows(enabled, exe, lang) else applyLinuxXdg(enabled, exe, lang)
     }
 
-    private fun applyWindows(enabled: Boolean, exe: String): String? = runCatching {
+    private fun applyWindows(enabled: Boolean, exe: String, lang: UiLang): String? = runCatching {
         val cmd = if (enabled) {
             listOf("reg", "add", RUN_KEY, "/v", VALUE_NAME, "/t", "REG_SZ", "/d", "\"$exe\"", "/f")
         } else {
@@ -135,7 +148,7 @@ object AutoStart {
         // 关闭时如果本就没有这个值，reg 会返回 1：用 reg query 复核，不依赖本地化文案
         // （简体中文 Windows 输出的是「找不到」，旧代码匹配「无法找到」会误判为失败）。
         if (code == 0 || (!enabled && !valueExists())) null
-        else out.trim().ifBlank { "reg 退出码 $code" }
+        else out.trim().ifBlank { tr(lang, "reg 退出码 $code", "reg exit code $code") }
     }.getOrElse { it.message ?: it.javaClass.simpleName }
 
     /** 注册表值是否存在：reg query 退出码 0 = 存在，1 = 键或值不存在。 */
@@ -147,11 +160,11 @@ object AutoStart {
         p.waitFor() == 0
     }.getOrDefault(false)
 
-    private fun applyLinuxXdg(enabled: Boolean, exe: String): String? = runCatching {
+    private fun applyLinuxXdg(enabled: Boolean, exe: String, lang: UiLang): String? = runCatching {
         val desktopFile = linuxDesktopFile()
         if (!enabled) {
             if (!desktopFile.exists() || desktopFile.delete()) null
-            else "无法删除 ${desktopFile.absolutePath}"
+            else tr(lang, "无法删除 ${desktopFile.absolutePath}", "Cannot delete ${desktopFile.absolutePath}")
         } else {
             desktopFile.parentFile?.mkdirs()
             val exec = exe.replace("\\", "\\\\").replace("\"", "\\\"")

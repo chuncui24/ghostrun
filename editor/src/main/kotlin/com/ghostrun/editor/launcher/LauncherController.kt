@@ -75,6 +75,21 @@ class LauncherController {
     /** 已生效的设置（端口跟真正 bind 的端口比对，用来提示「重启后生效」）。 */
     var settings by mutableStateOf(LauncherSettingsStore.load())
         private set
+
+    /** 当前界面语言，直接由 [settings] 派生。 */
+    private val lang: UiLang get() = UiLang.resolve(settings.language)
+
+    /** 打开 / 复制用的编辑器地址：带上 `lang`，网页端据此选词典。 */
+    val editorUrl: String
+        get() {
+            if (webUrl.isBlank()) return ""
+            val sep = if ('?' in webUrl) "&" else "?"
+            return webUrl.trimEnd('/') + sep + "lang=" + if (lang == UiLang.En) "en" else "zh"
+        }
+
+    /** 首次启动（或用户手动重置引导后）显示五页 OOBE；完成后才起本地服务。 */
+    var showOobe by mutableStateOf(!settings.oobeDone)
+        private set
     private var appliedPorts by mutableStateOf(0 to 0)
 
     /** 一次性提示（复制成功 / 打开浏览器失败等），UI 4 秒后自动清掉。 */
@@ -111,6 +126,7 @@ class LauncherController {
 
     /** 起服务（后台线程）。只起本地服务，不自动打开浏览器。 */
     fun start() {
+        if (showOobe) return
         if (started) return
         started = true
         onEdt {
@@ -118,6 +134,20 @@ class LauncherController {
             errorMessage = null
         }
         thread(isDaemon = true, name = "ghostrun-launcher-start") { startInternal() }
+    }
+
+    /**
+     * OOBE 完成：把第 4/5 页的表单落盘，标记 oobeDone，收起引导并首次启动服务。
+     * 端口若改过，服务直接用新端口 bind，不需要再重启一次。
+     */
+    fun completeOobe(next: LauncherSettings) {
+        val before = settings
+        val done = next.copy(oobeDone = true).normalized()
+        settings = done
+        LauncherSettingsStore.save(done)
+        showOobe = false
+        syncAutoStart(before)
+        start()
     }
 
     /** 重启：先停服务再起（端口被占 / 改完端口时用）。 */
@@ -152,7 +182,7 @@ class LauncherController {
             }
         } catch (t: Throwable) {
             val msg = t.message ?: t.javaClass.simpleName
-            log("启动失败：$msg")
+            log(tr(lang, "启动失败：$msg", "Start failed: $msg"))
             onEdt {
                 phase = LauncherPhase.Failed
                 errorMessage = msg
@@ -162,43 +192,43 @@ class LauncherController {
 
     fun openEditor() {
         if (webUrl.isBlank()) {
-            notice = "服务还没起来，稍等一下"
+            notice = tr(lang, "服务还没起来，稍等一下", "Service is still starting, one moment")
             return
         }
-        when (val r = LauncherBackend.openBrowser(webUrl)) {
+        when (val r = LauncherBackend.openBrowser(editorUrl, lang)) {
             is OpenResult.Ok -> {
-                log("已在默认浏览器打开")
+                log(tr(lang, "已在默认浏览器打开", "Opened in the default browser"))
                 notice = null
             }
             is OpenResult.Failed -> {
-                log("打开浏览器失败：${r.reason}")
-                notice = "打开失败：${r.reason}"
+                log(tr(lang, "打开浏览器失败：${r.reason}", "Failed to open browser: ${r.reason}"))
+                notice = tr(lang, "打开失败：${r.reason}", "Failed to open: ${r.reason}")
             }
         }
     }
 
     fun copyUrl() {
         if (webUrl.isBlank()) {
-            notice = "服务还没起来，没有可复制的地址"
+            notice = tr(lang, "服务还没起来，没有可复制的地址", "Service not ready — nothing to copy")
             return
         }
-        if (LauncherBackend.copyToClipboard(webUrl)) {
-            log("已复制 $webUrl")
+        if (LauncherBackend.copyToClipboard(editorUrl)) {
+            log(tr(lang, "已复制 $editorUrl", "Copied $editorUrl"))
             copied = true
             notice = null
         } else {
-            log("复制失败（剪贴板不可用）")
-            notice = "复制失败，可直接手输 $webUrl"
+            log(tr(lang, "复制失败（剪贴板不可用）", "Copy failed (clipboard unavailable)"))
+            notice = tr(lang, "复制失败，可直接手输 $webUrl", "Copy failed — type $webUrl manually")
         }
     }
 
     /** 打开高德 Key 申请说明（用浏览器）。 */
     fun openKeyHelp() {
-        when (val r = LauncherBackend.openBrowser("https://lbs.amap.com/")) {
+        when (val r = LauncherBackend.openBrowser("https://lbs.amap.com/", lang)) {
             is OpenResult.Ok -> notice = null
             is OpenResult.Failed -> {
-                log("打开高德控制台失败：${r.reason}")
-                notice = "打开失败：${r.reason}"
+                log(tr(lang, "打开高德控制台失败：${r.reason}", "Failed to open AMap console: ${r.reason}"))
+                notice = tr(lang, "打开失败：${r.reason}", "Failed to open: ${r.reason}")
             }
         }
     }
@@ -219,7 +249,7 @@ class LauncherController {
         if (next == settings) return
         settings = next
         LauncherSettingsStore.save(next)
-        if (portsDirty) notice = "端口已保存，重启服务后生效"
+        if (portsDirty) notice = tr(lang, "端口已保存，重启服务后生效", "Port saved — restart the service to apply")
     }
 
     fun updateWebPort(port: Int) {
@@ -227,7 +257,16 @@ class LauncherController {
         if (next == settings) return
         settings = next
         LauncherSettingsStore.save(next)
-        if (portsDirty) notice = "端口已保存，重启服务后生效"
+        if (portsDirty) notice = tr(lang, "端口已保存，重启服务后生效", "Port saved — restart the service to apply")
+    }
+
+    /** 切换界面语言：落盘后启动器立即重绘，编辑器下次打开时生效。 */
+    fun setLanguage(value: String) {
+        val next = settings.copy(language = value).normalized()
+        if (next == settings) return
+        settings = next
+        LauncherSettingsStore.save(next)
+        notice = tr(lang, "语言已切换，打开编辑器时同步生效", "Language switched — applied when the editor opens")
     }
 
     fun setCloseToTray(value: Boolean) {
@@ -237,16 +276,20 @@ class LauncherController {
     }
 
     fun setAutoStart(value: Boolean) {
-        val err = AutoStart.apply(value)
+        val err = AutoStart.apply(value, lang)
         if (err != null) {
-            log("开机自启设置失败：$err")
+            log(tr(lang, "开机自启设置失败：$err", "Failed to update launch-at-startup: $err"))
             notice = err
             return
         }
         val next = settings.copy(autoStart = value)
         settings = next
         LauncherSettingsStore.save(next)
-        notice = if (value) "已开启开机自启" else "已关闭开机自启"
+        notice = if (value) {
+            tr(lang, "已开启开机自启", "Launch at startup enabled")
+        } else {
+            tr(lang, "已关闭开机自启", "Launch at startup disabled")
+        }
     }
 
     /** 高德 Web Key：即时落盘，重启服务后注入前端。 */
@@ -255,7 +298,7 @@ class LauncherController {
         if (next == settings) return
         settings = next
         LauncherSettingsStore.save(next)
-        notice = "高德 Key 已保存，重启服务后生效"
+        notice = tr(lang, "高德 Key 已保存，重启服务后生效", "AMap key saved — restart the service to apply")
     }
 
     /** 高德安全密钥（securityJsCode）：和 Key 一起用，缺一个地图都白屏。 */
@@ -264,35 +307,45 @@ class LauncherController {
         if (next == settings) return
         settings = next
         LauncherSettingsStore.save(next)
-        notice = "安全密钥已保存，重启服务后生效"
+        notice = tr(lang, "安全密钥已保存，重启服务后生效", "Security code saved — restart the service to apply")
     }
 
     // ---------------- 备份与恢复 ----------------
 
     /** 导出备份：弹保存对话框，写 JSON；内容含启动器设置与路线库。 */
     fun exportBackup(owner: Window?) {
-        val target = chooseFile(owner, "导出备份", FileDialog.SAVE) {
+        val target = chooseFile(owner, tr(lang, "导出备份", "Export backup"), FileDialog.SAVE) {
             EditorBackupStore.defaultBackupFileName()
         } ?: return
         runCatching { backupStore.exportBackup(target) }
             .onSuccess { backup ->
-                log("已导出备份：${target.absolutePath}")
-                notice = "备份已导出：${backup.library.tracks.size} 条路线 · ${backup.settings.size} 项设置"
+                log(tr(lang, "已导出备份：${target.absolutePath}", "Backup exported: ${target.absolutePath}"))
+                notice = tr(
+                    lang,
+                    "备份已导出：${backup.library.tracks.size} 条路线 · ${backup.settings.size} 项设置",
+                    "Backup exported: ${backup.library.tracks.size} routes · ${backup.settings.size} settings",
+                )
             }
             .onFailure {
-                log("导出备份失败：${it.message ?: it.javaClass.simpleName}")
-                backupDialog = BackupDialog.Message("导出失败", it.message ?: "无法写入文件")
+                log(tr(lang, "导出备份失败：${it.message ?: it.javaClass.simpleName}", "Export failed: ${it.message ?: it.javaClass.simpleName}"))
+                backupDialog = BackupDialog.Message(
+                    tr(lang, "导出失败", "Export failed"),
+                    it.message ?: tr(lang, "无法写入文件", "Cannot write the file"),
+                )
             }
     }
 
     /** 选备份文件并解码，成功进入恢复预览。 */
     fun chooseBackupToRestore(owner: Window?) {
-        val source = chooseFile(owner, "选择备份文件", FileDialog.LOAD) { null } ?: return
+        val source = chooseFile(owner, tr(lang, "选择备份文件", "Choose a backup file"), FileDialog.LOAD) { null } ?: return
         runCatching { backupStore.readBackup(source) }
             .onSuccess { backup -> backupDialog = BackupDialog.RestorePreview(backup, source.name) }
             .onFailure {
-                log("读取备份失败：${it.message ?: it.javaClass.simpleName}")
-                backupDialog = BackupDialog.Message("读取失败", it.message ?: "不是有效的备份文件")
+                log(tr(lang, "读取备份失败：${it.message ?: it.javaClass.simpleName}", "Read backup failed: ${it.message ?: it.javaClass.simpleName}"))
+                backupDialog = BackupDialog.Message(
+                    tr(lang, "读取失败", "Read failed"),
+                    it.message ?: tr(lang, "不是有效的备份文件", "Not a valid backup file"),
+                )
             }
     }
 
@@ -311,7 +364,7 @@ class LauncherController {
         val preview = backupDialog as? BackupDialog.RestorePreview ?: return
         if (!preview.restoreSettings && !preview.restoreTracks) {
             backupDialog = null
-            notice = "没有勾选要恢复的内容"
+            notice = tr(lang, "没有勾选要恢复的内容", "Nothing selected to restore")
             return
         }
         val before = settings
@@ -321,14 +374,25 @@ class LauncherController {
                 syncAutoStart(before)
                 backupDialog = null
                 notice = buildString {
-                    append("已恢复备份")
-                    if (preview.restoreSettings && portsDirty) append("，端口设置重启服务后生效")
+                    append(tr(lang, "已恢复备份", "Backup restored"))
+                    if (preview.restoreSettings && portsDirty) {
+                        append(tr(lang, "，端口设置重启服务后生效", "; port changes apply after restarting the service"))
+                    }
                 }
-                log("已恢复备份：设置=${preview.restoreSettings}，路线库=${preview.restoreTracks}")
+                log(
+                    tr(
+                        lang,
+                        "已恢复备份：设置=${preview.restoreSettings}，路线库=${preview.restoreTracks}",
+                        "Backup restored: settings=${preview.restoreSettings}, routes=${preview.restoreTracks}",
+                    ),
+                )
             }
             .onFailure {
-                log("恢复备份失败：${it.message ?: it.javaClass.simpleName}")
-                backupDialog = BackupDialog.Message("恢复失败", it.message ?: "写入设置失败")
+                log(tr(lang, "恢复备份失败：${it.message ?: it.javaClass.simpleName}", "Restore failed: ${it.message ?: it.javaClass.simpleName}"))
+                backupDialog = BackupDialog.Message(
+                    tr(lang, "恢复失败", "Restore failed"),
+                    it.message ?: tr(lang, "写入设置失败", "Failed to write settings"),
+                )
             }
     }
 
@@ -348,12 +412,15 @@ class LauncherController {
                 settings = LauncherSettingsStore.load()
                 syncAutoStart(before)
                 backupDialog = null
-                notice = "已重置设置，路线库与高德 Key 保留"
-                log("已重置启动器设置")
+                notice = tr(lang, "已重置设置，路线库与高德 Key 保留", "Settings reset — routes and the AMap key are kept")
+                log(tr(lang, "已重置启动器设置", "Launcher settings reset"))
             }
             .onFailure {
-                log("重置设置失败：${it.message ?: it.javaClass.simpleName}")
-                backupDialog = BackupDialog.Message("重置失败", it.message ?: "无法写入设置")
+                log(tr(lang, "重置设置失败：${it.message ?: it.javaClass.simpleName}", "Reset failed: ${it.message ?: it.javaClass.simpleName}"))
+                backupDialog = BackupDialog.Message(
+                    tr(lang, "重置失败", "Reset failed"),
+                    it.message ?: tr(lang, "无法写入设置", "Cannot write settings"),
+                )
             }
     }
 
@@ -365,12 +432,21 @@ class LauncherController {
                 settings = LauncherSettings()
                 syncAutoStart(before)
                 backupDialog = null
-                notice = "已清除全部本地数据"
-                log("已清除全部本地数据（设置 / 路线库 / 运行时高德配置）")
+                notice = tr(lang, "已清除全部本地数据", "All local data cleared")
+                log(
+                    tr(
+                        lang,
+                        "已清除全部本地数据（设置 / 路线库 / 运行时高德配置）",
+                        "All local data cleared (settings / routes / runtime AMap config)",
+                    ),
+                )
             }
             .onFailure {
-                log("清除本地数据失败：${it.message ?: it.javaClass.simpleName}")
-                backupDialog = BackupDialog.Message("清除失败", it.message ?: "有文件无法删除")
+                log(tr(lang, "清除本地数据失败：${it.message ?: it.javaClass.simpleName}", "Clear failed: ${it.message ?: it.javaClass.simpleName}"))
+                backupDialog = BackupDialog.Message(
+                    tr(lang, "清除失败", "Clear failed"),
+                    it.message ?: tr(lang, "有文件无法删除", "Some files could not be deleted"),
+                )
             }
     }
 
@@ -386,9 +462,9 @@ class LauncherController {
      */
     private fun syncAutoStart(before: LauncherSettings) {
         if (settings.autoStart == before.autoStart) return
-        val err = AutoStart.apply(settings.autoStart)
+        val err = AutoStart.apply(settings.autoStart, lang)
         if (err != null) {
-            log("开机自启同步失败：$err")
+            log(tr(lang, "开机自启同步失败：$err", "Launch-at-startup sync failed: $err"))
             settings = settings.copy(autoStart = before.autoStart)
             LauncherSettingsStore.save(settings)
             notice = err
@@ -404,7 +480,7 @@ class LauncherController {
             val name = dialog.file ?: return@runCatching null
             File(dialog.directory ?: "", name)
         }.getOrElse {
-            log("打开文件对话框失败：${it.message ?: it.javaClass.simpleName}")
+            log(tr(lang, "打开文件对话框失败：${it.message ?: it.javaClass.simpleName}", "File dialog failed: ${it.message ?: it.javaClass.simpleName}"))
             null
         }
 
@@ -420,7 +496,7 @@ class LauncherController {
                 onEdt { onShowWindow?.invoke() }
                 openEditor()
             }
-            else -> log("忽略未知指令：$command")
+            else -> log(tr(lang, "忽略未知指令：$command", "Ignoring unknown command: $command"))
         }
     }
 

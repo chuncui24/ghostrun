@@ -124,7 +124,7 @@ fun ApplicationScope.GhostRunTray(
     DisposableEffect(Unit) {
         if (!supported) return@DisposableEffect onDispose {}
 
-        val tray = TrayIcon(loadTrayImage(), "GhostRun 路线编辑器").apply {
+        val tray = TrayIcon(loadTrayImage(), tr(UiLang.resolve(controller.settings.language), "GhostRun 路线编辑器", "GhostRun Route Editor")).apply {
             isImageAutoSize = true
         }
         val listener = object : MouseAdapter() {
@@ -217,7 +217,7 @@ private fun TrayMenuWindow(
         onCloseRequest = onDismiss,
         state = windowState,
         visible = true,
-        title = "GhostRun 菜单",
+        title = tr(UiLang.resolve(controller.settings.language), "GhostRun 菜单", "GhostRun menu"),
         icon = icon,
         decoration = WindowDecoration.Undecorated(),
         transparent = true,
@@ -335,6 +335,7 @@ private fun TrayMenuContent(
     onAction: (TrayMenuItem) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val lang = UiLang.resolve(controller.settings.language)
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
     LaunchedEffect(controller.copied) {
@@ -373,7 +374,7 @@ private fun TrayMenuContent(
             TrayMenuButton(
                 index = 0,
                 item = TrayMenuItem.OpenEditor,
-                label = "打开编辑器",
+                label = tr(lang, "打开编辑器", "Open editor"),
                 icon = MiuixIcons.Symbol.OpenWithOtherApp.toImageVector(),
                 hint = "Enter",
                 primary = true,
@@ -384,7 +385,7 @@ private fun TrayMenuContent(
             TrayMenuButton(
                 index = 1,
                 item = TrayMenuItem.ShowLauncher,
-                label = "显示启动器",
+                label = tr(lang, "显示启动器", "Show launcher"),
                 icon = MiuixIcons.Symbol.HomeScreen.toImageVector(),
                 selected = selected == 1,
                 onHover = onHover,
@@ -393,9 +394,9 @@ private fun TrayMenuContent(
             TrayMenuButton(
                 index = 2,
                 item = TrayMenuItem.CopyUrl,
-                label = "复制访问地址",
+                label = tr(lang, "复制访问地址", "Copy address"),
                 icon = MiuixIcons.Symbol.Copy.toImageVector(),
-                hint = if (controller.copied) "已复制" else null,
+                hint = if (controller.copied) tr(lang, "已复制", "Copied") else null,
                 hintColor = MenuAccent,
                 selected = selected == 2,
                 onHover = onHover,
@@ -405,7 +406,7 @@ private fun TrayMenuContent(
             TrayMenuButton(
                 index = 3,
                 item = TrayMenuItem.Settings,
-                label = "设置",
+                label = tr(lang, "设置", "Settings"),
                 icon = MiuixIcons.Symbol.Settings.toImageVector(),
                 selected = selected == 3,
                 onHover = onHover,
@@ -414,7 +415,7 @@ private fun TrayMenuContent(
             TrayMenuButton(
                 index = 4,
                 item = TrayMenuItem.Logs,
-                label = "查看日志",
+                label = tr(lang, "查看日志", "View logs"),
                 icon = MiuixIcons.Symbol.Log1.toImageVector(),
                 selected = selected == 4,
                 onHover = onHover,
@@ -424,7 +425,7 @@ private fun TrayMenuContent(
             TrayMenuButton(
                 index = 5,
                 item = TrayMenuItem.Quit,
-                label = "退出",
+                label = tr(lang, "退出", "Quit"),
                 icon = MiuixIcons.Symbol.Power.toImageVector(),
                 danger = true,
                 selected = selected == 5,
@@ -437,15 +438,16 @@ private fun TrayMenuContent(
 
 @Composable
 private fun MenuHeader(controller: LauncherController, icon: Painter) {
+    val lang = UiLang.resolve(controller.settings.language)
     val statusColor = when (controller.phase) {
         LauncherPhase.Starting -> MenuWarn
         LauncherPhase.Ready -> MenuGood
         LauncherPhase.Failed -> MenuBad
     }
     val status = when (controller.phase) {
-        LauncherPhase.Starting -> "正在启动服务"
-        LauncherPhase.Ready -> "服务运行中"
-        LauncherPhase.Failed -> "启动失败"
+        LauncherPhase.Starting -> tr(lang, "正在启动服务", "Starting service")
+        LauncherPhase.Ready -> tr(lang, "服务运行中", "Service running")
+        LauncherPhase.Failed -> tr(lang, "启动失败", "Failed to start")
     }
 
     Row(
@@ -471,7 +473,7 @@ private fun MenuHeader(controller: LauncherController, icon: Painter) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "GhostRun 路线编辑器",
+                    text = tr(lang, "GhostRun 路线编辑器", "GhostRun Route Editor"),
                     color = MenuText,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
