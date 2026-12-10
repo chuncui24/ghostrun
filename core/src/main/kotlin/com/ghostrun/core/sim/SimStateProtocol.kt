@@ -35,6 +35,12 @@ data class SimStateSnapshot(
     val accuracyMeters: Double = 0.0,
     /** 本帧是否已锁定（false 时坐标不可信）。 */
     val fixed: Boolean = false,
+    /**
+     * 快照写入时刻（epoch ms）。模块据此判断状态是否已经过期：
+     * GhostRun 被系统杀掉后 Settings.Global 里的旧串不会自己消失，
+     * 没有时间戳就会变成「幽灵模拟」。0 表示旧版没有该字段，不做过期判定。
+     */
+    val updatedAtMs: Long = 0L,
 ) {
     val lat: Double get() = Double.fromBits(latBits)
     val lng: Double get() = Double.fromBits(lngBits)
@@ -66,6 +72,7 @@ object SimStateProtocol {
         append(',').append(format(s.hdop))
         append(',').append(format(s.accuracyMeters))
         append(',').append(if (s.fixed) 1 else 0)
+        append(',').append(s.updatedAtMs)
     }
 
     /**
@@ -101,6 +108,7 @@ object SimStateProtocol {
             hdop = parts.getOrNull(14)?.toDoubleOrNull() ?: 0.0,
             accuracyMeters = parts.getOrNull(15)?.toDoubleOrNull() ?: 0.0,
             fixed = parts.getOrNull(16) == "1",
+            updatedAtMs = parts.getOrNull(17)?.toLongOrNull() ?: 0L,
         )
     }
 

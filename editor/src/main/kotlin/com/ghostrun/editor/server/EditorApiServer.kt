@@ -21,6 +21,8 @@ class EditorApiServer(
     private val host: String = "127.0.0.1",
     private val port: Int = 8787,
     private val handler: ApiHandler,
+    /** 写操作令牌；null = 不校验（仅本地调试/测试用）。 */
+    private val token: String? = null,
 ) : Closeable {
 
     private var server: HttpServer? = null
@@ -90,10 +92,22 @@ class EditorApiServer(
 
             val path = exchange.requestURI.path.removePrefix("/api/")
             val method = exchange.requestMethod.uppercase()
-            val body = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
+
+            // 写操作要求一次性令牌：本机任意进程（或恶意网页通过 DNS rebinding）
+            // 都不能悄悄改路线库。GET/HEAD 保持开放，导出下载走 <a download> 带不了自定义头。
+            if (token != null && method != "GET" && method != "HEAD") {
+                if (exchange.requestHeaders.getFirst(TOKEN_HEADER) != token) {
+                    respond(exchange, 403, """{"error":"invalid token"}""")
+                    return
+                }
+            }
+
+            val body = readBodyLimited(exchange.requestBody, MAX_BODY_BYTES)
 
             val result = handler.handle(method, path, body)
             respond(exchange, result.status, result.body, result.headers)
+        } catch (_: BodyTooLargeException) {
+            respond(exchange, 413, """{"error":"request body too large"}""")
         } catch (t: Throwable) {
             val msg = t.message ?: t.javaClass.simpleName
             respond(exchange, 500, """{"error":${jsonEscape(msg)}}""")
@@ -126,7 +140,29 @@ class EditorApiServer(
         server = null
     }
 
+    /** 有上限地读请求体：readBytes() 无上限，本机进程一个超大 POST 就能把内存打满。 */
+    private fun readBodyLimited(input: java.io.InputStream, limit: Int): String {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > limit) throw BodyTooLargeException()
+            out.write(buf, 0, n)
+        }
+        return out.toString(StandardCharsets.UTF_8.name())
+    }
+
+    private class BodyTooLargeException : RuntimeException()
+
     companion object {
+        const val TOKEN_HEADER = "X-GhostRun-Token"
+
+        /** 单请求体上限 8MiB：最大的导入/备份也够用。 */
+        private const val MAX_BODY_BYTES = 8 * 1024 * 1024
+
         fun jsonEscape(s: String): String {
             val sb = StringBuilder(s.length + 8)
             sb.append('"')

@@ -679,6 +679,7 @@ internal fun M3eRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     icon: ImageVector? = null,
+    leading: (@Composable () -> Unit)? = null,
     iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
@@ -688,7 +689,7 @@ internal fun M3eRow(
         val iconVector = icon
         CouiItem(
             modifier = modifier,
-            icon = iconVector?.let {
+            icon = leading ?: iconVector?.let {
                 {
                     Box(
                         modifier = Modifier
@@ -772,7 +773,9 @@ internal fun M3eRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(M3eSpace.d14),
     ) {
-        if (icon != null) {
+        if (leading != null) {
+            leading()
+        } else if (icon != null) {
             // SukiSU Nova 的 MD3E 列表：36dp 圆角方块（12dp），secondaryContainer 底色，
             // 比 Material 默认的圆形图标容器更「表达性」。
             Box(

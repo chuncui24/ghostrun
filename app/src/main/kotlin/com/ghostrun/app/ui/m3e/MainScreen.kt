@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -87,9 +89,13 @@ import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.effect.CouiFloatingRenderer
 import com.itos.coui.navigation.CouiNavigationItem
 import com.itos.coui.navigation.NavigationBar as CouiNavigationBar
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
+
+/** 弹窗退场时长：退出模拟时等它走完再切页，避免两段动画叠在同一个位置。 */
+private const val m3eDialogLeaveDelayMs = 300L
 
 /**
  * MD3E 主壳（Material 3 表达性风格）。
@@ -234,6 +240,8 @@ fun MainScreen(
     var scopeExitPrompt by remember { mutableStateOf(false) }
     var scopeExitBusy by remember { mutableStateOf(false) }
     var scopeStopExitAfter by remember { mutableStateOf(false) }
+    // 记住上次「同时结束作用域进程」的勾选，默认 true（和 Miuix 侧同一份偏好）。
+    var scopeKillOnExit by remember { mutableStateOf(SettingsStore(scopeExitContext).scopeKillOnExit) }
 
     // 实况通知 / 常驻通知点进来：直接落到「路径 → 模拟」。
     // 没有可用路线（服务已停、路线被删）时退回路径列表，不硬进空模拟页。
@@ -332,7 +340,11 @@ fun MainScreen(
             onStop()
             scopeExitBusy = false
             scopeExitPrompt = false
-            if (leavePage) pathStage = 0
+            if (leavePage) {
+                // 先让弹窗退场，再切页；同帧切换会和 AnimatedContent 的滑动转场叠在一起。
+                delay(m3eDialogLeaveDelayMs)
+                pathStage = 0
+            }
         }
     }
 
@@ -639,24 +651,50 @@ fun MainScreen(
             }
 
             if (scopeExitPrompt) {
-                // 退出模拟确认（issue #33）。三个动作：
+                // 退出模拟确认（issue #33）：
                 // - dismiss「取消」：留在模拟页；
-                // - confirm「仅停止退出」：停服务、退页；
-                // - extra「结束进程并退出」：先杀作用域进程，再停服务、退页（推荐）。
+                // - confirm「结束模拟」：停服务、退页，是否顺带结束作用域进程由正文勾选框决定。
+                // 两个常规按钮 + 正文勾选框，避免三按钮把文案挤到换行。
+                val killScopeOnExit = scopeKillOnExit
                 M3eConfirmDialog(
                     title = if (scopeStopExitAfter) "结束模拟" else "停止模拟",
-                    text = "停止后真实定位会立即恢复。目标 App 如果还在运行，会看到坐标从模拟点跳回真实点（可能被判为异常）。\n\n建议同时结束作用域进程；没有 root 时会退化为只结束后台进程。",
-                    confirmLabel = if (scopeStopExitAfter) "仅停止退出" else "仅停止模拟",
-                    onConfirm = { finishExitSimulation(killScope = false) },
+                    text = "停止后真实定位会立即恢复。目标 App 如果还在运行，会看到坐标从模拟点跳回真实点（可能被判为异常）。",
+                    confirmLabel = if (scopeStopExitAfter) "结束模拟" else "停止模拟",
+                    onConfirm = { finishExitSimulation(killScope = killScopeOnExit) },
                     onDismiss = { if (!scopeExitBusy) scopeExitPrompt = false },
-                    extraActionLabel = when {
-                        scopeExitBusy -> "处理中…"
-                        scopeStopExitAfter -> "结束进程并退出"
-                        else -> "结束进程并停止"
-                    },
-                    onExtraAction = { finishExitSimulation(killScope = true) },
-                    extraActionEnabled = !scopeExitBusy,
                     confirmEnabled = !scopeExitBusy,
+                    extraContent = {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    scopeKillOnExit = !scopeKillOnExit
+                                    SettingsStore(scopeExitContext).scopeKillOnExit = scopeKillOnExit
+                                }
+                                .padding(vertical = M3eSpace.d6),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = scopeKillOnExit,
+                                onCheckedChange = null,
+                            )
+                            Column(
+                                modifier = Modifier.padding(start = M3eSpace.d6),
+                                verticalArrangement = Arrangement.spacedBy(M3eSpace.d2),
+                            ) {
+                                Text(
+                                    text = "同时结束作用域进程",
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    style = LocalTextStyle.current.merge(M3eType.body),
+                                )
+                                Text(
+                                    text = "无 root 权限时仅结束后台进程",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = LocalTextStyle.current.merge(M3eType.bodySmall),
+                                )
+                            }
+                        }
+                    },
                 )
             }
         }

@@ -229,7 +229,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
         settings.tracksJson = TrackJsonCodec.encodeLibrary(lib)
         settings.activeTrackId = lib.activeTrackId
-        lib.activeTrack?.let { settings.trackJson = TrackJsonCodec.encode(it) }
+        // 归一化后的库可能是空的（用户删掉最后一条）。这里必须同时清掉兼容字段，
+        // 否则下次启动会走「空库 → 回退 track_json」的迁移分支，把已删路线复活。
+        val active = lib.activeTrack
+        settings.trackJson = active?.let { TrackJsonCodec.encode(it) }
     }
 
     /** 首次启动加载路线库；旧版单条 track_json 自动迁移。 */
@@ -239,7 +242,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         if (!libJson.isNullOrBlank()) {
             lib = runCatching { TrackJsonCodec.decodeLibrary(libJson) }.getOrNull()
         }
-        if (lib == null || lib.tracks.isEmpty()) {
+        // 只在「没有 tracks_json」或「解析失败」时迁移旧单条格式；
+        // 解析成功但库为空是合法的「用户删光了」，不能拿旧 track_json 顶回来。
+        if (libJson.isNullOrBlank() || lib == null) {
             val single = settings.trackJson
             if (!single.isNullOrBlank()) {
                 val legacy = runCatching { TrackJsonCodec.decode(single) }.getOrNull()

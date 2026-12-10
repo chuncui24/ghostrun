@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -79,9 +80,14 @@ import com.itos.coui.navigation.CouiNavigationItem
 import com.itos.coui.navigation.NavigationBar
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text as CouiText
+import com.itos.coui.checkbox.Checkbox
 import com.itos.coui.theme.CouiTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
+
+/** 弹窗退场时长：退出模拟时等它走完再切页，避免两段动画叠在同一个位置。 */
+private const val couiDialogLeaveDelayMs = 300L
 
 /**
  * COUI 主壳（ColorOS 17 / COUI-Kit）。
@@ -217,6 +223,8 @@ fun CouiMainScreen(
     var scopeExitPrompt by remember { mutableStateOf(false) }
     var scopeExitBusy by remember { mutableStateOf(false) }
     var scopeStopExitAfter by remember { mutableStateOf(false) }
+    // 记住上次「同时结束作用域进程」的勾选，默认 true（与 Miuix / MD3E 共用偏好）。
+    var scopeKillOnExit by remember { mutableStateOf(SettingsStore(scopeExitContext).scopeKillOnExit) }
 
     LaunchedEffect(openSimulateTick) {
         if (openSimulateTick <= 0) return@LaunchedEffect
@@ -304,7 +312,11 @@ fun CouiMainScreen(
             onStop()
             scopeExitBusy = false
             scopeExitPrompt = false
-            if (leavePage) pathStage = 0
+            if (leavePage) {
+                // 先让 COUI 弹窗退场，再切页；同帧切换会和 AnimatedContent 的滑动转场叠在一起。
+                delay(couiDialogLeaveDelayMs)
+                pathStage = 0
+            }
         }
     }
 
@@ -551,37 +563,48 @@ fun CouiMainScreen(
         }
         }
 
-        // 退出模拟确认（issue #33）。直接用 COUI 官方 Dialog 而不是 CouiConfirmDialog：
-        // 后者的「取消」按钮和点遮罩共用同一个 onDismiss，没法把「仅停止退出」和「取消」分开。
-        val scopeDialogBackdrop = rememberCouiWindowBackdrop()
-        val scopeDialogMaterial = if (
-            CouiDialogDefaults.isMaterialSupported() && scopeDialogBackdrop != null
-        ) {
-            CouiDialogDefaults.material(CouiTheme.isDark)
-        } else {
-            null
-        }
-        Dialog(
+        // 退出模拟确认（issue #33）：两个常规按钮 + 正文勾选框。
+        // 用 CouiContentDialog 而不是三动作 Dialog：勾选框需要自定义内容槽，
+        // 「取消」也不会再和「仅停止退出」抢同一个 onDismiss。
+        val killScopeOnExit = scopeKillOnExit
+        CouiContentDialog(
             visible = scopeExitPrompt,
-            onDismissRequest = { if (!scopeExitBusy) scopeExitPrompt = false },
             title = if (scopeStopExitAfter) "结束模拟" else "停止模拟",
-            message = "停止后真实定位会立即恢复。目标 App 如果还在运行，会看到坐标从模拟点跳回真实点（可能被判为异常）。\n\n建议同时结束作用域进程；没有 root 时会退化为只结束后台进程。",
-            dismissAction = CouiDialogAction(
-                if (scopeStopExitAfter) "仅停止退出" else "仅停止模拟",
-                { finishExitSimulation(killScope = false) },
-            ),
-            confirmAction = CouiDialogAction(
-                text = when {
-                    scopeExitBusy -> "处理中…"
-                    scopeStopExitAfter -> "结束进程并退出"
-                    else -> "结束进程并停止"
-                },
-                onClick = { finishExitSimulation(killScope = true) },
-                enabled = !scopeExitBusy,
-                style = CouiButtonStyle.Primary,
-            ),
-            material = scopeDialogMaterial,
-            backdrop = scopeDialogBackdrop,
+            message = "停止后真实定位会立即恢复。目标 App 如果还在运行，会看到坐标从模拟点跳回真实点（可能被判为异常）。",
+            dismissLabel = "取消",
+            confirmLabel = if (scopeStopExitAfter) "结束模拟" else "停止模拟",
+            onConfirm = { finishExitSimulation(killScope = killScopeOnExit) },
+            onDismiss = { if (!scopeExitBusy) scopeExitPrompt = false },
+            confirmEnabled = !scopeExitBusy,
+            content = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            scopeKillOnExit = !scopeKillOnExit
+                            SettingsStore(scopeExitContext).scopeKillOnExit = scopeKillOnExit
+                        }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = scopeKillOnExit)
+                    Column(
+                        modifier = Modifier.padding(start = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        CouiText(
+                            text = "同时结束作用域进程",
+                            kind = CouiTextKind.ItemTitle,
+                            color = CouiTheme.colorScheme.onSurface,
+                        )
+                        CouiText(
+                            text = "无 root 权限时仅结束后台进程",
+                            kind = CouiTextKind.ItemSummary,
+                            color = CouiTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
         )
     }
 }

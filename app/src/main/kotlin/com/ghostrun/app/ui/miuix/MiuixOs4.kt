@@ -112,7 +112,8 @@ internal fun MiuixOs4Button(
             style = textStyle ?: MiuixTheme.textStyles.button,
             softWrap = false,
             maxLines = 1,
-            overflow = TextOverflow.Clip,
+            // 兜底：极端字号/超长文案下宁可省略号，也不要像 Clip 那样把最后一个字切掉一半。
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

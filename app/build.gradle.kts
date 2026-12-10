@@ -11,17 +11,6 @@ plugins {
 val appVersionName = providers.gradleProperty("ghostrun.versionName").orNull ?: "0.6.0"
 val appVersionCode = providers.gradleProperty("ghostrun.versionCode").orNull?.toIntOrNull() ?: 6
 
-// 可选：首次启动的 Web 端高德 Key 默认值。默认空，运行时导入优先；
-// 只在 CI / 开发者显式注入时生效，不把凭证写进仓库。
-val amapWebKey = providers.gradleProperty("ghostrun.amapWebKey").orNull
-    ?: providers.environmentVariable("AMAP_WEB_KEY").orNull
-    ?: ""
-val amapWebSecurityCode = providers.gradleProperty("ghostrun.amapWebSecurityCode").orNull
-    ?: providers.environmentVariable("AMAP_WEB_SECURITY_CODE").orNull
-    ?: ""
-fun String.asBuildConfigString(): String =
-    "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-
 // 编译时间戳：写入 versionName 后缀与 BuildConfig，方便在 APK / 应用信息里辨认构建产物。
 //
 // 刻意不做成 `SimpleDateFormat(...).format(Date())`：那会在配置阶段每次求值，
@@ -72,10 +61,8 @@ android {
         // 构建信息，供应用内 / 诊断读取
         buildConfigField("String", "BUILD_TIME", "\"$buildTimeFull\"")
         buildConfigField("String", "VERSION_NAME_BASE", "\"$appVersionName\"")
-        // 老用户从原生 SDK Key 版本升级过来时，先落一个可用的 Web Key 默认值；
-        // 运行时导入仍然优先，保存过空串则视为用户主动清除。
-        buildConfigField("String", "AMAP_WEB_KEY", amapWebKey.asBuildConfigString())
-        buildConfigField("String", "AMAP_WEB_SECURITY_CODE", amapWebSecurityCode.asBuildConfigString())
+        // 高德 Web Key 不再进 BuildConfig：AmapRuntimeConfig 只认运行时导入
+        // （SharedPreferences），这两项以前只被写进 APK、没有任何读取方。
     }
 
     // UI 主题：m3e / miuix 已合并为同一 App 内的两套可切换主题，

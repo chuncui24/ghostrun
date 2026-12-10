@@ -531,6 +531,9 @@ internal object SensorHub {
     @Volatile private var workerStopRequested = false
     @Volatile private var workerThread: Thread? = null
     private var lastSyncTime = 0L
+    /** 状态串多久没更新就认为 GhostRun 已经不在了（15s 容忍一次写入抖动）。 */
+    private const val STALE_STATE_MS = 15_000L
+    private var lastStaleWarnAt = 0L
     private var lastStepDetectorTime = 0L
     private var lastStepCounterDispatched = -1L
     private var lastHeartRateDispatchTime = 0L
@@ -806,7 +809,8 @@ internal object SensorHub {
                             dispatchSyntheticEvents(now)
                         }
 
-                        Thread.sleep(25L)
+                        // 空闲时降到 4Hz：这个线程常驻在目标进程里，25ms 空转纯烧电。
+                        Thread.sleep(if (isRunning && proxies.isNotEmpty()) 25L else 250L)
                     } catch (_: InterruptedException) {
                         break
                     } catch (t: Throwable) {
@@ -885,9 +889,19 @@ internal object SensorHub {
             )
             val state = SimStateProtocol.decode(stateStr)
             if (state != null) {
+                // 过期判定：GhostRun 被杀后 Settings.Global 里的串会冻结在最后一帧，
+                // 不做这个判定就会一直「幽灵模拟」。0 = 旧版无时间戳，维持旧行为。
+                val ageMs = if (state.updatedAtMs > 0L) {
+                    System.currentTimeMillis() - state.updatedAtMs
+                } else 0L
+                val fresh = ageMs <= STALE_STATE_MS
+                if (!fresh && System.currentTimeMillis() - lastStaleWarnAt > 10_000L) {
+                    lastStaleWarnAt = System.currentTimeMillis()
+                    Log.w(TAG, "ghostrun_sim_state 已过期 ${ageMs}ms，按停止处理")
+                }
                 applySyncedState(
-                    running = state.running,
-                    paused = state.paused,
+                    running = state.running && fresh,
+                    paused = state.paused && fresh,
                     steps = state.steps,
                     cadence = state.cadenceSpm.toFloat(),
                     speed = state.speedMps.toFloat(),
@@ -901,7 +915,7 @@ internal object SensorHub {
                     signalQuality = state.signalQuality,
                     hdop = state.hdop.toFloat(),
                     accuracy = state.accuracyMeters.toFloat(),
-                    fixed = state.fixed,
+                    fixed = state.fixed && fresh,
                     latBits = state.latBits,
                     lngBits = state.lngBits,
                     altitude = state.altitudeMeters.toFloat(),
@@ -980,6 +994,32 @@ internal object SensorHub {
         return d
     }
 
+    /**
+     * 目标 App 的 listener 基本都在主线程注册，回调也应回到主线程；
+     * 后台 worker 直接跨线程回调会让非线程安全的 App 出现竞态甚至崩溃。
+     * 没有主 Looper（极少见的纯后台进程）时退回同步调用。
+     */
+    private fun deliverSensorEvent(listener: SensorEventListener, event: SensorEvent) {
+        val handler = mainHandler
+        if (handler == null || android.os.Looper.myLooper() === android.os.Looper.getMainLooper()) {
+            try {
+                listener.onSensorChanged(event)
+            } catch (_: Throwable) {
+            }
+        } else {
+            handler.post {
+                try {
+                    listener.onSensorChanged(event)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private val mainHandler: Handler? by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        android.os.Looper.getMainLooper()?.let { Handler(it) }
+    }
+
     private fun dispatchSyntheticEvents(nowUptime: Long) {
         val nowNanos = SystemClock.elapsedRealtimeNanos()
         val timeSec = SystemClock.elapsedRealtime() / 1000.0
@@ -1019,22 +1059,22 @@ internal object SensorHub {
                 when (proxy.sensor.type) {
                     Sensor.TYPE_ACCELEROMETER -> {
                         val event = SensorEventFactory.create(proxy.sensor, accelValues, nowNanos)
-                        if (event != null) proxy.original.onSensorChanged(event)
+                        if (event != null) deliverSensorEvent(proxy.original, event)
                     }
                     Sensor.TYPE_LINEAR_ACCELERATION -> {
                         val event = SensorEventFactory.create(proxy.sensor, linearAccelValues, nowNanos)
-                        if (event != null) proxy.original.onSensorChanged(event)
+                        if (event != null) deliverSensorEvent(proxy.original, event)
                     }
                     Sensor.TYPE_STEP_DETECTOR -> {
                         if (shouldEmitStepDetector) {
                             val event = SensorEventFactory.create(proxy.sensor, stepDetectorValues, nowNanos)
-                            if (event != null) proxy.original.onSensorChanged(event)
+                            if (event != null) deliverSensorEvent(proxy.original, event)
                         }
                     }
                     Sensor.TYPE_STEP_COUNTER -> {
                         if (shouldEmitStepCounter) {
                             val event = SensorEventFactory.create(proxy.sensor, stepCounterValues, nowNanos)
-                            if (event != null) proxy.original.onSensorChanged(event)
+                            if (event != null) deliverSensorEvent(proxy.original, event)
                         }
                     }
                     Sensor.TYPE_HEART_RATE -> {
@@ -1042,7 +1082,7 @@ internal object SensorHub {
                             val hrValues = floatArrayOf(currentHeartRateBpm.toFloat())
                             val event = SensorEventFactory.create(proxy.sensor, hrValues, nowNanos)
                             if (event != null) {
-                                proxy.original.onSensorChanged(event)
+                                deliverSensorEvent(proxy.original, event)
                                 if (currentHeartRateBpm != lastLoggedHeartRateSensorBpm) {
                                     lastLoggedHeartRateSensorBpm = currentHeartRateBpm
                                     Log.i(TAG, "[Sensor] Dispatched TYPE_HEART_RATE: bpm=" + currentHeartRateBpm)

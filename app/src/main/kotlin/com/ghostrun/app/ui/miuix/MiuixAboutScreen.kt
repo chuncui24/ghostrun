@@ -9,11 +9,13 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,6 +56,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.R
+import com.ghostrun.app.ui.common.DeveloperAvatar
+import com.ghostrun.app.ui.common.GhostRunDeveloper
+import com.ghostrun.app.ui.common.ghostRunDevelopers
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -77,8 +82,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 版式对齐 Miuix Gallery 的 About：
  * - 全屏柔和渐变背景 + 居中 App 图标 / 标题 / 版本（随列表滚走）；
  * - 顶栏默认只有返回键，内容上滑后才淡入「关于」标题；
- * - 两张 GlassCard：项目入口、许可入口；行尾只放英文值，不放副标题。
- *
+ * - 三张 GlassCard：开发者、项目入口、许可入口；行尾只放英文值，不放副标题。
  * 与 Gallery 的差异：图标用 GhostRun 自己的跑步符号（工程里没有位图 launcher 可直接取），
  * 「Third Party Licenses」用 GlassDialog 列依赖清单，不额外开二级页。
  */
@@ -135,6 +139,36 @@ internal fun MiuixAboutScreen(onBack: () -> Unit) {
             ) {
                 item(key = "aboutHero") {
                     AboutHero()
+                }
+                item(key = "aboutDeveloperLabel") {
+                    Text(
+                        text = "开发者",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+                    )
+                }
+                item(key = "aboutDevelopers") {
+                    AboutCard {
+                        ghostRunDevelopers.forEachIndexed { index, developer ->
+                            if (index > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 74.dp)
+                                        .height(0.5.dp)
+                                        .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                                )
+                            }
+                            AboutDeveloperRow(
+                                developer = developer,
+                                onClick = { uriHandler.openUri(developer.profileUrl) },
+                            )
+                        }
+                    }
+                }
+                item(key = "aboutDeveloperSpacer") {
+                    Spacer(modifier = Modifier.height(14.dp))
                 }
                 item(key = "aboutLinks") {
                     AboutCard {
@@ -304,6 +338,54 @@ private fun AboutRow(
             )
         },
     )
+}
+
+/**
+ * 关于页开发者行：头像 + 昵称 + @handle + chevron，整行可点跳 GitHub 主页。
+ *
+ * 与 [AboutRow] 一样吃 54dp 行高与水波，但左侧换成头像，不用 BasicComponent
+ * （它只接受标题字符串，塞不进 44dp 的圆形头像）。
+ */
+@Composable
+private fun AboutDeveloperRow(
+    developer: GhostRunDeveloper,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DeveloperAvatar(developer = developer, size = 44.dp)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = developer.displayName,
+                color = MiuixTheme.colorScheme.onSurface,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = "@" + developer.handle,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = MiuixTheme.textStyles.body2.fontSize,
+            )
+        }
+        Icon(
+            imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
+            contentDescription = null,
+            tint = MiuixTheme.colorScheme.onSurfaceVariantActions.copy(alpha = 0.7f),
+            modifier = Modifier
+                .padding(start = 6.dp)
+                .size(20.dp),
+        )
+    }
 }
 
 /** 全屏柔和渐变：四个大半径光团缓慢漂移，和 Miuix Gallery 的 About 背景同一路数。 */

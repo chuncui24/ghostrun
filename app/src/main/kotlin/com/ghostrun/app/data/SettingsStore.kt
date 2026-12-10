@@ -227,6 +227,17 @@ class SettingsStore(context: Context) {
             prefs.edit().putStringSet(KEY_SCOPE_CUSTOM_TARGETS, value).apply()
         }
 
+    /**
+     * 退出模拟时是否默认勾选「同时结束作用域进程」。
+     *
+     * 弹窗里改一次就落盘一次，下次打开沿用上次的选择；默认 true（与原来的推荐动作一致）。
+     */
+    var scopeKillOnExit: Boolean
+        get() = prefs.getBoolean(KEY_SCOPE_KILL_ON_EXIT, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SCOPE_KILL_ON_EXIT, value).apply()
+        }
+
     /** 联动运行期状态（Service 写入，UI/诊断读取）：ACTIVE / NO_PERMISSION / NO_SENSOR / FALLBACK / OFF。 */
     var linkStatus: String
         get() = prefs.getString(KEY_LINK_STATUS, "") ?: ""
@@ -448,6 +459,7 @@ class SettingsStore(context: Context) {
         const val KEY_SCOPE_CONFIGURED = "scope_configured"
         const val KEY_SCOPE_PRESET_TARGETS = "scope_preset_targets"
         const val KEY_SCOPE_CUSTOM_TARGETS = "scope_custom_targets"
+        const val KEY_SCOPE_KILL_ON_EXIT = "scope_kill_on_exit"
         const val KEY_DISTANCE = "distance"
         const val KEY_STEPS = "steps"
         const val KEY_RUNNING = "running"

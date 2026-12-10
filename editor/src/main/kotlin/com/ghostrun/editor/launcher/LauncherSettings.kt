@@ -132,10 +132,20 @@ object AutoStart {
         val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
         val out = p.inputStream.bufferedReader().use { it.readText() }
         val code = p.waitFor()
-        // 关闭时如果本就没有这个值，reg 会返回 1，属于正常
-        if (code == 0 || (!enabled && out.contains("无法找到", ignoreCase = false))) null
+        // 关闭时如果本就没有这个值，reg 会返回 1：用 reg query 复核，不依赖本地化文案
+        // （简体中文 Windows 输出的是「找不到」，旧代码匹配「无法找到」会误判为失败）。
+        if (code == 0 || (!enabled && !valueExists())) null
         else out.trim().ifBlank { "reg 退出码 $code" }
     }.getOrElse { it.message ?: it.javaClass.simpleName }
+
+    /** 注册表值是否存在：reg query 退出码 0 = 存在，1 = 键或值不存在。 */
+    private fun valueExists(): Boolean = runCatching {
+        val p = ProcessBuilder("reg", "query", RUN_KEY, "/v", VALUE_NAME)
+            .redirectErrorStream(true)
+            .start()
+        p.inputStream.bufferedReader().use { it.readText() }
+        p.waitFor() == 0
+    }.getOrDefault(false)
 
     private fun applyLinuxXdg(enabled: Boolean, exe: String): String? = runCatching {
         val desktopFile = linuxDesktopFile()

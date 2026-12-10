@@ -59,6 +59,7 @@
 
   async function api(method, path, body) {
     const opt = { method, headers: {} };
+    if (window.__ghostrunToken) opt.headers['X-GhostRun-Token'] = window.__ghostrunToken;
     if (body !== undefined) {
       opt.headers['Content-Type'] = 'application/json';
       opt.body = JSON.stringify(body);

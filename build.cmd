@@ -18,7 +18,10 @@ setlocal
 
 REM Toolchain defaults: override with environment variables JDK / ANDROID_SDK
 REM (this script is the Windows-only entry point; CI calls gradlew directly).
+if not defined JDK if defined JAVA_HOME set "JDK=%JAVA_HOME%"
 if not defined JDK set "JDK=D:\AndroidToolchain\jdk21"
+if not defined ANDROID_SDK if defined ANDROID_SDK_ROOT set "ANDROID_SDK=%ANDROID_SDK_ROOT%"
+if not defined ANDROID_SDK if defined ANDROID_HOME set "ANDROID_SDK=%ANDROID_HOME%"
 if not defined ANDROID_SDK set "ANDROID_SDK=D:\AndroidToolchain\sdk"
 
 if not exist "%JDK%\bin\java.exe" (
@@ -61,21 +64,25 @@ echo Task = assembleDebug (DEBUG APKs, ABI splits: armeabi-v7a + arm64-v8a)
 call gradlew.bat :app:assembleDebug --console=plain %GR_STAMP_ARGS%
 set "BUILD_RC=%ERRORLEVEL%"
 call :SHOW debug app-armeabi-v7a-debug.apk
+if errorlevel 1 set "BUILD_RC=1"
 call :SHOW debug app-arm64-v8a-debug.apk
+if errorlevel 1 set "BUILD_RC=1"
 exit /b %BUILD_RC%
 
 :APK_V7A
 echo Task = assembleDebug (DEBUG APK, armeabi-v7a)
-call gradlew.bat :app:assembleDebug --console=plain %GR_STAMP_ARGS%
+call gradlew.bat :app:assembleDebug --console=plain %GR_STAMP_ARGS% -Pghostrun.abi=armeabi-v7a
 set "BUILD_RC=%ERRORLEVEL%"
 call :SHOW debug app-armeabi-v7a-debug.apk
+if errorlevel 1 set "BUILD_RC=1"
 exit /b %BUILD_RC%
 
 :APK_V8A
 echo Task = assembleDebug (DEBUG APK, arm64-v8a)
-call gradlew.bat :app:assembleDebug --console=plain %GR_STAMP_ARGS%
+call gradlew.bat :app:assembleDebug --console=plain %GR_STAMP_ARGS% -Pghostrun.abi=arm64-v8a
 set "BUILD_RC=%ERRORLEVEL%"
 call :SHOW debug app-arm64-v8a-debug.apk
+if errorlevel 1 set "BUILD_RC=1"
 exit /b %BUILD_RC%
 
 :RELEASE
@@ -83,14 +90,17 @@ echo Task = assembleRelease (RELEASE APKs, R8 + shrinkResources, both ABIs)
 call gradlew.bat :app:assembleRelease --console=plain %GR_STAMP_ARGS%
 set "BUILD_RC=%ERRORLEVEL%"
 call :SHOW release app-armeabi-v7a-release.apk
+if errorlevel 1 set "BUILD_RC=1"
 call :SHOW release app-arm64-v8a-release.apk
+if errorlevel 1 set "BUILD_RC=1"
 exit /b %BUILD_RC%
 
 :RELEASE_V8A
 echo Task = assembleRelease (RELEASE APK, arm64-v8a)
-call gradlew.bat :app:assembleRelease --console=plain %GR_STAMP_ARGS%
+call gradlew.bat :app:assembleRelease --console=plain %GR_STAMP_ARGS% -Pghostrun.abi=arm64-v8a
 set "BUILD_RC=%ERRORLEVEL%"
 call :SHOW release app-arm64-v8a-release.apk
+if errorlevel 1 set "BUILD_RC=1"
 exit /b %BUILD_RC%
 
 :SHOW
@@ -100,5 +110,6 @@ if exist "%P%" (
     powershell -NoProfile -Command "$b=(Get-Item -LiteralPath '%P%').Length; '  size={0} bytes ({1:N2} MB)' -f $b, ($b/1MB)"
 ) else (
     echo MISSING: %P%
+    exit /b 1
 )
 exit /b 0
