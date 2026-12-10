@@ -148,6 +148,9 @@ internal fun M3eSettingsScreen(
     val uiTheme = state.uiTheme
     val monetEnabled = state.monetEnabled
     val wifiBlockMode = state.wifiBlockMode
+    // 法律文档页不沿用 subPageScrollState：从滚动过的关于页进入文档时，
+    // 共享的滚动偏移会让正文直接从中间开始，长文首屏反而看不到标题与更新日期。
+    val legalScrollState = rememberScrollState()
 
     when (stage) {
         1 -> M3eSubPage(title = "配速", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
@@ -225,7 +228,7 @@ internal fun M3eSettingsScreen(
                 M3eSubPage(
                     title = doc.title,
                     onBack = { onStageChange(M3E_SETTINGS_STAGE_ABOUT) },
-                    scrollState = subPageScrollState,
+                    scrollState = legalScrollState,
                 ) {
                     M3eLegalDocContent(doc)
                 }

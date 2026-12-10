@@ -46,13 +46,8 @@ internal fun MiuixLegalDocScreen(
             .padding(horizontal = 22.dp)
             .padding(top = topPadding + 14.dp, bottom = 44.dp),
     ) {
-        Text(
-            text = "最后更新：${doc.updated}",
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
-        )
-        Spacer(modifier = Modifier.height(6.dp))
+        // 顶栏副标题已经显示“最后更新 yyyy-MM-dd”，正文不再重复，
+        // 首屏直接进入第一章。
         doc.blocks.forEach { block ->
             when (block) {
                 is LegalBlock.Heading -> Text(
