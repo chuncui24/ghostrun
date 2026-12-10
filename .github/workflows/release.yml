@@ -47,6 +47,7 @@ jobs:
       core: ${{ steps.version.outputs.core }}
       vcode: ${{ steps.version.outputs.vcode }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      release_id: ${{ steps.draft.outputs.release_id }}
     steps:
       - name: Resolve version from tag
         id: version
@@ -70,23 +71,48 @@ jobs:
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
           echo "Release: $TAG (versionName=$VERSION, versionCode=$VCODE, prerelease=$PRERELEASE)"
 
-      # 各端构建直接上传到这个 draft Release，不再经 Actions artifact 中转：
+      # 各端构建直接上传到这个 Release，不再经 Actions artifact 中转：
       # artifact 存储是账号级配额（免费 500MB），一旦被别的仓库占满，发版会直接卡在
       # upload-artifact 的 "Artifact storage quota has been hit"。Release 资产不计入该配额。
+      #
+      # 注意：draft Release 没有可查询的 tag（GET /releases/tags/{tag} 会 404），
+      # 所以 gh release upload/view/download 这类按 tag 操作的命令对 draft 全部失效，
+      # 这里统一把 release_id 往下传，用 gh api 按 id 操作。
       - name: Ensure draft release exists
+        id: draft
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
-          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
-            echo "release $TAG already exists, reuse it"
-            exit 0
+          REPO="${{ github.repository }}"
+
+          # 1) 已发布过的 Release（重跑旧版本）：按 tag 能查到
+          ID=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '.id' 2>/dev/null || true)
+
+          # 2) draft Release：只能从列表里按 tag_name + draft 找
+          if [ -z "$ID" ]; then
+            ID=$(gh api "repos/$REPO/releases?per_page=100" \
+              --jq "[.[] | select(.draft == true and .tag_name == \"$TAG\")][0].id // empty")
           fi
-          ARGS=("$TAG" -R "${{ github.repository }}" --draft --verify-tag --title "GhostRun ${VERSION}")
-          if [ "$PRERELEASE" = "true" ]; then ARGS+=(--prerelease); fi
-          gh release create "${ARGS[@]}"
+
+          # 3) 都没有就新建一个 draft
+          if [ -z "$ID" ]; then
+            PRE=false
+            if [ "$PRERELEASE" = "true" ]; then PRE=true; fi
+            ID=$(gh api --method POST "repos/$REPO/releases" \
+              -f tag_name="$TAG" \
+              -f name="GhostRun $VERSION" \
+              -F draft=true \
+              -F prerelease="$PRE" \
+              --jq '.id')
+            echo "created draft release $ID"
+          else
+            echo "reuse existing release $ID"
+          fi
+
+          echo "release_id=$ID" >> "$GITHUB_OUTPUT"
 
   android:
     name: Build Android APK (arm64-v8a)
@@ -162,10 +188,18 @@ jobs:
       - name: Upload APK to draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.meta.outputs.tag }}
+          RELEASE_ID: ${{ needs.meta.outputs.release_id }}
         run: |
-          gh release upload "$TAG" dist/*.apk -R "${{ github.repository }}" --clobber
-          echo "uploaded: $(ls dist/*.apk)"
+          REPO="${{ github.repository }}"
+          for file in dist/*.apk; do
+            name=$(basename "$file")
+            old=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" \
+              --jq "[.[] | select(.name == \"$name\")][0].id // empty")
+            if [ -n "$old" ]; then gh api --method DELETE "repos/$REPO/releases/assets/$old" >/dev/null; fi
+            gh api --method POST "repos/$REPO/releases/$RELEASE_ID/assets?name=$name" \
+              -H "Content-Type: application/octet-stream" --input "$file" >/dev/null
+            echo "uploaded $name"
+          done
 
   windows:
     name: Build Windows editor app-image
@@ -222,13 +256,19 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.meta.outputs.tag }}
+          RELEASE_ID: ${{ needs.meta.outputs.release_id }}
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
+          $repo = "${{ github.repository }}"
+          $rid = $env:RELEASE_ID
           $file = "dist/GhostRunEditor-$env:VERSION-win-x64.zip"
           if (-not (Test-Path $file)) { throw "zip missing: $file" }
-          gh release upload $env:TAG $file -R "${{ github.repository }}" --clobber
-          Write-Host "uploaded: $file"
+          $name = Split-Path $file -Leaf
+          $jq = "[.[] | select(.name == ""$name"")][0].id // empty"
+          $old = gh api "repos/$repo/releases/$rid/assets?per_page=100" --jq $jq
+          if ($old) { gh api --method DELETE "repos/$repo/releases/assets/$old" | Out-Null }
+          gh api --method POST "repos/$repo/releases/$rid/assets?name=$name" -H "Content-Type: application/octet-stream" --input $file | Out-Null
+          Write-Host "uploaded $name"
 
   # Windows on ARM（Snapdragon X 系列 / Windows 11 26H1）必须用原生 ARM64 包：
   # x64 的 jpackage 启动器在纯 ARM64 系统上会直接弹「Failed to launch JVM」（issue #96）。
@@ -304,13 +344,19 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.meta.outputs.tag }}
+          RELEASE_ID: ${{ needs.meta.outputs.release_id }}
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
+          $repo = "${{ github.repository }}"
+          $rid = $env:RELEASE_ID
           $file = "dist/GhostRunEditor-$env:VERSION-win-arm64.zip"
           if (-not (Test-Path $file)) { throw "zip missing: $file" }
-          gh release upload $env:TAG $file -R "${{ github.repository }}" --clobber
-          Write-Host "uploaded: $file"
+          $name = Split-Path $file -Leaf
+          $jq = "[.[] | select(.name == ""$name"")][0].id // empty"
+          $old = gh api "repos/$repo/releases/$rid/assets?per_page=100" --jq $jq
+          if ($old) { gh api --method DELETE "repos/$repo/releases/assets/$old" | Out-Null }
+          gh api --method POST "repos/$repo/releases/$rid/assets?name=$name" -H "Content-Type: application/octet-stream" --input $file | Out-Null
+          Write-Host "uploaded $name"
 
   linux:
     name: Build Linux editor app-image
@@ -358,10 +404,18 @@ jobs:
       - name: Upload editor tar.gz to draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.meta.outputs.tag }}
+          RELEASE_ID: ${{ needs.meta.outputs.release_id }}
         run: |
-          gh release upload "$TAG" dist/*.tar.gz -R "${{ github.repository }}" --clobber
-          echo "uploaded: $(ls dist/*.tar.gz)"
+          REPO="${{ github.repository }}"
+          for file in dist/*.tar.gz; do
+            name=$(basename "$file")
+            old=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" \
+              --jq "[.[] | select(.name == \"$name\")][0].id // empty")
+            if [ -n "$old" ]; then gh api --method DELETE "repos/$REPO/releases/assets/$old" >/dev/null; fi
+            gh api --method POST "repos/$REPO/releases/$RELEASE_ID/assets?name=$name" \
+              -H "Content-Type: application/octet-stream" --input "$file" >/dev/null
+            echo "uploaded $name"
+          done
 
   publish:
     name: Publish GitHub Release + sync README
@@ -374,28 +428,44 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      # 资产已经在各 build job 里直接传到 draft Release，这里原样拉回来算校验和，
+      # 资产已经在各 build job 里直接传到该 Release，这里原样拉回来算校验和，
       # 不再依赖 Actions artifact（账号级配额，容易被其他仓库占满）。
-      - name: Download assets from draft release
+      # draft Release 按 tag 查不到，统一用 release_id 走 assets 接口。
+      - name: Download assets from release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.meta.outputs.tag }}
+          RELEASE_ID: ${{ needs.meta.outputs.release_id }}
         run: |
+          REPO="${{ github.repository }}"
+          RID="$RELEASE_ID"
           mkdir -p dist
-          gh release download "$TAG" -R "${{ github.repository }}" -D dist --clobber
+          gh api "repos/$REPO/releases/$RID/assets?per_page=100" \
+            --jq '.[] | "\(.id) \(.name)"' > /tmp/assets.txt
+          cat /tmp/assets.txt
+          while read -r aid aname; do
+            [ -z "$aid" ] && continue
+            echo "download $aname"
+            gh api "repos/$REPO/releases/assets/$aid" -H "Accept: application/octet-stream" > "dist/$aname"
+          done < /tmp/assets.txt
           ls -la dist
 
       - name: Checksums
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.meta.outputs.tag }}
+          RELEASE_ID: ${{ needs.meta.outputs.release_id }}
         run: |
+          REPO="${{ github.repository }}"
+          RID="$RELEASE_ID"
           cd dist
           ls -la
           sha256sum GhostRun-*.apk GhostRunEditor-*.zip GhostRunEditor-*.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
           cd ..
-          gh release upload "$TAG" dist/SHA256SUMS.txt -R "${{ github.repository }}" --clobber
+          old=$(gh api "repos/$REPO/releases/$RID/assets?per_page=100" \
+            --jq "[.[] | select(.name == \"SHA256SUMS.txt\")][0].id // empty")
+          if [ -n "$old" ]; then gh api --method DELETE "repos/$REPO/releases/assets/$old" >/dev/null; fi
+          gh api --method POST "repos/$REPO/releases/$RID/assets?name=SHA256SUMS.txt" \
+            -H "Content-Type: application/octet-stream" --input dist/SHA256SUMS.txt >/dev/null
 
       - name: Generate release notes (Android / desktop split)
         env:
@@ -440,27 +510,35 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.meta.outputs.release_id }}
           TAG: ${{ needs.meta.outputs.tag }}
           VERSION: ${{ needs.meta.outputs.version }}
           PRERELEASE: ${{ needs.meta.outputs.prerelease }}
         run: |
+          REPO="${{ github.repository }}"
+          RID="$RELEASE_ID"
+
           # 正常情况这里是 meta 建好的 draft：补说明、解除 draft 才算真正发布。
-          IS_DRAFT=$(gh release view "$TAG" -R "${{ github.repository }}" --json isDraft -q .isDraft)
+          IS_DRAFT=$(gh api "repos/$REPO/releases/$RID" --jq '.draft')
           if [ "$IS_DRAFT" = "true" ]; then
-            ARGS=(--draft=false --title "GhostRun ${VERSION}" --notes-file RELEASE_NOTES.md)
-            if [ "$PRERELEASE" = "true" ]; then ARGS+=(--prerelease); fi
-            gh release edit "$TAG" -R "${{ github.repository }}" "${ARGS[@]}"
+            PRE=false
+            if [ "$PRERELEASE" = "true" ]; then PRE=true; fi
+            gh api --method PATCH "repos/$REPO/releases/$RID" \
+              -f name="GhostRun ${VERSION}" \
+              -f body="$(cat RELEASE_NOTES.md)" \
+              -F draft=false \
+              -F prerelease="$PRE" >/dev/null
             echo "published: $TAG"
             exit 0
           fi
 
-          # 已发布的 Release（重跑同一版本）：资产已被各 build job --clobber 覆盖。
+          # 已发布的 Release（重跑同一版本）：资产已被各 build job 覆盖。
           # 重跑最新版本时把更新日志也刷新；重跑旧版本保留已经发布的说明。
           LATEST_FORMAL=$(git tag --list 'v*' \
             | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
             | sort -V | tail -1)
           if [ "$TAG" = "$LATEST_FORMAL" ] || [[ "$TAG" == *-* ]]; then
-            gh release edit "$TAG" -R "${{ github.repository }}" --notes-file RELEASE_NOTES.md
+            gh api --method PATCH "repos/$REPO/releases/$RID" -f body="$(cat RELEASE_NOTES.md)" >/dev/null
           else
             echo "older release re-run, keep existing notes"
           fi
@@ -532,18 +610,16 @@ jobs:
       - name: Delete draft release if any
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.meta.outputs.release_id }}
           TAG: ${{ needs.meta.outputs.tag }}
         run: |
-          if [ -z "$TAG" ]; then echo "no tag resolved, nothing to clean"; exit 0; fi
-          if ! gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
-            echo "no release for $TAG"
-            exit 0
-          fi
-          IS_DRAFT=$(gh release view "$TAG" -R "${{ github.repository }}" --json isDraft -q .isDraft)
+          REPO="${{ github.repository }}"
+          if [ -z "$RELEASE_ID" ]; then echo "no release created, nothing to clean"; exit 0; fi
+          IS_DRAFT=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq '.draft' 2>/dev/null || echo "missing")
           if [ "$IS_DRAFT" = "true" ]; then
-            gh release delete "$TAG" -R "${{ github.repository }}" --yes
-            echo "deleted draft: $TAG"
+            gh api --method DELETE "repos/$REPO/releases/$RELEASE_ID" >/dev/null
+            echo "deleted draft release $RELEASE_ID ($TAG)"
           else
-            echo "release $TAG already published, keep it"
+            echo "release $TAG is not a draft ($IS_DRAFT), keep it"
           fi
 
