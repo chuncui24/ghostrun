@@ -6,6 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.ghostrun.core.io.GhostRunBackup
 import com.ghostrun.editor.backup.EditorBackupStore
+import com.ghostrun.editor.sync.LanAddress
+import com.ghostrun.editor.sync.SyncPairing
+import com.ghostrun.editor.sync.SyncServer
+import org.json.JSONObject
 import java.awt.EventQueue
 import java.awt.FileDialog
 import java.awt.Frame
@@ -17,7 +21,7 @@ import kotlin.concurrent.thread
 
 enum class LauncherPhase { Starting, Ready, Failed }
 
-enum class LauncherScreen { Main, Settings }
+enum class LauncherScreen { Main, Settings, Sync }
 
 /** 设置页「备份与恢复」弹出的模态内容。 */
 sealed interface BackupDialog {
@@ -101,6 +105,42 @@ class LauncherController {
     /** 设置页「备份与恢复」的模态内容；null = 不显示。 */
     var backupDialog by mutableStateOf<BackupDialog?>(null)
         private set
+
+    // ---------------- 手机连接（局域网配对，PR-C1） ----------------
+
+    /** 给手机填的地址，例如 `192.168.1.7:8790`；同步服务没起来时为空。 */
+    var syncAddress by mutableStateOf("")
+        private set
+
+    /** 当前有效的 6 位配对码；配对成功 / 过期 / 离开页面后置空。 */
+    var syncPin by mutableStateOf("")
+        private set
+
+    /** 起服务失败的原因（端口被占、防火墙拒绝等），null = 正常。 */
+    var syncError by mutableStateOf<String?>(null)
+        private set
+
+    /** 服务起来了但环境不完整（例如没有局域网地址）时的提示。 */
+    var syncWarning by mutableStateOf<String?>(null)
+        private set
+
+    var syncStarting by mutableStateOf(false)
+        private set
+
+    /** 已配对设备（只展示名字与时间，令牌不出这个类）。 */
+    var syncDevices by mutableStateOf<List<SyncPairing.Device>>(emptyList())
+        private set
+
+    var syncCopied by mutableStateOf(false)
+
+    private var syncServer: SyncServer? = null
+
+    /** 配对记录放在用户数据目录，跟着路线库走；卸载不删（和路线同规则）。 */
+    private val syncPairing: SyncPairing by lazy {
+        SyncPairing(
+            File(EditorData.resolve(LauncherBackend.resolveHome(), ::log), "paired-devices.properties"),
+        )
+    }
 
     /** 数据目录按启动器同一套规则解析；到真正用到时才解析，避免启动期多一次磁盘探测。 */
     private val backupStore: EditorBackupStore by lazy {
@@ -244,6 +284,139 @@ class LauncherController {
 
     fun closeSettings() {
         screen = LauncherScreen.Main
+    }
+
+    // ---------------- 手机连接（LAN 配对） ----------------
+
+    /**
+     * 打开配对面板：起局域网服务并生成一张新 PIN。
+     *
+     * 服务只在这个页面存活 —— 离开页面就关端口，配对窗口和暴露面同时消失。
+     */
+    fun openSync() {
+        screen = LauncherScreen.Sync
+        showLogs = false
+        if (syncServer != null) {
+            refreshSyncPin()
+            return
+        }
+        syncStarting = true
+        syncError = null
+        val port = settings.syncPort
+        thread(isDaemon = true, name = "ghostrun-sync-start") {
+            runCatching {
+                val server = SyncServer(
+                    preferredPort = port,
+                    pairing = syncPairing,
+                    deviceName = launcherHostName(),
+                    version = LAUNCHER_VERSION,
+                    stateProvider = ::syncStateSnapshot,
+                    onPaired = { device ->
+                        onEdt {
+                            syncPin = ""
+                            syncDevices = syncPairing.devices()
+                            log(tr(lang, "手机配对成功：${device.name}", "Phone paired: ${device.name}"))
+                        }
+                    },
+                    log = ::log,
+                )
+                val bound = server.start()
+                server to bound
+            }.onSuccess { (server, bound) ->
+                val address = LanAddress.preferred()?.address
+                onEdt {
+                    syncServer = server
+                    syncStarting = false
+                    syncAddress = "${address ?: "127.0.0.1"}:$bound"
+                    syncPin = syncPairing.openPairing()
+                    syncDevices = syncPairing.devices()
+                    syncError = null
+                    syncWarning = if (address == null) {
+                        tr(
+                            lang,
+                            "没找到局域网 IPv4 地址，请确认电脑已连 Wi-Fi 或网线",
+                            "No LAN IPv4 address found — connect the PC to Wi-Fi or Ethernet",
+                        )
+                    } else {
+                        null
+                    }
+                    log(tr(lang, "手机连接已开启：$syncAddress", "Phone pairing opened at $syncAddress"))
+                }
+            }.onFailure { t ->
+                val msg = t.message ?: t.javaClass.simpleName
+                onEdt {
+                    syncStarting = false
+                    syncError = msg
+                    syncWarning = null
+                    log(tr(lang, "手机连接启动失败：$msg", "Failed to start phone pairing: $msg"))
+                }
+            }
+        }
+    }
+
+    fun closeSync() {
+        screen = LauncherScreen.Main
+        stopSyncServer()
+    }
+
+    /** 重新生成 PIN（旧的立即失效）。 */
+    fun refreshSyncPin() {
+        syncPin = runCatching { syncPairing.openPairing() }.getOrDefault("")
+        log(tr(lang, "已刷新配对码", "Pairing code refreshed"))
+    }
+
+    /** 当前 PIN 还剩几秒；0 = 已过期或没有配对窗口。 */
+    fun syncPinRemainingSec(): Int = (syncPairing.remainingMs() / 1000L).toInt()
+
+    fun copySyncAddress() {
+        if (syncAddress.isBlank()) {
+            notice = tr(lang, "地址还没准备好", "Address is not ready yet")
+            return
+        }
+        if (LauncherBackend.copyToClipboard(syncAddress)) {
+            syncCopied = true
+            notice = null
+        } else {
+            notice = tr(lang, "复制失败，请手动输入", "Copy failed — type it manually")
+        }
+    }
+
+    fun revokeSyncDevice(id: String) {
+        syncPairing.revoke(id)
+        syncDevices = syncPairing.devices()
+        log(tr(lang, "已解除一台设备的配对", "Unpaired one device"))
+    }
+
+    private fun stopSyncServer() {
+        val s = syncServer
+        syncServer = null
+        if (s != null) {
+            runCatching { s.close() }
+            syncPairing.closePairing()
+        }
+        syncPin = ""
+        syncAddress = ""
+        syncStarting = false
+        syncError = null
+        syncWarning = null
+        syncDevices = emptyList()
+    }
+
+    /** 手机拉状态时返回的计数：C1 只回路线条数，路线/参数下发在 C2。 */
+    private fun syncStateSnapshot(): JSONObject {
+        val dataDir = EditorData.resolve(LauncherBackend.resolveHome(), ::log)
+        val tracks = File(dataDir, "tracks")
+            .listFiles { f -> f.isFile && f.extension.equals("json", ignoreCase = true) }
+            ?.size ?: 0
+        return JSONObject()
+            .put("revision", 0)
+            .put("tracks", tracks)
+            .put("preset", false)
+    }
+
+    private fun launcherHostName(): String {
+        val env = System.getenv("COMPUTERNAME") ?: System.getenv("HOSTNAME")
+        return env?.takeIf { it.isNotBlank() } ?: "GhostRun Editor"
     }
 
     fun updateApiPort(port: Int) {
@@ -504,6 +677,7 @@ class LauncherController {
 
     /** 退出：停服务 → 结束应用。 */
     fun quit() {
+        stopSyncServer()
         val s = services
         services = null
         thread(isDaemon = true, name = "ghostrun-launcher-quit") {

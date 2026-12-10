@@ -273,6 +273,12 @@ private fun FrameWindowScope.LauncherContent(
             controller.copied = false
         }
     }
+    LaunchedEffect(controller.syncCopied) {
+        if (controller.syncCopied) {
+            delay(1800)
+            controller.syncCopied = false
+        }
+    }
 
     Box(
         Modifier
@@ -293,6 +299,7 @@ private fun FrameWindowScope.LauncherContent(
                 when (controller.screen) {
                     LauncherScreen.Main -> MainScreen(controller, icon)
                     LauncherScreen.Settings -> SettingsScreen(controller, window)
+                    LauncherScreen.Sync -> SyncScreen(controller)
                 }
             }
         }
@@ -694,6 +701,27 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
             }
 
             SmallTitle(
+                text = t("手机连接", "Phone pairing"),
+                textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
+            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                insideMargin = PaddingValues(0.dp),
+                colors = CardDefaults.defaultColors(),
+            ) {
+                BackupRow(
+                    title = t("与手机配对", "Pair with a phone"),
+                    subtitle = t(
+                        "同一 Wi-Fi 下，用 App 填电脑地址和一次性配对码",
+                        "On the same Wi-Fi, enter the PC address and a one-time code in the app",
+                    ),
+                    onClick = controller::openSync,
+                )
+            }
+
+            SmallTitle(
                 text = t("启动与关闭", "Startup & closing"),
                 textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
@@ -888,6 +916,266 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
         }
     }
 }
+
+// ---------------- 手机连接（局域网配对） ----------------
+
+/**
+ * 手机连接（PR-C1）。
+ *
+ * 服务只在页面打开期间存活：进来 bind 端口 + 生成 PIN，返回 / 退出即释放。
+ * 页面只展示地址、一次性配对码和已配对设备名，不碰令牌本身。
+ */
+@Composable
+private fun ColumnScope.SyncScreen(controller: LauncherController) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(top = 0.dp, bottom = 16.dp)
+            .weight(1f),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = t("手机连接", "Phone pairing"),
+                color = MiuixTheme.colorScheme.onSurface,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Box(Modifier.align(Alignment.CenterStart)) {
+                BackButton(onClick = controller::closeSync)
+            }
+        }
+
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+        ) {
+            when {
+                controller.syncStarting -> {
+                    SmallTitle(
+                        text = t("状态", "Status"),
+                        textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        insideMargin = PaddingValues(start = 4.dp, top = 12.dp, bottom = 6.dp),
+                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 18.dp,
+                        insideMargin = PaddingValues(16.dp),
+                        colors = CardDefaults.defaultColors(),
+                    ) {
+                        Text(
+                            t("正在启动局域网服务…", "Starting the LAN service…"),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+
+                controller.syncError != null -> {
+                    SmallTitle(
+                        text = t("启动失败", "Failed to start"),
+                        textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        insideMargin = PaddingValues(start = 4.dp, top = 12.dp, bottom = 6.dp),
+                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 18.dp,
+                        insideMargin = PaddingValues(16.dp),
+                        colors = CardDefaults.defaultColors(),
+                    ) {
+                        Text(
+                            text = controller.syncError.orEmpty(),
+                            color = MiuixTheme.colorScheme.error,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = t(
+                                "常见原因：端口被占用、防火墙拦截、电脑没连局域网。",
+                                "Common causes: port already in use, firewall blocked, or the PC has no LAN connection.",
+                            ),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                }
+
+                else -> {
+                    controller.syncWarning?.let { warn ->
+                        Text(
+                            text = warn,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                            color = MiuixTheme.colorScheme.error,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                    SmallTitle(
+                        text = t("电脑地址", "PC address"),
+                        textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        insideMargin = PaddingValues(start = 4.dp, top = 12.dp, bottom = 6.dp),
+                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 18.dp,
+                        insideMargin = PaddingValues(0.dp),
+                        colors = CardDefaults.defaultColors(),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = controller.syncAddress.ifBlank { "—" },
+                                    color = MiuixTheme.colorScheme.onSurface,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = t(
+                                        "手机和电脑要在同一个 Wi-Fi",
+                                        "Phone and PC must be on the same Wi-Fi",
+                                    ),
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                )
+                            }
+                            LinkButton(
+                                text = if (controller.syncCopied) t("已复制", "Copied") else t("复制", "Copy"),
+                                onClick = controller::copySyncAddress,
+                            )
+                        }
+                    }
+
+                    SmallTitle(
+                        text = t("配对码", "Pairing code"),
+                        textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
+                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 18.dp,
+                        insideMargin = PaddingValues(16.dp),
+                        colors = CardDefaults.defaultColors(),
+                    ) {
+                        var remainingSec by remember(controller.syncPin) {
+                            mutableStateOf(controller.syncPinRemainingSec())
+                        }
+                        LaunchedEffect(controller.syncPin) {
+                            while (controller.syncPin.isNotBlank()) {
+                                remainingSec = controller.syncPinRemainingSec()
+                                delay(1000)
+                            }
+                            remainingSec = 0
+                        }
+                        Text(
+                            text = controller.syncPin.ifBlank { "—" },
+                            color = MiuixTheme.colorScheme.primary,
+                            fontSize = 34.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (remainingSec > 0) {
+                                t(
+                                    "剩余 %02d:%02d · 输错 3 次自动失效".format(remainingSec / 60, remainingSec % 60),
+                                    "%02d:%02d left · 3 wrong tries invalidate it".format(remainingSec / 60, remainingSec % 60),
+                                )
+                            } else {
+                                t(
+                                    "配对码已失效，点「刷新配对码」重新生成",
+                                    "Code expired — tap “New code” to generate another",
+                                )
+                            },
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        LinkButton(
+                            text = t("刷新配对码", "New code"),
+                            onClick = controller::refreshSyncPin,
+                        )
+                    }
+
+                    if (controller.syncDevices.isNotEmpty()) {
+                        SmallTitle(
+                            text = t("已配对设备", "Paired devices"),
+                            textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
+                        )
+                        controller.syncDevices.forEach { device ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                cornerRadius = 18.dp,
+                                insideMargin = PaddingValues(0.dp),
+                                colors = CardDefaults.defaultColors(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = device.name,
+                                            color = MiuixTheme.colorScheme.onSurface,
+                                            fontSize = 15.sp,
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = t(
+                                                "配对于 ${formatSyncTime(device.pairedAt)}",
+                                                "Paired at ${formatSyncTime(device.pairedAt)}",
+                                            ),
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            fontSize = 12.sp,
+                                        )
+                                    }
+                                    LinkButton(
+                                        text = t("解除", "Remove"),
+                                        onClick = { controller.revokeSyncDevice(device.id) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SmallTitle(
+                        text = t("怎么用", "How it works"),
+                        textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
+                    )
+                    Text(
+                        text = t(
+                            "1. 手机和电脑连同一个 Wi-Fi；校园网隔离客户端时，用手机开热点给电脑连。\n" +
+                                "2. 手机 GhostRun「设置 → 与电脑连接」，填上面的地址和配对码。\n" +
+                                "3. 配对成功后离开本页，端口自动关闭；下次配对重新进来生成新码。",
+                            "1. Put the phone and PC on the same Wi-Fi; if the campus network isolates clients, use a phone hotspot.\n" +
+                                "2. In GhostRun open Settings → Connect to PC and enter the address and code above.\n" +
+                                "3. Leaving this page closes the port; come back for a fresh code next time.",
+                        ),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatSyncTime(ts: Long): String = runCatching {
+    java.time.Instant.ofEpochMilli(ts)
+        .atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+}.getOrDefault("—")
 
 @Composable
 private fun SettingRow(label: String, content: @Composable RowScope.() -> Unit) {

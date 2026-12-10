@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,9 +27,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
@@ -44,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +65,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ghostrun.app.BuildConfig
@@ -70,6 +78,8 @@ import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
+import com.ghostrun.app.ui.settings.PairingState
+import com.ghostrun.app.ui.settings.rememberPairingGate
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.app.ui.import.MiuixAmapKeyDialog
@@ -86,10 +96,12 @@ import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.PathJitterSide
 import com.ghostrun.core.sim.SettingsMath
 import com.ghostrun.core.sim.SimulationConfig
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -127,6 +139,7 @@ import androidx.compose.foundation.layout.width
  * - stage 9 = 通知（实况通知 / 小米超级岛二选一）
  * - stage 10 = 地图与高德 Key（Web Key / securityJsCode 配置，不显示完整 Key）
  * - stage 11 = 备份与恢复（导出 / 恢复 / 重置设置 / 清除全部本地数据）
+ * - stage 12 = 与电脑连接（局域网配对，PR-C1）
  * - 分类：1 配速、2 心率、3 GNSS 仿真噪声、4 反检测（WiFi）、5 外观、6 关于、7 注入作用域、8 隐身、9 通知、10 地图与高德 Key、11 备份与恢复
  *
  * stage 由 MainScreen 持有：系统手势返回与子页左上角按钮都通过
@@ -232,6 +245,10 @@ internal fun MiuixSettingsScreen(
             MiuixBackupSection(actions = actions)
         }
 
+        12 -> SettingsSubPage(topPadding = topPadding) {
+            SyncSection()
+        }
+
         else -> SettingsHome(
             onOpenCategory = onStageChange,
             onOpenAbout = onOpenAbout,
@@ -298,6 +315,108 @@ private fun AmapKeySection() {
                 AmapRuntimeConfig.save(context, newKey, newSecurityCode)
                 showDialog = false
             },
+        )
+    }
+}
+
+/**
+ * 与电脑连接（PR-C1）：输入电脑地址 + 一次性配对码，换长期令牌。
+ *
+ * 只做配对与连通性测试；路线 / 参数同步在 PR-C2 接到这个通道上。
+ */
+@Composable
+private fun SyncSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state = remember { PairingState(context) }
+    val gate = rememberPairingGate(state, scope)
+    val addressState = rememberTextFieldState(initialText = state.address)
+    val pinState = rememberTextFieldState(initialText = "")
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text(
+                    text = "电脑地址",
+                    color = MiuixTheme.colorScheme.onSurface,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.height(8.dp))
+                TextField(
+                    state = addressState,
+                    label = "192.168.1.7:8790",
+                    useLabelAsPlaceholder = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "配对码",
+                    color = MiuixTheme.colorScheme.onSurface,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.height(8.dp))
+                TextField(
+                    state = pinState,
+                    label = "电脑上显示的 6 位数字",
+                    useLabelAsPlaceholder = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(16.dp))
+                MiuixOs4Button(
+                    text = if (state.busy) "配对中…" else "配对",
+                    onClick = {
+                        state.address = addressState.text.toString()
+                        state.pin = pinState.text.toString()
+                        gate.pair()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.busy,
+                    minHeight = 44.dp,
+                )
+            }
+        }
+
+        if (state.paired) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                BasicComponent(
+                    title = "已配对",
+                    summary = state.pairedSummary,
+                )
+                BasicComponent(
+                    title = if (state.testing) "正在测试连接…" else "测试连接",
+                    summary = "确认电脑还在同一网络、令牌仍然有效",
+                    onClick = { gate.test() },
+                )
+                BasicComponent(
+                    title = "断开配对",
+                    summary = "只清手机上的令牌；电脑端可在「手机连接」里解除",
+                    onClick = { state.unpair() },
+                )
+            }
+        }
+
+        state.message?.let { msg ->
+            val success = msg.startsWith("配对成功") || msg.startsWith("连接正常")
+            Text(
+                text = msg,
+                color = if (success) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.error,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+            )
+        }
+
+        Text(
+            text = "1. 电脑端启动器「设置 → 手机连接」，进入后生成地址和配对码。\n" +
+                "2. 两端连同一个 Wi-Fi；校园网隔离客户端时，用手机开热点给电脑连。\n" +
+                "3. 配对码 5 分钟有效、输错 3 次失效，过期在电脑上点「刷新配对码」。",
+            color = MiuixTheme.colorScheme.onSurfaceSecondary,
+            fontSize = MiuixTheme.textStyles.body2.fontSize,
         )
     }
 }
@@ -412,6 +531,13 @@ private fun SettingsHome(
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {
+            SettingsCategoryRow(
+                icon = Icons.Filled.Devices,
+                title = "与电脑连接",
+                subtitle = "配对电脑端的路线编辑器，为路线同步做准备",
+                modifier = categoryRowModifier(12),
+                onClick = { onOpenCategory(12) },
+            )
             SettingsCategoryRow(
                 icon = Icons.Filled.Backup,
                 title = "备份与恢复",

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    局域网配对（PR-C1）：手机直连电脑的 http://192.168.x.x:8790/api/*。
+    Android 默认禁止明文 HTTP，而配对地址是用户自己输入的内网 IP，无法用 domain 白名单逐条列举，
+    所以这里放开明文。影响面收敛在「用户主动配对后、5 分钟窗口内、只连他自己的电脑」：
+    - 外网请求（高德 JS API / 瓦片）仍然全部走 HTTPS；
+    - 电脑端的同步令牌 + PIN 双重校验，未配对只能访问 /api/info。
+    后续要更严格可以换成自签 TLS + 配对时固定证书指纹，这一步不影响当前协议。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

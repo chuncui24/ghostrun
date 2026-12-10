@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
@@ -42,12 +43,15 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +81,8 @@ import com.ghostrun.app.ui.scope.ScopePresets
 import com.ghostrun.app.ui.scope.rememberScopeEditorState
 import com.ghostrun.app.ui.scope.scopePackageError
 import com.ghostrun.app.ui.scope.toastOnMain
+import com.ghostrun.app.ui.settings.PairingState
+import com.ghostrun.app.ui.settings.rememberPairingGate
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.app.ui.common.DeveloperAvatar
@@ -123,6 +129,7 @@ internal const val COUI_SETTINGS_STAGE_STEALTH = 8
 internal const val COUI_SETTINGS_STAGE_NOTIFICATION = 9
 internal const val COUI_SETTINGS_STAGE_AMAP = 10
 internal const val COUI_SETTINGS_STAGE_BACKUP = 11
+internal const val COUI_SETTINGS_STAGE_PAIRING = 16
 
 /**
  * 关于页的四份法律文档（12–15），顺序与 [com.ghostrun.app.ui.common.GhostRunLegal.documents] 一致。
@@ -189,6 +196,10 @@ internal fun CouiSettingsScreen(
 
         COUI_SETTINGS_STAGE_BACKUP -> CouiSettingsSubPage("备份与恢复", onBack = { onStageChange(0) }) {
             CouiBackupSection(actions)
+        }
+
+        COUI_SETTINGS_STAGE_PAIRING -> CouiSettingsSubPage("与电脑连接", onBack = { onStageChange(0) }) {
+            CouiPairingSection()
         }
 
         in COUI_LEGAL_DOC_STAGES -> {
@@ -272,6 +283,14 @@ private fun CouiSettingsHome(
 
             Group(title = "引导") {
                 Item(
+                    icon = { CouiIcon(Icons.Filled.Devices) },
+                    onClick = { onStageChange(COUI_SETTINGS_STAGE_PAIRING) },
+                    title = { CouiText(text = "与电脑连接", kind = CouiTextKind.ItemTitle) },
+                    summary = { CouiText(text = "配对电脑端的路线编辑器，为路线同步做准备", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
+                    trailing = { CouiChevron() },
+                )
+                Divider()
+                Item(
                     icon = { CouiIcon(Icons.Filled.RocketLaunch) },
                     onClick = actions.onOpenOobe,
                     title = { CouiText(text = "首次启动引导", kind = CouiTextKind.ItemTitle) },
@@ -282,6 +301,117 @@ private fun CouiSettingsHome(
 
             CouiSettingsFooterNote()
         }
+    }
+}
+
+// ------------------------------------------------------------------ 与电脑连接
+
+@Composable
+private fun CouiPairingSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state = remember { PairingState(context) }
+    val gate = rememberPairingGate(state, scope)
+    var address by remember { mutableStateOf(state.address) }
+    var pin by remember { mutableStateOf("") }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OutlinedTextField(
+                value = address,
+                onValueChange = { address = it },
+                label = { Text("电脑地址") },
+                placeholder = { Text("192.168.1.7:8790") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = pin,
+                onValueChange = { value -> pin = value.filter { it.isDigit() }.take(6) },
+                label = { Text("配对码") },
+                placeholder = { Text("6 位数字") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            CouiPrimaryButton(
+                text = if (state.busy) "配对中…" else "配对",
+                onClick = {
+                    state.address = address
+                    state.pin = pin
+                    gate.pair()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.busy,
+            )
+        }
+
+        if (state.paired) {
+            Group {
+                Item(
+                    title = { CouiText(text = "已配对", kind = CouiTextKind.ItemTitle) },
+                    summary = {
+                        CouiText(
+                            text = state.pairedSummary,
+                            kind = CouiTextKind.ItemSummary,
+                            color = CouiTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                )
+                Divider()
+                Item(
+                    onClick = { gate.test() },
+                    title = {
+                        CouiText(
+                            text = if (state.testing) "正在测试连接…" else "测试连接",
+                            kind = CouiTextKind.ItemTitle,
+                        )
+                    },
+                    summary = {
+                        CouiText(
+                            text = "确认电脑在同一网络、令牌仍然有效",
+                            kind = CouiTextKind.ItemSummary,
+                            color = CouiTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    trailing = { CouiChevron() },
+                )
+                Divider()
+                Item(
+                    onClick = { state.unpair() },
+                    title = { CouiText(text = "断开配对", kind = CouiTextKind.ItemTitle) },
+                    summary = {
+                        CouiText(
+                            text = "只清手机上的令牌；电脑端可另行解除",
+                            kind = CouiTextKind.ItemSummary,
+                            color = CouiTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    trailing = { CouiChevron() },
+                )
+            }
+        }
+
+        state.message?.let { msg ->
+            val success = msg.startsWith("配对成功") || msg.startsWith("连接正常")
+            CouiText(
+                text = msg,
+                kind = CouiTextKind.ItemSummary,
+                color = if (success) CouiTheme.colorScheme.accent else CouiStatus.error,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+        }
+
+        CouiText(
+            text = "1. 电脑端启动器「设置 → 手机连接」，进入后生成地址和配对码。\n" +
+                "2. 两端连同一个 Wi-Fi；校园网隔离客户端时，用手机开热点给电脑连。\n" +
+                "3. 配对码 5 分钟有效、输错 3 次失效，过期在电脑上刷新。",
+            kind = CouiTextKind.ItemSummary,
+            color = CouiTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
     }
 }
 

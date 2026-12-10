@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GpsFixed
@@ -57,6 +58,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -64,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +90,8 @@ import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
+import com.ghostrun.app.ui.settings.PairingState
+import com.ghostrun.app.ui.settings.rememberPairingGate
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.app.ui.common.DeveloperAvatar
@@ -117,6 +122,7 @@ import kotlin.math.roundToInt
  * （顺序与 [GhostRunLegal.documents] 一致，返回时回到「关于」而不是设置首页）。
  */
 internal const val M3E_SETTINGS_STAGE_ABOUT = 6
+internal const val M3E_SETTINGS_STAGE_PAIRING = 16
 internal const val M3E_SETTINGS_STAGE_LEGAL_TERMS = 12
 internal const val M3E_SETTINGS_STAGE_LEGAL_DISCLAIMER = 13
 internal const val M3E_SETTINGS_STAGE_LEGAL_PRIVACY = 14
@@ -220,6 +226,14 @@ internal fun M3eSettingsScreen(
 
         11 -> M3eSubPage(title = "备份与恢复", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
             M3eBackupSection(actions)
+        }
+
+        M3E_SETTINGS_STAGE_PAIRING -> M3eSubPage(
+            title = "与电脑连接",
+            onBack = { onStageChange(0) },
+            scrollState = subPageScrollState,
+        ) {
+            M3ePairingSection()
         }
 
         in M3E_LEGAL_DOC_STAGES -> {
@@ -346,7 +360,7 @@ private fun M3eSettingsHome(
             }
         }
         M3eSegmentedGroup {
-            M3eSegment(index = 0, count = 2) {
+            M3eSegment(index = 0, count = 3) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Info,
                     title = "关于",
@@ -354,7 +368,15 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(6) },
                 )
             }
-            M3eSegment(index = 1, count = 2) {
+            M3eSegment(index = 1, count = 3) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Devices,
+                    title = "与电脑连接",
+                    subtitle = "配对电脑端的路线编辑器，为路线同步做准备",
+                    onClick = { onOpenCategory(M3E_SETTINGS_STAGE_PAIRING) },
+                )
+            }
+            M3eSegment(index = 2, count = 3) {
                 M3eCategoryRow(
                     icon = Icons.Filled.RocketLaunch,
                     title = "首次启动引导",
@@ -803,6 +825,95 @@ private fun M3eStealthSection(
                 "（通知栏、模拟定位与计步不受影响）",
             checked = hideInRecents,
             onCheckedChange = onHideInRecentsChange,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 分类 12：与电脑连接（PR-C1）
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun M3ePairingSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state = remember { PairingState(context) }
+    val gate = rememberPairingGate(state, scope)
+    var address by remember { mutableStateOf(state.address) }
+    var pin by remember { mutableStateOf("") }
+
+    Column(verticalArrangement = Arrangement.spacedBy(M3eSpace.d10)) {
+        M3eCard {
+            Column(Modifier.fillMaxWidth().padding(M3eSpace.d16)) {
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    label = { Text("电脑地址") },
+                    placeholder = { Text("192.168.1.7:8790") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(M3eSpace.d12))
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { value -> pin = value.filter { it.isDigit() }.take(6) },
+                    label = { Text("配对码") },
+                    placeholder = { Text("6 位数字") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(M3eSpace.d16))
+                M3ePillButton(
+                    text = if (state.busy) "配对中…" else "配对",
+                    onClick = {
+                        state.address = address
+                        state.pin = pin
+                        gate.pair()
+                    },
+                    primary = true,
+                    enabled = !state.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        if (state.paired) {
+            M3eSegmentedGroup {
+                M3eSegment(index = 0, count = 3) {
+                    M3eRow(title = "已配对", subtitle = state.pairedSummary)
+                }
+                M3eSegment(index = 1, count = 3) {
+                    M3eRow(
+                        title = if (state.testing) "正在测试连接…" else "测试连接",
+                        subtitle = "确认电脑在同一网络、令牌仍然有效",
+                        onClick = { gate.test() },
+                    )
+                }
+                M3eSegment(index = 2, count = 3) {
+                    M3eRow(
+                        title = "断开配对",
+                        subtitle = "只清手机上的令牌；电脑端可另行解除",
+                        onClick = { state.unpair() },
+                    )
+                }
+            }
+        }
+
+        state.message?.let { msg ->
+            val success = msg.startsWith("配对成功") || msg.startsWith("连接正常")
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            )
+        }
+
+        Text(
+            text = "1. 电脑端启动器「设置 → 手机连接」，进入后生成地址和配对码。\n" +
+                "2. 两端连同一个 Wi-Fi；校园网隔离客户端时，用手机开热点给电脑连。\n" +
+                "3. 配对码 5 分钟有效、输错 3 次失效，过期在电脑上刷新。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -1473,3 +1584,4 @@ private fun M3ePickerRow(
 
 private fun m3eFmt(value: Double, decimals: Int, suffix: String): String =
     String.format(Locale.US, "%.${decimals}f%s", value, suffix)
+
