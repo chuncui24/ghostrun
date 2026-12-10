@@ -1,0 +1,37 @@
+# GhostRun —— 一键构建三端（Android APK + Windows x64/ARM64 + Linux 桌面编辑器）
+#
+# 用法：GitHub → Actions → Build All (三端) → Run workflow，选分支，点一次即可。
+#
+# 设计：
+#   - 只保留手动触发。PR 仍由 android-build.yml / desktop-build.yml 按路径过滤触发，
+#     不会因为本文件在每次 PR 都额外跑三端，避免烧 CI 额度。
+#   - 复用两个现有 workflow（workflow_call），不复制构建步骤，规则只维护一处。
+#   - 四个 job 并行；产物都归到同一次 run 的 Artifacts：
+#       ghostrun-release-arm64         Release APK（arm64-v8a）
+#       ghostrun-editor-windows        Windows x64 app-image zip
+#       ghostrun-editor-windows-arm64  Windows ARM64 app-image zip
+#       ghostrun-editor-linux          Linux x64 app-image tar.gz
+#   - 产物保留 1 天：这是临时验证包；要长期保存 / 对外发布请走 v* tag 的 Release。
+name: Build All (三端)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一分支连续点两次时排队，不取消正在跑的构建。
+concurrency:
+  group: build-all-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    name: Android APK
+    uses: ./.github/workflows/android-build.yml
+    secrets: inherit
+
+  desktop:
+    name: Windows x64 / ARM64 + Linux 编辑器
+    uses: ./.github/workflows/desktop-build.yml
+    secrets: inherit

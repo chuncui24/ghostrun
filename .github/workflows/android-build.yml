@@ -7,6 +7,9 @@
 #
 # 发版：统一的 v* tag 触发 release.yml（Android + Windows / Linux 桌面端合成一个 Release），见 docs/release.md。
 #
+# 一键三端：build-all.yml 会以 workflow_call 调用本文件；单独手动运行本文件时也保留
+# workflow_dispatch。两种手动方式都会上传 APK artifact（保留 1 天）；PR / push 仍不上传，省配额。
+#
 # 速度约定（沿用原合并 job 的做法）：
 #   1) 编译 / 单测 / Release APK 放在同一个 Ubuntu job，checkout、JDK、Gradle 缓存只做一次。
 #   2) 单测失败 → job 变红 → 验签与上传都不执行，门禁效果不变。
@@ -45,6 +48,8 @@ on:
       - "local.properties.example"
       - ".github/workflows/android-build.yml"
   workflow_dispatch:
+  # 由 build-all.yml 一键调用；此时 github.event_name 仍是调用方的 workflow_dispatch。
+  workflow_call:
 
 permissions:
   contents: read
@@ -116,3 +121,13 @@ jobs:
           APK=$(ls app/build/outputs/apk/release/*arm64-v8a*.apk)
           echo "build-tools: $BT"
           "$BT/apksigner" verify --print-certs "$APK"
+
+      # 只有手动触发（单独运行或 build-all 调用）才上传，PR / push 不占 artifact 配额。
+      - name: Upload release APK
+        if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: ghostrun-release-arm64
+          path: app/build/outputs/apk/release/*arm64-v8a*.apk
+          if-no-files-found: error
+          retention-days: 1
