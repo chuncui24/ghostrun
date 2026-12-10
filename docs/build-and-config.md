@@ -83,6 +83,27 @@ cp <仓库>/local.properties <仓库>/.agents/worktrees/<短名>/local.propertie
 
 ---
 
+## 系统环境诊断（`scripts/sysinfo.cmd`）
+
+提交 issue 时请附上 `scripts/sysinfo.cmd` 的输出。
+
+**为什么需要它**：`java -version` 只打印 `64-Bit Server VM`，**不区分 x64 与 ARM64**。issue #96 就是因为这个，
+排查方向一度跑偏。脚本会显式打印 `PROCESSOR_ARCHITECTURE`（AMD64 / ARM64 / x86）。
+
+**怎么用**：
+
+1. 双击 `scripts/sysinfo.cmd`；
+2. 想同时检查编辑器本体，把脚本复制到解压后的编辑器目录（与 `GhostRunEditor.exe` 同级）再运行；
+3. 脚本会在旁边生成 `sysinfo-YYYYMMDD-HHmm.txt`，把内容贴到 issue 即可。
+
+**采集内容**：OS 版本与架构、`PROCESSOR_*` / CPU 型号核数、内存、Java 路径与版本、`JAVA_HOME`、
+编辑器 exe 版本（如果在同目录）、显卡与驱动、WebView2 运行时版本。
+
+**不采集**：用户名、序列号、MAC 地址等隐私信息。
+
+> ⚠️ 脚本文件**必须保持 CRLF 行尾与纯 ASCII**：本仓库没有 `.gitattributes`，
+> 若提交成 LF 行尾，Windows `cmd` 会把它按一条超长行解析，报 `'xxx' is not recognized`（`build.cmd` 已有此坑）。
+
 ## 工具链
 
 一般装在某个固定目录（本机示例：`D:\AndroidToolchain\`，放在工作区外避免被沙箱回收；换成你自己的路径即可）：
