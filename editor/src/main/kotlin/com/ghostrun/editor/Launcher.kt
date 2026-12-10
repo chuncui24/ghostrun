@@ -5,6 +5,7 @@ import androidx.compose.ui.window.application
 import com.ghostrun.editor.launcher.GhostRunTray
 import com.ghostrun.editor.launcher.LauncherBackend
 import com.ghostrun.editor.launcher.LauncherController
+import com.ghostrun.editor.launcher.LauncherCrashLog
 import com.ghostrun.editor.launcher.LauncherVisibility
 import com.ghostrun.editor.launcher.LauncherWindow
 import com.ghostrun.editor.launcher.SingleInstance
@@ -24,6 +25,16 @@ import java.util.concurrent.CountDownLatch
  * 打包 exe 时 mainClass 指向它（LauncherKt）。
  */
 fun main() {
+    // 启动日志兜底：第一行就把 stderr/stdout tee 到文件（先落系统临时目录），
+    // 任何打到标准流的崩溃堆栈（含 Compose 内部吞掉的）都会留痕；启动成功后再切到编辑器 logs 目录。
+    LauncherCrashLog.bootstrap()
+    LauncherCrashLog.install()
+    LauncherCrashLog.launch("LauncherKt.main") {
+        runLauncher()
+    }
+}
+
+private fun runLauncher() {
     val controller = LauncherController()
 
     // 单实例：第二次双击只通知已有实例打开浏览器，不再起第二个服务
