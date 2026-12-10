@@ -178,8 +178,8 @@ fun LauncherWindow(
         LaunchedEffect(window, uiDensity) {
             if (uiDensity > 1.05) {
                 delay(350)
-                // Compose 在 150% 下把窗口逻辑尺寸按 1:1 当成物理像素，必须自己放大到 630×960。
-                window.setSize((WindowWidth.value * uiDensity).toInt(), (WindowHeight.value * uiDensity).toInt())
+                // AWT 的 setSize 走逻辑像素：150% 下 420×640 正好落成 630×960 物理像素，再乘密度会变成 945×1440。
+                window.setSize(WindowWidth.value.toInt(), WindowHeight.value.toInt())
                 val screen = java.awt.Toolkit.getDefaultToolkit().screenSize
                 window.setLocation(
                     ((screen.width - window.width) / 2).coerceAtLeast(0),
