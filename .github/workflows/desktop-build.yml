@@ -1,14 +1,15 @@
-# GhostRun —— 桌面编辑器 CI（Windows + Linux，只打 editor，不碰 Android APK）
+# GhostRun —— 桌面编辑器 CI（Windows x64 / Windows ARM64 + Linux，只打 editor，不碰 Android APK）
 #
 # 触发范围：
 #   - editor/** 改动：只跑本 workflow。
 #   - core/**、gradle/**、根 Gradle 配置：Android 与桌面共用，本 workflow 与 android-build.yml 都会跑。
 #   - app/** 改动不会触发本 workflow。
 #
-# 发版：统一的 v* tag 触发 release.yml（Android + Windows + Linux 合成一个 Release），见 docs/release.md。
+# 发版：统一的 v* tag 触发 release.yml（Android + Windows x64/ARM64 + Linux 合成一个 Release），见 docs/release.md。
 #
 # 说明：
 #   - :editor:packageEditor 出 Windows app-image；:editor:packageEditorLinux 出 Linux app-image。
+#   - Windows ARM64 用 windows-11-arm + editorOnly 跳过 :app（该镜像没有 Android SDK）。
 #   - 两个 package 任务都是 jpackage Exec，捕获了 script 对象，无法写入配置缓存，因此显式 --no-configuration-cache。
 #   - jpackage 在非 ASCII 路径下会报「目标目录不可写」；GitHub runner 路径是 ASCII，不受影响。
 name: Desktop Editor Build
@@ -83,6 +84,46 @@ jobs:
           if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
           Get-ChildItem $src | Select-Object -First 5 Name
 
+  desktop-editor-windows-arm64:
+    name: Package desktop editor (Windows ARM64 app-image)
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Microsoft OpenJDK 21 (ARM64)
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "jdk21-arm64.zip"
+          $dir = Join-Path $env:RUNNER_TEMP "jdk21-arm64"
+          Invoke-WebRequest -Uri "https://aka.ms/download-jdk/microsoft-jdk-21.0.13.1-windows-aarch64.zip" -OutFile $zip
+          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $jdkHome = (Get-ChildItem -LiteralPath $dir -Directory | Select-Object -First 1).FullName
+          "JAVA_HOME=$jdkHome" | Out-File -Encoding utf8 -Append $env:GITHUB_ENV
+          "$jdkHome\bin" | Out-File -Encoding utf8 -Append $env:GITHUB_PATH
+          & "$jdkHome\bin\java.exe" -version
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Unit tests + build ARM64 app-image (jpackage)
+        run: ./gradlew :core:manualTest :editor:manualTest :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editorOnly=true" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+
+      - name: Verify ARM64 runtime
+        shell: pwsh
+        run: |
+          $src = "editor/build/jpackage/GhostRunEditor"
+          if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
+          $jvm = Join-Path $src "runtime\bin\server\jvm.dll"
+          if (-not (Test-Path $jvm)) { throw "ARM64 runtime missing jvm.dll: $jvm" }
+          $bytes = [System.IO.File]::ReadAllBytes($jvm)
+          $pe = [BitConverter]::ToUInt32($bytes, 0x3C)
+          $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+          if ($machine -ne 0xAA64) { throw ("jvm.dll is not ARM64: PE Machine=0x{0:X4}" -f $machine) }
+          Get-ChildItem $src | Select-Object -First 5 Name
+
   desktop-editor-linux:
     name: Package desktop editor (Linux app-image)
     runs-on: ubuntu-latest
@@ -117,3 +158,4 @@ jobs:
           # tar 保留可执行位；zip 会丢权限，绿色包直接给 tar.gz。
           tar -czf ghostrun-editor-linux-x64.tar.gz -C editor/build/jpackage GhostRunEditor
           ls -lh ghostrun-editor-linux-x64.tar.gz
+
