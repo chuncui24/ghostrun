@@ -58,6 +58,7 @@ import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.R
 import com.ghostrun.app.ui.common.DeveloperAvatar
 import com.ghostrun.app.ui.common.GhostRunDeveloper
+import com.ghostrun.app.ui.common.GhostRunLegal
 import com.ghostrun.app.ui.common.ghostRunDevelopers
 import kotlin.math.PI
 import kotlin.math.cos
@@ -87,7 +88,10 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 「Third Party Licenses」用 GlassDialog 列依赖清单，不额外开二级页。
  */
 @Composable
-internal fun MiuixAboutScreen(onBack: () -> Unit) {
+internal fun MiuixAboutScreen(
+    onBack: () -> Unit,
+    onOpenDoc: (String) -> Unit,
+) {
     val uriHandler = LocalUriHandler.current
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
@@ -182,6 +186,28 @@ internal fun MiuixAboutScreen(onBack: () -> Unit) {
                             value = "Issues",
                             onClick = { uriHandler.openUri("https://github.com/chuncui24/ghostrun/issues") },
                         )
+                    }
+                }
+                item(key = "aboutLegalSpacer") {
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
+                item(key = "aboutLegalLabel") {
+                    Text(
+                        text = "法律信息",
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+                    )
+                }
+                item(key = "aboutLegal") {
+                    AboutCard {
+                        GhostRunLegal.documents.forEach { doc ->
+                            AboutRow(
+                                title = doc.title,
+                                value = null,
+                                onClick = { onOpenDoc(doc.id) },
+                            )
+                        }
                     }
                 }
                 item(key = "aboutLicenseSpacer") {

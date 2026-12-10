@@ -50,6 +50,7 @@ import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
+import com.ghostrun.app.ui.common.GhostRunLegal
 import com.ghostrun.app.ui.import.TrackImportDialogStyle
 import com.ghostrun.app.ui.import.TrackImportDialogs
 import com.ghostrun.app.ui.import.rememberTrackImportController
@@ -152,6 +153,12 @@ private sealed interface MiuixRoute : NavKey {
 
     data object About : MiuixRoute {
         override val rank: Int get() = 34
+        override val isDetail: Boolean get() = true
+    }
+
+    /** 关于页里的法律文档：docId 对应 [com.ghostrun.app.ui.common.GhostRunLegal] 的文档 id。 */
+    data class AboutDoc(val docId: String) : MiuixRoute {
+        override val rank: Int get() = 35
         override val isDetail: Boolean get() = true
     }
 
@@ -658,7 +665,30 @@ fun MainScreen(
                 )
             }
 
-            MiuixRoute.About -> MiuixAboutScreen(onBack = { nav.pop() })
+            MiuixRoute.About -> MiuixAboutScreen(
+                onBack = { nav.pop() },
+                onOpenDoc = { pushRoute(MiuixRoute.AboutDoc(it)) },
+            )
+
+            is MiuixRoute.AboutDoc -> {
+                // 文档页也是标准 Glass 顶栏 + 滚动正文：标题用文件名，副标题固定显示更新日期，
+                // 与关于页的卡片列表视觉一脉相承，不在文档正文里再重复标题。
+                val doc = GhostRunLegal.byId(route.docId)
+                MiuixTabPage(
+                    title = doc?.title ?: "法律信息",
+                    subtitle = if (doc != null) "最后更新 " + doc.updated else null,
+                    large = false,
+                    onBack = { nav.pop() },
+                ) { connection, topPadding ->
+                    if (doc != null) {
+                        MiuixLegalDocScreen(
+                            doc = doc,
+                            nestedScrollConnection = connection,
+                            topPadding = topPadding,
+                        )
+                    }
+                }
+            }
 
             MiuixRoute.Tabs -> {
                 // 一级 tab 用 Miuix 官方的 pager 方案：HorizontalPager + springAnimateToPage
@@ -1042,6 +1072,9 @@ fun MainScreen(
                     }
                     entry<MiuixRoute.About>(transition = expansionTransition) {
                         MiuixPageFrame { RouteHost(MiuixRoute.About) }
+                    }
+                    entry<MiuixRoute.AboutDoc>(transition = expansionTransition) { key ->
+                        MiuixPageFrame { RouteHost(key) }
                     }
                     entry<MiuixRoute.RouteEditor>(transition = expansionTransition) {
                         MiuixPageFrame { RouteHost(MiuixRoute.RouteEditor) }

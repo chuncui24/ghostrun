@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
@@ -42,10 +44,12 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -72,7 +76,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.R
 import com.ghostrun.app.data.AppThemeMode
@@ -83,6 +90,9 @@ import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.app.ui.common.DeveloperAvatar
+import com.ghostrun.app.ui.common.GhostRunLegal
+import com.ghostrun.app.ui.common.LegalBlock
+import com.ghostrun.app.ui.common.LegalDocument
 import com.ghostrun.app.ui.common.ghostRunDevelopers
 import com.ghostrun.app.ui.import.M3eAmapKeyDialog
 import com.ghostrun.app.ui.import.amapKeyStatus
@@ -99,6 +109,19 @@ import com.ghostrun.core.sim.SettingsMath
 import com.ghostrun.core.sim.SimulationConfig
 import java.util.Locale
 import kotlin.math.roundToInt
+
+/**
+ * 设置子页阶段号。
+ *
+ * 0 = 设置首页；1–11 = 原有分类；12–15 = 关于页的四份法律文档
+ * （顺序与 [GhostRunLegal.documents] 一致，返回时回到「关于」而不是设置首页）。
+ */
+internal const val M3E_SETTINGS_STAGE_ABOUT = 6
+internal const val M3E_SETTINGS_STAGE_LEGAL_TERMS = 12
+internal const val M3E_SETTINGS_STAGE_LEGAL_DISCLAIMER = 13
+internal const val M3E_SETTINGS_STAGE_LEGAL_PRIVACY = 14
+internal const val M3E_SETTINGS_STAGE_LEGAL_LICENSE = 15
+internal val M3E_LEGAL_DOC_STAGES = M3E_SETTINGS_STAGE_LEGAL_TERMS..M3E_SETTINGS_STAGE_LEGAL_LICENSE
 
 /**
  * MD3E 设置页：与 Miuix 那套**功能等价、风格独立**。
@@ -125,6 +148,9 @@ internal fun M3eSettingsScreen(
     val uiTheme = state.uiTheme
     val monetEnabled = state.monetEnabled
     val wifiBlockMode = state.wifiBlockMode
+    // 法律文档页不沿用 subPageScrollState：从滚动过的关于页进入文档时，
+    // 共享的滚动偏移会让正文直接从中间开始，长文首屏反而看不到标题与更新日期。
+    val legalScrollState = rememberScrollState()
 
     when (stage) {
         1 -> M3eSubPage(title = "配速", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
@@ -165,8 +191,12 @@ internal fun M3eSettingsScreen(
             )
         }
 
-        6 -> M3eSubPage(title = "关于", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
-            M3eAboutSection()
+        M3E_SETTINGS_STAGE_ABOUT -> M3eSubPage(
+            title = "关于",
+            onBack = { onStageChange(0) },
+            scrollState = subPageScrollState,
+        ) {
+            M3eAboutSection(onOpenDoc = { docId -> onStageChange(m3eLegalStage(docId)) })
         }
 
         7 -> M3eSubPage(title = "注入作用域", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
@@ -190,6 +220,19 @@ internal fun M3eSettingsScreen(
 
         11 -> M3eSubPage(title = "备份与恢复", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
             M3eBackupSection(actions)
+        }
+
+        in M3E_LEGAL_DOC_STAGES -> {
+            val doc = m3eLegalDoc(stage)
+            if (doc != null) {
+                M3eSubPage(
+                    title = doc.title,
+                    onBack = { onStageChange(M3E_SETTINGS_STAGE_ABOUT) },
+                    scrollState = legalScrollState,
+                ) {
+                    M3eLegalDocContent(doc)
+                }
+            }
         }
 
         else -> M3eSettingsHome(
@@ -982,7 +1025,7 @@ private fun M3eAppearanceSection(
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun M3eAboutSection() {
+private fun M3eAboutSection(onOpenDoc: (String) -> Unit) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
@@ -1048,6 +1091,19 @@ private fun M3eAboutSection() {
         )
     }
 
+    M3eSectionLabel("法律信息")
+    M3eCard {
+        // 四份文档的顺序 = GhostRunLegal.documents，阶段 12–15 一一对应；
+        // 行尾不放版本号，只留 chevron，和「应用信息」那一段保持同一种行型。
+        M3eLegalRow("用户协议", "使用本软件前请阅读", Icons.Filled.Description) { onOpenDoc("terms") }
+        M3eDivider()
+        M3eLegalRow("免责声明", "使用风险与责任边界", Icons.Filled.Warning) { onOpenDoc("disclaimer") }
+        M3eDivider()
+        M3eLegalRow("隐私政策", "本机数据、权限与网络访问说明", Icons.Filled.PrivacyTip) { onOpenDoc("privacy") }
+        M3eDivider()
+        M3eLegalRow("开源代码声明", "GPL-3.0 与第三方组件许可", Icons.Filled.Code) { onOpenDoc("opensource") }
+    }
+
     M3eSectionLabel("链接")
     M3eCard {
         M3eTextLinkRow("在 GitHub 查看源码") {
@@ -1074,6 +1130,103 @@ private fun M3eAboutSection() {
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             style = LocalTextStyle.current.merge(M3eType.caption),
         )
+    }
+}
+
+/**
+ * 关于页的法律文档行：icon + 标题 + 一句说明 + chevron。
+ *
+ * 与「应用信息」行同一行型；不放版本号 / 日期，避免四行的行尾参差不齐。
+ */
+@Composable
+private fun M3eLegalRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    M3eRow(
+        title = title,
+        subtitle = subtitle,
+        icon = icon,
+        onClick = onClick,
+        trailing = { M3eRowChevron() },
+    )
+}
+
+/** docId → 设置阶段；未知 id 回落到关于页，避免把用户送到备份页之类的错误阶段。 */
+private fun m3eLegalStage(docId: String): Int {
+    val index = GhostRunLegal.documents.indexOfFirst { it.id == docId }
+    return if (index >= 0) M3E_SETTINGS_STAGE_LEGAL_TERMS + index else M3E_SETTINGS_STAGE_ABOUT
+}
+
+private fun m3eLegalDoc(stage: Int): LegalDocument? =
+    GhostRunLegal.documents.getOrNull(stage - M3E_SETTINGS_STAGE_LEGAL_TERMS)
+
+/**
+ * 法律文档正文（MD3E）：章节标题 16sp SemiBold、正文 14sp / 23sp 行高、
+ * 项目符号用 10dp 缩进的圆点列表；顶部只留一行更新日期，不重复页标题。
+ */
+@Composable
+private fun M3eLegalDocContent(doc: LegalDocument) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
+    ) {
+        Text(
+            text = "最后更新：${doc.updated}",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = LocalTextStyle.current.merge(M3eType.caption),
+        )
+        doc.blocks.forEach { block ->
+            when (block) {
+                is LegalBlock.Heading -> Text(
+                    text = block.text,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = LocalTextStyle.current.merge(
+                        TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp),
+                    ),
+                    modifier = Modifier.padding(top = M3eSpace.d4),
+                )
+
+                is LegalBlock.Paragraph -> Text(
+                    text = block.text,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f),
+                    style = LocalTextStyle.current.merge(
+                        TextStyle(fontSize = 14.sp, lineHeight = 23.sp),
+                    ),
+                )
+
+                is LegalBlock.Bullets -> Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(M3eSpace.d6),
+                ) {
+                    block.items.forEach { item ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Text(
+                                text = "•",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = LocalTextStyle.current.merge(
+                                    TextStyle(fontSize = 14.sp, lineHeight = 23.sp),
+                                ),
+                            )
+                            Spacer(modifier = Modifier.width(M3eSpace.d8))
+                            Text(
+                                text = item,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f),
+                                style = LocalTextStyle.current.merge(
+                                    TextStyle(fontSize = 14.sp, lineHeight = 23.sp),
+                                ),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

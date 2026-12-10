@@ -336,7 +336,9 @@ fun CouiMainScreen(
     fun popBack() {
         when {
             showPermissionGuide -> showPermissionGuide = false
-            settingsStage != 0 -> settingsStage = 0
+            // 法律文档（12–15）返回上一层是「关于」，不是直接退回设置首页。
+            settingsStage != 0 -> settingsStage =
+                if (settingsStage in COUI_LEGAL_DOC_STAGES) COUI_SETTINGS_STAGE_ABOUT else 0
             pathStage == 1 -> {
                 if (running || paused) onStop()
                 cancelNewRoute()

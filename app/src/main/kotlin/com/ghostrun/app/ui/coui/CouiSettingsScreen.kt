@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
@@ -30,12 +32,14 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -76,6 +80,9 @@ import com.ghostrun.app.ui.scope.toastOnMain
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.app.ui.common.DeveloperAvatar
+import com.ghostrun.app.ui.common.GhostRunLegal
+import com.ghostrun.app.ui.common.LegalBlock
+import com.ghostrun.app.ui.common.LegalDocument
 import com.ghostrun.app.ui.common.ghostRunDevelopers
 import com.ghostrun.app.ui.import.CouiAmapKeyDialog
 import com.ghostrun.app.ui.import.amapKeyStatus
@@ -117,6 +124,16 @@ internal const val COUI_SETTINGS_STAGE_NOTIFICATION = 9
 internal const val COUI_SETTINGS_STAGE_AMAP = 10
 internal const val COUI_SETTINGS_STAGE_BACKUP = 11
 
+/**
+ * 关于页的四份法律文档（12–15），顺序与 [com.ghostrun.app.ui.common.GhostRunLegal.documents] 一致。
+ * 返回时回到「关于」而不是设置首页。
+ */
+internal const val COUI_SETTINGS_STAGE_LEGAL_TERMS = 12
+internal const val COUI_SETTINGS_STAGE_LEGAL_DISCLAIMER = 13
+internal const val COUI_SETTINGS_STAGE_LEGAL_PRIVACY = 14
+internal const val COUI_SETTINGS_STAGE_LEGAL_LICENSE = 15
+internal val COUI_LEGAL_DOC_STAGES = COUI_SETTINGS_STAGE_LEGAL_TERMS..COUI_SETTINGS_STAGE_LEGAL_LICENSE
+
 @Composable
 internal fun CouiSettingsScreen(
     state: SettingsState,
@@ -151,7 +168,7 @@ internal fun CouiSettingsScreen(
             onBack = { onStageChange(0) },
             showFooterNote = false,
         ) {
-            CouiAboutSection()
+            CouiAboutSection(onOpenDoc = { docId -> onStageChange(couiLegalStage(docId)) })
         }
 
         COUI_SETTINGS_STAGE_SCOPE -> CouiSettingsSubPage("注入作用域", onBack = { onStageChange(0) }) {
@@ -172,6 +189,19 @@ internal fun CouiSettingsScreen(
 
         COUI_SETTINGS_STAGE_BACKUP -> CouiSettingsSubPage("备份与恢复", onBack = { onStageChange(0) }) {
             CouiBackupSection(actions)
+        }
+
+        in COUI_LEGAL_DOC_STAGES -> {
+            val doc = couiLegalDoc(stage)
+            if (doc != null) {
+                CouiSettingsSubPage(
+                    title = doc.title,
+                    onBack = { onStageChange(COUI_SETTINGS_STAGE_ABOUT) },
+                    showFooterNote = false,
+                ) {
+                    CouiLegalDocContent(doc)
+                }
+            }
         }
 
         else -> CouiSettingsHome(actions, onStageChange, scrollState)
@@ -881,7 +911,7 @@ private fun CouiAboutValueRow(title: String, value: String) {
 }
 
 @Composable
-private fun CouiAboutSection() {
+private fun CouiAboutSection(onOpenDoc: (String) -> Unit) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
@@ -962,6 +992,17 @@ private fun CouiAboutSection() {
         )
     }
 
+    Group(title = "法律信息") {
+        // 四份文档与 GhostRunLegal.documents 顺序一致（阶段 12–15），改文案只动共享内容文件。
+        CouiLegalRow("用户协议", "使用本软件前请阅读", Icons.Filled.Description) { onOpenDoc("terms") }
+        Divider(startIndent = CouiPageDefaults.iconSize + CouiPageDefaults.rowPadding + CouiPageDefaults.iconSpacing)
+        CouiLegalRow("免责声明", "使用风险与责任边界", Icons.Filled.Warning) { onOpenDoc("disclaimer") }
+        Divider(startIndent = CouiPageDefaults.iconSize + CouiPageDefaults.rowPadding + CouiPageDefaults.iconSpacing)
+        CouiLegalRow("隐私政策", "本机数据、权限与网络访问说明", Icons.Filled.PrivacyTip) { onOpenDoc("privacy") }
+        Divider(startIndent = CouiPageDefaults.iconSize + CouiPageDefaults.rowPadding + CouiPageDefaults.iconSpacing)
+        CouiLegalRow("开源代码声明", "GPL-3.0 与第三方组件许可", Icons.Filled.Code) { onOpenDoc("opensource") }
+    }
+
     Group(title = "开源与反馈") {
         Item(
             icon = { CouiIcon(Icons.Filled.Extension) },
@@ -986,6 +1027,102 @@ private fun CouiAboutSection() {
             summary = { CouiText(text = "github.com/chuncui24/ghostrun/issues", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
             trailing = { CouiChevron() },
         )
+    }
+}
+
+// ---------------------------------------------------------------- 法律文档
+
+/** 关于页的法律文档行：icon + 标题 + 一句说明 + chevron，与「应用信息」同一行型。 */
+@Composable
+private fun CouiLegalRow(
+    title: String,
+    summary: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    Item(
+        icon = { CouiIcon(icon) },
+        onClick = onClick,
+        title = { CouiText(text = title, kind = CouiTextKind.ItemTitle) },
+        summary = {
+            CouiText(
+                text = summary,
+                kind = CouiTextKind.ItemSummary,
+                color = CouiTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        trailing = { CouiChevron() },
+    )
+}
+
+/** docId → 设置阶段；未知 id 回落到关于页。 */
+private fun couiLegalStage(docId: String): Int {
+    val index = GhostRunLegal.documents.indexOfFirst { it.id == docId }
+    return if (index >= 0) COUI_SETTINGS_STAGE_LEGAL_TERMS + index else COUI_SETTINGS_STAGE_ABOUT
+}
+
+private fun couiLegalDoc(stage: Int): LegalDocument? =
+    GhostRunLegal.documents.getOrNull(stage - COUI_SETTINGS_STAGE_LEGAL_TERMS)
+
+/**
+ * 法律文档正文（COUI）：全部走 CouiText 的官方文本角色（标题 ItemTitle、正文 ItemSummary、
+ * 日期 GroupFooter），不另造字号，保证 MiSans 与 ColorOS 17 的字阶体系不被打破。
+ */
+@Composable
+private fun CouiLegalDocContent(doc: LegalDocument) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(top = 4.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        CouiText(
+            text = "最后更新：${doc.updated}",
+            kind = CouiTextKind.GroupFooter,
+            color = CouiTheme.colorScheme.onSurfaceVariant,
+        )
+        doc.blocks.forEach { block ->
+            when (block) {
+                is LegalBlock.Heading -> CouiText(
+                    text = block.text,
+                    kind = CouiTextKind.ItemTitle,
+                    color = CouiTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+
+                is LegalBlock.Paragraph -> CouiText(
+                    text = block.text,
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiTheme.colorScheme.onSurface,
+                )
+
+                is LegalBlock.Bullets -> Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    block.items.forEach { item ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            CouiText(
+                                text = "•",
+                                kind = CouiTextKind.GroupFooter,
+                                color = CouiTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            CouiText(
+                                text = item,
+                                kind = CouiTextKind.ItemSummary,
+                                color = CouiTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
