@@ -162,6 +162,9 @@ jobs:
           echo "AMAP_KEY=${{ secrets.AMAP_KEY }}" >> local.properties
           echo "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" >> local.properties
           echo "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" >> local.properties
+          echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> local.properties
+          echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> local.properties
+          echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> local.properties
 
           if ls -d "$SDK_ROOT"/platforms/android-37* >/dev/null 2>&1 \
              && [ -f "$SDK_ROOT/build-tools/36.1.0/source.properties" ]; then
@@ -257,6 +260,9 @@ jobs:
           "sdk.dir=$env:ANDROID_SDK_ROOT" | Out-File -Encoding ascii local.properties
           "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" | Out-File -Encoding ascii -Append local.properties
           "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" | Out-File -Encoding ascii -Append local.properties
+          "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" | Out-File -Encoding ascii -Append local.properties
+          "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" | Out-File -Encoding ascii -Append local.properties
+          "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" | Out-File -Encoding ascii -Append local.properties
 
       - name: Package app-image + zip
         shell: pwsh
@@ -425,6 +431,9 @@ jobs:
           echo "sdk.dir=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" > local.properties
           echo "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" >> local.properties
           echo "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" >> local.properties
+          echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> local.properties
+          echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> local.properties
+          echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> local.properties
           chmod +x gradlew
 
       - name: Package app-image + tar.gz

@@ -86,6 +86,9 @@ jobs:
           echo "AMAP_KEY=${{ secrets.AMAP_KEY }}" >> local.properties
           echo "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" >> local.properties
           echo "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" >> local.properties
+          echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> local.properties
+          echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> local.properties
+          echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> local.properties
 
           # 镜像自带 android-37.x 与 build-tools 36.1.0；真缺了才调 sdkmanager。
           if ls -d "$SDK_ROOT"/platforms/android-37* >/dev/null 2>&1 \
