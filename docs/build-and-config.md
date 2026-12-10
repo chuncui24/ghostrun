@@ -33,16 +33,23 @@ Linux / macOS（Bash）：
 ```bash
 export JAVA_HOME=<JDK 21 路径>
 
-./gradlew check -Dorg.gradle.java.home="$JAVA_HOME"                  # 编译 + 全部测试
-./gradlew :editor:runHttp -Dorg.gradle.java.home="$JAVA_HOME"        # 起 HTTP 后端（127.0.0.1:8787 / 8788）
-./gradlew :editor:runLauncher -Dorg.gradle.java.home="$JAVA_HOME"    # 通用启动器（Compose 窗口 + 托盘）
-./gradlew :editor:packageEditorLinux -Dorg.gradle.java.home="$JAVA_HOME"  # 只能在 Linux 上执行
+# 都可以用仓库根的 Makefile 简化（make 工作目录会自己处理 -D 覆盖）：
+make check          # 编译 + 全部测试
+make editor         # 起 HTTP 后端（127.0.0.1:8787 / 8788）
+make editor-linux   # 打 Linux app-image（只能在 Linux 上执行）
+make release-v8a    # Release APK，arm64-v8a
+
+# 等价的手写命令：
+./gradlew check -Dorg.gradle.java.home="$JAVA_HOME"
+./gradlew :editor:runHttp -Dorg.gradle.java.home="$JAVA_HOME"
+./gradlew :editor:runLauncher -Dorg.gradle.java.home="$JAVA_HOME"
+./gradlew :editor:packageEditorLinux -Dorg.gradle.java.home="$JAVA_HOME"
 ./gradlew :app:assembleRelease -Pghostrun.abi=arm64-v8a -Dorg.gradle.java.home="$JAVA_HOME"
 ```
 
 **Windows 不要直接用 `gradlew.bat`** —— Android Studio 自带的 JBR 是 25，Gradle 9.3.1 的启动器不支持，会报 `25.0.4.1` 错误。`build.cmd` 会把 `JAVA_HOME` 指向 JDK 21（默认 `D:\AndroidToolchain\jdk21`，可用环境变量 `JDK` 覆盖，Android SDK 同理用 `ANDROID_SDK` 覆盖）。
 
-**Linux / macOS** 没有 `build.cmd`，用 `./gradlew`；仓库里的 `gradle.properties` 钉死了维护者本机的 Windows JDK 路径，必须用 `-Dorg.gradle.java.home="$JAVA_HOME"` 覆盖，否则 Gradle 会报该路径无效。
+**Linux / macOS** 没有 `build.cmd`，用 `./gradlew`（或仓库根 `make`，它已帮你加好 `-D` 覆盖）；仓库里的 `gradle.properties` 钉死了维护者本机的 Windows JDK 路径，必须用 `-Dorg.gradle.java.home="$JAVA_HOME"` 覆盖，否则 Gradle 会报该路径无效。
 
 在 Android Studio 里打开项目时，去
 **File → Settings → Build Tools → Gradle → Gradle JVM**
@@ -299,7 +306,13 @@ Linux 的 jpackage 不能跨平台打包，必须在 Linux 上执行；运行依
 
 ## Linux 桌面端（Ubuntu / Debian）
 
-代码本身零平台依赖。Linux 上用 JDK 21 自带的 jpackage 打 app-image：
+代码本身零平台依赖。**CI 不再生产 Linux 桌面包**（省 CI 配额），请在 Linux 上本地构建：
+
+```bash
+make editor-linux     # 等价下面两条
+```
+
+手动方式（Linux 上用 JDK 21 自带的 jpackage 打 app-image）：
 
 ```bash
 sudo apt install openjdk-21-jdk   # Ubuntu 24.04+ 自带；Ubuntu 22.04 用 Temurin 21 或自备 JDK 21

@@ -189,7 +189,7 @@ build.cmd apk           :: 两个 ABI 的 Debug APK
 build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0.0.1:8788）
 ```
 
-> Linux / macOS：把 `build.cmd` 换成 `./gradlew`，并加 `-Dorg.gradle.java.home="$JAVA_HOME"`；桌面打包用 `./gradlew :editor:packageEditorLinux`（只能在 Linux 上执行）。
+> Linux / macOS：把 `build.cmd` 换成 `./gradlew`，并加 `-Dorg.gradle.java.home="$JAVA_HOME"`；或用仓库根 `make`（`make check` / `make apk` / `make editor-linux` …，`make` 无参看帮助）。桌面打包用 `./gradlew :editor:packageEditorLinux`（只能在 Linux 上执行；CI 不再出 Linux 包，需本地构建）。
 
 > **云编译（GitHub Actions）**：`.github/workflows/android-build.yml` 在 Ubuntu runner 上跑
 > 等价于 `build.cmd check` 的单测（`:core:manualTest :editor:manualTest`）+ `:app:assembleRelease`。
@@ -197,9 +197,9 @@ build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0
 > 覆盖 `gradle.properties` 里钉死的 Windows JDK 路径。CI 出的是 arm64-v8a Release APK
 > （R8 + 资源收缩，与正式发版同一条链路）且 `AMAP_KEY` 为空，
 > 地图不可用（只为验证编译/签名/可安装）。桌面端另由 `.github/workflows/desktop-build.yml`
-> 在 `windows-latest` / `windows-11-arm` / `ubuntu-latest` 上分别出 Windows x64、Windows ARM64、Linux 编辑器包。
-> 想一次拿齐三端包：Actions → `Build All (三端)` → `Run workflow`，它用 `workflow_call` 调上面两个
-> workflow，四个 job 并行，产物保留 1 天；PR 仍按路径过滤，不会额外跑三端。
+> 在 `windows-latest` / `windows-11-arm` 上分别出 Windows x64、Windows ARM64 编辑器包（Linux 桌面版本地 `make editor-linux`，CI 不再出）。
+> 想一次拿齐 APK + Windows 桌面（x64/ARM64）：Actions → `Build All (三端)` → `Run workflow`，它用 `workflow_call` 调上面两个
+> workflow，三个 job 并行，产物保留 1 天；PR 仍按路径过滤，不会额外跑。
 
 ### 4.2 构建失败排查顺序（别乱试）
 

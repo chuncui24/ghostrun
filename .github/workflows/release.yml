@@ -1,4 +1,4 @@
-# GhostRun —— 统一发版：同一个 Release 里同时出 Android APK 与 Windows / Linux 编辑器
+# GhostRun —— 统一发版：同一个 Release 里同时出 Android APK 与 Windows 编辑器（Linux 桌面版改为本地构建）
 #
 # 用法：
 #   git tag v0.6.5 && git push origin v0.6.5
@@ -8,15 +8,16 @@
 #   GhostRun-<version>-arm64-v8a.apk
 #   GhostRunEditor-<version>-win-x64.zip
 #   GhostRunEditor-<version>-win-arm64.zip
-#   GhostRunEditor-<version>-linux-x64.tar.gz
 #   SHA256SUMS.txt
+#
+# Linux 桌面编辑器不再由 CI 出包（省配额）；需要 Linux 包请本地 `make editor-linux`。
 #
 # 版本号唯一来源是 tag：vX.Y.Z（允许 -beta.1 之类的预发布后缀）
 #   APK   versionName = X.Y.Z，versionCode = major*10000 + minor*100 + patch
 #   编辑器 jpackage version = X.Y.Z（预发布后缀先剥掉）
 #
 # 发版成功后 publish job 会：
-#   1. 生成 Android / 桌面端（Windows / Linux）分开的更新日志（scripts/release-notes.py）；
+#   1. 生成 Android / 桌面端（Windows）分开的更新日志（scripts/release-notes.py）；
 #   2. 把 README 的版本徽章与「当前版本」行回写成同一版本。
 # 让 Release 说明和 README 都跟着最新版本走，不需要手改。
 name: Release
@@ -394,83 +395,9 @@ jobs:
           gh api --method POST "repos/$repo/releases/$rid/assets?name=$name" -H "Content-Type: application/octet-stream" --input $file | Out-Null
           Write-Host "uploaded $name"
 
-  linux:
-    name: Build Linux editor app-image
-    needs: meta
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.meta.outputs.tag }}
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-
-      - name: Restore release keystore (required for release)
-        shell: bash
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-        run: |
-          if [ -z "$KEYSTORE_B64" ]; then
-            echo "::error::KEYSTORE_B64 secret is missing; refusing to build unsigned release"
-            exit 1
-          fi
-          mkdir -p keystore
-          echo "$KEYSTORE_B64" | base64 -d > keystore/ghostrun.jks
-
-      - name: Prepare local.properties (sdk.dir + AMap web keys from Secrets)
-        run: |
-          echo "sdk.dir=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" > local.properties
-          echo "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" >> local.properties
-          echo "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" >> local.properties
-          echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> local.properties
-          echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> local.properties
-          echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> local.properties
-          chmod +x gradlew
-
-      - name: Package app-image + tar.gz
-        env:
-          VERSION: ${{ needs.meta.outputs.version }}
-          APP_VERSION: ${{ needs.meta.outputs.core }}
-        run: |
-          ./gradlew :editor:packageEditorLinux "-Pghostrun.repos=central" "-Pghostrun.editor.version=$APP_VERSION" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$JAVA_HOME"
-
-          src=editor/build/jpackage/GhostRunEditor
-          test -x "$src/bin/GhostRunEditor" || { echo "Linux launcher missing at $src/bin/GhostRunEditor"; exit 1; }
-
-          name="GhostRunEditor-$VERSION-linux-x64"
-          mkdir -p dist
-          # tar 保留可执行位；zip 会丢权限，Linux 绿色包直接给 tar.gz。
-          tar -czf "dist/$name.tar.gz" -C editor/build/jpackage GhostRunEditor
-          ls -la dist
-
-      - name: Upload editor tar.gz to draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ needs.meta.outputs.release_id }}
-        run: |
-          REPO="${{ github.repository }}"
-          for file in dist/*.tar.gz; do
-            name=$(basename "$file")
-            old=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" \
-              --jq "[.[] | select(.name == \"$name\")][0].id // empty")
-            if [ -n "$old" ]; then gh api --method DELETE "repos/$REPO/releases/assets/$old" >/dev/null; fi
-            gh api --method POST "repos/$REPO/releases/$RELEASE_ID/assets?name=$name" \
-              -H "Content-Type: application/octet-stream" --input "$file" >/dev/null
-            echo "uploaded $name"
-          done
-
   publish:
     name: Publish GitHub Release + sync README
-    needs: [ meta, android, windows, windows-arm64, linux ]
+    needs: [ meta, android, windows, windows-arm64 ]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout main (for README + tags)
@@ -509,7 +436,7 @@ jobs:
           RID="$RELEASE_ID"
           cd dist
           ls -la
-          sha256sum GhostRun-*.apk GhostRunEditor-*.zip GhostRunEditor-*.tar.gz > SHA256SUMS.txt
+          sha256sum GhostRun-*.apk GhostRunEditor-*.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
           cd ..
           old=$(gh api "repos/$REPO/releases/$RID/assets?per_page=100" \
@@ -537,15 +464,10 @@ jobs:
             ANDROID_BASE=$(git tag --list 'android-v*' \
               | grep -E '^android-v[0-9]+\.[0-9]+\.[0-9]+$' \
               | sort -V | tail -1)
-            # 桌面端历史上只有 Windows tag；Linux 从本版开始，没有更早的基线。
+            # 桌面端历史上只有 Windows tag，作为桌面端更新日志的基线。
             DESKTOP_BASE=$(git tag --list 'windows-v*' \
               | grep -E '^windows-v[0-9]+\.[0-9]+\.[0-9]+$' \
               | sort -V | tail -1)
-            if [ -z "$DESKTOP_BASE" ]; then
-              DESKTOP_BASE=$(git tag --list 'linux-v*' \
-                | grep -E '^linux-v[0-9]+\.[0-9]+\.[0-9]+$' \
-                | sort -V | tail -1)
-            fi
           fi
 
           echo "Android base: ${ANDROID_BASE:-（首个版本）}"
@@ -654,7 +576,7 @@ jobs:
   # 已经发布过的 Release（重跑场景）不动。
   cleanup-draft:
     name: Drop leftover draft on failure
-    needs: [ meta, android, windows, windows-arm64, linux ]
+    needs: [ meta, android, windows, windows-arm64 ]
     if: failure()
     runs-on: ubuntu-latest
     steps:
