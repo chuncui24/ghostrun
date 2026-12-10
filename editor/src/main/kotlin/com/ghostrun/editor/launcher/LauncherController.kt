@@ -170,6 +170,8 @@ class LauncherController {
         try {
             val s = LauncherBackend.start({ log(it) }, snapshot)
             services = s
+            // 启动成功：把启动日志从系统临时目录切回编辑器自己的 logs 目录。
+            runCatching { LauncherCrashLog.promoteToLogDir(LauncherBackend.resolveHome()) }
             onEdt {
                 webUrl = s.webUrl
                 apiPort = s.apiPort

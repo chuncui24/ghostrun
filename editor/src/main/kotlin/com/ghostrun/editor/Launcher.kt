@@ -25,8 +25,9 @@ import java.util.concurrent.CountDownLatch
  * 打包 exe 时 mainClass 指向它（LauncherKt）。
  */
 fun main() {
-    // 启动兜底：先装未捕获异常处理器，再把整个启动包一层，任何早期崩溃（含 Compose/Skiko
-    // 初始化）都会落一份 crash.log，避免只有 jpackage 那句误导性的 "Failed to launch JVM"。
+    // 启动日志兜底：第一行就把 stderr/stdout tee 到文件（先落系统临时目录），
+    // 任何打到标准流的崩溃堆栈（含 Compose 内部吞掉的）都会留痕；启动成功后再切到编辑器 logs 目录。
+    LauncherCrashLog.bootstrap()
     LauncherCrashLog.install()
     LauncherCrashLog.launch("LauncherKt.main") {
         runLauncher()
