@@ -9,6 +9,19 @@ kotlin {
     jvmToolchain(21)
 }
 
+// Compose Desktop 默认带 skiko-awt-runtime-all（六套平台原生库，42MB）。
+// 桌面端只跑当前系统，换成对应的单平台运行时，安装包能小 30MB 左右。
+val skikoRuntime = run {
+    val os = System.getProperty("os.name").orEmpty().lowercase()
+    val arch = System.getProperty("os.arch").orEmpty().lowercase()
+    when {
+        os.contains("win") -> if (arch.contains("aarch64")) "windows-arm64" else "windows-x64"
+        os.contains("linux") -> if (arch.contains("aarch64")) "linux-arm64" else "linux-x64"
+        os.contains("mac") -> if (arch.contains("aarch64")) "macos-arm64" else "macos-x64"
+        else -> "windows-x64"
+    }
+}
+
 dependencies {
     // 纯逻辑复用 Android 端同一套 core，避免两套实现漂移
     implementation(project(":core"))
@@ -22,6 +35,9 @@ dependencies {
     implementation(libs.compose.desktop.runtime)
     implementation(libs.miuix.ui.desktop)
     implementation(libs.miuix.icons.symbol.desktop)
+
+    // 只带当前平台的 Skiko 原生库（版本跟随 Compose 1.13.0）
+    runtimeOnly("org.jetbrains.skiko:skiko-awt-runtime-$skikoRuntime:0.156.1")
 
     // Win11 无边框窗口的 DWM 效果（圆角 / Mica / 深色边框）只能走 Win32，JNA 调用 dwmapi
     implementation("net.java.dev.jna:jna:5.19.1")
@@ -99,6 +115,8 @@ configurations.named("runtimeClasspath") {
     exclude(mapOf("group" to "org.jetbrains.androidx.lifecycle"))
     exclude(mapOf("group" to "org.jetbrains.androidx.savedstate"))
     exclude(mapOf("group" to "org.jetbrains.androidx.navigationevent"))
+    // 用上面按平台引入的单平台 Skiko 运行时替代
+    exclude(mapOf("group" to "org.jetbrains.skiko", "module" to "skiko-awt-runtime-all"))
 }
 
 // 打包：用 JDK 自带 jpackage 出 Windows 安装包（零第三方依赖，VentoyPlugson 式）。
@@ -123,6 +141,11 @@ fun javaMajorOf(home: File): String? =
 fun jpackageExecutable(home: File): File {
     val windows = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
     return File(home, "bin/" + if (windows) "jpackage.exe" else "jpackage")
+}
+
+fun jlinkExecutable(home: File): File {
+    val windows = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
+    return File(home, "bin/" + if (windows) "jlink.exe" else "jlink")
 }
 
 fun resolveJpackageHome(): File {
@@ -169,6 +192,72 @@ fun verifyPackagedRuntime(appDir: File, home: File) {
 }
 
 /**
+ * 裁剪内置运行时。
+ *
+ * jpackage 默认把整份 JDK 运行时塞进安装包，体积接近 130MB；编辑器实际只用
+ * Java SE 桌面、日志、本地 HTTP 服务和 sun.misc.Unsafe（Compose/Skiko）。
+ * 这里用 jlink 只保留这些模块，并去掉头文件、man page 和调试信息。
+ */
+val editorRuntimeModules = listOf(
+    "java.base",
+    "java.desktop",
+    "java.instrument",
+    "java.logging",
+    "java.prefs",
+    "java.net.http",
+    "jdk.httpserver",
+    "jdk.crypto.ec",
+    "jdk.unsupported",
+).joinToString(",")
+
+val editorRuntimeImage: File = layout.buildDirectory.dir("runtime/editor").get().asFile
+
+val jlinkEditorRuntime by tasks.registering(Exec::class) {
+    group = "distribution"
+    description = "Builds a trimmed JDK $requiredJavaMajor runtime for the desktop editor."
+
+    notCompatibleWithConfigurationCache("jlink 任务捕获了 script 对象，无法写入配置缓存")
+    inputs.property("modules", editorRuntimeModules)
+    inputs.property("jdkVersion", javaMajorOf(jpackageHome) ?: "unknown")
+    outputs.dir(editorRuntimeImage)
+
+    val jmods = File(jpackageHome, "jmods")
+    executable = jlinkExecutable(jpackageHome).absolutePath
+    args(
+        "--module-path", jmods.absolutePath,
+        "--add-modules", editorRuntimeModules,
+        "--compress", "zip-9",
+        "--strip-debug",
+        "--no-header-files",
+        "--no-man-pages",
+        "--output", editorRuntimeImage.absolutePath,
+    )
+
+    doFirst {
+        if (!jlinkExecutable(jpackageHome).isFile) {
+            throw GradleException("找不到 jlink：${jlinkExecutable(jpackageHome).absolutePath}")
+        }
+        if (!jmods.isDirectory) {
+            throw GradleException("JDK 缺少 jmods 目录，无法裁剪运行时：${jmods.absolutePath}")
+        }
+        // jlink 要求 --output 不存在或为空
+        editorRuntimeImage.deleteRecursively()
+        editorRuntimeImage.parentFile?.mkdirs()
+    }
+
+    doLast {
+        val text = File(editorRuntimeImage, "release").takeIf { it.isFile }?.readText(Charsets.UTF_8).orEmpty()
+        val version = Regex("JAVA_VERSION=\"([^\"]+)\"").find(text)?.groupValues?.get(1)
+        if (version?.substringBefore('.') != "$requiredJavaMajor") {
+            throw GradleException("裁剪运行时的 JDK 版本是 ${version ?: "未知"}，要求 JDK $requiredJavaMajor")
+        }
+        val size = editorRuntimeImage.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        println("editor runtime: JDK $version，${size / 1024 / 1024} MB（${editorRuntimeImage.absolutePath}）")
+    }
+}
+
+
+/**
  * 把 local.properties 拷进 app-image 之前先摘掉签名项。
  *
  * 以前是原样 `copyTo`，产物 `app/local.properties` 里带着 KEYSTORE_PASSWORD：
@@ -192,7 +281,7 @@ val packageEditor by tasks.registering(Exec::class) {
     // 显式声明不兼容，Gradle 会在执行该任务时自动跳过配置缓存，而不是报错退出。
     notCompatibleWithConfigurationCache("jpackage Exec 任务捕获了 script 对象，无法写入配置缓存")
 
-    dependsOn(tasks.named("installDist"))
+    dependsOn(tasks.named("installDist"), jlinkEditorRuntime)
 
     val installDir = layout.buildDirectory.dir("install/editor").get().asFile
     val libDir = File(installDir, "lib")
@@ -268,6 +357,8 @@ val packageEditor by tasks.registering(Exec::class) {
         "--input", libDir.absolutePath,
         "--main-jar", "editor.jar",
         "--main-class", "com.ghostrun.editor.LauncherKt",
+        // 用 jlink 裁过的运行时，避免整份 JDK 跟着安装包走
+        "--runtime-image", editorRuntimeImage.absolutePath,
         // 启动器现在是 Compose Desktop 窗口 + 托盘，不再需要控制台窗口；
         // 去掉 --win-console（带 console 时关掉黑框会连带杀掉进程）。
         "--java-options", "-Dghostrun.home=\$APPDIR",
