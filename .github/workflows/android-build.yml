@@ -7,8 +7,9 @@
 #
 # 发版：统一的 v* tag 触发 release.yml（Android + Windows / Linux 桌面端合成一个 Release），见 docs/release.md。
 #
-# 一键三端：build-all.yml 会以 workflow_call 调用本文件；单独手动运行本文件时也保留
-# workflow_dispatch。两种手动方式都会上传 APK artifact（保留 1 天）；PR / push 仍不上传，省配额。
+# 一键三端：build-all.yml 会以 workflow_call 调用本文件；也可手动 workflow_dispatch。
+# 【2026-12 起】自动触发（pull_request / push）已停用——本机月 CI 额度用完，改本地编译；
+#   仅保留手动 / build-all 调用，恢复时把 on: 下的 PR/push 块加回。
 #
 # 速度约定（沿用原合并 job 的做法）：
 #   1) 编译 / 单测 / Release APK 放在同一个 Ubuntu job，checkout、JDK、Gradle 缓存只做一次。
@@ -20,31 +21,9 @@
 name: Android Build
 
 on:
-  pull_request:
-    paths:
-      - "app/**"
-      - "core/**"
-      - "gradle/**"
-      - "gradlew"
-      - "gradlew.bat"
-      - "settings.gradle.kts"
-      - "build.gradle.kts"
-      - "gradle.properties"
-      - "local.properties.example"
-      - ".github/workflows/android-build.yml"
-  push:
-    branches: [ main ]
-    paths:
-      - "app/**"
-      - "core/**"
-      - "gradle/**"
-      - "gradlew"
-      - "gradlew.bat"
-      - "settings.gradle.kts"
-      - "build.gradle.kts"
-      - "gradle.properties"
-      - "local.properties.example"
-      - ".github/workflows/android-build.yml"
+  # 2026-12：本机月 CI 额度已用尽，暂停一切自动触发（PR / push），改本地编译。
+  # 恢复方式：把下面的 pull_request / push 块加回来即可（原块见 git 历史）。
+  # 目前仅保留手动 workflow_dispatch 与 build-all 的 workflow_call（额度恢复后手动跑）。
   workflow_dispatch:
   # 由 build-all.yml 一键调用；此时 github.event_name 仍是调用方的 workflow_dispatch。
   workflow_call:
