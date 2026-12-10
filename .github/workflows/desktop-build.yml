@@ -7,6 +7,10 @@
 #
 # 发版：统一的 v* tag 触发 release.yml（Android + Windows + Linux 合成一个 Release），见 docs/release.md。
 #
+# 一键三端：build-all.yml 会以 workflow_call 调用本文件；单独手动运行本文件时也保留
+# workflow_dispatch。两种手动方式都会上传 Windows / Linux 编辑器 artifact（保留 1 天）；
+# PR / push 仍不上传，省配额。
+#
 # 说明：
 #   - :editor:packageEditor 出 Windows app-image；:editor:packageEditorLinux 出 Linux app-image。
 #   - 两个 package 任务都是 jpackage Exec，捕获了 script 对象，无法写入配置缓存，因此显式 --no-configuration-cache。
@@ -40,6 +44,8 @@ on:
       - "local.properties.example"
       - ".github/workflows/desktop-build.yml"
   workflow_dispatch:
+  # 由 build-all.yml 一键调用；此时 github.event_name 仍是调用方的 workflow_dispatch。
+  workflow_call:
 
 permissions:
   contents: read
@@ -83,6 +89,25 @@ jobs:
           if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
           Get-ChildItem $src | Select-Object -First 5 Name
 
+      - name: Pack Windows zip
+        if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' }}
+        shell: pwsh
+        run: |
+          $src = "editor/build/jpackage/GhostRunEditor"
+          # zip 根目录保留 GhostRunEditor，解压即用，和 Release 的 Windows 包结构一致。
+          Compress-Archive -LiteralPath $src -DestinationPath "ghostrun-editor-windows-x64.zip" -CompressionLevel Optimal
+          Get-Item "ghostrun-editor-windows-x64.zip" | Select-Object Name, Length
+
+      # 只有手动触发（单独运行或 build-all 调用）才上传，PR / push 不占 artifact 配额。
+      - name: Upload Windows editor
+        if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: ghostrun-editor-windows
+          path: ghostrun-editor-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 1
+
   desktop-editor-linux:
     name: Package desktop editor (Linux app-image)
     runs-on: ubuntu-latest
@@ -117,3 +142,13 @@ jobs:
           # tar 保留可执行位；zip 会丢权限，绿色包直接给 tar.gz。
           tar -czf ghostrun-editor-linux-x64.tar.gz -C editor/build/jpackage GhostRunEditor
           ls -lh ghostrun-editor-linux-x64.tar.gz
+
+      # 只有手动触发（单独运行或 build-all 调用）才上传，PR / push 不占 artifact 配额。
+      - name: Upload Linux editor
+        if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: ghostrun-editor-linux
+          path: ghostrun-editor-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
