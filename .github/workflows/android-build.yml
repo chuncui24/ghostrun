@@ -30,7 +30,6 @@ on:
       - "settings.gradle.kts"
       - "build.gradle.kts"
       - "gradle.properties"
-      - "keystore/**"
       - "local.properties.example"
       - ".github/workflows/android-build.yml"
   push:
@@ -44,7 +43,6 @@ on:
       - "settings.gradle.kts"
       - "build.gradle.kts"
       - "gradle.properties"
-      - "keystore/**"
       - "local.properties.example"
       - ".github/workflows/android-build.yml"
   workflow_dispatch:
