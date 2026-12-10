@@ -168,6 +168,22 @@ fun verifyPackagedRuntime(appDir: File, home: File) {
     println("app-image runtime: JDK $version（jpackage: ${home.absolutePath}）")
 }
 
+/**
+ * 把 local.properties 拷进 app-image 之前先摘掉签名项。
+ *
+ * 以前是原样 `copyTo`，产物 `app/local.properties` 里带着 KEYSTORE_PASSWORD：
+ * 把绿色包发给别人就等于交出签名口令。这里只滤掉签名相关键，
+ * 高德 Key、sdk.dir 等编译/运行要用的配置保留。
+ */
+fun copySafeLocalProperties(src: File, dst: File) {
+    val secretKeys = setOf("KEYSTORE_FILE", "KEYSTORE_PASSWORD", "KEY_PASSWORD", "KEY_ALIAS")
+    dst.parentFile?.mkdirs()
+    val safe = src.readLines(Charsets.UTF_8)
+        .filterNot { line -> line.substringBefore('=', "").trim() in secretKeys }
+        .joinToString("\n")
+    dst.writeText(safe, Charsets.UTF_8)
+}
+
 val packageEditor by tasks.registering(Exec::class) {
     group = "distribution"
     description = "Builds the Windows app-image / installer with jpackage (zero third-party deps)."
@@ -218,7 +234,7 @@ val packageEditor by tasks.registering(Exec::class) {
         copyDir(File(rootProject.projectDir, "editor/frontend"), File(libDir, "editor/frontend"))
         copyDir(File(rootProject.projectDir, "editor/data"), File(libDir, "editor/data"))
         val lp = File(rootProject.projectDir, "local.properties")
-        if (lp.exists()) lp.copyTo(File(libDir, "local.properties"), overwrite = true)
+        if (lp.exists()) copySafeLocalProperties(lp, File(libDir, "local.properties"))
         // 生成安装器资源目录（仅安装包需要）
         if (installer && wixResourceSrc.isDirectory) {
             wixResourceOut.deleteRecursively()
@@ -321,7 +337,7 @@ val packageEditorLinux by tasks.registering(Exec::class) {
         copyDir(File(rootProject.projectDir, "editor/frontend"), File(libDir, "editor/frontend"))
         copyDir(File(rootProject.projectDir, "editor/data"), File(libDir, "editor/data"))
         val lp = File(rootProject.projectDir, "local.properties")
-        if (lp.exists()) lp.copyTo(File(libDir, "local.properties"), overwrite = true)
+        if (lp.exists()) copySafeLocalProperties(lp, File(libDir, "local.properties"))
         // jpackage 要求 --dest 不存在或为空
         destRoot.deleteRecursively()
         destRoot.mkdirs()
