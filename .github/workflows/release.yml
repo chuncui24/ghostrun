@@ -70,6 +70,24 @@ jobs:
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
           echo "Release: $TAG (versionName=$VERSION, versionCode=$VCODE, prerelease=$PRERELEASE)"
 
+      # 各端构建直接上传到这个 draft Release，不再经 Actions artifact 中转：
+      # artifact 存储是账号级配额（免费 500MB），一旦被别的仓库占满，发版会直接卡在
+      # upload-artifact 的 "Artifact storage quota has been hit"。Release 资产不计入该配额。
+      - name: Ensure draft release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "release $TAG already exists, reuse it"
+            exit 0
+          fi
+          ARGS=("$TAG" -R "${{ github.repository }}" --draft --verify-tag --title "GhostRun ${VERSION}")
+          if [ "$PRERELEASE" = "true" ]; then ARGS+=(--prerelease); fi
+          gh release create "${ARGS[@]}"
+
   android:
     name: Build Android APK (arm64-v8a)
     needs: meta
@@ -141,13 +159,13 @@ jobs:
           echo "build-tools: $BT"
           "$BT/apksigner" verify --print-certs "$APK"
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: ghostrun-android-release
-          path: dist/*.apk
-          if-no-files-found: error
-          retention-days: 1
+      - name: Upload APK to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          gh release upload "$TAG" dist/*.apk -R "${{ github.repository }}" --clobber
+          echo "uploaded: $(ls dist/*.apk)"
 
   windows:
     name: Build Windows editor app-image
@@ -200,13 +218,17 @@ jobs:
 
           Get-ChildItem -LiteralPath $dist | Select-Object Name, Length
 
-      - name: Upload editor artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: ghostrun-windows-release
-          path: dist/*.zip
-          if-no-files-found: error
-          retention-days: 1
+      - name: Upload editor zip to draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          $file = "dist/GhostRunEditor-$env:VERSION-win-x64.zip"
+          if (-not (Test-Path $file)) { throw "zip missing: $file" }
+          gh release upload $env:TAG $file -R "${{ github.repository }}" --clobber
+          Write-Host "uploaded: $file"
 
   # Windows on ARM（Snapdragon X 系列 / Windows 11 26H1）必须用原生 ARM64 包：
   # x64 的 jpackage 启动器在纯 ARM64 系统上会直接弹「Failed to launch JVM」（issue #96）。
@@ -278,13 +300,17 @@ jobs:
 
           Get-ChildItem -LiteralPath $dist | Select-Object Name, Length
 
-      - name: Upload ARM64 editor artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: ghostrun-windows-arm64-release
-          path: dist/*.zip
-          if-no-files-found: error
-          retention-days: 1
+      - name: Upload ARM64 editor zip to draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          $file = "dist/GhostRunEditor-$env:VERSION-win-arm64.zip"
+          if (-not (Test-Path $file)) { throw "zip missing: $file" }
+          gh release upload $env:TAG $file -R "${{ github.repository }}" --clobber
+          Write-Host "uploaded: $file"
 
   linux:
     name: Build Linux editor app-image
@@ -329,13 +355,13 @@ jobs:
           tar -czf "dist/$name.tar.gz" -C editor/build/jpackage GhostRunEditor
           ls -la dist
 
-      - name: Upload editor artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: ghostrun-linux-release
-          path: dist/*.tar.gz
-          if-no-files-found: error
-          retention-days: 1
+      - name: Upload editor tar.gz to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          gh release upload "$TAG" dist/*.tar.gz -R "${{ github.repository }}" --clobber
+          echo "uploaded: $(ls dist/*.tar.gz)"
 
   publish:
     name: Publish GitHub Release + sync README
@@ -348,36 +374,28 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Download Android artifact
-        uses: actions/download-artifact@v6
-        with:
-          name: ghostrun-android-release
-          path: dist
-
-      - name: Download Windows artifact
-        uses: actions/download-artifact@v6
-        with:
-          name: ghostrun-windows-release
-          path: dist
-
-      - name: Download Windows ARM64 artifact
-        uses: actions/download-artifact@v6
-        with:
-          name: ghostrun-windows-arm64-release
-          path: dist
-
-      - name: Download Linux artifact
-        uses: actions/download-artifact@v6
-        with:
-          name: ghostrun-linux-release
-          path: dist
+      # 资产已经在各 build job 里直接传到 draft Release，这里原样拉回来算校验和，
+      # 不再依赖 Actions artifact（账号级配额，容易被其他仓库占满）。
+      - name: Download assets from draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          mkdir -p dist
+          gh release download "$TAG" -R "${{ github.repository }}" -D dist --clobber
+          ls -la dist
 
       - name: Checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
         run: |
           cd dist
           ls -la
           sha256sum GhostRun-*.apk GhostRunEditor-*.zip GhostRunEditor-*.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
+          cd ..
+          gh release upload "$TAG" dist/SHA256SUMS.txt -R "${{ github.repository }}" --clobber
 
       - name: Generate release notes (Android / desktop split)
         env:
@@ -426,30 +444,26 @@ jobs:
           VERSION: ${{ needs.meta.outputs.version }}
           PRERELEASE: ${{ needs.meta.outputs.prerelease }}
         run: |
-          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
-            echo "release $TAG already exists, upload assets with --clobber"
-            gh release upload "$TAG" dist/*.apk dist/*.zip dist/*.tar.gz dist/SHA256SUMS.txt --clobber
-
-            # 重跑最新版本时把更新日志也刷新；重跑旧版本保留已经发布的说明。
-            LATEST_FORMAL=$(git tag --list 'v*' \
-              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-              | sort -V | tail -1)
-            if [ "$TAG" = "$LATEST_FORMAL" ] || [[ "$TAG" == *-* ]]; then
-              gh release edit "$TAG" -R "${{ github.repository }}" --notes-file RELEASE_NOTES.md
-            else
-              echo "older release re-run, keep existing notes"
-            fi
+          # 正常情况这里是 meta 建好的 draft：补说明、解除 draft 才算真正发布。
+          IS_DRAFT=$(gh release view "$TAG" -R "${{ github.repository }}" --json isDraft -q .isDraft)
+          if [ "$IS_DRAFT" = "true" ]; then
+            ARGS=(--draft=false --title "GhostRun ${VERSION}" --notes-file RELEASE_NOTES.md)
+            if [ "$PRERELEASE" = "true" ]; then ARGS+=(--prerelease); fi
+            gh release edit "$TAG" -R "${{ github.repository }}" "${ARGS[@]}"
+            echo "published: $TAG"
             exit 0
           fi
 
-          ARGS=("$TAG" --title "GhostRun ${VERSION}" --verify-tag)
-          ARGS+=(--notes-file RELEASE_NOTES.md)
-          if [ "$PRERELEASE" = "true" ]; then
-            ARGS+=(--prerelease)
+          # 已发布的 Release（重跑同一版本）：资产已被各 build job --clobber 覆盖。
+          # 重跑最新版本时把更新日志也刷新；重跑旧版本保留已经发布的说明。
+          LATEST_FORMAL=$(git tag --list 'v*' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V | tail -1)
+          if [ "$TAG" = "$LATEST_FORMAL" ] || [[ "$TAG" == *-* ]]; then
+            gh release edit "$TAG" -R "${{ github.repository }}" --notes-file RELEASE_NOTES.md
+          else
+            echo "older release re-run, keep existing notes"
           fi
-          ARGS+=(dist/*.apk dist/*.zip dist/*.tar.gz dist/SHA256SUMS.txt)
-
-          gh release create "${ARGS[@]}"
 
       - name: Sync README version
         env:
@@ -506,4 +520,30 @@ jobs:
           done
           echo "::error::README 同步推送失败（检查 main 分支保护是否允许 GitHub Actions 推送）"
           exit 1
+
+  # 任一构建失败时清掉 meta 建的空 draft，避免留下半成品 Release；
+  # 已经发布过的 Release（重跑场景）不动。
+  cleanup-draft:
+    name: Drop leftover draft on failure
+    needs: [ meta, android, windows, windows-arm64, linux ]
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete draft release if any
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          if [ -z "$TAG" ]; then echo "no tag resolved, nothing to clean"; exit 0; fi
+          if ! gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "no release for $TAG"
+            exit 0
+          fi
+          IS_DRAFT=$(gh release view "$TAG" -R "${{ github.repository }}" --json isDraft -q .isDraft)
+          if [ "$IS_DRAFT" = "true" ]; then
+            gh release delete "$TAG" -R "${{ github.repository }}" --yes
+            echo "deleted draft: $TAG"
+          else
+            echo "release $TAG already published, keep it"
+          fi
 
