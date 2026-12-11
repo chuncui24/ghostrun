@@ -12,13 +12,15 @@ data class TrackSyncOutcome(
     val pushed: Int = 0,
     val conflicts: List<String> = emptyList(),
     val failures: List<String> = emptyList(),
+    /** 本次实际上传的手机日志行数（仅 `UPLOAD_LOGS` 模式）。 */
+    val uploadedLogs: Int = 0,
     /** 失败原因是「连不上电脑」而不是电脑返回的业务错误。 */
     val offline: Boolean = false,
 ) {
     val ok: Boolean get() = failures.isEmpty()
 
     fun summary(mode: TrackSyncMode = TrackSyncMode.BOTH): String = buildString {
-        if (failures.isNotEmpty() && pulled == 0 && pushed == 0 && conflicts.isEmpty()) {
+        if (failures.isNotEmpty() && pulled == 0 && pushed == 0 && uploadedLogs == 0 && conflicts.isEmpty()) {
             append("同步失败：").append(failures.first())
             if (failures.size > 1) append("（另有 ${failures.size - 1} 条）")
             return@buildString
@@ -27,6 +29,7 @@ data class TrackSyncOutcome(
             when (mode) {
                 TrackSyncMode.PULL -> "手机拉取 $pulled 条"
                 TrackSyncMode.PUSH -> "手机推送 $pushed 条"
+                TrackSyncMode.UPLOAD_LOGS -> "已上传运行日志（$uploadedLogs 行）"
                 TrackSyncMode.BOTH -> "同步完成：拉取 $pulled 条、推送 $pushed 条"
             },
         )
@@ -46,6 +49,7 @@ enum class TrackSyncMode(val wire: String) {
     BOTH("both"),
     PUSH("push"),
     PULL("pull"),
+    UPLOAD_LOGS("upload_logs"),
     ;
 
     companion object {
@@ -85,6 +89,23 @@ class TrackSyncEngine(
         val host = sync.host
         val port = sync.port
         val token = sync.token
+
+        if (mode == TrackSyncMode.UPLOAD_LOGS) {
+            val content = AppLogCollector.collect()
+            return when (
+                val res = SyncClient.uploadLogs(
+                    host = host,
+                    port = port,
+                    token = token,
+                    appVersion = com.ghostrun.app.BuildConfig.VERSION_NAME,
+                    content = content,
+                )
+            ) {
+                is SyncResult.Ok -> TrackSyncOutcome(uploadedLogs = res.value)
+                is SyncResult.Err -> TrackSyncOutcome(failures = listOf(res.message), offline = res.offline)
+            }
+        }
+
         val endpoint = "$host:$port"
 
         var library = runCatching {

@@ -194,15 +194,16 @@ internal fun TrackMapView(
         return
     }
     LaunchedEffect(keyRevision) {
-        if (!AmapRuntimeConfig.isComplete()) {
-            error = "未配置有效的高德 Web Key / 安全密钥（均应为 32 位十六进制），点下方按钮导入。"
+        if (AmapRuntimeConfig.isComplete()) {
+            // 有完整 Key 时清掉旧的缺失提示，交由后续加载结果决定。
+            if (error?.startsWith("未配置") == true) error = null
         }
     }
     // 有 Key 也可能因为网络/DNS/域名白名单卡住，不能让用户继续面对无提示白底。
-    LaunchedEffect(ready, error) {
-        if (!ready && error == null) {
+    LaunchedEffect(ready, error, showKeyDialog, keyRevision) {
+        if (AmapRuntimeConfig.isComplete() && !ready && error == null && !showKeyDialog) {
             delay(15_000)
-            if (!ready && error == null) {
+            if (AmapRuntimeConfig.isComplete() && !ready && error == null && !showKeyDialog) {
                 error = "地图初始化超时：请检查网络、Web Key 是否有域名白名单，或安全密钥是否匹配。"
             }
         }
@@ -485,7 +486,7 @@ internal fun TrackMapView(
             }
         }
 
-        if (error != null) {
+        if (error != null && !showKeyDialog) {
             when (uiTheme) {
                 AppUiTheme.MIUIX -> MiuixMapErrorSheet(
                     error = error ?: "地图加载失败",

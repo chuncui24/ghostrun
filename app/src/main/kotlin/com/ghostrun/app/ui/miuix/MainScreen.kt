@@ -976,22 +976,31 @@ fun MainScreen(
         // 在主题外读到的是库默认浅色 surface，与 app 的深色 / Monet 无关。
         // 时长 / 曲线 / 圆角全部来自 ghostRunNavMotion 与 ghostRunExpansionRadius，
         // 不要在这里或某个 entry 上单独调，否则各处无缝动画又会各走各的。
+        // 运行时着色器不可用（API 31-32 / 极老 GPU / 软件渲染）时关闭全部玻璃采样，
+        // 避免退化成半透明糊层或离屏图层脏区残留。
+        val glassSupported = isRuntimeShaderSupported()
         val expansionContainerColor = MiuixTheme.colorScheme.surface
-        val expansionTransition = remember(expansionContainerColor) {
-            NavTransitions.expansion(
-                containerColor = expansionContainerColor,
-                cornerRadius = ghostRunExpansionRadius,
-                motion = ghostRunNavMotion,
-            )
+        val expansionTransition = remember(expansionContainerColor, glassSupported) {
+            if (glassSupported) {
+                NavTransitions.expansion(
+                    containerColor = expansionContainerColor,
+                    cornerRadius = ghostRunExpansionRadius,
+                    motion = ghostRunNavMotion,
+                )
+            } else {
+                // API 31-32 上 NavTransitions.expansion 存在局部裁剪/源元素镂空残留，
+                // 回退为整幅不透明横滑，保证二级页完整渲染。
+                ghostRunSlide
+            }
         }
 
-        // OS4 玻璃底栏的采样源：必须是「页面内容本身」，不能把底栏自己也录进去。
-        // 背景色必须传入：滚动到边界时被采样区域的空白要落到页面底色，而不是黑。
-        val backdrop = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
-        // 运行时着色器不可用（极老 GPU / 软件渲染）时关闭全部玻璃采样，避免退化成半透明糊层。
-        val glassSupported = isRuntimeShaderSupported()
+        val backdrop = if (glassSupported) {
+            rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
+        } else {
+            null
+        }
         CompositionLocalProvider(
-            LocalMiuixBackdrop provides if (glassSupported) backdrop else null,
+            LocalMiuixBackdrop provides backdrop,
             // Squircle：Miuix 的 Card / Button 等在 shader 可用时走超椭圆轮廓；
             // 和 Gallery 的「Enable Squircle Shapes」同一条路径。
             LocalSquircleEnabled provides true,
@@ -1048,11 +1057,11 @@ fun MainScreen(
                     backStack = backStack,
                     modifier = Modifier
                         .fillMaxSize()
-                        .layerBackdrop(backdrop),
+                        .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
                     onBack = { performBack() },
                     transition = ghostRunSlide,
                     effects = NavDisplayEffects(
-                        enableCornerClip = true,
+                        enableCornerClip = glassSupported,
                         cornerClipRadius = rememberNavSystemCornerRadius(),
                         cornerClipMode = NavCornerClipMode.Leading,
                         // §28：禁止跨页 alpha，所以不压暗。

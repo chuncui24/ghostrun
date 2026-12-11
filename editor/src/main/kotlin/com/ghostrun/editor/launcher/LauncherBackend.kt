@@ -54,7 +54,11 @@ object LauncherBackend {
     const val DEFAULT_WEB_PORT = 8788
 
     /** 起服务；失败抛异常，调用方负责展示。 */
-    fun start(log: (String) -> Unit, settings: LauncherSettings = LauncherSettings()): LauncherServices {
+    fun start(
+        log: (String) -> Unit,
+        settings: LauncherSettings = LauncherSettings(),
+        onRequestPhoneLogs: (() -> Boolean)? = null,
+    ): LauncherServices {
         val home = resolveHome()
         val frontendDir = File(home, "editor/frontend")
 
@@ -68,13 +72,8 @@ object LauncherBackend {
         // 安装版数据在系统用户目录（Windows %LOCALAPPDATA%\GhostRun\data，Linux ~/.local/share/GhostRun/data），升级/卸载不碰用户路线
         val dataDir = EditorData.resolve(home, log)
 
-        // Key 优先级：设置页里填的 > 打包时带的 local.properties（默认值）。
-        // 这样非开发者拿到安装包也能直接在设置里配自己的 Key，不用改配置文件。
-        val fileCfg = AmapWebConfig.fromLocalProperties(home)
-        val cfg = AmapWebConfig(
-            key = settings.amapKey.trim().ifBlank { fileCfg.key },
-            securityJsCode = settings.amapSecurityJsCode.trim().ifBlank { fileCfg.securityJsCode },
-        )
+        // Key 优先级：启动器设置页 > 网页端运行时保存（amap.properties）> 打包时带的 local.properties。
+        val cfg = resolveWebConfig(home, dataDir, settings)
         val keyConfigured = cfg.isComplete()
         log("amap key  = " + if (keyConfigured) "***${cfg.key.takeLast(4)}" else tr(lang, "(未配置)", "(not set)"))
         if (!keyConfigured) {
@@ -84,7 +83,11 @@ object LauncherBackend {
         val apiPort = findFreePort(settings.apiPort)
         // 一次性令牌：前端放在 config.js 里带回来，本机其它进程没有就读不到/改不了。
         val token = LocalToken.random()
-        val apiServer = EditorApiServer(port = apiPort, handler = EditorApiHandler(dataDir), token = token)
+        val apiServer = EditorApiServer(
+            port = apiPort,
+            handler = EditorApiHandler(dataDir, onRequestPhoneLogs = onRequestPhoneLogs),
+            token = token,
+        )
         apiServer.start()
         val apiBase = "http://127.0.0.1:$apiPort/api"
         log("API       = $apiBase")
@@ -104,7 +107,9 @@ object LauncherBackend {
 
         val webPort = findFreePort(settings.webPort, avoid = apiPort)
         val webServer = HttpServer.create(InetSocketAddress("127.0.0.1", webPort), 0)
-        webServer.createContext("/") { exchange -> StaticSite.serve(exchange, frontendDir, cfg, configFile) }
+        webServer.createContext("/") { exchange ->
+            StaticSite.serve(exchange, frontendDir, { resolveWebConfig(home, dataDir, settings) }, configFile)
+        }
         webServer.start()
         val webUrl = "http://127.0.0.1:$webPort/"
         log(tr(lang, "前端      = $webUrl", "Frontend  = $webUrl"))
@@ -131,6 +136,15 @@ object LauncherBackend {
             dir = dir.parentFile
         }
         return File(".").absoluteFile.parentFile ?: File(".")
+    }
+
+    /** 按优先级解析高德 Web Key：启动器设置页 > 网页端运行时保存 > local.properties。 */
+    private fun resolveWebConfig(home: File, dataDir: File, settings: LauncherSettings): AmapWebConfig {
+        val fallback = AmapWebConfig.resolve(home, dataDir)
+        return AmapWebConfig(
+            key = settings.amapKey.trim().ifBlank { fallback.key },
+            securityJsCode = settings.amapSecurityJsCode.trim().ifBlank { fallback.securityJsCode },
+        )
     }
 
     /** 从 [preferred] 起找一个可绑定的本地端口；找不到就交给系统分配。 */
