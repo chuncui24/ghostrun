@@ -2,7 +2,11 @@ package com.ghostrun.editor.launcher
 
 import com.ghostrun.editor.sync.SyncServer
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.Properties
+import java.util.concurrent.TimeUnit
 
 /**
  * 启动器可调项：端口、开机自启、关闭行为、高德 Key。
@@ -106,7 +110,24 @@ object LauncherSettingsStore {
             p.setProperty("amapSecurityJsCode", settings.amapSecurityJsCode)
             p.setProperty("language", settings.language)
             p.setProperty("oobeDone", settings.oobeDone.toString())
-            f.outputStream().use { p.store(it, "GhostRun 启动器设置") }
+            // 先写临时文件再原子替换：写到一半崩溃 / 断电不会把配置和高德 Key 一起弄丢
+            val tmp = File(f.absoluteFile.parentFile, f.name + ".tmp")
+            tmp.outputStream().use { p.store(it, "GhostRun 启动器设置") }
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    f.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: Throwable) {
+                // 个别文件系统不支持 ATOMIC_MOVE；退回普通替换，至少内容已经写完整
+                Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            // 文件里是明文高德 Key 与安全密钥，POSIX 上收紧成 600（Windows 上会抛，忽略即可）
+            runCatching {
+                Files.setPosixFilePermissions(f.toPath(), PosixFilePermissions.fromString("rw-------"))
+            }
             true
         } catch (t: Throwable) {
             System.err.println("保存启动器设置失败（${f.absolutePath}）：${t.message ?: t.javaClass.simpleName}")
@@ -155,14 +176,22 @@ object AutoStart {
     }
 
     private fun applyWindows(enabled: Boolean, exe: String, lang: UiLang): String? = runCatching {
+        // /d 的值必须自带引号：安装目录 "GhostRun Editor" 带空格，无引号的值会被 Windows
+        // 当成 C:\Program 去启动。实测直接传 "exe" 时引号会被命令行解析剥掉，所以传 \"exe\"。
+        val quotedExe = "\\\"${exe.trim('"')}\\\""
         val cmd = if (enabled) {
-            listOf("reg", "add", RUN_KEY, "/v", VALUE_NAME, "/t", "REG_SZ", "/d", "\"$exe\"", "/f")
+            listOf("reg", "add", RUN_KEY, "/v", VALUE_NAME, "/t", "REG_SZ", "/d", quotedExe, "/f")
         } else {
             listOf("reg", "delete", RUN_KEY, "/v", VALUE_NAME, "/f")
         }
         val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
+        // 开关是在 UI 线程上点的：reg 卡住不能把界面一起拖死
+        if (!p.waitFor(5, TimeUnit.SECONDS)) {
+            p.destroyForcibly()
+            return@runCatching tr(lang, "修改注册表超时", "Registry update timed out")
+        }
         val out = p.inputStream.bufferedReader().use { it.readText() }
-        val code = p.waitFor()
+        val code = p.exitValue()
         // 关闭时如果本就没有这个值，reg 会返回 1：用 reg query 复核，不依赖本地化文案
         // （简体中文 Windows 输出的是「找不到」，旧代码匹配「无法找到」会误判为失败）。
         if (code == 0 || (!enabled && !valueExists())) null
@@ -174,8 +203,12 @@ object AutoStart {
         val p = ProcessBuilder("reg", "query", RUN_KEY, "/v", VALUE_NAME)
             .redirectErrorStream(true)
             .start()
+        if (!p.waitFor(5, TimeUnit.SECONDS)) {
+            p.destroyForcibly()
+            return@runCatching false
+        }
         p.inputStream.bufferedReader().use { it.readText() }
-        p.waitFor() == 0
+        p.exitValue() == 0
     }.getOrDefault(false)
 
     private fun applyLinuxXdg(enabled: Boolean, exe: String, lang: UiLang): String? = runCatching {

@@ -71,6 +71,7 @@ import com.ghostrun.editor.backup.EditorBackupStore
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.Properties
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -108,8 +109,19 @@ private val WindowCorner = 12.dp
 private val MicaEnabled = System.getProperty("os.name").orEmpty().contains("Windows", ignoreCase = true) &&
     System.getProperty("ghostrun.launcher.mica", "1") != "0"
 
-/** 桌面端版本号与手机端脱钩，从 1.0 起步。app 版本变了记得同步这里和 editor/build.gradle.kts。 */
-internal const val LAUNCHER_VERSION = "1.0.4"
+/**
+ * 桌面端版本号由构建注入（`-Pghostrun.editor.version` → classpath 里的
+ * `ghostrun-editor-version.properties`），窗口标题、托盘、OOBE、/api/info 和备份里的
+ * appVersion 都读这一处，不再和发版线各写各的。
+ */
+internal val LAUNCHER_VERSION: String by lazy {
+    runCatching {
+        LauncherVisibility::class.java
+            .getResourceAsStream("/ghostrun-editor-version.properties")
+            ?.use { Properties().apply { load(it) }.getProperty("version") }
+            ?.takeIf { it.isNotBlank() }
+    }.getOrNull() ?: "dev"
+}
 
 /**
  * 窗口显隐：设置里打开「关窗收进托盘」后点 X 才隐藏、托盘菜单「显示启动器」/ 第二次启动唤起，都要跨 application 作用域共享。
@@ -1204,13 +1216,17 @@ private fun ColumnScope.SyncScreen(controller: LauncherController) {
                         }
                         LaunchedEffect(controller.syncPin) {
                             while (controller.syncPin.isNotBlank()) {
-                                remainingSec = controller.syncPinRemainingSec()
+                                val left = controller.syncPinRemainingSec()
+                                remainingSec = left
+                                // 过期后 controller.syncPin 不会自己清空：这里必须自己收口，
+                                // 否则协程每秒空转，界面上还挂着一个已经失效的配对码
+                                if (left <= 0) break
                                 delay(1000)
                             }
                             remainingSec = 0
                         }
                         Text(
-                            text = controller.syncPin.ifBlank { "—" },
+                            text = if (remainingSec > 0 && controller.syncPin.isNotBlank()) controller.syncPin else "—",
                             color = MiuixTheme.colorScheme.primary,
                             fontSize = 34.sp,
                             fontWeight = FontWeight.SemiBold,

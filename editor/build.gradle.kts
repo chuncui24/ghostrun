@@ -14,10 +14,12 @@ kotlin {
 val skikoRuntime = run {
     val os = System.getProperty("os.name").orEmpty().lowercase()
     val arch = System.getProperty("os.arch").orEmpty().lowercase()
+    // 个别 JDK 的 os.arch 返回 arm64 而不是 aarch64，两种都要认
+    val arm64 = arch.contains("aarch64") || arch.contains("arm64")
     when {
-        os.contains("win") -> if (arch.contains("aarch64")) "windows-arm64" else "windows-x64"
-        os.contains("linux") -> if (arch.contains("aarch64")) "linux-arm64" else "linux-x64"
-        os.contains("mac") -> if (arch.contains("aarch64")) "macos-arm64" else "macos-x64"
+        os.contains("win") -> if (arm64) "windows-arm64" else "windows-x64"
+        os.contains("linux") -> if (arm64) "linux-arm64" else "linux-x64"
+        os.contains("mac") -> if (arm64) "macos-arm64" else "macos-x64"
         else -> "windows-x64"
     }
 }
@@ -73,14 +75,12 @@ val runHttp by tasks.registering(JavaExec::class) {
 
     val kotlinMainOut = layout.buildDirectory.dir("classes/kotlin/main").get().asFile
     val javaMainOut = layout.buildDirectory.dir("classes/java/main").get().asFile
-    val extra = mutableListOf<File>()
     val resMain = layout.buildDirectory.dir("resources/main").get().asFile
-    if (resMain.exists()) extra.add(resMain)
 
-    classpath = files(kotlinMainOut, javaMainOut, *extra.toTypedArray(), configurations["runtimeClasspath"])
+    classpath = files(kotlinMainOut, javaMainOut, resMain, configurations["runtimeClasspath"])
     mainClass.set("com.ghostrun.editor.HttpModeKt")
     workingDir = rootProject.projectDir
-    dependsOn(tasks.named("compileKotlin"))
+    dependsOn(tasks.named("compileKotlin"), tasks.named("processResources"))
 }
 
 // 通用启动器：起 HTTP + 自动打开系统浏览器（PR2）。等价于打包后双击 exe 的行为。
@@ -90,15 +90,13 @@ val runLauncher by tasks.registering(JavaExec::class) {
 
     val kotlinMainOut = layout.buildDirectory.dir("classes/kotlin/main").get().asFile
     val javaMainOut = layout.buildDirectory.dir("classes/java/main").get().asFile
-    val extra = mutableListOf<File>()
     val resMain = layout.buildDirectory.dir("resources/main").get().asFile
-    if (resMain.exists()) extra.add(resMain)
 
-    classpath = files(kotlinMainOut, javaMainOut, *extra.toTypedArray(), configurations["runtimeClasspath"])
+    classpath = files(kotlinMainOut, javaMainOut, resMain, configurations["runtimeClasspath"])
     mainClass.set("com.ghostrun.editor.LauncherKt")
     workingDir = rootProject.projectDir
     systemProperty("ghostrun.home", rootProject.projectDir.absolutePath)
-    dependsOn(tasks.named("compileKotlin"))
+    dependsOn(tasks.named("compileKotlin"), tasks.named("processResources"))
 }
 
 // Compose Desktop 1.13 在纯 Maven 解析下，org.jetbrains.* 那套旧坐标会拉回「空壳」jar（只有 META-INF、零 class），
@@ -124,13 +122,15 @@ configurations.named("runtimeClasspath") {
 // 传 -Pghostrun.jpackage.type=exe 出安装包（需要 WiX 3 的 candle/light 在 PATH 里，
 //   可用 -Pghostrun.jpackage.wix=<WiX bin 目录> 指定）。
 // 已知限制：jpackage 在非 ASCII 路径（如含中文目录名）下报「目标目录不可写」，
-//   此类环境请设 -Dghostrun.jpackage.dest=<ASCII 目录>，或在纯 ASCII 路径的检出/CI 上打包。
+//   此类环境请设 -Pghostrun.jpackage.dest=<ASCII 目录>（-D 同样认），或在纯 ASCII 路径的检出/CI 上打包。
 // ---- jpackage 用哪份 JDK（issue #107） ----
 // jpackage 用它自己那份 JDK 生成 runtime：直接取 System.getProperty("java.home") 时，
 // 只要 Gradle daemon 跑在 JDK25/17 上，产物 runtime 就会跟着错。这里按
 // -Pghostrun.jpackage.java.home → JAVA_HOME → 当前 JVM 的顺序解析，并且只接受 21：
 // 显式属性无效直接失败，环境变量/当前 JVM 不匹配则继续找，全都不是 21 就报错，
 // 宁可构建失败，也不再悄悄打出一个 runtime 版本不对的包。
+// 只在真正要打包的任务里解析（各任务的 doFirst/doLast），配置阶段不碰：
+// 否则任何多模块命令（哪怕只跑 :core:manualTest）都会因为本机没有 JDK 21 的 jpackage 而直接失败。
 val requiredJavaMajor = 21
 
 fun javaMajorOf(home: File): String? =
@@ -176,8 +176,6 @@ fun resolveJpackageHome(): File {
     )
 }
 
-val jpackageHome: File = resolveJpackageHome()
-
 /** 打完检查 app-image 内置 runtime 的版本；不是 21 直接失败，避免产物悄悄带上错的 JDK。 */
 fun verifyPackagedRuntime(appDir: File, home: File) {
     val text = File(appDir, "runtime/release").takeIf { it.isFile }?.readText(Charsets.UTF_8).orEmpty()
@@ -189,6 +187,27 @@ fun verifyPackagedRuntime(appDir: File, home: File) {
         )
     }
     println("app-image runtime: JDK $version（jpackage: ${home.absolutePath}）")
+}
+
+// 桌面端版本号跟随项目统一发版线（与 Android 同一个 v* tag），发版时由 CI 用
+// -Pghostrun.editor.version 注入。写进 classpath 资源后，启动器窗口标题、托盘、
+// OOBE、/api/info 与备份里的 appVersion 都从这一处读，不再各自写死。
+val resolvedEditorVersion =
+    (project.findProperty("ghostrun.editor.version") as String?)?.takeIf { it.isNotBlank() } ?: "0.6.0"
+
+val generatedVersionDir = layout.buildDirectory.dir("generated/resources/version")
+
+tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") {
+    // 先把要用的值算成局部变量：doFirst 里再碰脚本成员就会把脚本对象一起带进动作里，
+    // 配置缓存拒绝序列化它（"cannot serialize Gradle script object references"）。
+    val versionFile = generatedVersionDir.get().asFile.resolve("ghostrun-editor-version.properties")
+    val versionText = "version=$resolvedEditorVersion\n"
+    inputs.property("editorVersion", resolvedEditorVersion)
+    from(generatedVersionDir)
+    doFirst {
+        versionFile.parentFile.mkdirs()
+        versionFile.writeText(versionText, Charsets.UTF_8)
+    }
 }
 
 /**
@@ -205,6 +224,9 @@ val editorRuntimeModules = listOf(
     "java.logging",
     "java.prefs",
     "java.net.http",
+    // 扩展字符集（Big5 等）：本机 Temurin 21 的 GBK 落在 java.base，但别的 JDK 构建不一定，
+    // 带上只多约 1MB，换来打包后不会因为缺字符集静默退回 UTF-8。
+    "jdk.charsets",
     "jdk.httpserver",
     "jdk.crypto.ec",
     "jdk.unsupported",
@@ -218,24 +240,14 @@ val jlinkEditorRuntime by tasks.registering(Exec::class) {
 
     notCompatibleWithConfigurationCache("jlink 任务捕获了 script 对象，无法写入配置缓存")
     inputs.property("modules", editorRuntimeModules)
-    inputs.property("jdkVersion", javaMajorOf(jpackageHome) ?: "unknown")
+    inputs.property("jdkVersion", providers.provider { javaMajorOf(resolveJpackageHome()) ?: "unknown" })
     outputs.dir(editorRuntimeImage)
 
-    val jmods = File(jpackageHome, "jmods")
-    executable = jlinkExecutable(jpackageHome).absolutePath
-    args(
-        "--module-path", jmods.absolutePath,
-        "--add-modules", editorRuntimeModules,
-        "--compress", "zip-9",
-        "--strip-debug",
-        "--no-header-files",
-        "--no-man-pages",
-        "--output", editorRuntimeImage.absolutePath,
-    )
-
     doFirst {
-        if (!jlinkExecutable(jpackageHome).isFile) {
-            throw GradleException("找不到 jlink：${jlinkExecutable(jpackageHome).absolutePath}")
+        val home = resolveJpackageHome()
+        val jmods = File(home, "jmods")
+        if (!jlinkExecutable(home).isFile) {
+            throw GradleException("找不到 jlink：${jlinkExecutable(home).absolutePath}")
         }
         if (!jmods.isDirectory) {
             throw GradleException("JDK 缺少 jmods 目录，无法裁剪运行时：${jmods.absolutePath}")
@@ -243,6 +255,17 @@ val jlinkEditorRuntime by tasks.registering(Exec::class) {
         // jlink 要求 --output 不存在或为空
         editorRuntimeImage.deleteRecursively()
         editorRuntimeImage.parentFile?.mkdirs()
+
+        executable = jlinkExecutable(home).absolutePath
+        args(
+            "--module-path", jmods.absolutePath,
+            "--add-modules", editorRuntimeModules,
+            "--compress", "zip-9",
+            "--strip-debug",
+            "--no-header-files",
+            "--no-man-pages",
+            "--output", editorRuntimeImage.absolutePath,
+        )
     }
 
     doLast {
@@ -345,13 +368,13 @@ val packageEditor by tasks.registering(Exec::class) {
     val installDir = layout.buildDirectory.dir("install/editor").get().asFile
     val libDir = File(installDir, "lib")
     val defaultOut = layout.buildDirectory.dir("jpackage").get().asFile
-    // 允许用 -Dghostrun.jpackage.dest 覆盖到 ASCII 目录
-    val destRoot: File = (project.findProperty("ghostrun.jpackage.dest") as String?)?.let { File(it) } ?: defaultOut
+    // 允许用 -P 或 -Dghostrun.jpackage.dest 覆盖到 ASCII 目录（注释与报错文案写的是 -D，两种都要认）
+    val destProp: String? = System.getProperty("ghostrun.jpackage.dest")?.takeIf { it.isNotBlank() }
+        ?: (project.findProperty("ghostrun.jpackage.dest") as String?)?.takeIf { it.isNotBlank() }
+    val destRoot: File = destProp?.let { File(it) } ?: defaultOut
     val appName = "GhostRunEditor"
-    // 桌面端版本号跟随项目统一版本（与 Android 同一个 v* tag），本机默认 0.6.0。
-    // 发版由 CI 从 v* tag 注入（-Pghostrun.editor.version）；
     // jpackage 只接受数字版本，预发布后缀在 workflow 里会先剥掉。
-    val appVersion = (project.findProperty("ghostrun.editor.version") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.4"
+    val appVersion = resolvedEditorVersion
     // app-image（默认）/ exe / msi；只有可安装类型才支持快捷方式、菜单、安装目录选择
     val packageType: String = ((project.findProperty("ghostrun.jpackage.type") as String?) ?: "app-image").lowercase()
     val installer = packageType != "app-image"
@@ -365,10 +388,11 @@ val packageEditor by tasks.registering(Exec::class) {
     val wixResourceOut = layout.buildDirectory.dir("jpackage-resource").get().asFile
 
     doFirst {
+        val home = resolveJpackageHome()
         if (!destRoot.absolutePath.all { it.code < 128 }) {
             throw GradleException(
                 "jpackage 无法在非 ASCII 路径下打包：" + destRoot.absolutePath + "\n" +
-                    "请设置 -Dghostrun.jpackage.dest=<ASCII 目录> 后重试，或在纯 ASCII 路径的检出/CI 上打包。",
+                    "请设置 -Pghostrun.jpackage.dest=<ASCII 目录>（-D 同样认）后重试，或在纯 ASCII 路径的检出/CI 上打包。",
             )
         }
         if (!iconFile.isFile) {
@@ -393,53 +417,55 @@ val packageEditor by tasks.registering(Exec::class) {
                 }
             }
         }
-        // jpackage 要求 --dest 不存在或为空
-        destRoot.deleteRecursively()
+        // jpackage 只要求 <dest>/<appName> 不存在（实测 dest 里有别的文件照样能打）。
+        // 用户自己指定的目录可能是 C:\temp 这类公共目录，绝不能整个删掉，只清我们自己的产物。
+        if (destProp == null) destRoot.deleteRecursively() else File(destRoot, appName).deleteRecursively()
         destRoot.mkdirs()
-    }
 
-    val jpackageArgs = mutableListOf(
-        jpackageExecutable(jpackageHome).absolutePath,
-        "--type", packageType,
-        "--name", appName,
-        "--app-version", appVersion,
-        "--vendor", "GhostRun",
-        "--description", "GhostRun 路线编辑器启动器",
-        "--icon", iconFile.absolutePath,
-        "--dest", destRoot.absolutePath,
-        "--input", libDir.absolutePath,
-        "--main-jar", "editor.jar",
-        "--main-class", "com.ghostrun.editor.LauncherKt",
-        // 用 jlink 裁过的运行时，避免整份 JDK 跟着安装包走
-        "--runtime-image", editorRuntimeImage.absolutePath,
-        // 启动器现在是 Compose Desktop 窗口 + 托盘，不再需要控制台窗口；
-        // 去掉 --win-console（带 console 时关掉黑框会连带杀掉进程）。
-        "--java-options", "-Dghostrun.home=\$APPDIR",
-    )
-    if (installer) {
-        // 每用户安装（不需要管理员）：装到 %LOCALAPPDATA%\GhostRun Editor，开始菜单 + 桌面快捷方式
-        jpackageArgs += listOf(
-            "--win-per-user-install",
-            "--install-dir", "GhostRun Editor",
-            "--win-shortcut",
-            "--win-menu",
-            "--win-menu-group", "GhostRun",
-            "--win-dir-chooser",
+        val jpackageArgs = mutableListOf(
+            jpackageExecutable(home).absolutePath,
+            "--type", packageType,
+            "--name", appName,
+            "--app-version", appVersion,
+            "--vendor", "GhostRun",
+            "--description", "GhostRun 路线编辑器启动器",
+            "--icon", iconFile.absolutePath,
+            "--dest", destRoot.absolutePath,
+            "--input", libDir.absolutePath,
+            "--main-jar", "editor.jar",
+            "--main-class", "com.ghostrun.editor.LauncherKt",
+            // 用 jlink 裁过的运行时，避免整份 JDK 跟着安装包走
+            "--runtime-image", editorRuntimeImage.absolutePath,
+            // 启动器现在是 Compose Desktop 窗口 + 托盘，不再需要控制台窗口；
+            // 去掉 --win-console（带 console 时关掉黑框会连带杀掉进程）。
+            "--java-options", "-Dghostrun.home=\$APPDIR",
         )
+        if (installer) {
+            // 每用户安装（不需要管理员）：装到 %LOCALAPPDATA%\GhostRun Editor，开始菜单 + 桌面快捷方式
+            jpackageArgs += listOf(
+                "--win-per-user-install",
+                "--install-dir", "GhostRun Editor",
+                "--win-shortcut",
+                "--win-menu",
+                "--win-menu-group", "GhostRun",
+                "--win-dir-chooser",
+            )
+        }
+        if (installer && wixResourceSrc.isDirectory) {
+            jpackageArgs += listOf("--resource-dir", wixResourceOut.absolutePath)
+        }
+        commandLine(jpackageArgs)
     }
-    if (installer && wixResourceSrc.isDirectory) {
-        jpackageArgs += listOf("--resource-dir", wixResourceOut.absolutePath)
-    }
-    commandLine(jpackageArgs)
     if (wixBin != null) {
         environment("PATH", wixBin + ";" + (System.getenv("PATH") ?: ""))
     }
 
     doLast {
+        val home = resolveJpackageHome()
         val artifacts = destRoot.listFiles().orEmpty()
         if (installer) {
             // 安装包产物是单个 exe/msi，没有 app-image 的 runtime/release 可查；
-            // jpackage 自身已由 jpackageHome 固定为 JDK 21，这里只确认安装器真的产出了。
+            // jpackage 自身已由 resolveJpackageHome() 固定为 JDK 21，这里只确认安装器真的产出了。
             val installerFile = artifacts.firstOrNull {
                 it.isFile && (it.extension.equals("exe", true) || it.extension.equals("msi", true))
             }
@@ -447,7 +473,7 @@ val packageEditor by tasks.registering(Exec::class) {
                 throw GradleException("安装包未生成：" + destRoot.absolutePath)
             }
         } else {
-            verifyPackagedRuntime(File(destRoot, appName), jpackageHome)
+            verifyPackagedRuntime(File(destRoot, appName), home)
             verifyNoSensitiveFiles(File(destRoot, appName))
         }
         artifacts.forEach { println("产物: " + it.absolutePath) }
@@ -464,24 +490,27 @@ val packageEditorLinux by tasks.registering(Exec::class) {
 
     notCompatibleWithConfigurationCache("jpackage Exec 任务捕获了 script 对象，无法写入配置缓存")
 
-    dependsOn(tasks.named("installDist"))
+    dependsOn(tasks.named("installDist"), jlinkEditorRuntime)
 
     val installDir = layout.buildDirectory.dir("install/editor").get().asFile
     val libDir = File(installDir, "lib")
     val defaultOut = layout.buildDirectory.dir("jpackage").get().asFile
-    val destRoot: File = (project.findProperty("ghostrun.jpackage.dest") as String?)?.let { File(it) } ?: defaultOut
+    val destProp: String? = System.getProperty("ghostrun.jpackage.dest")?.takeIf { it.isNotBlank() }
+        ?: (project.findProperty("ghostrun.jpackage.dest") as String?)?.takeIf { it.isNotBlank() }
+    val destRoot: File = destProp?.let { File(it) } ?: defaultOut
     val appName = "GhostRunEditor"
-    val appVersion = (project.findProperty("ghostrun.editor.version") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.4"
+    val appVersion = resolvedEditorVersion
     val iconFile = File(rootProject.projectDir, "editor/packaging/app-icon.png")
 
     doFirst {
+        val home = resolveJpackageHome()
         if (!System.getProperty("os.name").orEmpty().contains("Linux", ignoreCase = true)) {
             throw GradleException("packageEditorLinux 只能在 Linux 上执行（jpackage 不支持跨平台打包）")
         }
         if (!destRoot.absolutePath.all { it.code < 128 }) {
             throw GradleException(
                 "jpackage 无法在非 ASCII 路径下打包：" + destRoot.absolutePath + "\n" +
-                    "请设置 -Dghostrun.jpackage.dest=<ASCII 目录> 后重试，或在纯 ASCII 路径的检出/CI 上打包。",
+                    "请设置 -Pghostrun.jpackage.dest=<ASCII 目录>（-D 同样认）后重试，或在纯 ASCII 路径的检出/CI 上打包。",
             )
         }
         if (!iconFile.isFile) {
@@ -489,31 +518,33 @@ val packageEditorLinux by tasks.registering(Exec::class) {
         }
         prepareCleanEditorAssets(rootProject.projectDir, libDir)
         verifyNoSensitiveFiles(libDir)
-        // jpackage 要求 --dest 不存在或为空
-        destRoot.deleteRecursively()
+        // 用户指定的目录可能是公共目录，只清我们自己的产物
+        if (destProp == null) destRoot.deleteRecursively() else File(destRoot, appName).deleteRecursively()
         destRoot.mkdirs()
+
+        commandLine(
+            jpackageExecutable(home).absolutePath,
+            "--type", "app-image",
+            "--name", appName,
+            "--app-version", appVersion,
+            "--vendor", "GhostRun",
+            "--description", "GhostRun 路线编辑器启动器",
+            "--icon", iconFile.absolutePath,
+            "--dest", destRoot.absolutePath,
+            "--input", libDir.absolutePath,
+            "--main-jar", "editor.jar",
+            "--main-class", "com.ghostrun.editor.LauncherKt",
+            // 与 Windows 一样用 jlink 裁过的运行时，否则绿色包里塞着整份 ~130MB JDK
+            "--runtime-image", editorRuntimeImage.absolutePath,
+            "--java-options", "-Dghostrun.home=\$APPDIR",
+        )
     }
 
-    val jpackageArgs = mutableListOf(
-        jpackageExecutable(jpackageHome).absolutePath,
-        "--type", "app-image",
-        "--name", appName,
-        "--app-version", appVersion,
-        "--vendor", "GhostRun",
-        "--description", "GhostRun 路线编辑器启动器",
-        "--icon", iconFile.absolutePath,
-        "--dest", destRoot.absolutePath,
-        "--input", libDir.absolutePath,
-        "--main-jar", "editor.jar",
-        "--main-class", "com.ghostrun.editor.LauncherKt",
-        "--java-options", "-Dghostrun.home=\$APPDIR",
-    )
-    commandLine(jpackageArgs)
-
     doLast {
+        val home = resolveJpackageHome()
         val launcher = File(destRoot, "$appName/bin/$appName")
         if (!launcher.isFile) throw GradleException("Linux app-image 未生成启动器：${launcher.absolutePath}")
-        verifyPackagedRuntime(File(destRoot, appName), jpackageHome)
+        verifyPackagedRuntime(File(destRoot, appName), home)
         verifyNoSensitiveFiles(File(destRoot, appName))
         println("产物: ${destRoot.absolutePath}")
         println("启动器: ${launcher.absolutePath}")
