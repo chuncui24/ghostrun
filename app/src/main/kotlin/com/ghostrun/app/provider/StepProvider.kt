@@ -71,7 +71,10 @@ class StepProvider : ContentProvider() {
                 val steps = prefs.getLong(SettingsStore.KEY_STEPS, 0L)
                 // 实时步频走运行态键；KEY_CADENCE 是用户配置的基准步频，不能拿来当实时值
                 val cadence = prefs.getFloat(SettingsStore.KEY_LIVE_CADENCE, 0f)
-                val speed = prefs.getFloat(SettingsStore.KEY_SPEED, 2.8f)
+                // 实时速度走运行态键：KEY_SPEED 是用户配置的目标速度，
+                // CADENCE / LINKED / 限速态下与实际注入的 Location.speed 不一致，
+                // 模块据此合成的 $GPRMC 速度也就跟着错。
+                val speed = if (running) prefs.getFloat(SettingsStore.KEY_LIVE_SPEED, 0f) else 0f
                 val heartRate = prefs.getInt(SettingsStore.KEY_HEART_RATE, 0)
 
                 bundle.putBoolean("running", running)

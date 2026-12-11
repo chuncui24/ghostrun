@@ -405,23 +405,41 @@ class SettingsStore(context: Context) {
     /**
      * 组装一份 [SimulationConfig]，与 [com.ghostrun.app.service.MockLocationService] 共用同一份持久化字段。
      */
+    /**
+     * 把 Float 安全转成 Double：NaN / Infinity 回落到默认值。
+     *
+     * 必须单独处理：`coerceIn` 对 NaN 无效（NaN 的比较恒为 false，会原样返回），
+     * 而 `SimulationConfig` 的 `require(x > 0.0)` 遇到 NaN 会抛。
+     */
+    private fun Float.safeDouble(default: Double): Double =
+        toDouble().takeIf { it.isFinite() } ?: default
+
+    /**
+     * 把当前落盘值组装成 [SimulationConfig]。
+     *
+     * 每个字段都必须先过 `safeDouble` 再 `coerceIn`：各 getter 是裸读 prefs，
+     * 只有 setter 才钳制，所以一份坏备份（或手改过的值）能绕过 UI 直接把越界值
+     * 送进 `SimulationConfig.init` 的 `require`，而 `MainViewModel` 构造时就调这里——
+     * 结果是每次启动都崩、界面出不来、无法自愈。
+     */
     fun toSimulationConfig(): SimulationConfig {
-        val speed = targetSpeedMps.toDouble().coerceAtLeast(0.1)
+        val rawMax = maxSpeedMps.safeDouble(DEFAULT_MAX_SPEED_MPS.toDouble())
         return SimulationConfig(
             pacingMode = pacingMode,
-            targetSpeedMps = speed,
-            baseCadenceSpm = baseCadenceSpm.toDouble().coerceAtLeast(1.0),
-            strideMeters = strideMeters.toDouble().coerceAtLeast(0.1),
+            targetSpeedMps = targetSpeedMps.safeDouble(2.8).coerceAtLeast(0.1),
+            baseCadenceSpm = baseCadenceSpm.safeDouble(172.0).coerceAtLeast(1.0),
+            strideMeters = strideMeters.safeDouble(0.85).coerceAtLeast(0.1),
             loopCount = loopCount.coerceAtLeast(1),
-            maxSpeedMps = maxSpeedMps.toDouble(),
-            gnssSatelliteJitterRatio = gnssSatelliteJitterRatio.toDouble(),
-            pathJitterMeters = pathJitterMeters.toDouble(),
+            // 0 = 不限速；其余必须落在 0.1..12（与 SimulationConfig 的 require 对齐）。
+            maxSpeedMps = if (rawMax == 0.0 || rawMax in 0.1..12.0) rawMax else DEFAULT_MAX_SPEED_MPS.toDouble(),
+            gnssSatelliteJitterRatio = gnssSatelliteJitterRatio.safeDouble(0.18).coerceIn(0.0, 1.0),
+            pathJitterMeters = pathJitterMeters.safeDouble(0.6).coerceAtLeast(0.0),
             pathJitterSide = pathJitterSide,
-            altitudeJitterMeters = altitudeJitterMeters.toDouble(),
+            altitudeJitterMeters = altitudeJitterMeters.safeDouble(0.4).coerceAtLeast(0.0),
             heartRateProfile = heartRateProfile,
-            heartRateJitterScale = heartRateJitterScale.toDouble(),
-            linkRatio = linkRatio.toDouble(),
-            linkIdleTimeoutSec = linkIdleTimeoutSec.toDouble(),
+            heartRateJitterScale = heartRateJitterScale.safeDouble(1.0).coerceIn(0.0, 2.0),
+            linkRatio = linkRatio.safeDouble(1.0).coerceIn(0.5, 3.0),
+            linkIdleTimeoutSec = linkIdleTimeoutSec.safeDouble(3.0).coerceIn(1.0, 10.0),
             linkFallbackToConfig = linkFallbackToConfig,
         )
     }
@@ -558,6 +576,13 @@ class SettingsStore(context: Context) {
         const val KEY_SIM_TRACK_JSON = "sim_track_json"
         /** 运行期实时步频（与用户配置的基准步频 [KEY_CADENCE] 语义不同）。 */
         const val KEY_LIVE_CADENCE = "live_cadence"
+        /**
+         * 运行期实时速度，m/s（与用户配置的目标速度 [KEY_SPEED] 语义不同）。
+         *
+         * StepProvider 以前误读 [KEY_SPEED]：CADENCE / LINKED / 暂停 / 限速态下，
+         * 模块拿到的速度与实际注入的 `Location.speed` 不一致，$GPRMC 也跟着错。
+         */
+        const val KEY_LIVE_SPEED = "live_speed"
         /** 圈内已跑距离，进程被杀后据此回到原位置而不是跳回起点。 */
         const val KEY_SIM_DISTANCE_IN_LOOP = "sim_distance_in_loop"
         /** 当前圈序号。 */

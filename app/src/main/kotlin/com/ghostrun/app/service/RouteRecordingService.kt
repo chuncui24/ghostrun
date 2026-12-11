@@ -67,6 +67,17 @@ class RouteRecordingService : Service() {
     /** 当前通知样式：实况通知 / 小米超级岛二选一，录制期间跟随设置。 */
     private var notificationStyle = NotificationStyle.LIVE_UPDATE
 
+    /**
+     * 收尾是否已执行过。
+     *
+     * `ACTION_STOP` 与 `onDestroy()` 都会调 [shutdownRecording]，而收尾里的
+     * `ensureNoMockInjection()` 会 stopService(MockLocationService) 并把
+     * `KEY_RUNNING` 复位成 false——用户「停止录制后立刻开始模拟」时，
+     * 迟到的 `onDestroy()` 会把刚起的模拟服务强杀，UI 却显示运行中。
+     */
+    @Volatile
+    private var shutDown = false
+
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
             handleLocation(location)
@@ -111,6 +122,8 @@ class RouteRecordingService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification("准备录制（已关闭位置注入）"))
         acquireWakeLock()
 
+        // 新一轮录制：作废上一轮的收尾标记，否则本次收尾会被当成「已收尾」直接跳过。
+        shutDown = false
         _isServiceActive.value = true
         ensureNoMockInjection()
         _gpsProviderEnabled.value = isGpsEnabled()
@@ -126,6 +139,7 @@ class RouteRecordingService : Service() {
 
         when (intent.action) {
             ACTION_PREPARE -> {
+                shutDown = false
                 _isServiceActive.value = true
                 ensureNoMockInjection()
                 _gpsProviderEnabled.value = isGpsEnabled()
@@ -135,6 +149,7 @@ class RouteRecordingService : Service() {
             }
 
             ACTION_START -> {
+                shutDown = false
                 _isServiceActive.value = true
                 ensureNoMockInjection()
                 _gpsProviderEnabled.value = isGpsEnabled()
@@ -213,7 +228,15 @@ class RouteRecordingService : Service() {
         super.onDestroy()
     }
 
+    /**
+     * 录制收尾。必须幂等：`ACTION_STOP` 与 `onDestroy()` 都会走到这里，
+     * 第二次执行会把用户随后启动的模拟服务强杀。
+     */
+    @Synchronized
     private fun shutdownRecording() {
+        if (shutDown) return
+        shutDown = true
+
         handler.removeCallbacks(elapsedTicker)
         stopGpsUpdates()
         recorder.reset()

@@ -172,17 +172,18 @@ class BackupStore(context: Context) {
 
     /** 当前 SharedPreferences 里属于「用户可迁移设置」的键（排除运行态、路线库与凭证）。 */
     private fun userSettingKeys(): List<String> =
-        prefs.all.keys.filter {
-            it !in RUNTIME_KEYS && it !in LIBRARY_KEYS && it !in CREDENTIAL_KEYS
-        }
+        prefs.all.keys.filter { !isProtectedKey(it) }
 
     private fun writeSettings(editor: android.content.SharedPreferences.Editor, settings: BackupSettings) {
-        for ((key, value) in settings.strings) editor.putString(key, value)
-        for ((key, value) in settings.ints) editor.putInt(key, value)
-        for ((key, value) in settings.longs) editor.putLong(key, value)
-        for ((key, value) in settings.floats) editor.putFloat(key, value)
-        for ((key, value) in settings.booleans) editor.putBoolean(key, value)
-        for ((key, value) in settings.stringSets) editor.putStringSet(key, value.toSet())
+        // 备份文件是外部输入：只放行真正的「用户设置」键。
+        // 以前无条件写回所有键，一份构造过的备份可以覆写本机高德 Key、注入
+        // running=true 脏状态、篡改路线库，或把断网标记带到别的设备上。
+        for ((key, value) in settings.strings) if (!isProtectedKey(key)) editor.putString(key, value)
+        for ((key, value) in settings.ints) if (!isProtectedKey(key)) editor.putInt(key, value)
+        for ((key, value) in settings.longs) if (!isProtectedKey(key)) editor.putLong(key, value)
+        for ((key, value) in settings.floats) if (!isProtectedKey(key)) editor.putFloat(key, value)
+        for ((key, value) in settings.booleans) if (!isProtectedKey(key)) editor.putBoolean(key, value)
+        for ((key, value) in settings.stringSets) if (!isProtectedKey(key)) editor.putStringSet(key, value.toSet())
     }
 
     /** 收集过程中的可变容器；[build] 时拷贝成不可变 Map 交给 [BackupSettings]。 */
@@ -245,6 +246,13 @@ class BackupStore(context: Context) {
             "hr_core",
             "hr_drift",
             "hr_active_sec",
+            // WifiRootController 的状态键（同样是那边 private 常量）：
+            // 漏排会让「我们关过 WiFi」「关之前是开的」这两个标记随备份泄露，
+            // 恢复后 restoreIfLeftover 可能在别的设备上误还原 WiFi。
+            "wifi_disabled_by_us",
+            "wifi_prior_enabled",
+            // P0-9 新增的实时速度键（SettingsStore.KEY_LIVE_SPEED）。
+            "live_speed",
         )
 
         /** 路线库键：由 [GhostRunBackup.library] 单独承载，不混进设置快照。 */
@@ -271,5 +279,17 @@ class BackupStore(context: Context) {
             "amap_web_key",
             "amap_web_security_code",
         )
+
+        /**
+         * 绝不允许从外部备份文件写入、也不该进备份快照的键。
+         *
+         * 备份文件是外部输入：只放行真正的「用户设置」键。否则一份构造过的备份可以
+         * 覆写本机高德 Key、注入 `running=true` 脏状态、篡改路线库，或把断网标记
+         * 带到别的设备上。
+         */
+        private fun isProtectedKey(key: String): Boolean =
+            key in RUNTIME_KEYS ||
+                key in LIBRARY_KEYS ||
+                key in CREDENTIAL_KEYS
     }
 }

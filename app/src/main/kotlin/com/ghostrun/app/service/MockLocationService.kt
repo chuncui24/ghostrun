@@ -72,6 +72,16 @@ class MockLocationService : Service() {
     /** 真实跑步步频追踪（LINKED 模式，ACTIVITY_RECOGNITION + 步数传感器）。 */
     private var cadenceTracker: com.ghostrun.app.location.SensorCadenceTracker? = null
 
+    /**
+     * 路线是否自然跑完。
+     *
+     * 跑完后 `onDestroy()` 必须走「只释放资源、不清零进度」的分支：
+     * `shutdownInternal()` 里的 `stopLoop(resetProgress = true)` 会把里程/步数清零，
+     * 用户跑完一条路线后看到的却是 0。
+     */
+    @Volatile
+    private var finishedNaturally = false
+
     // 下面这些字段同时被主线程（onStartCommand / onDestroy）和 HandlerThread（tick）读写，
     // 不加 @Volatile 时跨线程可见性没有保证：主线程刚停掉循环，tick 可能还在按旧值注入。
     /** 路线模拟器（null = 没有可跑的路线）。 */
@@ -231,6 +241,8 @@ class MockLocationService : Service() {
                     track.profile?.let { profile -> config = profile.applyTo(config) }
                     readWifiBlockMode(intent)
                     applyWifiPolicy()
+                    // 新一轮开始：上一轮的「自然跑完」状态作废，onDestroy 恢复成完整收尾。
+                    finishedNaturally = false
                     paused = false
                     _speedHistory.value = emptyList()
                     simulator = TrackSimulator(track, config)
@@ -311,6 +323,8 @@ class MockLocationService : Service() {
                 if (providerManager?.isGpsReady != true) {
                     providerManager?.register()
                 }
+                // 续跑前同样作废「自然跑完」标记：否则本次停止会漏掉进度复位。
+                finishedNaturally = false
                 resumeLoop()
             }
 
@@ -451,8 +465,24 @@ class MockLocationService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        // 统一收尾（幂等）：停引擎 + unregister(gps+network) + 落盘复位 + 还原 WiFi
-        shutdownInternal()
+        if (!finishedNaturally) {
+            // 统一收尾（幂等）：停引擎 + unregister(gps+network) + 落盘复位 + 还原 WiFi
+            shutdownInternal()
+        } else {
+            // 自然跑完：进度快照必须保留（shutdownInternal 的 stopLoop(resetProgress=true)
+            // 会把里程/步数清零），这里只兜底确保资源全部交还。
+            releaseProvider()
+            try {
+                cadenceTracker?.stop()
+            } catch (_: Throwable) {
+            }
+            cadenceTracker = null
+            try {
+                WifiRootController.restore(this)
+            } catch (_: Throwable) {
+            }
+            appliedWifiMode = null
+        }
         // 服务没了，岛也不该继续挂在前台（cancel 对不存在的通知是 no-op）
         cancelIslandIfAlone()
         releaseWakeLock()
@@ -570,6 +600,8 @@ class MockLocationService : Service() {
         prefs.edit()
             .putBoolean(KEY_RUNNING, false)
             .putBoolean(KEY_PAUSED, true)
+            // 暂停期间没有注入，实时速度必须归零：留旧值会让模块以为还在移动。
+            .putFloat(SettingsStore.KEY_LIVE_SPEED, 0f)
             .apply()
         updateNotification(pausedText())
         pushIsland()
@@ -756,20 +788,57 @@ class MockLocationService : Service() {
             }
 
             if (frame.finished) {
+                // 路线自然跑完：必须完整收尾。
+                // 以前这里只 releaseProvider() 就 return，导致：
+                //   - SYSTEM_OFF 策略下整机 WiFi 永久停在关闭状态（用户以为断网了）；
+                //   - cadenceTracker 还在监听传感器、WakeLock 还在持有 → 后台永久耗电；
+                //   - 服务不 stopSelf()，前台通知一直挂着。
+                finishedNaturally = true
                 running = false
                 paused = false
+                startedByUser = false
                 lastTickAt = 0L
+                latestSpeedMps = 0.0
                 _currentLocation.value = null
                 clearFrameState()
+
+                // 停真实步频追踪
+                try {
+                    cadenceTracker?.stop()
+                } catch (_: Throwable) {
+                }
+                cadenceTracker = null
+
                 // 跑完必须交还定位：否则 mock provider 会继续挡着真实 GPS，
                 // 直到用户手动「停止」。下次 ACTION_START 会按需重新 register。
                 releaseProvider()
+
+                // 还原 WiFi，避免用户被留在断网状态
+                try {
+                    WifiRootController.restore(this)
+                } catch (_: Throwable) {
+                }
+                appliedWifiMode = null
+                try {
+                    settingsStore.linkStatus = "OFF"
+                } catch (_: Throwable) {
+                }
+
                 updateNotification("已完成")
                 cancelIslandIfAlone()
                 lastGlobalWriteAt = 0L
                 saveProgress()
                 publishProgress()
                 broadcastState()
+
+                // 资源全部交还后结束服务：finishedNaturally 已置位，
+                // onDestroy() 会走「只释放、不清零进度」分支，保住最终里程/步数。
+                releaseWakeLock()
+                try {
+                    stopForeground(STOP_FOREGROUND_DETACH)
+                } catch (_: Throwable) {
+                }
+                stopSelf()
                 return
             }
 
@@ -843,6 +912,10 @@ class MockLocationService : Service() {
                 .putFloat(SettingsStore.KEY_FRAME_ACCURACY, frame.gnss.accuracyMeters.toFloat())
                 .putInt(SettingsStore.KEY_FRAME_SIGNAL_QUALITY, frame.gnss.signalQuality)
                 .putBoolean(SettingsStore.KEY_FRAME_FIXED, frame.gnss.fixed)
+                // 实时速度走独立键：StepProvider 要的是「这一帧真实注入的速度」，
+                // 读 KEY_SPEED（用户配置的目标速度）会让 CADENCE / LINKED / 限速态下
+                // 模块拿到的速度与 Location.speed 不一致。
+                .putFloat(SettingsStore.KEY_LIVE_SPEED, frame.speedMps.toFloat())
                 .apply()
         } catch (t: Throwable) {
             android.util.Log.w(TAG, "publish frame state failed", t)
@@ -869,6 +942,7 @@ class MockLocationService : Service() {
                 .remove(SettingsStore.KEY_FRAME_ACCURACY)
                 .remove(SettingsStore.KEY_FRAME_SIGNAL_QUALITY)
                 .remove(SettingsStore.KEY_FRAME_FIXED)
+                .remove(SettingsStore.KEY_LIVE_SPEED)
                 .apply()
         } catch (_: Throwable) {
         }
