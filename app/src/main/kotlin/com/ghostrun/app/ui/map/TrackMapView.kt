@@ -702,6 +702,8 @@ private fun interceptMapAsset(view: WebView, uri: Uri): WebResourceResponse? {
     return try {
         if (name == "android-map.html") {
             val html = view.context.assets.open("map/$name").bufferedReader().use { it.readText() }
+                // URL 属性上下文用百分号编码，JS 字面量上下文用 jsString，两种不能混用。
+                .replace("__AMAP_KEY_URL__", urlQueryValue(AmapRuntimeConfig.key))
                 .replace("__AMAP_KEY__", jsString(AmapRuntimeConfig.key))
                 .replace("__AMAP_SEC__", jsString(AmapRuntimeConfig.securityCode))
             WebResourceResponse(
@@ -744,8 +746,23 @@ private fun emptyResponse(): WebResourceResponse =
         ByteArrayInputStream(ByteArray(0)),
     )
 
+/**
+ * 把值写成内联 <script> 里的 JS 字符串字面量。
+ *
+ * 除了常规转义，还必须转义 `<` / `>`：值里带 `</script>` 会直接结束内联脚本块，
+ * 后面就能注入任意 JS（Key 是用户配置的字符串，不能假设它一定干净）。
+ */
 private fun jsString(value: String): String =
-    value.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n").replace("\r", "\\r")
+    value.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+
+/** URL query 里的值：只需要百分号编码（HTML 属性上下文由外层双引号保证）。 */
+private fun urlQueryValue(value: String): String =
+    java.net.URLEncoder.encode(value, "UTF-8")
 
 private class RenderState {
     var trackFingerprint: String? = null

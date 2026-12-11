@@ -6,6 +6,7 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
+import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.xposed.ScopeTargets
 
@@ -131,7 +132,8 @@ class StepProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 
     companion object {
-        const val AUTHORITY = "com.ghostrun.app.step_provider"
+        // 不能用 const：BuildConfig.APPLICATION_ID 不是编译期常量。
+        val AUTHORITY: String = BuildConfig.APPLICATION_ID + ".step_provider"
         val CONTENT_URI: Uri = Uri.parse("content://$AUTHORITY")
         const val METHOD_GET_SIM_STATE = "get_sim_state"
 

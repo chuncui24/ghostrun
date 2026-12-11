@@ -386,7 +386,7 @@ class GhostRunModule : XposedModule() {
             // 拿不到就回退预设，不影响 hook 安装。
             val context = resolveAppContext() ?: return PRESET_TARGETS.toSet()
             val bundle = context.contentResolver.call(
-                Uri.parse("content://com.ghostrun.app.step_provider"),
+                Uri.parse("content://" + com.ghostrun.app.BuildConfig.APPLICATION_ID + ".step_provider"),
                 com.ghostrun.app.provider.StepProvider.METHOD_GET_SCOPE_TARGETS,
                 null,
                 null,
@@ -1022,7 +1022,7 @@ internal object SensorHub {
         // 1. 首选通道：StepProvider ContentProvider —— 直接读 GhostRun 的 prefs，实时且
         //    不依赖 WRITE_SECURE_SETTINGS。
         try {
-            val uri = Uri.parse("content://com.ghostrun.app.step_provider")
+            val uri = Uri.parse("content://" + com.ghostrun.app.BuildConfig.APPLICATION_ID + ".step_provider")
             val bundle = context.contentResolver.call(uri, "get_sim_state", null, null)
             if (bundle != null && bundle.getBoolean(com.ghostrun.app.provider.StepProvider.KEY_DENIED, false)) {
                 // 用户已在作用域中显式取消授权：立即归零停止合成，禁止回退 RemotePreferences / Settings.Global。

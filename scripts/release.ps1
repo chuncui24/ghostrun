@@ -38,8 +38,13 @@ $latest = & git tag --list 'v*' |
     Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } |
     Sort-Object { [version]($_.Substring(1)) } |
     Select-Object -Last 1
-if ($latest -and $newCore -lt [version]($latest.Substring(1))) {
-    throw "版本不能倒退：本地最新是 $latest，这次是 $tag"
+if ($latest) {
+    $latestVer = [version]($latest.Substring(1))
+    # 预发布号不能与已发的正式版同核：v0.6.16 已经发出去之后，
+    # 再打 v0.6.16-beta.1 会让「最新正式版」被一个 beta 覆盖。
+    if ($newCore -lt $latestVer -or ($newCore -eq $latestVer -and $Version -match '-')) {
+        throw "版本不能倒退或低于已发布正式版：本地最新是 $latest，这次是 $tag"
+    }
 }
 
 # 本地 tag 不能重名
