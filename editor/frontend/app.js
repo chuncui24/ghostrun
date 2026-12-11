@@ -208,6 +208,9 @@
       state.dirty = false;
       syncPanel();
       drawTrack();
+      // 选中路线后把地图带到这条路线：首次加载时地图可能还没就绪，
+      // 此时由 initMap 的 complete 回调补一次 fitView。
+      fitView(true);
       renderTrackList();
       msg('已载入 ' + t.name);
     } catch (e) {
@@ -455,7 +458,6 @@
       const t = await api('POST', '/import', { fileName: file.name, content: text });
       await refreshTracks();
       await loadTrack(t.id);
-      fitView();
       msg('已导入「' + t.name + '」· ' + t.points.length + ' 点 · ' + fmtLen(t.lengthMeters));
     } catch (e) {
       msg('导入失败：' + e.message, 'err');
@@ -504,11 +506,15 @@
     msg('已导出当前路线（GhostRun JSON）');
   }
 
-  async function fitView() {
-    if (!map || !state.current || !state.current.points.length) return;
-    const path = state.current.points.map(p => [p.lng, p.lat]);
-    map.setFitView([polyline].filter(Boolean), false, [60, 60, 60, 60]);
-    msg('已适应窗口');
+  async function fitView(silent) {
+    if (!map || !state.mapReady || !state.current || !state.current.points.length) return;
+    // 两个点以上用路线本身定视野；单点路线优先用顶点标记定位。
+    const overlays = state.current.points.length === 1 && markers.length
+      ? [markers[0]]
+      : (polyline ? [polyline] : (markers.length ? [markers[0]] : []));
+    if (!overlays.length) return;
+    map.setFitView(overlays, false, [60, 60, 60, 60]);
+    if (!silent) msg('已适应窗口');
   }
 
   async function toggleLoop() {
@@ -560,8 +566,11 @@
         msg('地图就绪 · 左键点击加点，左键拖动平移，滚轮缩放');
         // 底图样式必须等地图渲染完成后再套，提前 setMapStyle 会被忽略
         applyMapStyle();
-        // 画已有轨迹
-        if (state.current) drawTrack();
+        // 画已有轨迹；如果启动阶段已经载入路线，顺便把视野带过去
+        if (state.current) {
+          drawTrack();
+          fitView(true);
+        }
       });
 
       map.on('click', (e) => {
