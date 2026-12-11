@@ -11,7 +11,7 @@
 
 - 已 `git rm --cached keystore/ghostrun.jks keystore/ghostrun.properties`
 - 已恢复 `.gitignore`：`keystore/`、`*.jks` 整体忽略，私有阶段白名单已删
-- `app/build.gradle.kts` 保持「找不到 keystore → 回退默认签名」，fork 者自备
+- `app/build.gradle.kts` 保持「找不到 keystore → 产出 unsigned 包」，fork 者自备
 
 ### 2. 更换签名 key
 
@@ -37,7 +37,7 @@ keytool -genkeypair -v -keystore keystore/ghostrun.jks -alias ghostrun \
 
 ### 5. 转 public 后核对主分支保护
 
-- ruleset 生效（Require PR）；**勿勾 status checks**（纯文档 PR 会永远 pending）
+- ruleset 生效（Require PR）；**勿勾 status checks**（PR/push 自动触发目前已暂停；恢复后纯文档 PR 会永远 pending）
 - `README` / `AGENTS.md` §1 已恢复「keystore 绝不入库」措辞
 
 ---
@@ -73,8 +73,9 @@ keytool -genkeypair -v -keystore keystore/ghostrun.jks -alias ghostrun \
 ## 终检
 
 - [x] 工作树无 `keystore/` 跟踪文件；`.gitignore` 红线已恢复
-- [ ] 新签名 key 已生成（口令不入库）
+- [x] 新签名 key 已生成（口令不入库）—— 已配 GitHub Secrets（`KEYSTORE_B64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`）；CI 自动触发 2026-12 暂停中，2027-01 恢复后才生效
 - [ ] 高德 Web Key / securityJsCode 已轮换
-- [ ] README 已加「官方包唯一来源 + 早期签名已停用」声明
+- [x] README 已加「官方包唯一来源 + 早期签名已停用」声明
 - [ ] 转 public 后主分支保护已核对
 - [ ] （可选）历史重写：**本次不执行**，理由如上
+- [ ] 2027-01 恢复 `android-build.yml` / `desktop-build.yml` 的 PR/push 自动触发（否则新签名 key 闲置）

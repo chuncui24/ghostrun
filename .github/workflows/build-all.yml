@@ -4,8 +4,8 @@
 # 注：Linux 桌面编辑器不再由 CI 出包（省配额），需要请本地 `make editor-linux`。
 #
 # 设计：
-#   - 只保留手动触发。PR 仍由 android-build.yml / desktop-build.yml 按路径过滤触发，
-#     不会因为本文件在每次 PR 都额外跑三端，避免烧 CI 额度。
+#   - 只保留手动触发。2026-12 起 android-build.yml / desktop-build.yml 的 PR / push
+#     自动触发也已暂停（额度用尽），目前三者都只由手动 / workflow_call 调用。
 #   - 复用两个现有 workflow（workflow_call），不复制构建步骤，规则只维护一处。
 #   - 三个 job 并行；产物都归到同一次 run 的 Artifacts：
 #       ghostrun-release-arm64         Release APK（arm64-v8a）
