@@ -48,28 +48,13 @@
 
 ## 双端协作
 
-```mermaid
-flowchart LR
-  subgraph PC["电脑端 · Windows / Linux"]
-    Launcher["桌面启动器 · 托盘 / OOBE"]
-    WebUI["高德地图编辑器 · 127.0.0.1"]
-    Launcher --> WebUI
-  end
-
-  subgraph Phone["Android 12+ 手机端"]
-    App["GhostRun App · 三套皮肤 / 路线库"]
-    Service["模拟服务 · MockLocation / 实况通知"]
-    Xposed["LSPosed 模块 · 步频 / 心率 / GNSS / 罗盘"]
-    App --> Service
-    Service --> Xposed
-  end
-
-  Target["已授权目标应用"]
-
-  WebUI <-->|"局域网 6 位 PIN 双向同步 / GPX & TCX"| App
-  Service -->|"WGS-84 模拟定位"| Target
-  Xposed -->|"作用域内实时注入"| Target
-```
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.png">
+  <img alt="GhostRun 双端协作架构图：电脑端高德地图编辑器通过局域网 6 位 PIN 或 GPX / TCX 同步路线至 Android 手机端，再经前台模拟服务与 LSPosed 模块向已授权目标应用输出模拟定位、步频、心率与卫星信号" src="docs/assets/architecture-light.png" width="100%">
+</picture>
+</div>
 
 ## 下载与上手
 
