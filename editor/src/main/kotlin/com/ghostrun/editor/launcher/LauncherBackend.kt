@@ -33,7 +33,8 @@ class LauncherServices(
 ) : AutoCloseable {
     override fun close() {
         runCatching { apiServer.close() }
-        runCatching { webServer.stop(0) }
+        // 同 EditorApiServer：给在途请求 1 秒收尾，别把正在写的文件掐断
+        runCatching { webServer.stop(1) }
     }
 }
 
@@ -72,8 +73,17 @@ object LauncherBackend {
         // 安装版数据在系统用户目录（Windows %LOCALAPPDATA%\GhostRun\data，Linux ~/.local/share/GhostRun/data），升级/卸载不碰用户路线
         val dataDir = EditorData.resolve(home, log)
 
-        // Key 优先级：启动器设置页 > 网页端运行时保存（amap.properties）> 打包时带的 local.properties。
-        val cfg = resolveWebConfig(home, dataDir, settings)
+        // 每次请求实时解析：网页端「保存并重载」写入新 Key 后，刷新页面必须立刻生效。
+        // StaticSite 与 /api/config 共用这一个解析器，两边永远同源。
+        val resolveAmap = {
+            AmapWebConfig.resolveAll(
+                home = home,
+                dataDir = dataDir,
+                launcherKey = settings.amapKey,
+                launcherSecurityJsCode = settings.amapSecurityJsCode,
+            )
+        }
+        val cfg = resolveAmap()
         val keyConfigured = cfg.isComplete()
         log("amap key  = " + if (keyConfigured) "***${cfg.key.takeLast(4)}" else tr(lang, "(未配置)", "(not set)"))
         if (!keyConfigured) {
@@ -85,17 +95,24 @@ object LauncherBackend {
         val token = LocalToken.random()
         val apiServer = EditorApiServer(
             port = apiPort,
-            handler = EditorApiHandler(dataDir, onRequestPhoneLogs = onRequestPhoneLogs),
+            handler = EditorApiHandler(
+                dataDir = dataDir,
+                amapResolver = resolveAmap,
+                onRequestPhoneLogs = onRequestPhoneLogs,
+            ),
             token = token,
         )
-        apiServer.start()
-        val apiBase = "http://127.0.0.1:$apiPort/api"
-        log("API       = $apiBase")
+        var webServer: HttpServer? = null
+        try {
+            apiServer.start()
+            val apiBase = "http://127.0.0.1:$apiPort/api"
+            log("API       = $apiBase")
 
-        // 引导文件放 dataDir：安装目录（Program Files）普通用户只读，
-        // 以前写进 frontend/config.js 在安装态会静默失败、端口更新不生效。
-        val configFile = File(dataDir, "config.js")
-        runCatching {
+            // 引导文件放 dataDir：安装目录（Program Files）普通用户只读，
+            // 以前写进 frontend/config.js 在安装态会静默失败、端口更新不生效。
+            // 写失败必须让启动失败：前端拿不到端口和令牌，所有写操作都会 403，
+            // 用户只会看到「保存失败」却查不出原因。
+            val configFile = File(dataDir, "config.js")
             configFile.parentFile?.mkdirs()
             configFile.writeText(
                 "// 由启动器生成，不要手动编辑\n" +
@@ -103,27 +120,32 @@ object LauncherBackend {
                     "window.__ghostrunToken = '$token';\n",
                 Charsets.UTF_8,
             )
-        }.onFailure { log(tr(lang, "写 config.js 失败：${it.message ?: it.javaClass.simpleName}", "Failed to write config.js: ${it.message ?: it.javaClass.simpleName}")) }
 
-        val webPort = findFreePort(settings.webPort, avoid = apiPort)
-        val webServer = HttpServer.create(InetSocketAddress("127.0.0.1", webPort), 0)
-        webServer.createContext("/") { exchange ->
-            StaticSite.serve(exchange, frontendDir, { resolveWebConfig(home, dataDir, settings) }, configFile)
+            val webPort = findFreePort(settings.webPort, avoid = apiPort)
+            val srv = HttpServer.create(InetSocketAddress("127.0.0.1", webPort), 0)
+            webServer = srv
+            srv.createContext("/") { exchange -> StaticSite.serve(exchange, frontendDir, resolveAmap, configFile) }
+            srv.start()
+            val webUrl = "http://127.0.0.1:$webPort/"
+            log(tr(lang, "前端      = $webUrl", "Frontend  = $webUrl"))
+
+            return LauncherServices(
+                home = home,
+                webUrl = webUrl,
+                apiBase = apiBase,
+                apiPort = apiPort,
+                webPort = webPort,
+                keyConfigured = keyConfigured,
+                apiServer = apiServer,
+                webServer = srv,
+            )
+        } catch (t: Throwable) {
+            // 中途失败要把已经起来的服务收掉：否则端口/线程泄漏，
+            // 用户点「重启」时旧服务还在占用端口并继续写同一份数据目录。
+            runCatching { apiServer.close() }
+            runCatching { webServer?.stop(0) }
+            throw t
         }
-        webServer.start()
-        val webUrl = "http://127.0.0.1:$webPort/"
-        log(tr(lang, "前端      = $webUrl", "Frontend  = $webUrl"))
-
-        return LauncherServices(
-            home = home,
-            webUrl = webUrl,
-            apiBase = apiBase,
-            apiPort = apiPort,
-            webPort = webPort,
-            keyConfigured = keyConfigured,
-            apiServer = apiServer,
-            webServer = webServer,
-        )
     }
 
     /** 定位资源根目录：优先 -Dghostrun.home，其次从工作目录向上找含 editor/frontend 的根。 */
@@ -136,15 +158,6 @@ object LauncherBackend {
             dir = dir.parentFile
         }
         return File(".").absoluteFile.parentFile ?: File(".")
-    }
-
-    /** 按优先级解析高德 Web Key：启动器设置页 > 网页端运行时保存 > local.properties。 */
-    private fun resolveWebConfig(home: File, dataDir: File, settings: LauncherSettings): AmapWebConfig {
-        val fallback = AmapWebConfig.resolve(home, dataDir)
-        return AmapWebConfig(
-            key = settings.amapKey.trim().ifBlank { fallback.key },
-            securityJsCode = settings.amapSecurityJsCode.trim().ifBlank { fallback.securityJsCode },
-        )
     }
 
     /** 从 [preferred] 起找一个可绑定的本地端口；找不到就交给系统分配。 */
@@ -216,10 +229,21 @@ object LauncherBackend {
         return try {
             val os = System.getProperty("os.name").orEmpty().lowercase()
             if (!os.contains("win")) return false
-            val p = ProcessBuilder("clip.exe").start()
-            p.outputStream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-            p.waitFor(1500, TimeUnit.MILLISECONDS)
-            true
+            val p = ProcessBuilder("clip.exe").redirectErrorStream(true).start()
+            // clip.exe 按控制台代码页读 stdin：中文 Windows 是 GBK，直接写 UTF-8 会乱码。
+            val charset = runCatching {
+                java.nio.charset.Charset.forName(System.getProperty("native.encoding") ?: "GBK")
+            }.getOrDefault(Charsets.UTF_8)
+            p.outputStream.use { it.write(text.toByteArray(charset)) }
+            val finished = p.waitFor(1500, TimeUnit.MILLISECONDS)
+            if (!finished) {
+                p.destroyForcibly()
+                false
+            } else {
+                val code = runCatching { p.exitValue() }.getOrDefault(-1)
+                runCatching { p.inputStream.bufferedReader().use { it.readText() } }
+                code == 0
+            }
         } catch (_: Throwable) {
             false
         }

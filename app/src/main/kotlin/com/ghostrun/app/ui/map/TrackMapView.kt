@@ -194,9 +194,11 @@ internal fun TrackMapView(
         return
     }
     LaunchedEffect(keyRevision) {
-        if (AmapRuntimeConfig.isComplete()) {
+        if (!AmapRuntimeConfig.isComplete()) {
+            error = "尚未配置有效的高德地图密钥（Key 与安全密钥），请点击下方按钮填写后即可显示地图。"
+        } else if (error?.contains("高德地图密钥") == true) {
             // 有完整 Key 时清掉旧的缺失提示，交由后续加载结果决定。
-            if (error?.startsWith("未配置") == true) error = null
+            error = null
         }
     }
     // 有 Key 也可能因为网络/DNS/域名白名单卡住，不能让用户继续面对无提示白底。
@@ -312,9 +314,9 @@ internal fun TrackMapView(
             ): Boolean {
                 ready = false
                 error = if (detail.didCrash()) {
-                    "地图渲染进程崩溃（WebGL/GPU 不兼容），正在重建地图…"
+                    "地图画面显示异常，正在自动重新加载…"
                 } else {
-                    "地图渲染进程被系统回收，正在重建地图…"
+                    "地图暂时被系统回收，正在重新加载…"
                 }
                 val didCrash = detail.didCrash()
                 // 必须等本次回调返回后再销毁/重建，不能在回调里直接 removeView。
@@ -322,9 +324,9 @@ internal fun TrackMapView(
                     rendererCrashCount += 1
                     if (rendererCrashCount >= 2) {
                         rendererFatal = if (didCrash) {
-                            "地图渲染进程连续崩溃（WebGL/GPU 不兼容），已停止重建 WebView。请更新系统 WebView 或改用其他主题后重试。"
+                            "地图画面多次加载异常，请到应用商店更新「Android System WebView」或切换其他主题后重试。"
                         } else {
-                            "地图渲染进程连续被系统回收，已停止重建 WebView。请返回重进。"
+                            "地图画面多次被系统回收，请返回上一页重新进入。"
                         }
                     } else {
                         // 死掉的 WebView 不能再复用，否则后续 evaluateJavascript 会把整个 App 带走。
@@ -579,7 +581,7 @@ private fun WebViewUnavailable(reason: String) {
                 ),
             )
             BasicText(
-                text = "地图页无法创建 WebView。请安装或更新「Android System WebView」后重试。" +
+                text = "当前设备无法创建地图画面，请先到应用商店安装或更新「Android System WebView」后再试。" +
                     if (reason.isBlank()) "" else "\n\n$reason",
                 style = TextStyle(
                     color = Color(0xFF4B5563),
@@ -599,7 +601,7 @@ private fun checkWebView(context: android.content.Context): String? = try {
     } else {
         val major = pkg.versionName?.substringBefore('.')?.toIntOrNull()
         if (major != null && major < 70) {
-            "系统 WebView 版本过低（Chromium $major，至少需要 70），请更新 Android System WebView 后重试。"
+            "手机系统自带的网页组件（Android System WebView）版本过低，请到应用商店更新后再打开地图。"
         } else {
             null
         }
@@ -703,6 +705,8 @@ private fun interceptMapAsset(view: WebView, uri: Uri): WebResourceResponse? {
     return try {
         if (name == "android-map.html") {
             val html = view.context.assets.open("map/$name").bufferedReader().use { it.readText() }
+                // URL 属性上下文用百分号编码，JS 字面量上下文用 jsString，两种不能混用。
+                .replace("__AMAP_KEY_URL__", urlQueryValue(AmapRuntimeConfig.key))
                 .replace("__AMAP_KEY__", jsString(AmapRuntimeConfig.key))
                 .replace("__AMAP_SEC__", jsString(AmapRuntimeConfig.securityCode))
             WebResourceResponse(
@@ -745,8 +749,23 @@ private fun emptyResponse(): WebResourceResponse =
         ByteArrayInputStream(ByteArray(0)),
     )
 
+/**
+ * 把值写成内联 <script> 里的 JS 字符串字面量。
+ *
+ * 除了常规转义，还必须转义 `<` / `>`：值里带 `</script>` 会直接结束内联脚本块，
+ * 后面就能注入任意 JS（Key 是用户配置的字符串，不能假设它一定干净）。
+ */
 private fun jsString(value: String): String =
-    value.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n").replace("\r", "\\r")
+    value.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+
+/** URL query 里的值：只需要百分号编码（HTML 属性上下文由外层双引号保证）。 */
+private fun urlQueryValue(value: String): String =
+    java.net.URLEncoder.encode(value, "UTF-8")
 
 private class RenderState {
     var trackFingerprint: String? = null

@@ -79,7 +79,8 @@ class EditorBackupStoreTest {
         val backup = store.createBackup()
         assertEquals(1, backup.library.tracks.size)
         assertEquals("t1", backup.library.tracks.first().id)
-        assertEquals(4, backup.settings.size)
+        // apiPort / webPort / syncPort / autoStart / closeToTray / language 共 6 项。
+        assertEquals(6, backup.settings.size)
 
         val target = File(root, "GhostRun-backup-20261209-1740.json")
         store.exportBackup(target)
@@ -108,7 +109,8 @@ class EditorBackupStoreTest {
         store.exportBackup(exported)
 
         val backup = store.createBackup()
-        assertTrue(backup.settings.strings.isEmpty())
+        // strings 里只允许出现 language（界面语言），不能有任何凭证类字段。
+        assertEquals(setOf("language"), backup.settings.strings.keys)
         val text = exported.readText(Charsets.UTF_8)
         assertFalse(text.contains("should-not-leak"))
         assertFalse(text.contains("also-not-leak"))

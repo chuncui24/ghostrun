@@ -61,11 +61,19 @@ class SyncTrackStore(private val dataDir: File) {
         val entries = readAll()
         val existing = entries.firstOrNull { it.track.id == id }
         val currentHash = existing?.let { TrackFingerprint.of(it.track) }
-        if (!baseHash.isNullOrBlank() && currentHash != null && currentHash != baseHash) {
-            return SyncTrackStore.WriteResult.Conflict(currentHash)
-        }
-        // 手机以为电脑上有这条、实际已经没了：同样按冲突处理，让它重新规划
-        if (!baseHash.isNullOrBlank() && currentHash == null) {
+        if (currentHash != null) {
+            if (baseHash.isNullOrBlank()) {
+                // 首次同步（手机那边没有基线）但电脑端已存在同 id 的路线：
+                // 内容不同就不能静默覆盖——那是把用户在电脑上改过的东西直接抹掉。
+                // 报冲突让手机重新规划，而不是赌「手机的一定更新」。
+                if (currentHash != TrackFingerprint.of(track)) {
+                    return SyncTrackStore.WriteResult.Conflict(currentHash)
+                }
+            } else if (currentHash != baseHash) {
+                return SyncTrackStore.WriteResult.Conflict(currentHash)
+            }
+        } else if (!baseHash.isNullOrBlank()) {
+            // 手机以为电脑上有这条、实际已经没了：同样按冲突处理，让它重新规划
             return SyncTrackStore.WriteResult.Conflict(currentHash = "")
         }
 

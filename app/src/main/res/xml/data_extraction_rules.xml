@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+（API 31+）数据提取规则。
+
+  项目已内置手动「备份与恢复」（BackupStore，会显式剔除高德 Key、同步令牌与运行态），
+  所以这里禁止系统自动把 SharedPreferences 带出去：
+
+  - cloud-backup：系统云备份。ghostrun_sync.xml 里有局域网同步令牌，
+    ghostrun_mock.xml 里有高德 Key 与运行态，都不该离开本机。
+  - device-transfer：换机 D2D 直连迁移。单纯把 android:allowBackup 设为 false
+    拦不住这条路径（Android 12 起 D2D 独立于 allowBackup），必须在这里显式排除。
+
+  用户要迁移数据走应用内「备份与恢复」，那条路径会主动过滤凭证。
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="." />
+    </device-transfer>
+</data-extraction-rules>

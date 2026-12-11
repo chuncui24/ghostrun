@@ -16,6 +16,8 @@ data class TrackSyncOutcome(
     val uploadedLogs: Int = 0,
     /** 失败原因是「连不上电脑」而不是电脑返回的业务错误。 */
     val offline: Boolean = false,
+    val localCount: Int = 0,
+    val unchanged: Int = 0,
 ) {
     val ok: Boolean get() = failures.isEmpty()
 
@@ -28,7 +30,13 @@ data class TrackSyncOutcome(
         append(
             when (mode) {
                 TrackSyncMode.PULL -> "手机拉取 $pulled 条"
-                TrackSyncMode.PUSH -> "手机推送 $pushed 条"
+                TrackSyncMode.PUSH -> when {
+                    pushed == 0 && conflicts.isEmpty() && failures.isEmpty() && localCount == 0 ->
+                        "手机上还没有路线可推送"
+                    pushed == 0 && conflicts.isEmpty() && failures.isEmpty() ->
+                        "电脑上已是最新，无需推送（$unchanged 条两端一致）"
+                    else -> "手机推送 $pushed 条"
+                }
                 TrackSyncMode.UPLOAD_LOGS -> "已上传运行日志（$uploadedLogs 行）"
                 TrackSyncMode.BOTH -> "同步完成：拉取 $pulled 条、推送 $pushed 条"
             },
@@ -58,8 +66,14 @@ enum class TrackSyncMode(val wire: String) {
     }
 }
 
-/** 同一时刻只允许一个同步在跑：设置页手动同步与电脑命令可能撞在一起。 */
-private val SYNC_LOCK = Any()
+/**
+ * 路线库的跨线程互斥锁。
+ *
+ * 不只串行化多个 `run()`：`MainViewModel.saveLibraryState()` 在 persistExecutor 上
+ * 写 `tracks_json` 时也必须拿同一把锁，否则「同步读库 → 用户改路线 → 同步把旧快照
+ * 写回」会静默丢掉用户的修改。
+ */
+internal val SYNC_LOCK = Any()
 
 /**
  * 手机侧的路线库同步执行器（PR-C2）。
@@ -138,7 +152,12 @@ class TrackSyncEngine(
         val remoteMeta = remote.tracks.map {
             SyncTrackMeta(id = it.id, name = it.name, hash = it.hash, pointCount = it.pointCount)
         }
-        val plan = TrackSyncPlanner.plan(localMeta, remoteMeta, lastSynced)
+        val plan = TrackSyncPlanner.plan(
+            localMeta,
+            remoteMeta,
+            lastSynced,
+            pushMissingRemote = mode == TrackSyncMode.PUSH,
+        )
         val baselines = lastSynced.toMutableMap()
         baselines.putAll(plan.synced)
 
@@ -177,7 +196,7 @@ class TrackSyncEngine(
                     port = port,
                     token = token,
                     id = track.id,
-                    baseHash = lastSynced[track.id],
+                    baseHash = action.remoteHash,
                     trackJson = TrackJsonCodec.encode(track),
                 )
                 when (result) {
@@ -195,7 +214,9 @@ class TrackSyncEngine(
             }
         }
 
-        if (pulled > 0 || pushed > 0) persist(library)
+        // 只有真的拉到了路线才写回：只推送时本地库根本没变，写回等于用「同步开始时
+        // 读到的旧快照」覆盖用户在这期间做的编辑。
+        if (pulled > 0) persist(library)
         // 基线即使这次没传输也要落盘：首次同步时「两端一致」的路线靠它建立基线
         sync.saveLastSynced(endpoint, baselines)
 
@@ -205,6 +226,8 @@ class TrackSyncEngine(
             conflicts = conflicts.distinct(),
             failures = failures,
             offline = offline,
+            localCount = library.tracks.size,
+            unchanged = plan.unchanged,
         )
     }
 

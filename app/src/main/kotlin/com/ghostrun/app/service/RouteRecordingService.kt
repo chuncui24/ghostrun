@@ -57,15 +57,31 @@ class RouteRecordingService : Service() {
     private lateinit var handler: Handler
     private var wakeLock: PowerManager.WakeLock? = null
     private val recorder = TrackRecorder()
+    // 下面三个字段同时被主线程（onStartCommand / onDestroy）和 HandlerThread 读写，
+    // 不加 @Volatile 时跨线程可见性没有保证。
+    @Volatile
     private var listeningGps = false
+    @Volatile
     private var lastNotificationAt = 0L
     /** Android 16+ 实况通知（Live Updates）是否可用。 */
     private var liveUpdateSupported = false
     /** 上次发快照时的点数，用来避免每个 GPS 点都拷一遍整份列表。 */
+    @Volatile
     private var lastPublishedPointCount = -1
     private lateinit var settingsStore: SettingsStore
     /** 当前通知样式：实况通知 / 小米超级岛二选一，录制期间跟随设置。 */
     private var notificationStyle = NotificationStyle.LIVE_UPDATE
+
+    /**
+     * 收尾是否已执行过。
+     *
+     * `ACTION_STOP` 与 `onDestroy()` 都会调 [shutdownRecording]，而收尾里的
+     * `ensureNoMockInjection()` 会 stopService(MockLocationService) 并把
+     * `KEY_RUNNING` 复位成 false——用户「停止录制后立刻开始模拟」时，
+     * 迟到的 `onDestroy()` 会把刚起的模拟服务强杀，UI 却显示运行中。
+     */
+    @Volatile
+    private var shutDown = false
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -111,6 +127,8 @@ class RouteRecordingService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification("准备录制（已关闭位置注入）"))
         acquireWakeLock()
 
+        // 新一轮录制：作废上一轮的收尾标记，否则本次收尾会被当成「已收尾」直接跳过。
+        shutDown = false
         _isServiceActive.value = true
         ensureNoMockInjection()
         _gpsProviderEnabled.value = isGpsEnabled()
@@ -126,6 +144,7 @@ class RouteRecordingService : Service() {
 
         when (intent.action) {
             ACTION_PREPARE -> {
+                shutDown = false
                 _isServiceActive.value = true
                 ensureNoMockInjection()
                 _gpsProviderEnabled.value = isGpsEnabled()
@@ -135,10 +154,19 @@ class RouteRecordingService : Service() {
             }
 
             ACTION_START -> {
+                shutDown = false
                 _isServiceActive.value = true
                 ensureNoMockInjection()
                 _gpsProviderEnabled.value = isGpsEnabled()
                 startGpsUpdates()
+                // 已在录制 / 暂停中再收到 START：TrackRecorder.start() 会无条件清空已录点，
+                // 等于把用户刚录的轨迹直接丢掉。重复指令直接忽略。
+                val phase = recorder.snapshot().phase
+                if (phase != RecordingPhase.IDLE) {
+                    Log.w(TAG, "ACTION_START ignored: recorder is $phase")
+                    publishState()
+                    return START_NOT_STICKY
+                }
                 recorder.start()
                 lastPublishedPointCount = -1
                 publishState()
@@ -205,7 +233,15 @@ class RouteRecordingService : Service() {
         super.onDestroy()
     }
 
+    /**
+     * 录制收尾。必须幂等：`ACTION_STOP` 与 `onDestroy()` 都会走到这里，
+     * 第二次执行会把用户随后启动的模拟服务强杀。
+     */
+    @Synchronized
     private fun shutdownRecording() {
+        if (shutDown) return
+        shutDown = true
+
         handler.removeCallbacks(elapsedTicker)
         stopGpsUpdates()
         recorder.reset()
@@ -235,6 +271,10 @@ class RouteRecordingService : Service() {
         val emptyEncoded = SimStateProtocol.encode(SimStateSnapshot())
         XposedManager.writeRemoteSimState(emptyEncoded)
         try {
+            // 必须走 SimStateProtocol 编码：以前这里写死 7 字段旧串，
+            // latBits/lngBits 会变成 (0,0)、其余尾部字段全部回默认值。
+            // 与 RemotePreferences 通道共用同一个 emptyEncoded，保持两条通道一致；
+            // 复位语义是 running=false，模块据此停止合成，updatedAtMs 取 0 不影响结果。
             android.provider.Settings.Global.putString(
                 contentResolver,
                 SimStateProtocol.GLOBAL_KEY,
@@ -253,10 +293,15 @@ class RouteRecordingService : Service() {
         } catch (t: Throwable) {
             Log.w(TAG, "stop MockLocationService failed", t)
         }
-        try {
-            TestProviderManager(locationManager).unregister()
-        } catch (t: Throwable) {
-            Log.w(TAG, "unregister TestProvider failed", t)
+        // unregister 是 LocationManager 的 Binder 调用，不在主线程上执行。
+        // 注意：这里只清残留 provider，MockLocationService 自己收尾时还会再注销一次，
+        // 放后台执行不会丢收尾——服务已 stopService，它自己的 onDestroy 会兜住。
+        handler.post {
+            try {
+                TestProviderManager(locationManager).unregister()
+            } catch (t: Throwable) {
+                Log.w(TAG, "unregister TestProvider failed", t)
+            }
         }
     }
 
@@ -513,7 +558,9 @@ class RouteRecordingService : Service() {
         }
         val distance = formatDistance(snap.totalDistanceMeters)
         val detail = if (preparing) {
-            if (shadeText.contains("关闭位置")) "位置服务未开启" else "搜星定位中·仅真实定位"
+            // 必须读真实状态而不是匹配文案：通知文案本身就含「已关闭位置注入」，
+            // contains("关闭位置") 恒为 true，导致 GPS 明明开着也报「位置服务未开启」。
+            if (!_gpsProviderEnabled.value) "位置服务未开启" else "搜星定位中·仅真实定位"
         } else {
             "${snap.points.size}点·${formatElapsed(snap.activeElapsedMillis)}"
         }

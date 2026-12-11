@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -96,6 +97,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingConfigPersist: Runnable? = null
     private var lastConfigPersistAt = 0L
+
+    /**
+     * 路线库落盘用的单线程执行器。
+     *
+     * 单线程保证「后改的库不会被先发起的写盘任务覆盖」，daemon 保证进程退出不阻塞。
+     */
+    private val persistExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ghostrun-library-persist").apply { isDaemon = true }
+    }
 
     /** Service 的进度落在同一份 SharedPreferences 里，冷启动时先读它补齐状态。 */
     private val progressPrefs: android.content.SharedPreferences by lazy {
@@ -196,7 +206,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
                     continue
                 }
                 val command = withContext(Dispatchers.IO) {
-                    SyncClient.nextCommand(syncStore.host, syncStore.port, syncStore.token)
+                    // 用可取消版：切后台取消协程时能真正掐断那条最长 33 秒的阻塞 socket。
+                    SyncClient.nextCommandCancellable(syncStore.host, syncStore.port, syncStore.token)
                 }
                 when (command) {
                     is SyncResult.Err -> delay(5_000)
@@ -268,11 +279,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         val granted = ESSENTIAL_PERMISSIONS.all {
             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         }
-        _uiState.update {
-            it.copy(
-                permissionGranted = granted,
-                mockPermission = MockLocationPermission.isGranted(context),
-            )
+        _uiState.update { it.copy(permissionGranted = granted) }
+        // MockLocationPermission.isGranted 要读 Settings 里是否选了本应用，
+        // 属于跨进程 Binder 调用，挪到 IO 线程，别卡主线程。
+        viewModelScope.launch {
+            val mockOk = withContext(Dispatchers.IO) { MockLocationPermission.isGranted(context) }
+            _uiState.update { it.copy(mockPermission = mockOk) }
         }
     }
 
@@ -289,17 +301,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
 
     // ---------- 路线库 ----------
 
-    /** 把当前路线库整体落盘：tracks_json + active_track_id（同时刷新 track_json 兼容）。 */
+    /**
+     * 把当前路线库整体落盘：tracks_json + active_track_id（同时刷新 track_json 兼容）。
+     *
+     * 编码整份路线库是 O(全库点数)：加点/删点每次都要重编一遍，大库时在主线程上
+     * 会卡界面甚至 ANR。内存态立即更新，落盘丢给单线程执行器（保序，避免后发的
+     * 任务先完成、把旧快照写到 prefs 里）。
+     */
     private fun saveLibraryState() {
         val state = _uiState.value
         val lib = TrackLibrary(state.tracks, state.activeTrackId).normalized()
         _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
-        settings.tracksJson = TrackJsonCodec.encodeLibrary(lib)
-        settings.activeTrackId = lib.activeTrackId
-        // 归一化后的库可能是空的（用户删掉最后一条）。这里必须同时清掉兼容字段，
-        // 否则下次启动会走「空库 → 回退 track_json」的迁移分支，把已删路线复活。
-        val active = lib.activeTrack
-        settings.trackJson = active?.let { TrackJsonCodec.encode(it) }
+        persistExecutor.execute {
+            // 必须拿同步用的同一把锁：否则「同步读库 → 用户改路线 → 同步写回旧快照」
+            // 会静默丢掉用户刚做的编辑（两条链路各自持锁等于没锁）。
+            synchronized(com.ghostrun.app.data.SYNC_LOCK) {
+                settings.tracksJson = TrackJsonCodec.encodeLibrary(lib)
+                settings.activeTrackId = lib.activeTrackId
+                // 归一化后的库可能是空的（用户删掉最后一条）。这里必须同时清掉兼容字段，
+                // 否则下次启动会走「空库 → 回退 track_json」的迁移分支，把已删路线复活。
+                val active = lib.activeTrack
+                settings.trackJson = active?.let { TrackJsonCodec.encode(it) }
+            }
+        }
     }
 
     /** 首次启动加载路线库；旧版单条 track_json 自动迁移。 */
@@ -488,7 +512,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
                 paused = !running && progressPrefs.getBoolean(SettingsStore.KEY_PAUSED, state.paused),
                 distanceMeters = progressPrefs.getFloat(SettingsStore.KEY_DISTANCE, 0f).toDouble(),
                 stepCount = progressPrefs.getLong(SettingsStore.KEY_STEPS, 0L),
-                cadenceSpm = progressPrefs.getFloat(SettingsStore.KEY_CADENCE, 0f).toDouble(),
+                cadenceSpm = progressPrefs.getFloat(SettingsStore.KEY_LIVE_CADENCE, 0f).toDouble(),
                 heartRateBpm = if (running) {
                     progressPrefs.getInt(SettingsStore.KEY_HEART_RATE, 0)
                 } else {
@@ -542,6 +566,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         }
         if (RouteRecordingService.isServiceActive.value) {
             stopRouteRecording()
+            // 必须等录制真正退出再起模拟，否则新服务会因 isServiceActive 仍为 true
+            // 而拒绝启动并自杀，UI 却已显示「运行中」。
+            viewModelScope.launch { awaitRecordingStopped() }
         }
 
         val intent = Intent(context, MockLocationService::class.java).apply {
@@ -575,9 +602,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
 
     override fun onStop() {
         val context = getApplication<Application>()
-        context.startService(Intent(context, MockLocationService::class.java).apply {
-            action = MockLocationService.ACTION_STOP
-        })
+        val state = _uiState.value
+        // 服务没在跑就别发 ACTION_STOP：startService 会把已经销毁的服务重新拉起来，
+        // onCreate 又会注册 provider 并弹一条 Toast，与「已停止」的界面状态矛盾。
+        if (state.running || state.paused ||
+            com.ghostrun.app.location.LocationLeakGuard.isMockServiceRunning(context)
+        ) {
+            context.startService(Intent(context, MockLocationService::class.java).apply {
+                action = MockLocationService.ACTION_STOP
+            })
+        }
         _uiState.update {
             it.copy(
                 running = false,
@@ -588,6 +622,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
                 loopIndex = 0,
                 heartRateBpm = 0,
             )
+        }
+    }
+
+    // ---------- 模拟 ↔ 录制互斥切换 ----------
+
+    /**
+     * 等录制服务真正退出（最多 [timeoutMs]）。
+     *
+     * `ACTION_STOP` 是异步的：立刻起 MockLocationService 时 `isServiceActive` 可能
+     * 还是 true，新服务会直接拒绝启动并 `stopSelf()`，UI 却已经显示「运行中」。
+     */
+    private suspend fun awaitRecordingStopped(timeoutMs: Long = 1_000L) {
+        if (!RouteRecordingService.isServiceActive.value) return
+        kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            RouteRecordingService.isServiceActive.first { active: Boolean -> !active }
+        }
+    }
+
+    /** 等模拟服务真正停止（最多 [timeoutMs]），理由同 [awaitRecordingStopped]。 */
+    private suspend fun awaitSimulationStopped(timeoutMs: Long = 1_000L) {
+        val p = MockLocationService.progress.value
+        if (!p.running && !p.paused) return
+        kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            MockLocationService.progress.first { p: com.ghostrun.app.service.SimProgress ->
+                !p.running && !p.paused
+            }
         }
     }
 
@@ -609,6 +669,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         if (!hasLocationPermission()) return
         if (_uiState.value.running || _uiState.value.paused) {
             onStop()
+            // 同上：等模拟真正停掉再起录制，避免两边互相拒绝启动。
+            viewModelScope.launch { awaitSimulationStopped() }
         }
         val context = getApplication<Application>()
         context.startForegroundService(Intent(context, RouteRecordingService::class.java).apply {
@@ -620,6 +682,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         if (!hasLocationPermission()) return
         if (_uiState.value.running || _uiState.value.paused) {
             onStop()
+            // 同上：等模拟真正停掉再起录制，避免两边互相拒绝启动。
+            viewModelScope.launch { awaitSimulationStopped() }
         }
         val context = getApplication<Application>()
         context.startForegroundService(Intent(context, RouteRecordingService::class.java).apply {
@@ -638,6 +702,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         if (!hasLocationPermission()) return
         if (_uiState.value.running || _uiState.value.paused) {
             onStop()
+            // 同上：等模拟真正停掉再起录制，避免两边互相拒绝启动。
+            viewModelScope.launch { awaitSimulationStopped() }
         }
         val context = getApplication<Application>()
         context.startForegroundService(Intent(context, RouteRecordingService::class.java).apply {

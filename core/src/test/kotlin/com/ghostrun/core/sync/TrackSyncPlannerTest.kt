@@ -122,6 +122,45 @@ class TrackSyncPlannerTest {
     }
 
     @Test
+    fun `显式推送时，电脑已删除、本地未改也重新推送`() {
+        val plan = TrackSyncPlanner.plan(
+            local = listOf(meta("a", "h1")),
+            remote = emptyList(),
+            lastSynced = mapOf("a" to "h1"),
+            pushMissingRemote = true,
+        )
+        assertEquals(1, plan.pushes.size)
+        assertEquals("a", plan.pushes.first().id)
+        assertEquals(null, plan.pushes.first().remoteHash)
+        assertTrue(plan.conflicts.isEmpty())
+    }
+
+    @Test
+    fun `显式推送时，电脑已删除、本地改过也推送而非冲突`() {
+        val plan = TrackSyncPlanner.plan(
+            local = listOf(meta("a", "local")),
+            remote = emptyList(),
+            lastSynced = mapOf("a" to "base"),
+            pushMissingRemote = true,
+        )
+        assertEquals(1, plan.pushes.size)
+        assertEquals("a", plan.pushes.first().id)
+        assertEquals(null, plan.pushes.first().remoteHash)
+        assertTrue(plan.conflicts.isEmpty())
+    }
+
+    @Test
+    fun `默认仍尊重电脑端删除`() {
+        val plan = TrackSyncPlanner.plan(
+            local = listOf(meta("a", "h1")),
+            remote = emptyList(),
+            lastSynced = mapOf("a" to "h1"),
+        )
+        assertTrue(plan.pushes.isEmpty())
+        assertEquals(1, plan.unchanged)
+    }
+
+    @Test
     fun `指纹对内容变化敏感、对等价实例稳定`() {
         val first = track()
         val same = first.copy(points = first.points.toList())

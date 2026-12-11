@@ -84,7 +84,7 @@ internal fun CouiPermissionGuideScreen(
                 CouiGuideItem(
                     icon = Icons.Filled.Info,
                     title = "定位权限",
-                    subtitle = "ACCESS_FINE_LOCATION 用于地图显示与位置能力。",
+                    subtitle = "精确定位权限，用于显示当前位置、绘制路线与录制真实轨迹。",
                     status = statusOf(checks, EnvironmentChecker.ID_LOCATION_PERMISSION),
                     actionText = "去授予",
                     onAction = onRequestLocation,
@@ -135,7 +135,7 @@ internal fun CouiPermissionGuideScreen(
                 CouiGuideItem(
                     icon = Icons.Filled.Security,
                     title = "Root 权限",
-                    subtitle = "用于免重启底层注入与特权系统操作（非必选）。",
+                    subtitle = "用于更稳定地模拟步数、心率及自动授权（非必选，无 Root 也能模拟定位）。",
                     status = statusOf(checks, EnvironmentChecker.ID_ROOT),
                     actionText = "申请授权",
                     optional = true,
@@ -143,8 +143,8 @@ internal fun CouiPermissionGuideScreen(
                 Divider(startIndent = 56.dp)
                 CouiGuideItem(
                     icon = Icons.Filled.Layers,
-                    title = "作用域（${PresetTargets.TARGET_YUNZHI}）",
-                    subtitle = "向 LSPosed 框架申请将目标应用（云职体育）加入注入作用域。",
+                    title = "目标应用（${PresetTargets.TARGET_YUNZHI}）",
+                    subtitle = "向 LSPosed 申请对「云职体育」生效，开启后步频与心率模拟才会作用于它。",
                     status = statusOf(checks, EnvironmentChecker.ID_SCOPE),
                     actionText = "申请加入",
                     optional = true,
@@ -152,8 +152,8 @@ internal fun CouiPermissionGuideScreen(
                 Divider(startIndent = 56.dp)
                 CouiGuideItem(
                     icon = Icons.Filled.RestartAlt,
-                    title = "模块热重载",
-                    subtitle = "模块更新后无需重启目标应用：通过 LSPosed API 102 把新代码换入已注入进程。",
+                    title = "功能即时生效（热重载）",
+                    subtitle = "更新 GhostRun 后点击此项，无需重启运动 App 即可刷新模块功能（需框架支持）。",
                     status = null,
                     actionText = "立即重载",
                     optional = true,

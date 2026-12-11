@@ -17,25 +17,72 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 小米超级岛（HyperOS 3）适配层。
+ * 小米澎湃 OS 焦点通知 / 超级岛适配层。
  *
- * 实现形式抄自 NexioSchedule 的 `IslandNotificationHelper`：超级岛不是新的通知类型，
- * 而是一条带 `miui.focus.param` 扩展参数的原生通知——参数里按《小米超级岛模板库》
- * 拼 `param_v2`（通知属性 / 岛属性 / 大岛 / 小岛 / 焦点通知卡片），系统拿到后自己
- * 排版、自己做展开收起动画。
+ * 超级岛不是独立的通知类型，而是**一条普通通知加三个 extras**（小米《开发指南》pId=2131）：
  *
- * 卡片固定用模板 12（IM 图文组件 + 按钮组件 1）：左侧 48dp 圆头像、右侧圆形按钮，
- * 和系统秒表卡片同一结构。模拟与路径录制共用这套模板，只是文案与按钮指向的服务不同。
+ * - `miui.focus.param`  —— JSON 字符串，根节点 `param_v2`，描述岛 / 息屏 / 焦点卡片
+ * - `miui.focus.pics`   —— Bundle，key → Icon；JSON 里引用的图片 key 必须在这里有同名项
+ * - `miui.focus.actions`—— Bundle，key → Notification.Action；JSON 里的 `action` 引用这里的 key
  *
- * 几个关键细节：
+ * 三个 Bundle 的 key 必须与 JSON 里的引用**逐字对齐**，否则对应区域空白。
+ *
+ * 本文件按官方协议的分层组织：
+ *
+ * ```
+ * param_v2
+ * ├── business / protocol / updatable / reopen / sequence / islandFirstFloat / enableFloat
+ * ├── aodTitle                        息屏显示
+ * ├── chatInfo                        焦点通知展开卡片（模板库「IM 图文组件」）
+ * ├── actions[]                       展开卡片上的按钮（引用 miui.focus.actions）
+ * └── param_island                    岛（摘要态 + 展开态）
+ *     ├── islandProperty / islandTimeout
+ *     ├── bigIslandArea               大岛：A 区图文组件 1 + B 区文本组件（模板库组合 2）
+ *     └── smallIslandArea             小岛：识别图形组件
+ * ```
+ *
+ * 字段名与模板组合均取自小米《开发指南》(pId=2131)、《常见 Q&A》(pId=2146)
+ * 与《小米超级岛通知模板库》。这些都是与系统通信所必需的协议字段。
+ *
+ * 卡片固定用「IM 图文组件 + 按钮」结构：左侧圆头像、右侧圆形按钮，与系统秒表卡片同构。
+ * 模拟与路径录制共用这套结构，只是文案与按钮指向的服务不同。
+ *
+ * 几个实机调过的行为，改动前先确认不会破坏：
  * 1. `islandFirstFloat = true` 首次出现就展开；`enableFloat = false` 后续更新不反复弹。
  * 2. `updatable = true` + `reopen = reopen`，同 id 的多次更新才会原地替换而不是被丢弃。
  * 3. `sequence` 递增，防止高频更新乱序。
- * 4. 头像走 `miui.focus.pics` Bundle 里的 `miui.focus.pic_card`，不是 JSON 里给 URL。
- * 5. 按钮走 `miui.focus.actions` Bundle + `actions[]` 引用，避免自定义 Receiver
- *    带来的 `exported` 与厂商白名单问题。
+ * 4. 头像走 `miui.focus.pics` 里的 `miui.focus.pic_card`，不是 JSON 里给 URL。
+ * 5. 按钮走 `miui.focus.actions` + `actions[]` 引用，避免自定义 Receiver 的
+ *    `exported` 与厂商白名单问题。
  */
 internal object HyperIsland {
+
+    // ---------- 协议字段名（官方文档） ----------
+
+    /** 通知 extras 上的三个挂载点与内部引用 key。 */
+    private object Protocol {
+        const val EXTRA_PARAM = "miui.focus.param"
+        const val EXTRA_PICS = "miui.focus.pics"
+        const val EXTRA_ACTIONS = "miui.focus.actions"
+
+        const val PIC_SMALL = "miui.focus.pic_small"
+        const val PIC_SMALL_DARK = "miui.focus.pic_small_dark"
+        const val PIC_CARD = "miui.focus.pic_card"
+        const val PIC_CARD_DARK = "miui.focus.pic_card_dark"
+
+        const val ACTION_TOGGLE = "miui.focus.action_toggle"
+        const val ACTION_STOP = "miui.focus.action_stop"
+
+        /** 能力探测：设备是否有岛。 */
+        const val PROP_FEATURE_ISLAND = "persist.sys.feature.island"
+
+        /** 能力探测：焦点通知协议版本（0 无 / 1 OS1 / 2 OS2 / 3 OS3）。 */
+        const val SETTING_FOCUS_PROTOCOL = "notification_focus_protocol"
+
+        /** 能力探测：焦点通知权限。 */
+        const val URI_NOTIFICATION_PUBLIC = "content://miui.statusbar.notification.public"
+        const val METHOD_CAN_SHOW_FOCUS = "canShowFocus"
+    }
 
     private const val CHANNEL_ID = "ghostrun_island"
     private const val CHANNEL_NAME = "超级岛 · 模拟与录制"
@@ -60,24 +107,38 @@ internal object HyperIsland {
         val paused: Boolean,
     )
 
-    /** 一张焦点通知卡片的全部内容：模拟与录制只是填不同的值、挂不同的按钮。 */
-    private class Card(
+    /**
+     * 一张卡片要显示的全部文案与意图（纯数据，不含任何协议结构）。
+     *
+     * 字段名按「显示位置」而不是「协议字段」命名：协议层的映射集中在 [buildParamV2]，
+     * 换模板时只需要改那一处。
+     */
+    private class IslandContent(
+        /** 通知栏标题。 */
         val notificationTitle: String,
+        /** 通知栏正文。 */
         val shadeText: String,
         val smallIconRes: Int,
-        val title: String,
-        val content: String,
-        val capsuleTitle: String,
-        val capsuleContent: String,
+        /** 展开卡片主文本（`chatInfo.title`）。 */
+        val cardTitle: String,
+        /** 展开卡片次文本（`chatInfo.content`）。 */
+        val cardContent: String,
+        /** 大岛 A 区大字（`bigIslandArea.imageTextInfoLeft.textInfo.title`）。 */
+        val islandLeftTitle: String,
+        /** 大岛 B 区大字（`bigIslandArea.textInfo.title`）。 */
+        val islandRightTitle: String,
+        /** 息屏文案（`aodTitle`）。 */
         val aodTitle: String,
         val paused: Boolean,
         val toggleIntent: PendingIntent,
         val stopIntent: PendingIntent,
+        /** 点击卡片跳哪个页：true=模拟页，false=录制页。 */
+        val openSimulate: Boolean = false,
     )
 
-    // ---------- 能力探测 ----------
+    // ---------- 能力探测（官方三个查询接口） ----------
 
-    /** `persist.sys.feature.island`：当前 ROM 是否支持岛（NexioSchedule 同款反射）。 */
+    /** `persist.sys.feature.island`：设备是否有岛能力。 */
     fun isSupported(): Boolean = try {
         val clazz = Class.forName("android.os.SystemProperties")
         val method = clazz.getMethod(
@@ -85,14 +146,14 @@ internal object HyperIsland {
             String::class.java,
             Boolean::class.javaPrimitiveType,
         )
-        method.invoke(null, "persist.sys.feature.island", false) as Boolean
+        method.invoke(null, Protocol.PROP_FEATURE_ISLAND, false) as Boolean
     } catch (_: Throwable) {
         false
     }
 
     /** 1 = OS1 焦点通知，2 = OS2 焦点通知，3 = OS3 超级岛。 */
     fun focusProtocol(context: Context): Int = try {
-        Settings.System.getInt(context.contentResolver, "notification_focus_protocol", 0)
+        Settings.System.getInt(context.contentResolver, Protocol.SETTING_FOCUS_PROTOCOL, 0)
     } catch (_: Throwable) {
         0
     }
@@ -102,15 +163,15 @@ internal object HyperIsland {
      * 注意：没有这个权限时通知仍然会显示，只是不会以岛 / 焦点卡片形式出现。
      */
     fun hasFocusPermission(context: Context): Boolean = try {
-        val uri = android.net.Uri.parse("content://miui.statusbar.notification.public")
+        val uri = android.net.Uri.parse(Protocol.URI_NOTIFICATION_PUBLIC)
         val extras = Bundle().apply { putString("package", context.packageName) }
-        val bundle = context.contentResolver.call(uri, "canShowFocus", null, extras)
-        bundle?.getBoolean("canShowFocus", false) ?: false
+        val bundle = context.contentResolver.call(uri, Protocol.METHOD_CAN_SHOW_FOCUS, null, extras)
+        bundle?.getBoolean(Protocol.METHOD_CAN_SHOW_FOCUS, false) ?: false
     } catch (_: Throwable) {
         false
     }
 
-    // ---------- 发送 ----------
+    // ---------- 对外入口 ----------
 
     /**
      * 模拟定位卡片：标题 = 状态 · 步频，正文 = 里程 · 速度 · 步幅（cm）。
@@ -120,14 +181,14 @@ internal object HyperIsland {
     fun update(context: Context, snapshot: Snapshot) {
         post(
             context,
-            Card(
+            IslandContent(
                 notificationTitle = "GhostRun",
                 shadeText = snapshot.content,
                 smallIconRes = R.drawable.ic_stat_run,
-                title = "${snapshot.stateLabel}·${snapshot.cadenceLabel}",
-                content = "${snapshot.distanceLabel}·${snapshot.speedLabel}·${snapshot.strideLabel}",
-                capsuleTitle = snapshot.stateLabel,
-                capsuleContent = snapshot.distanceLabel,
+                cardTitle = "${snapshot.stateLabel}·${snapshot.cadenceLabel}",
+                cardContent = "${snapshot.distanceLabel}·${snapshot.speedLabel}·${snapshot.strideLabel}",
+                islandLeftTitle = snapshot.stateLabel,
+                islandRightTitle = snapshot.distanceLabel,
                 aodTitle = snapshot.aodLabel,
                 paused = snapshot.paused,
                 toggleIntent = serviceAction(
@@ -142,6 +203,7 @@ internal object HyperIsland {
                     MockLocationService.ACTION_STOP,
                     REQ_STOP,
                 ),
+                openSimulate = true,
             ),
         )
     }
@@ -160,14 +222,14 @@ internal object HyperIsland {
     ) {
         post(
             context,
-            Card(
+            IslandContent(
                 notificationTitle = "GhostRun 路径录制",
                 shadeText = shadeText,
                 smallIconRes = R.drawable.ic_stat_record,
-                title = title,
-                content = content,
-                capsuleTitle = capsuleTitle,
-                capsuleContent = capsuleContent,
+                cardTitle = title,
+                cardContent = content,
+                islandLeftTitle = capsuleTitle,
+                islandRightTitle = capsuleContent,
                 aodTitle = aodTitle,
                 paused = paused || startable,
                 toggleIntent = serviceAction(
@@ -186,54 +248,152 @@ internal object HyperIsland {
                     RouteRecordingService.ACTION_STOP,
                     REQ_STOP,
                 ),
+                openSimulate = false,
             ),
         )
-    }
-
-    private fun post(context: Context, card: Card) {
-        if (!isSupported()) return
-        ensureChannel(context)
-
-        val appIcon = Icon.createWithResource(context, R.mipmap.ic_launcher)
-        val pics = Bundle().apply {
-            putParcelable("miui.focus.pic_small", appIcon)
-            putParcelable("miui.focus.pic_small_dark", appIcon)
-            // 展开卡片左上角的品牌图标（识别图形组件：建议 224×224 的大图）。
-            putParcelable("miui.focus.pic_card", appIcon)
-            putParcelable("miui.focus.pic_card_dark", appIcon)
-        }
-        val actions = Bundle().apply {
-            putParcelable("miui.focus.action_toggle", toggleAction(context, card.paused, card.toggleIntent))
-            putParcelable("miui.focus.action_stop", stopAction(context, card.stopIntent))
-        }
-
-        val builder = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(card.smallIconRes)
-            .setContentTitle(card.notificationTitle)
-            .setContentText(card.shadeText)
-            .setContentIntent(contentIntent(context))
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .addExtras(
-                Bundle().apply {
-                    putBundle("miui.focus.pics", pics)
-                    putBundle("miui.focus.actions", actions)
-                },
-            )
-
-        val notification = builder.build()
-        notification.extras.putString("miui.focus.param", buildParams(card))
-
-        val manager = context.getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, notification)
     }
 
     fun cancel(context: Context) {
         context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
     }
 
-    // ---------- 内部 ----------
+    // ---------- 通知组装 ----------
+
+    private fun post(context: Context, content: IslandContent) {
+        if (!isSupported()) return
+        ensureChannel(context)
+
+        val appIcon = Icon.createWithResource(context, R.mipmap.ic_launcher)
+        val pics = Bundle().apply {
+            putParcelable(Protocol.PIC_SMALL, appIcon)
+            putParcelable(Protocol.PIC_SMALL_DARK, appIcon)
+            // 展开卡片左上角的品牌图标（识别图形组件：建议 224×224 的大图）。
+            putParcelable(Protocol.PIC_CARD, appIcon)
+            putParcelable(Protocol.PIC_CARD_DARK, appIcon)
+        }
+        val actions = Bundle().apply {
+            putParcelable(
+                Protocol.ACTION_TOGGLE,
+                toggleAction(context, content.paused, content.toggleIntent),
+            )
+            putParcelable(Protocol.ACTION_STOP, stopAction(context, content.stopIntent))
+        }
+
+        val notification = Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(content.smallIconRes)
+            .setContentTitle(content.notificationTitle)
+            .setContentText(content.shadeText)
+            .setContentIntent(contentIntent(context, content.openSimulate))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .addExtras(
+                Bundle().apply {
+                    putBundle(Protocol.EXTRA_PICS, pics)
+                    putBundle(Protocol.EXTRA_ACTIONS, actions)
+                },
+            )
+            .build()
+
+        notification.extras.putString(Protocol.EXTRA_PARAM, buildParamV2(content))
+
+        context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
+    }
+
+    // ---------- param_v2 构建（按官方协议分层） ----------
+
+    /** `miui.focus.param` 的完整 JSON：根对象只有 `param_v2` 一个键。 */
+    private fun buildParamV2(content: IslandContent): String {
+        val paramV2 = JSONObject().apply {
+            put("business", BUSINESS_TAG)
+            put("protocol", 1)
+            put("islandFirstFloat", true)
+            // 进度每 1~2s 更新一次，绝不能让每次更新都自动展开。
+            put("enableFloat", false)
+            put("updatable", true)
+            put("reopen", "reopen")
+            put("sequence", sequenceCounter.incrementAndGet())
+            put("aodTitle", content.aodTitle)
+            put("chatInfo", focusCardArea(content))
+            put("actions", actionRefs())
+            put("param_island", islandArea(content))
+        }
+        return JSONObject().put("param_v2", paramV2).toString()
+    }
+
+    /** 焦点通知展开卡片：模板库「IM 图文组件」，左侧头像 + 主/次两行文本。 */
+    private fun focusCardArea(content: IslandContent): JSONObject = JSONObject().apply {
+        put("picProfile", Protocol.PIC_CARD)
+        put("picProfileDark", Protocol.PIC_CARD_DARK)
+        put("title", content.cardTitle)
+        put("content", content.cardContent)
+        put("colorTitle", "#111111")
+        put("colorTitleDark", "#ffffff")
+        put("colorContent", "#666666")
+        put("colorContentDark", "#aaaaaa")
+    }
+
+    /** 展开卡片上的按钮：只引用 key，实际 `Notification.Action` 在 `miui.focus.actions` 里。 */
+    private fun actionRefs(): JSONArray = JSONArray().apply {
+        put(JSONObject().put("action", Protocol.ACTION_TOGGLE))
+        put(JSONObject().put("action", Protocol.ACTION_STOP))
+    }
+
+    /** `param_island`：岛的摘要态与展开态。 */
+    private fun islandArea(content: IslandContent): JSONObject = JSONObject().apply {
+        put("islandProperty", 1)
+        put("islandTimeout", 3600)
+        put("bigIslandArea", bigIslandArea(content))
+        put("smallIslandArea", smallIslandArea())
+    }
+
+    /**
+     * 大岛：模板库组合 2 —— A 区「图文组件 1」+ B 区「文本组件」。
+     *
+     * 摘要态胶囊每格只有十几个半角宽，A 区用 `narrowFont = true` 压窄，B 区放开。
+     */
+    private fun bigIslandArea(content: IslandContent): JSONObject = JSONObject().apply {
+        put("templateNo", 2)
+        put(
+            "imageTextInfoLeft",
+            JSONObject().apply {
+                put("type", 1)
+                put(
+                    "textInfo",
+                    JSONObject().apply {
+                        put("title", content.islandLeftTitle)
+                        put("content", "")
+                        put("showHighlightColor", false)
+                        put("narrowFont", true)
+                    },
+                )
+            },
+        )
+        put(
+            "textInfo",
+            JSONObject().apply {
+                put("frontTitle", "")
+                put("title", content.islandRightTitle)
+                put("content", "")
+                put("showHighlightColor", false)
+                put("narrowFont", false)
+            },
+        )
+    }
+
+    /** 小岛：只放「识别图形组件」。不传时系统会按 小岛图标 → 大岛 A 区图标 → 应用图标 回落。 */
+    private fun smallIslandArea(): JSONObject = JSONObject().apply {
+        put(
+            "picInfo",
+            JSONObject().apply {
+                put("type", 1)
+                put("pic", Protocol.PIC_SMALL)
+                put("picDark", Protocol.PIC_SMALL_DARK)
+            },
+        )
+    }
+
+    // ---------- 通知渠道与意图 ----------
 
     private fun ensureChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -259,14 +419,20 @@ internal object HyperIsland {
         manager.createNotificationChannel(channel)
     }
 
-    private fun contentIntent(context: Context): PendingIntent {
+    /**
+     * 卡片点击意图。
+     *
+     * [openSimulate] 必须由调用方显式指定：写死 true 会让点「路径录制」的岛也跳进模拟页。
+     */
+    private fun contentIntent(context: Context, openSimulate: Boolean): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra(MainActivity.EXTRA_OPEN_SIMULATE, true)
+            if (openSimulate) putExtra(MainActivity.EXTRA_OPEN_SIMULATE, true)
         }
+        // 两种意图用不同 requestCode，否则 FLAG_UPDATE_CURRENT 会让后者覆盖前者。
         return PendingIntent.getActivity(
             context,
-            REQ_OPEN_SIMULATE,
+            if (openSimulate) REQ_OPEN_SIMULATE else REQ_OPEN_RECORDING,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -305,102 +471,8 @@ internal object HyperIsland {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    /**
-     * `param_v2`：焦点通知卡片用模板 12（IM 图文组件 + 按钮组件 1），
-     * 摘要态胶囊仍用 templateNo = 2（文本 A 区 + 文本 B 区）。
-     */
-    private fun buildParams(card: Card): String {
-        val paramV2 = JSONObject().apply {
-            put("business", BUSINESS_TAG)
-            put("protocol", 1)
-            put("islandFirstFloat", true)
-            // 进度每 1~2s 更新一次，绝不能让每次更新都自动展开。
-            put("enableFloat", false)
-            put("updatable", true)
-            put("reopen", "reopen")
-            put("sequence", sequenceCounter.incrementAndGet())
-            put("aodTitle", card.aodTitle)
-
-            // 模板 12：IM 图文组件 + 按钮组件 1。头像在左上角，标题/副标题两行。
-            put(
-                "chatInfo",
-                JSONObject().apply {
-                    put("picProfile", "miui.focus.pic_card")
-                    put("picProfileDark", "miui.focus.pic_card_dark")
-                    put("title", card.title)
-                    put("content", card.content)
-                    put("colorTitle", "#111111")
-                    put("colorTitleDark", "#ffffff")
-                    put("colorContent", "#666666")
-                    put("colorContentDark", "#aaaaaa")
-                },
-            )
-
-            put(
-                "actions",
-                JSONArray().apply {
-                    put(JSONObject().put("action", "miui.focus.action_toggle"))
-                    put(JSONObject().put("action", "miui.focus.action_stop"))
-                },
-            )
-
-            put(
-                "param_island",
-                JSONObject().apply {
-                    put("islandProperty", 1)
-                    put("islandTimeout", 3600)
-                    put(
-                        "bigIslandArea",
-                        JSONObject().apply {
-                            put("templateNo", 2)
-                            put(
-                                "imageTextInfoLeft",
-                                JSONObject().apply {
-                                    put("type", 1)
-                                    put(
-                                        "textInfo",
-                                        JSONObject().apply {
-                                            put("title", card.capsuleTitle)
-                                            put("content", "")
-                                            put("showHighlightColor", false)
-                                            put("narrowFont", true)
-                                        },
-                                    )
-                                },
-                            )
-                            put(
-                                "textInfo",
-                                JSONObject().apply {
-                                    put("frontTitle", "")
-                                    put("title", card.capsuleContent)
-                                    put("content", "")
-                                    put("showHighlightColor", false)
-                                    put("narrowFont", false)
-                                },
-                            )
-                        },
-                    )
-                    put(
-                        "smallIslandArea",
-                        JSONObject().apply {
-                            put(
-                                "picInfo",
-                                JSONObject().apply {
-                                    put("type", 1)
-                                    put("pic", "miui.focus.pic_small")
-                                    put("picDark", "miui.focus.pic_small_dark")
-                                },
-                            )
-                        },
-                    )
-                },
-            )
-        }
-
-        return JSONObject().put("param_v2", paramV2).toString()
-    }
-
     private const val REQ_TOGGLE = 21
     private const val REQ_STOP = 22
     private const val REQ_OPEN_SIMULATE = 23
+    private const val REQ_OPEN_RECORDING = 24
 }

@@ -65,7 +65,10 @@ object TrackJsonCodec {
      * 字段名做了大量别名兼容，因为上游工具的导出格式并不统一：
      * 点坐标可能是 bdLat/bdLng、lat/lng、latitude/longitude、gpsLat/gpsLng。
      */
-    fun decode(json: String): Track = decodeObject(JSONObject(json))
+    fun decode(json: String): Track = decodeObject(JSONObject(json.stripBom()))
+
+    /** 去掉 UTF-8 BOM：Windows 记事本等工具存过的文件会带，`JSONObject` 不认。 */
+    private fun String.stripBom(): String = if (startsWith("\uFEFF")) substring(1) else this
 
     /** 从 JSONObject 解析单条路线。 */
     fun decodeObject(root: JSONObject): Track {
@@ -86,9 +89,38 @@ object TrackJsonCodec {
 
     fun decodeFile(file: File): Track = decode(file.readText(Charsets.UTF_8))
 
+    /**
+     * 原子写盘：先写同目录临时文件，再原子改名覆盖。
+     *
+     * 直接 `file.writeText()` 时，进程被杀 / 磁盘满 / 请求被中断都会留下半截 JSON；
+     * 而读侧（[decodeFile] 的调用方）一律把解析失败当成「这条路线不存在」，
+     * 于是用户会看到路线凭空消失且没有任何提示。临时文件 + ATOMIC_MOVE 保证
+     * 目标文件要么是旧的完整内容，要么是新的完整内容。
+     */
     fun encodeToFile(track: Track, file: File) {
         file.parentFile?.mkdirs()
-        file.writeText(encode(track), Charsets.UTF_8)
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        try {
+            tmp.writeText(encode(track), Charsets.UTF_8)
+            try {
+                java.nio.file.Files.move(
+                    tmp.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                // 少数文件系统不支持原子改名：退化成普通覆盖（仍然先写完整临时文件）
+                java.nio.file.Files.move(
+                    tmp.toPath(),
+                    file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+        } catch (t: Throwable) {
+            runCatching { tmp.delete() }
+            throw t
+        }
     }
 
     /**
@@ -122,7 +154,7 @@ object TrackJsonCodec {
      */
     fun decodeLibrary(json: String): TrackLibrary {
         if (json.isBlank()) return TrackLibrary()
-        val root = JSONObject(json)
+        val root = JSONObject(json.stripBom())
 
         val tracksArr = root.optJSONArray("tracks")
         if (tracksArr != null) {

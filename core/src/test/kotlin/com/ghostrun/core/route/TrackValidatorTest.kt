@@ -70,4 +70,52 @@ class TrackValidatorTest {
         assertEquals(0, report.zeroOriginCount)
         assertEquals(0, report.duplicateCount)
     }
+
+    // ---------- P2-5 ----------
+
+    @Test
+    fun `closed track detects jump on the closing segment`() {
+        // 三个点两两相邻很近，但末点离首点很远：以前只查相邻点，
+        // 这条「闭合处瞬移 10 公里」的路线能通过校验。
+        val t = Track(
+            id = "close-jump",
+            name = "闭合跳变",
+            // 相邻各差 0.0003°（约 33m，低于 50m 阈值），但末点回到首点要跨 66m。
+            points = listOf(
+                TrackPoint(36.667662, 117.027707),
+                TrackPoint(36.667962, 117.027707),
+                TrackPoint(36.668262, 117.027707),
+            ),
+            loop = true,
+        )
+        val report = TrackValidator.inspect(t)
+        assertEquals(1, report.jumpSegmentCount)
+        assertTrue(report.maxJumpMeters > TrackValidator.MAX_SEGMENT_METERS)
+    }
+
+    @Test
+    fun `open track does not check a closing segment`() {
+        val t = Track(
+            id = "open",
+            name = "开环",
+            points = listOf(
+                TrackPoint(36.667662, 117.027707),
+                TrackPoint(36.667762, 117.027707),
+                TrackPoint(36.667862, 117.027707),
+            ),
+            loop = false,
+        )
+        assertEquals(0, TrackValidator.inspect(t).jumpSegmentCount)
+    }
+
+    @Test
+    fun `well formed closed track reports no jump`() {
+        val t = Track.loopAround(
+            name = "跑道",
+            center = com.ghostrun.core.geo.GeoPoint(36.667662, 117.027707),
+            radiusMeters = 200.0,
+            id = "ok-loop",
+        )
+        assertEquals(0, TrackValidator.inspect(t).jumpSegmentCount)
+    }
 }

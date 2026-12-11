@@ -100,13 +100,12 @@
     '删除此点': 'Delete point',
     '清空路线': 'Clear route',
     // 步频 / 平滑说明
-    '步频是第一性变量': 'Cadence is the primary variable',
-    '：速度 = 步频 / 60 × 步幅。': ': speed = cadence / 60 × stride.',
-    '调速度会同步步幅，调步幅会同步速度，步频保持不动。': 'Changing speed adjusts stride, and vice versa; cadence stays fixed.',
-    '平滑轨迹': 'Smooth',
+    '以步频为基准': 'Cadence is the primary variable',
+    '：速度 = 步频 ÷ 60 × 步幅。': ': speed = cadence / 60 × stride.',
+    '调速度时会自动调步幅，调步幅时会自动调速度，步频保持不变。': 'Changing speed adjusts stride, and vice versa; cadence stays fixed.',
     ' = 圆角 + 加密，一步把直角拐弯变成贴地的弧线。': ' = rounding + densifying: turn sharp corners into smooth arcs in one step.',
-    '只想改拐角用': 'Use ',
-    '，只想加密用': ' for corners only, ',
+    '只想磨圆拐角用': 'Use ',
+    '；只想让路径点更密集（非文件加密）用': ' for corners only, ',
     '。': '.',
     // 高德 Key 弹窗
     '导入高德 Web Key': 'Import AMap Web key',
@@ -114,6 +113,7 @@
       'Create a Web (JS API) app in the AMap console, then fill in the key and security code. Saving writes the local config and reloads the page — no rebuild needed.',
     '请输入 Web 端 Key': 'Enter the Web JS API key',
     '请输入安全密钥': 'Enter the security code',
+    '已配置，重新输入可覆盖': 'Configured — type to replace',
     '取消': 'Cancel',
     '保存并重载': 'Save & reload',
     // 底栏
@@ -150,7 +150,7 @@
     '闭合/开放路线': 'Toggle closed / open route',
     '圆角化 + 插值加密一步到位': 'Round corners and densify in one step',
     '只把尖角改成圆角': 'Round sharp corners only',
-    '按固定间隔插值加密': 'Densify at a fixed interval',
+    '沿路线自动多加几个点，让路径更细腻（非文件加密）': 'Densify at a fixed interval',
     '切换深色 / 浅色主题': 'Toggle dark / light theme',
     '切换主题': 'Toggle theme',
     '标准地图': 'Standard map',
@@ -163,9 +163,9 @@
     '把输入的经纬度应用到选中点': 'Apply the entered coordinates to the selected point',
     '请输入 Web 端 Key': 'Enter the Web JS API key',
     '请输入安全密钥': 'Enter the security code',
+    '已配置，重新输入可覆盖': 'Configured — type to replace',
     '重命名': 'Rename',
     '删除': 'Delete',
-    '切换主题': 'Toggle theme',
     '不适用': 'N/A'
   };
 
@@ -358,20 +358,47 @@
     apply(document.body);
   }
 
-  // 二次渲染（列表、提示、右键菜单）也跟着翻
+  // 二次渲染（列表、提示、右键菜单）也跟着翻。
+  //
+  // 只处理「这次真正变化的节点」，不再每次重扫整棵 document.body：
+  // 鼠标在地图上移动时 #coords 会高频更新文本，旧实现每次都触发全量 DOM 递归扫描，
+  // 英文模式下肉眼可见卡顿。
   let queued = false;
-  const observer = new MutationObserver(() => {
-    if (queued) return;
+  const pending = new Set();
+  const observer = new MutationObserver((records) => {
+    for (let i = 0; i < records.length; i++) {
+      const r = records[i];
+      if (r.type === 'characterData') {
+        if (r.target && r.target.parentNode) pending.add(r.target);
+      } else if (r.type === 'childList') {
+        for (let j = 0; j < r.addedNodes.length; j++) pending.add(r.addedNodes[j]);
+      } else if (r.type === 'attributes') {
+        pending.add(r.target);
+      }
+    }
+    if (queued || pending.size === 0) return;
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      apply(document.body);
+      const nodes = Array.from(pending);
+      pending.clear();
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        // 节点可能已被移除；仍在文档里才翻。
+        if (n && n.isConnected !== false) apply(n);
+      }
     });
   });
 
   function start() {
     applyDocument();
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ATTR_NAMES,
+  });
   }
 
   if (document.readyState === 'loading') {

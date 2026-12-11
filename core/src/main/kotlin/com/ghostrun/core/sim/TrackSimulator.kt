@@ -134,7 +134,10 @@ class TrackSimulator(
         elapsedMillis += dtMs
 
         if (finished || totalLength <= 0.0) {
-            val end = track.points.last().toGeo()
+            // 终点必须取 simulationPoints()：闭环且首末不重合时它会在尾部追加首点，
+            // 路线真正的终点是「回到起点」那个点。用 points.last() 会停在闭环的
+            // 倒数第二个点上，与 locate(totalLength) 的结果对不上。
+            val end = track.simulationPoints().last().toGeo()
             lastGnss = GnssState.STATIONARY
             val hr = heartRateModel.advance(
                 dtSeconds = dt,
@@ -176,7 +179,15 @@ class TrackSimulator(
         }
         val speed = config.clampSpeed(rawSpeed)
 
-        val stepsF = if (active) cadence / 60.0 * dt else 0.0
+        // 限速生效时步频必须同比例下调：否则位移按限速后的 speed 算、步数仍按原
+        // cadence 算，步频与配速就脱节了（目标 App 会看到「配速慢但步频高」的矛盾数据）。
+        val effectiveCadence = if (rawSpeed > 0.0 && speed < rawSpeed) {
+            cadence * (speed / rawSpeed)
+        } else {
+            cadence
+        }
+
+        val stepsF = if (active) effectiveCadence / 60.0 * dt else 0.0
         stepAccumulator += stepsF
         val wholeSteps = floor(stepAccumulator)
         stepAccumulator -= wholeSteps
@@ -215,7 +226,7 @@ class TrackSimulator(
             point = point,
             bearingDeg = at.bearing,
             speedMps = if (finished || !active) 0.0 else speed,
-            cadenceSpm = if (finished || !active) 0.0 else cadence,
+            cadenceSpm = if (finished || !active) 0.0 else effectiveCadence,
             totalDistanceMeters = totalDistance,
             stepCount = stepCount,
             stepsThisTick = wholeSteps.toInt(),

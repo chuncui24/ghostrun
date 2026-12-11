@@ -63,3 +63,9 @@ keystore.properties
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# ---- 本机调试残留（调试截图 / 工具目录，不入库）----
+# 只锚定仓库根目录：docs/ 下有 28 张已跟踪的正式截图，不能被通配规则误伤。
+/shot-*.png
+/desktop-backup-page.png
+/.qoder-credits/

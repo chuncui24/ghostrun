@@ -95,7 +95,7 @@ class EnvironmentChecker(private val context: Context) {
                 label = "LSPosed",
                 value = "未连接",
                 status = EnvStatus.WARN,
-                detail = "检测到框架管理器，等待服务连接或需重启生效",
+                detail = "已检测到 LSPosed，但模块尚未连接（请确认已勾选模块或重启手机）",
             )
         } else {
             EnvCheck(
@@ -158,7 +158,7 @@ class EnvironmentChecker(private val context: Context) {
                 label = "作用域",
                 value = "未选择目标",
                 status = EnvStatus.WARN,
-                detail = "设置 → 注入作用域 里还没有勾选任何目标，注入会全部关闭",
+                detail = "设置 → 目标应用管理 里还没有勾选任何目标，步频与心率模拟将不会生效",
             )
             covered.isNotEmpty() -> EnvCheck(
                 id = ID_SCOPE,
@@ -184,7 +184,7 @@ class EnvironmentChecker(private val context: Context) {
                 label = "作用域",
                 value = "未配置",
                 status = EnvStatus.WARN,
-                detail = "尚未添加作用域，可在权限引导或 设置 → 注入作用域 中申请",
+                detail = "尚未添加目标应用，可在权限引导或 设置 → 目标应用管理 中申请",
             )
         }
     }
@@ -224,9 +224,9 @@ class EnvironmentChecker(private val context: Context) {
             value = if (granted) "已授予" else "未授予",
             status = if (granted) EnvStatus.OK else EnvStatus.ERROR,
             detail = if (granted) {
-                "ACCESS_FINE_LOCATION 已授予"
+                "已获得精确定位权限"
             } else {
-                "需要 ACCESS_FINE_LOCATION"
+                "需要开启精确定位权限"
             },
         )
     }
@@ -237,7 +237,7 @@ class EnvironmentChecker(private val context: Context) {
             label = "前台服务",
             value = "可启动",
             status = EnvStatus.OK,
-            detail = "Manifest 已声明 location 类型前台服务",
+            detail = "系统默认允许后台定位服务运行",
         )
     }
 

@@ -155,24 +155,35 @@ class BackupStore(context: Context) {
 
     /** 「清除全部本地数据」：设置 + 路线库 + 运行态一起清空（等同于首次安装后的状态）。 */
     fun clearAllData(): Result<Unit> = runCatching {
+        // 高德凭证属于本机环境配置，与本类「不随恢复覆盖、不随重置清除」的约定一致：
+        // 清空后必须原样写回，否则用户还得重新申请 / 填写 Key。
+        val credentials = CREDENTIAL_KEYS.mapNotNull { key ->
+            prefs.getString(key, null)?.let { key to it }
+        }
         if (!prefs.edit().clear().commit()) throw IOException("本地数据清除失败")
+        if (credentials.isNotEmpty()) {
+            val editor = prefs.edit()
+            for ((key, value) in credentials) editor.putString(key, value)
+            if (!editor.commit()) throw IOException("本地数据清除失败")
+        }
     }
 
     // ---------- 内部 ----------
 
     /** 当前 SharedPreferences 里属于「用户可迁移设置」的键（排除运行态、路线库与凭证）。 */
     private fun userSettingKeys(): List<String> =
-        prefs.all.keys.filter {
-            it !in RUNTIME_KEYS && it !in LIBRARY_KEYS && it !in CREDENTIAL_KEYS
-        }
+        prefs.all.keys.filter { !isProtectedKey(it) }
 
     private fun writeSettings(editor: android.content.SharedPreferences.Editor, settings: BackupSettings) {
-        for ((key, value) in settings.strings) editor.putString(key, value)
-        for ((key, value) in settings.ints) editor.putInt(key, value)
-        for ((key, value) in settings.longs) editor.putLong(key, value)
-        for ((key, value) in settings.floats) editor.putFloat(key, value)
-        for ((key, value) in settings.booleans) editor.putBoolean(key, value)
-        for ((key, value) in settings.stringSets) editor.putStringSet(key, value.toSet())
+        // 备份文件是外部输入：只放行真正的「用户设置」键。
+        // 以前无条件写回所有键，一份构造过的备份可以覆写本机高德 Key、注入
+        // running=true 脏状态、篡改路线库，或把断网标记带到别的设备上。
+        for ((key, value) in settings.strings) if (!isProtectedKey(key)) editor.putString(key, value)
+        for ((key, value) in settings.ints) if (!isProtectedKey(key)) editor.putInt(key, value)
+        for ((key, value) in settings.longs) if (!isProtectedKey(key)) editor.putLong(key, value)
+        for ((key, value) in settings.floats) if (!isProtectedKey(key)) editor.putFloat(key, value)
+        for ((key, value) in settings.booleans) if (!isProtectedKey(key)) editor.putBoolean(key, value)
+        for ((key, value) in settings.stringSets) if (!isProtectedKey(key)) editor.putStringSet(key, value.toSet())
     }
 
     /** 收集过程中的可变容器；[build] 时拷贝成不可变 Map 交给 [BackupSettings]。 */
@@ -218,6 +229,30 @@ class BackupStore(context: Context) {
             SettingsStore.KEY_FRAME_ACCURACY,
             SettingsStore.KEY_FRAME_SIGNAL_QUALITY,
             SettingsStore.KEY_FRAME_FIXED,
+            // 运行态独立键（与用户设置键分离后新增）
+            SettingsStore.KEY_SIM_TRACK_JSON,
+            SettingsStore.KEY_LIVE_CADENCE,
+            SettingsStore.KEY_SIM_DISTANCE_IN_LOOP,
+            SettingsStore.KEY_SIM_LOOP_INDEX,
+            // 状态最后刷新时刻。漏掉它会被当成「用户设置」进备份快照，
+            // 恢复一份旧备份后 updated_at 变成历史时间戳，模块的过期判定
+            // （ageMs > STALE_STATE_MS）会立刻把模拟误判为「已停止」。
+            SettingsStore.KEY_SIM_UPDATED_AT,
+            // 迁移标记：内部状态，不是用户设置，不该进备份快照。
+            SettingsStore.KEY_RUNTIME_KEYS_MIGRATED,
+            // 下面四个是 MockLocationService 的 private 常量（模拟计时与心率惯性），
+            // 字面量必须与那边保持一致：漏掉它们会被当成「用户设置」备份/恢复。
+            "elapsed_ms",
+            "hr_core",
+            "hr_drift",
+            "hr_active_sec",
+            // WifiRootController 的状态键（同样是那边 private 常量）：
+            // 漏排会让「我们关过 WiFi」「关之前是开的」这两个标记随备份泄露，
+            // 恢复后 restoreIfLeftover 可能在别的设备上误还原 WiFi。
+            "wifi_disabled_by_us",
+            "wifi_prior_enabled",
+            // P0-9 新增的实时速度键（SettingsStore.KEY_LIVE_SPEED）。
+            "live_speed",
         )
 
         /** 路线库键：由 [GhostRunBackup.library] 单独承载，不混进设置快照。 */
@@ -244,5 +279,17 @@ class BackupStore(context: Context) {
             "amap_web_key",
             "amap_web_security_code",
         )
+
+        /**
+         * 绝不允许从外部备份文件写入、也不该进备份快照的键。
+         *
+         * 备份文件是外部输入：只放行真正的「用户设置」键。否则一份构造过的备份可以
+         * 覆写本机高德 Key、注入 `running=true` 脏状态、篡改路线库，或把断网标记
+         * 带到别的设备上。
+         */
+        private fun isProtectedKey(key: String): Boolean =
+            key in RUNTIME_KEYS ||
+                key in LIBRARY_KEYS ||
+                key in CREDENTIAL_KEYS
     }
 }

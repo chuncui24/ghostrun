@@ -532,4 +532,74 @@ class TrackSimulatorTest {
         assertEquals(2.125, frame.speedMps, 0.001)
         assertEquals(150.0, frame.cadenceSpm, 0.001)
     }
+
+    // ---------- P1-10 物理自洽 ----------
+
+    @Test
+    fun `minCadence never exceeds physiological cap`() {
+        // SPEED 模式下 resolvedBaseCadence = 速度/步幅×60：12 m/s 配 0.45 m 步幅 → 1600 spm，
+        // minCadence 以前没有上界，会把 maxCadence 顶回 1200 以上。
+        val cfg = SimulationConfig(
+            pacingMode = PacingMode.SPEED,
+            targetSpeedMps = 12.0,
+            strideMeters = 0.45,
+            baseCadenceSpm = 172.0,
+        )
+        assertTrue(cfg.minCadence() <= 260.0, "minCadence=${cfg.minCadence()}")
+        assertTrue(cfg.maxCadence() <= 260.0, "maxCadence=${cfg.maxCadence()}")
+        assertTrue(cfg.minCadence() <= cfg.maxCadence())
+    }
+
+    @Test
+    fun `minCadence still floors at 40 for slow configs`() {
+        val cfg = SimulationConfig(
+            pacingMode = PacingMode.CADENCE,
+            baseCadenceSpm = 30.0,
+            strideMeters = 0.85,
+        )
+        // 30 × 0.75 = 22.5 → 必须抬到 40
+        assertEquals(40.0, cfg.minCadence(), 1e-9)
+    }
+
+    @Test
+    fun `speed cap scales cadence down proportionally`() {
+        // 限速生效时位移按限速后的 speed 算，步频必须同比例下调，
+        // 否则目标 App 会看到「配速慢但步频高」的矛盾数据。
+        val cfg = SimulationConfig(
+            pacingMode = PacingMode.CADENCE,
+            baseCadenceSpm = 200.0,
+            strideMeters = 0.85,
+            maxSpeedMps = 1.0,          // 200 spm → 2.833 m/s，被限到 1.0
+            cadenceJitterRatio = 0.0,
+            pathJitterMeters = 0.0,
+            altitudeJitterMeters = 0.0,
+            seed = 1L,
+        )
+        val sim = TrackSimulator(track(), cfg)
+        val frame = sim.advance(1000)
+
+        assertEquals(1.0, frame.speedMps, 1e-6)
+        // 200 × (1.0 / 2.8333) ≈ 70.6
+        val expected = 200.0 * (1.0 / (200.0 / 60.0 * 0.85))
+        assertEquals(expected, frame.cadenceSpm, 0.01)
+        // 步频与配速必须仍然自洽：speed ≈ cadence/60 × stride
+        assertEquals(frame.speedMps, frame.cadenceSpm / 60.0 * 0.85, 1e-6)
+    }
+
+    @Test
+    fun `finished frame reports the true end of a closed track`() {
+        // 闭环且首末不重合时 simulationPoints() 会追加首点，真正的终点是「回到起点」。
+        val closed = track(radius = 200.0)
+        val sim = TrackSimulator(closed, config(loops = 1, tick = 1000))
+        var frame = sim.advance(1000)
+        var guard = 0
+        while (!frame.finished && guard++ < 5000) {
+            frame = sim.advance(1000)
+        }
+        assertTrue(frame.finished, "应在一圈内跑完")
+
+        val expected = closed.simulationPoints().last().toGeo()
+        assertEquals(expected.lat, frame.point.lat, 1e-9)
+        assertEquals(expected.lng, frame.point.lng, 1e-9)
+    }
 }

@@ -33,6 +33,8 @@ on:
 
 permissions:
   contents: write
+  # main 开启分支保护时，README 版本号同步会回退成自动开 PR。
+  pull-requests: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -52,8 +54,12 @@ jobs:
     steps:
       - name: Resolve version from tag
         id: version
+        env:
+          # 必须走 env 再用 "$INPUT_TAG" 引用：直接写 TAG="${{ inputs.tag }}" 会把
+          # 外部输入拼进 shell，tag 里带 `"; 命令; #` 就能注入任意命令。
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          TAG="${{ inputs.tag }}"
+          TAG="$INPUT_TAG"
           if [ -z "$TAG" ]; then TAG="${GITHUB_REF_NAME}"; fi
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
             echo "::error::tag 必须是 vX.Y.Z（可带 -beta.1 之类的预发布后缀）：$TAG"
@@ -182,7 +188,9 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           BUILD_TIME=$(date '+%Y-%m-%d %H:%M:%S')
-          ./gradlew :app:assembleRelease \
+          # 发版前必须过单测：以前直接 assembleRelease，坏代码能直发正式 Release。
+          # app 模块没有 test source set，能跑的是 core 的 manualTest。
+          ./gradlew :core:manualTest :app:assembleRelease \
             --console=plain \
             -Pghostrun.repos=central \
             -Pghostrun.abi=arm64-v8a \
@@ -246,7 +254,7 @@ jobs:
           VERSION: ${{ needs.meta.outputs.version }}
           APP_VERSION: ${{ needs.meta.outputs.core }}
         run: |
-          ./gradlew :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editorOnly=true" "-Pghostrun.editor.version=$env:APP_VERSION" "-Pghostrun.jpackage.java.home=$env:JAVA_HOME" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+          ./gradlew :core:manualTest :editor:manualTest :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editorOnly=true" "-Pghostrun.editor.version=$env:APP_VERSION" "-Pghostrun.jpackage.java.home=$env:JAVA_HOME" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
 
           $src = "editor/build/jpackage/GhostRunEditor"
           if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
@@ -318,7 +326,19 @@ jobs:
           # Microsoft Build of OpenJDK 21.0.13.1 有原生 windows-aarch64 包，且带 jmods，jpackage 可用。
           $zip = Join-Path $env:RUNNER_TEMP "jdk21-arm64.zip"
           $dir = Join-Path $env:RUNNER_TEMP "jdk21-arm64"
-          Invoke-WebRequest -Uri "https://aka.ms/download-jdk/microsoft-jdk-21.0.13.1-windows-aarch64.zip" -OutFile $zip
+          $url = "https://aka.ms/download-jdk/microsoft-jdk-21.0.13.1-windows-aarch64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          # 下载后必须校验 SHA-256：CI 里拉的是外部二进制，不校验等于把供应链风险
+          # 直接放进发版产物。校验源用同域的官方 .sha256sum.txt。
+          $expectedLine = (Invoke-WebRequest -Uri "$url.sha256sum.txt").Content.Trim()
+          $expectedHash = ($expectedLine -split '\s+')[0].ToLowerInvariant()
+          if ($expectedHash -notmatch '^[0-9a-f]{64}$') {
+            throw "Invalid SHA-256 checksum content: $expectedLine"
+          }
+          $actualHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) {
+            throw "JDK SHA-256 mismatch: expected=$expectedHash actual=$actualHash"
+          }
           if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
           Expand-Archive -LiteralPath $zip -DestinationPath $dir
           $jdkHome = (Get-ChildItem -LiteralPath $dir -Directory | Select-Object -First 1).FullName
@@ -335,7 +355,7 @@ jobs:
           VERSION: ${{ needs.meta.outputs.version }}
           APP_VERSION: ${{ needs.meta.outputs.core }}
         run: |
-          ./gradlew :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editorOnly=true" "-Pghostrun.editor.version=$env:APP_VERSION" "-Pghostrun.jpackage.java.home=$env:JAVA_HOME" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+          ./gradlew :core:manualTest :editor:manualTest :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editorOnly=true" "-Pghostrun.editor.version=$env:APP_VERSION" "-Pghostrun.jpackage.java.home=$env:JAVA_HOME" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
 
           $src = "editor/build/jpackage/GhostRunEditor"
           if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
@@ -563,8 +583,29 @@ jobs:
               exit 0
             fi
 
-            echo "push rejected (attempt $i), retry on latest main"
             git fetch origin main --tags
+            # 父提交就是 origin/main → 没有并发提交，被拒只可能是分支保护。
+            # 这时继续 reset 重试毫无意义（每次都会被拒），改为开一个 PR 兜底，
+            # 避免「Release 已经发成功、整个 workflow 却因为 README 同步标红」。
+            if [ "$(git rev-parse HEAD~1)" = "$(git rev-parse origin/main)" ]; then
+              echo "push to main rejected by branch protection, falling back to PR"
+              PR_BRANCH="chore/sync-readme-${VERSION}"
+              # 分支名带版本号，不会与历史 run 冲突，所以不需要 --force。
+              if git push origin "HEAD:refs/heads/${PR_BRANCH}"; then
+                gh pr create \
+                  --repo "${{ github.repository }}" \
+                  --base main \
+                  --head "${PR_BRANCH}" \
+                  --title "chore(readme): 版本号同步到 ${VERSION}" \
+                  --body "由 Release ${TAG} 自动生成（main 分支保护开启时回退为 PR）。" || true
+                echo "opened PR from ${PR_BRANCH}"
+              else
+                echo "::warning::README 同步分支推送失败，Release 本身已完成，请手动同步 README"
+              fi
+              exit 0
+            fi
+
+            echo "push rejected by concurrent commit (attempt $i), retry on latest main"
             git reset --hard origin/main
 
             LATEST=$(latest_tag)
@@ -581,7 +622,8 @@ jobs:
   # 已经发布过的 Release（重跑场景）不动。
   cleanup-draft:
     name: Drop leftover draft on failure
-    needs: [ meta, android, windows, windows-arm64 ]
+    # publish 失败也要清 draft，否则会留下半成品 Release。
+    needs: [ meta, android, windows, windows-arm64, publish ]
     if: failure()
     runs-on: ubuntu-latest
     steps:

@@ -166,6 +166,7 @@ class LauncherController {
 
     private var services: LauncherServices? = null
     private var started = false
+    private val restarting = java.util.concurrent.atomic.AtomicBoolean(false)
     private var onQuit: (() -> Unit)? = null
     private var onShowWindow: (() -> Unit)? = null
 
@@ -194,8 +195,8 @@ class LauncherController {
     fun completeOobe(next: LauncherSettings) {
         val before = settings
         val done = next.copy(oobeDone = true).normalized()
-        settings = done
-        LauncherSettingsStore.save(done)
+        // 落盘失败也要让用户继续用（下次启动会再弹一次引导），只是要提示
+        persistOrRevert(before, done)
         showOobe = false
         syncAutoStart(before)
         start()
@@ -203,6 +204,9 @@ class LauncherController {
 
     /** 重启：先停服务再起（端口被占 / 改完端口时用）。 */
     fun restart() {
+        // 连点两次会起两个启动线程：两个 API 服务同时跑，只有一个被记进 services，
+        // 另一个泄漏（端口不释放）并继续写同一份数据目录。
+        if (!restarting.compareAndSet(false, true)) return
         started = true
         onEdt {
             phase = LauncherPhase.Starting
@@ -210,9 +214,13 @@ class LauncherController {
             webUrl = ""
         }
         thread(isDaemon = true, name = "ghostrun-launcher-restart") {
-            runCatching { services?.close() }
-            services = null
-            startInternal()
+            try {
+                runCatching { services?.close() }
+                services = null
+                startInternal()
+            } finally {
+                restarting.set(false)
+            }
         }
     }
 
@@ -420,10 +428,14 @@ class LauncherController {
     }
 
     fun closeSync() {
-        // 只退回主界面：服务继续跑，手机不需要因为电脑上关了个页面就重新配对。
+        // 有配对设备时服务继续跑：手机不需要因为电脑上关了个页面就重新配对。
         screen = LauncherScreen.Main
         syncPairing.closePairing()
         syncPin = ""
+        // 但一台都不剩时没必要继续让 8790 监听 0.0.0.0：
+        // revokeSyncDevice 在 Sync 页撤销最后一台时不会停（见那里的条件），
+        // 不在这里补上的话撤销完返回主界面，端口会一直开着。
+        if (syncDevices.isEmpty()) stopSyncServer()
     }
 
     /** 重新生成 PIN（旧的立即失效）。 */
@@ -570,46 +582,47 @@ class LauncherController {
     }
 
     fun updateApiPort(port: Int) {
-        val next = settings.copy(apiPort = port).normalized()
-        if (next == settings) return
-        settings = next
-        LauncherSettingsStore.save(next)
+        val before = settings
+        val next = before.copy(apiPort = port).normalized()
+        if (next == before) return
+        if (!persistOrRevert(before, next)) return
         if (portsDirty) notice = tr(lang, "端口已保存，重启服务后生效", "Port saved — restart the service to apply")
     }
 
     fun updateWebPort(port: Int) {
-        val next = settings.copy(webPort = port).normalized()
-        if (next == settings) return
-        settings = next
-        LauncherSettingsStore.save(next)
+        val before = settings
+        val next = before.copy(webPort = port).normalized()
+        if (next == before) return
+        if (!persistOrRevert(before, next)) return
         if (portsDirty) notice = tr(lang, "端口已保存，重启服务后生效", "Port saved — restart the service to apply")
     }
 
     /** 切换界面语言：落盘后启动器立即重绘，编辑器下次打开时生效。 */
     fun setLanguage(value: String) {
-        val next = settings.copy(language = value).normalized()
-        if (next == settings) return
-        settings = next
-        LauncherSettingsStore.save(next)
+        val before = settings
+        val next = before.copy(language = value).normalized()
+        if (next == before) return
+        if (!persistOrRevert(before, next)) return
         notice = tr(lang, "语言已切换，打开编辑器时同步生效", "Language switched — applied when the editor opens")
     }
 
     fun setCloseToTray(value: Boolean) {
-        val next = settings.copy(closeToTray = value)
-        settings = next
-        LauncherSettingsStore.save(next)
+        val before = settings
+        val next = before.copy(closeToTray = value)
+        if (next == before) return
+        persistOrRevert(before, next)
     }
 
     fun setAutoStart(value: Boolean) {
+        val before = settings
         val err = AutoStart.apply(value, lang)
         if (err != null) {
             log(tr(lang, "开机自启设置失败：$err", "Failed to update launch-at-startup: $err"))
             notice = err
             return
         }
-        val next = settings.copy(autoStart = value)
-        settings = next
-        LauncherSettingsStore.save(next)
+        val next = before.copy(autoStart = value)
+        if (!persistOrRevert(before, next)) return
         notice = if (value) {
             tr(lang, "已开启开机自启", "Launch at startup enabled")
         } else {
@@ -619,20 +632,41 @@ class LauncherController {
 
     /** 高德 Web Key：即时落盘，重启服务后注入前端。 */
     fun updateAmapKey(value: String) {
-        val next = settings.copy(amapKey = value)
-        if (next == settings) return
-        settings = next
-        LauncherSettingsStore.save(next)
+        val before = settings
+        val next = before.copy(amapKey = value)
+        if (next == before) return
+        if (!persistOrRevert(before, next)) return
         notice = tr(lang, "高德 Key 已保存，重启服务后生效", "AMap key saved — restart the service to apply")
     }
 
     /** 高德安全密钥（securityJsCode）：和 Key 一起用，缺一个地图都白屏。 */
     fun updateAmapSecurityJsCode(value: String) {
-        val next = settings.copy(amapSecurityJsCode = value)
-        if (next == settings) return
-        settings = next
-        LauncherSettingsStore.save(next)
+        val before = settings
+        val next = before.copy(amapSecurityJsCode = value)
+        if (next == before) return
+        if (!persistOrRevert(before, next)) return
         notice = tr(lang, "安全密钥已保存，重启服务后生效", "Security code saved — restart the service to apply")
+    }
+
+    /**
+     * 落盘；失败则把内存态退回原值并提示。
+     *
+     * 以前写盘失败被静默吞掉，UI 照样显示「已保存」，重启后设置凭空消失。
+     */
+    private fun persistOrRevert(before: LauncherSettings, next: LauncherSettings): Boolean {
+        if (LauncherSettingsStore.save(next)) {
+            settings = next
+            return true
+        }
+        settings = before
+        val msg = tr(
+            lang,
+            "设置保存失败（磁盘空间或权限问题），本次修改未生效",
+            "Failed to save settings (disk or permission) — the change was not applied",
+        )
+        log(msg)
+        notice = msg
+        return false
     }
 
     // ---------------- 备份与恢复 ----------------
@@ -642,36 +676,43 @@ class LauncherController {
         val target = chooseFile(owner, tr(lang, "导出备份", "Export backup"), FileDialog.SAVE) {
             EditorBackupStore.defaultBackupFileName()
         } ?: return
-        runCatching { backupStore.exportBackup(target) }
-            .onSuccess { backup ->
-                log(tr(lang, "已导出备份：${target.absolutePath}", "Backup exported: ${target.absolutePath}"))
-                notice = tr(
-                    lang,
-                    "备份已导出：${backup.library.tracks.size} 条路线 · ${backup.settings.size} 项设置",
-                    "Backup exported: ${backup.library.tracks.size} routes · ${backup.settings.size} settings",
-                )
-            }
-            .onFailure {
-                log(tr(lang, "导出备份失败：${it.message ?: it.javaClass.simpleName}", "Export failed: ${it.message ?: it.javaClass.simpleName}"))
-                backupDialog = BackupDialog.Message(
-                    tr(lang, "导出失败", "Export failed"),
-                    it.message ?: tr(lang, "无法写入文件", "Cannot write the file"),
-                )
-            }
+        // 写 JSON 要读整座路线库，大库会卡住界面线程；FileDialog 已经返回了，
+        // 剩下纯粹是磁盘 I/O，丢给后台线程。
+        thread(name = "ghostrun-backup-export") {
+            runCatching { backupStore.exportBackup(target) }
+                .onSuccess { backup ->
+                    log(tr(lang, "已导出备份：${target.absolutePath}", "Backup exported: ${target.absolutePath}"))
+                    notice = tr(
+                        lang,
+                        "备份已导出：${backup.library.tracks.size} 条路线 · ${backup.settings.size} 项设置",
+                        "Backup exported: ${backup.library.tracks.size} routes · ${backup.settings.size} settings",
+                    )
+                }
+                .onFailure {
+                    log(tr(lang, "导出备份失败：${it.message ?: it.javaClass.simpleName}", "Export failed: ${it.message ?: it.javaClass.simpleName}"))
+                    backupDialog = BackupDialog.Message(
+                        tr(lang, "导出失败", "Export failed"),
+                        it.message ?: tr(lang, "无法写入文件", "Cannot write the file"),
+                    )
+                }
+        }
     }
 
     /** 选备份文件并解码，成功进入恢复预览。 */
     fun chooseBackupToRestore(owner: Window?) {
         val source = chooseFile(owner, tr(lang, "选择备份文件", "Choose a backup file"), FileDialog.LOAD) { null } ?: return
-        runCatching { backupStore.readBackup(source) }
-            .onSuccess { backup -> backupDialog = BackupDialog.RestorePreview(backup, source.name) }
-            .onFailure {
-                log(tr(lang, "读取备份失败：${it.message ?: it.javaClass.simpleName}", "Read backup failed: ${it.message ?: it.javaClass.simpleName}"))
-                backupDialog = BackupDialog.Message(
-                    tr(lang, "读取失败", "Read failed"),
-                    it.message ?: tr(lang, "不是有效的备份文件", "Not a valid backup file"),
-                )
-            }
+        // 解码要读整个文件并校验，丢给后台线程，别卡界面。
+        thread(name = "ghostrun-backup-read") {
+            runCatching { backupStore.readBackup(source) }
+                .onSuccess { backup -> backupDialog = BackupDialog.RestorePreview(backup, source.name) }
+                .onFailure {
+                    log(tr(lang, "读取备份失败：${it.message ?: it.javaClass.simpleName}", "Read backup failed: ${it.message ?: it.javaClass.simpleName}"))
+                    backupDialog = BackupDialog.Message(
+                        tr(lang, "读取失败", "Read failed"),
+                        it.message ?: tr(lang, "不是有效的备份文件", "Not a valid backup file"),
+                    )
+                }
+        }
     }
 
     fun setRestoreSettings(value: Boolean) {
@@ -754,7 +795,12 @@ class LauncherController {
         val before = settings
         runCatching { backupStore.clearAllData() }
             .onSuccess {
-                settings = LauncherSettings()
+                // 磁盘上的配对令牌已删，但内存里的 syncPairing 与正在跑的 syncServer 还留着：
+                // 不停掉的话 8790 继续监听、已配对设备照常握手，等于没清。
+                runCatching { syncPairing.revokeAll() }
+                stopSyncServer()
+                syncDevices = syncPairing.devices()
+                settings = LauncherSettings().copy(oobeDone = true)
                 syncAutoStart(before)
                 backupDialog = null
                 notice = tr(lang, "已清除全部本地数据", "All local data cleared")
@@ -830,9 +876,9 @@ class LauncherController {
         stopSyncServer()
         val s = services
         services = null
-        thread(isDaemon = true, name = "ghostrun-launcher-quit") {
-            runCatching { s?.close() }
-        }
+        // 必须同步关服务：onQuit() 之后 JVM 可能立刻退出，
+        // 用后台线程关等于「没关完就退」，在途的保存请求会被掐断。
+        runCatching { s?.close() }
         onQuit?.invoke()
     }
 

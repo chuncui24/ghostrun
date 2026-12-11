@@ -72,7 +72,7 @@ fun rememberScopeProcessActions(): ScopeProcessActions {
         // 用当前设置重新取一次，避免页面停留期间用户改过作用域、这里还用旧列表。
         val fresh = ScopeTargets.effective(store)
         if (fresh.isEmpty()) {
-            Toast.makeText(context, "作用域为空，先在 设置 → 注入作用域 里勾选目标", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "未选择目标应用，请先在「设置 → 目标应用管理」里勾选", Toast.LENGTH_LONG).show()
             return
         }
         busy = true

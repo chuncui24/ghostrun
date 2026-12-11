@@ -198,7 +198,9 @@ object XposedManager {
         fun collect(target: HookedTarget, result: HotReloadResult) {
             results.add(target to result)
             if (remaining.decrementAndGet() <= 0) {
-                finish(summarizeHotReload(results, targets.size))
+                // 必须传快照：results 是 synchronizedList，遍历它时另一条线程仍在 add
+                // 会抛 ConcurrentModificationException（回调与超时回调并发时尤其容易撞上）。
+                finish(summarizeHotReload(synchronized(results) { results.toList() }, targets.size))
             }
         }
 
@@ -222,7 +224,9 @@ object XposedManager {
         // 框架/服务异常时可能永远不回调；超时后按已收到的结果收口，避免 UI 一直等。
         mainHandler.postDelayed({
             if (remaining.get() > 0) {
-                finish(summarizeHotReload(results, targets.size) + "（等待超时）")
+                // 同上：超时回调与业务回调可能并发，遍历前先取快照。
+                val snapshot = synchronized(results) { results.toList() }
+                finish(summarizeHotReload(snapshot, targets.size) + "（等待超时）")
             }
         }, 12_000L)
     }

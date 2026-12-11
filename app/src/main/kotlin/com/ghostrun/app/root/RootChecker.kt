@@ -6,9 +6,7 @@ import android.util.Log
 import com.ghostrun.app.home.EnvCheck
 import com.ghostrun.app.home.EnvStatus
 import com.ghostrun.app.home.EnvironmentChecker
-import java.io.BufferedReader
 import java.io.File
-import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 
 /**
@@ -48,15 +46,22 @@ object RootChecker {
         var isGranted = false
         var uidOutput: String? = null
         try {
-            val process = Runtime.getRuntime().exec(arrayOf("su", "-c", "id"))
-            val reader = BufferedReader(InputStreamReader(process.inputStream))
-            val line = reader.readLine()
+            // 合并 stderr + 先带超时等待再读输出：
+            // 旧写法先 readLine() 再 waitFor(1200ms)，su 等 root 授权弹窗时
+            // readLine() 会永久阻塞，后面那个超时形同虚设。
+            val process = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()
             val finished = process.waitFor(1200, TimeUnit.MILLISECONDS)
-            if (finished && process.exitValue() == 0 && line != null && line.contains("uid=0")) {
-                isGranted = true
-                uidOutput = line.trim()
-            } else if (!finished) {
-                process.destroy()
+            if (!finished) {
+                process.destroyForcibly()
+            } else {
+                val line = runCatching {
+                    process.inputStream.bufferedReader().use { it.readLine() }
+                }.getOrNull()
+                val code = runCatching { process.exitValue() }.getOrDefault(-1)
+                if (code == 0 && line != null && line.contains("uid=0")) {
+                    isGranted = true
+                    uidOutput = line.trim()
+                }
             }
         } catch (_: Throwable) {
         }
@@ -91,11 +96,18 @@ object RootChecker {
             if (File(path).exists()) return true
         }
         return try {
-            val process = Runtime.getRuntime().exec(arrayOf("which", "su"))
-            val reader = BufferedReader(InputStreamReader(process.inputStream))
-            val line = reader.readLine()
+            val process = ProcessBuilder("which", "su").redirectErrorStream(true).start()
             val finished = process.waitFor(800, TimeUnit.MILLISECONDS)
-            finished && process.exitValue() == 0 && !line.isNullOrBlank()
+            if (!finished) {
+                process.destroyForcibly()
+                false
+            } else {
+                val line = runCatching {
+                    process.inputStream.bufferedReader().use { it.readLine() }
+                }.getOrNull()
+                val code = runCatching { process.exitValue() }.getOrDefault(-1)
+                code == 0 && !line.isNullOrBlank()
+            }
         } catch (_: Throwable) {
             false
         }
@@ -103,25 +115,51 @@ object RootChecker {
 
     /**
      * 异步申请 root 权限，触发系统 Magisk/KernelSU/APatch 授权弹窗。
+     *
+     * @param packageName 要授予 WRITE_SECURE_SETTINGS 的包名；调用方应传
+     *   `context.packageName`，fork 改包名后硬编码会 grant 给不存在的包。
+     * @param onResult **在主线程回调**（调用方多半直接更新 UI）。
      */
-    fun requestRoot(onResult: (Boolean) -> Unit) {
+    fun requestRoot(
+        packageName: String = "com.ghostrun.app",
+        onResult: (Boolean) -> Unit,
+    ) {
+        // 包名会拼进 su -c 的 shell 字符串，必须先收敛字符集防注入。
+        val safePkg = packageName.takeIf { it.matches(Regex("[A-Za-z0-9._]+")) }
+            ?: "com.ghostrun.app"
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        fun deliver(ok: Boolean) = mainHandler.post { onResult(ok) }
+
         Thread {
             try {
-                val process = Runtime.getRuntime().exec(arrayOf("su", "-c", "id"))
-                val reader = BufferedReader(InputStreamReader(process.inputStream))
-                val line = reader.readLine()
+                val process = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()
                 val finished = process.waitFor(15, TimeUnit.SECONDS)
-                val ok = finished && process.exitValue() == 0 && line != null && line.contains("uid=0")
-                Log.i(TAG, "requestRoot: result=$ok, exitValue=${if (finished) process.exitValue() else -1}, line=$line")
+                if (!finished) {
+                    process.destroyForcibly()
+                    Log.i(TAG, "requestRoot: timeout")
+                    deliver(false)
+                    return@Thread
+                }
+                val line = runCatching {
+                    process.inputStream.bufferedReader().use { it.readLine() }
+                }.getOrNull()
+                val code = runCatching { process.exitValue() }.getOrDefault(-1)
+                val ok = code == 0 && line != null && line.contains("uid=0")
+                Log.i(TAG, "requestRoot: result=$ok, exitValue=$code, line=$line")
                 if (ok) {
                     try {
-                        Runtime.getRuntime().exec(arrayOf("su", "-c", "pm grant com.ghostrun.app android.permission.WRITE_SECURE_SETTINGS"))
-                    } catch (_: Throwable) {}
+                        val grant = ProcessBuilder(
+                            "su", "-c",
+                            "pm grant $safePkg android.permission.WRITE_SECURE_SETTINGS",
+                        ).redirectErrorStream(true).start()
+                        if (!grant.waitFor(10, TimeUnit.SECONDS)) grant.destroyForcibly()
+                    } catch (_: Throwable) {
+                    }
                 }
-                onResult(ok)
+                deliver(ok)
             } catch (t: Throwable) {
                 Log.e(TAG, "requestRoot error", t)
-                onResult(false)
+                deliver(false)
             }
         }.start()
     }
@@ -133,7 +171,7 @@ object RootChecker {
                 label = "root",
                 value = "已授权",
                 status = EnvStatus.OK,
-                detail = report.uidOutput ?: "uid=0(root) 已生效",
+                detail = report.uidOutput ?: "Root 权限已就绪",
             )
             report.isBinaryPresent || report.managerPkg != null -> EnvCheck(
                 id = EnvironmentChecker.ID_ROOT,
@@ -147,7 +185,7 @@ object RootChecker {
                 label = "root",
                 value = "未 Root",
                 status = EnvStatus.WARN,
-                detail = "未检测到 su 二进制（基础模拟定位仍可正常使用）",
+                detail = "手机未 Root（不影响使用基础模拟定位功能）",
             )
         }
     }

@@ -72,44 +72,125 @@ class MockLocationService : Service() {
     /** 真实跑步步频追踪（LINKED 模式，ACTIVITY_RECOGNITION + 步数传感器）。 */
     private var cadenceTracker: com.ghostrun.app.location.SensorCadenceTracker? = null
 
+    /**
+     * 路线是否自然跑完。
+     *
+     * 跑完后 `onDestroy()` 必须走「只释放资源、不清零进度」的分支：
+     * `shutdownInternal()` 里的 `stopLoop(resetProgress = true)` 会把里程/步数清零，
+     * 用户跑完一条路线后看到的却是 0。
+     */
+    @Volatile
+    private var finishedNaturally = false
+
+    // 下面这些字段同时被主线程（onStartCommand / onDestroy）和 HandlerThread（tick）读写，
+    // 不加 @Volatile 时跨线程可见性没有保证：主线程刚停掉循环，tick 可能还在按旧值注入。
+    /** 路线模拟器（null = 没有可跑的路线）。 */
+    @Volatile
     private var simulator: TrackSimulator? = null
+
+    @Volatile
     private var config: SimulationConfig = SimulationConfig()
     /** 通知样式：实况通知 / 小米超级岛二选一（设置页「通知」）。 */
+    @Volatile
     private var notificationStyle: NotificationStyle = NotificationStyle.LIVE_UPDATE
+    @Volatile
     private var latestHeartRateBpm: Int = 0
+    @Volatile
     private var running = false
+    @Volatile
     private var paused = false
+    @Volatile
     private var startedByUser = false
     /** WiFi 反检测策略：SYSTEM_OFF 时由 WifiRootController 关闭/恢复整机 WiFi。 */
+    @Volatile
     private var wifiBlockMode = WifiBlockMode.OFF
     /** 仅在缺 WRITE_SECURE_SETTINGS 时警告一次，避免每秒刷日志。 */
     private var warnedNoSecureSettings = false
     /** 最近一次已应用的 WiFi 策略，避免每次 UPDATE_CONFIG 重复 su。 */
+    @Volatile
     private var appliedWifiMode: WifiBlockMode? = null
     /** 联动遥测日志节流。 */
+    @Volatile
     private var lastLinkTelemetryAt = 0L
     /** 上一帧的真实时间戳（elapsedRealtime），用于算真实 dt；0 表示还没跑过。 */
+    @Volatile
     private var lastTickAt = 0L
     /** Settings.Global 跨进程串的写入节流。 */
+    @Volatile
     private var lastGlobalWriteAt = 0L
     /** 记录本次进程是否曾向 Settings.Global 写入过非空模拟态，便于切换至 RemotePreferences 时清残留。 */
     private var wroteGlobalState = false
     /** Android 16+ 实况通知（Live Updates）是否可用：系统支持且用户没关。 */
     private var liveUpdateSupported = false
     /** 实况通知进度刷新节流，避免 1Hz 通知刷新把 SystemUI 打满。 */
+    @Volatile
     private var lastNotificationUpdateAt = 0L
     /** 小米超级岛（HyperOS 3）是否可用：只在开机探测一次，反射不便宜。 */
     private var islandSupported = false
     /** 岛的刷新节流：比实况通知更慢，避免岛在状态栏反复重排。 */
+    @Volatile
     private var lastIslandUpdateAt = 0L
 
     // ---- 实时帧快照（#75）----
     // Xposed 模块在目标进程里需要和注入 Location 同一帧的坐标/航向/卫星状态，
     // 才能同时伪造 GnssStatus / NMEA / 罗盘，避免「地图上在跑、罗盘朝别处」。
+    @Volatile
     private var latestPoint: GeoPoint? = null
+    @Volatile
     private var latestGnss: GnssState = GnssState.STATIONARY
+    @Volatile
     private var latestBearingDeg: Double = 0.0
+    @Volatile
     private var latestSpeedMps: Double = 0.0
+
+    /**
+     * 主线程 Handler：引擎线程要弹 Toast / stopSelf 时用它投递回主线程。
+     */
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /**
+     * 把对 simulator / providerManager / cadenceTracker 的读写串行到引擎线程。
+     *
+     * 这些对象都不是线程安全的，而 tick 跑在 handlerThread、命令处理跑在主线程，
+     * 两边并发读写会破坏随机源与进度状态。已在引擎线程上时直接执行，避免多余投递。
+     */
+    private fun postToEngine(block: () -> Unit) {
+        if (!::handler.isInitialized ||
+            android.os.Looper.myLooper() == handlerThread.looper
+        ) {
+            block()
+        } else {
+            handler.post(block)
+        }
+    }
+
+    /**
+     * 同步在引擎线程执行，用于 onDestroy / onTaskRemoved 的收尾。
+     *
+     * 必须等收尾跑完再让 Service 真正销毁，否则 tick 可能还在用已经 unregister 的
+     * provider 注入坐标。带超时：引擎线程卡住时宁可跳过收尾也不能 ANR。
+     */
+    private fun runOnEngineBlocking(timeoutMs: Long = 1_000L, block: () -> Unit) {
+        if (!::handler.isInitialized || !handlerThread.isAlive ||
+            android.os.Looper.myLooper() == handlerThread.looper
+        ) {
+            block()
+            return
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val posted = handler.post {
+            try {
+                block()
+            } finally {
+                latch.countDown()
+            }
+        }
+        if (posted) {
+            runCatching {
+                latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -123,26 +204,33 @@ class MockLocationService : Service() {
         handlerThread.start()
         handler = Handler(handlerThread.looper)
 
-        // 注册模拟 Provider（仅在非路径录制状态下注册，录制期间严禁注入）
-        val pm = com.ghostrun.app.location.TestProviderManager(locationManager)
-        providerManager = pm
-        if (!RouteRecordingService.isServiceActive.value) {
-            // 进程级兜底：register() 内部先 removeTestProvider 再 add（§3.5），
-            // 即使上次崩溃/被杀残留了 provider，本次启动也会一并清掉。
-            val registered = pm.register()
-            if (registered) {
-                showProviderToast("模拟定位已就绪（gps + network）")
+        // Provider 注册与进度恢复都丢到引擎线程：addTestProvider 是 Binder 调用，
+        // 在主线程上系统繁忙时会卡住甚至 ANR。
+        // handler 是 FIFO，onCreate 投递的块一定先于后续 onStartCommand 投递的块执行，
+        // 所以命令处理时 providerManager 一定已经就绪。
+        postToEngine {
+            // 注册模拟 Provider（仅在非路径录制状态下注册，录制期间严禁注入）
+            val pm = com.ghostrun.app.location.TestProviderManager(locationManager)
+            providerManager = pm
+            if (!RouteRecordingService.isServiceActive.value) {
+                // 进程级兜底：register() 内部先 removeTestProvider 再 add（§3.5），
+                // 即使上次崩溃/被杀残留了 provider，本次启动也会一并清掉。
+                val registered = pm.register()
+                if (registered) {
+                    showProviderToast("模拟定位已就绪（gps + network）")
+                } else {
+                    android.util.Log.e(TAG, "failed to register test provider — mock location permission not granted?")
+                    // 报忧：注册失败用户必须知道，否则会以为在跑但实际没注入
+                    showProviderToast("模拟位置权限未授予，无法注入定位")
+                }
             } else {
-                android.util.Log.e(TAG, "failed to register test provider — mock location permission not granted?")
-                // 报忧：注册失败用户必须知道，否则会以为在跑但实际没注入
-                showProviderToast("模拟位置权限未授予，无法注入定位")
+                // 录制态下不注册，但要显式清掉可能残留的旧 provider，避免无人收尾
+                try {
+                    pm.unregister()
+                } catch (_: Throwable) {
+                }
             }
-        } else {
-            // 录制态下不注册，但要显式清掉可能残留的旧 provider，避免无人收尾
-            try {
-                pm.unregister()
-            } catch (_: Throwable) {
-            }
+            restoreOrLoadConfig()
         }
 
         createNotificationChannel()
@@ -156,22 +244,40 @@ class MockLocationService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification("准备中"))
 
         acquireWakeLock()
-        restoreOrLoadConfig()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // intent 为 null 说明是被系统重新拉起（非用户主动启动）。
-        // 绝不能因 sticky 复活去 register 一个「该停止」的 provider，也不注入默认坐标（§3.3）。
+        // 全部命令处理都丢到引擎线程，与 tick 串行（simulator / providerManager 都不是
+        // 线程安全的）。intent 必须在主线程先拷贝一份：post 之后原 Intent 对象可能被复用。
         if (intent == null) {
-            return resumeAfterSystemRestart()
+            // intent 为 null 说明是被系统重新拉起（非用户主动启动）。
+            // 绝不能因 sticky 复活去 register 一个「该停止」的 provider，也不注入默认坐标（§3.3）。
+            postToEngine { resumeAfterSystemRestart() }
+            // 统一返回 STICKY：真正「没得续跑」的分支会在引擎线程里 stopSelf()，
+            // stopSelf 优先于 STICKY，不会被系统反复拉起。
+            return START_STICKY
         }
 
+        val intentCopy = Intent(intent)
+        postToEngine { handleAction(intentCopy) }
+        return START_NOT_STICKY
+    }
+
+    /** 命令处理本体，只在引擎线程上执行。 */
+    private fun handleAction(intent: Intent) {
         when (intent.action) {
             ACTION_UPDATE_CONFIG -> {
                 config = readConfigFromIntent(intent, config)
                 readWifiBlockMode(intent)
                 applyWifiPolicy()
                 simulator?.updateConfig(config)
+                // 运行中切配速模式必须同步启停传感器：否则切到 LINKED 不生效、
+                // 切走时传感器继续监听（后台耗电）。
+                if (!syncCadenceTracker()) {
+                    stopLoop(resetProgress = false)
+                    stopSelf()
+                    return
+                }
                 lastGlobalWriteAt = 0L
                 saveProgress()
                 publishProgress()
@@ -185,7 +291,7 @@ class MockLocationService : Service() {
                     android.util.Log.w(TAG, "refuse ACTION_START: route recording is active")
                     stopLoop(resetProgress = false)
                     stopSelf()
-                    return START_NOT_STICKY
+                    return
                 }
                 if (providerManager?.isGpsReady != true) {
                     providerManager?.register()
@@ -194,14 +300,14 @@ class MockLocationService : Service() {
                 if (trackJson.isNullOrBlank()) {
                     // 没有路线就拒绝启动，绝不能注入默认坐标
                     stopSelf()
-                    return START_NOT_STICKY
+                    return
                 }
 
                 try {
                     val track = com.ghostrun.core.io.TrackJsonCodec.decode(trackJson)
                     if (!track.isUsable()) {
                         stopSelf()
-                        return START_NOT_STICKY
+                        return
                     }
                     config = readConfigFromIntent(intent, settingsStore.toSimulationConfig())
                     // 路线自带参数（PR-A）：逐项覆盖全局，缺失/非法项回退全局。
@@ -209,56 +315,24 @@ class MockLocationService : Service() {
                     track.profile?.let { profile -> config = profile.applyTo(config) }
                     readWifiBlockMode(intent)
                     applyWifiPolicy()
+                    // 新一轮开始：上一轮的「自然跑完」状态作废，onDestroy 恢复成完整收尾。
+                    finishedNaturally = false
                     paused = false
                     _speedHistory.value = emptyList()
                     simulator = TrackSimulator(track, config)
                     // LINKED：把真实步频传感器接到模拟器上（startLoop 之前）
-                    if (config.pacingMode == com.ghostrun.core.sim.PacingMode.LINKED) {
-                        try {
-                            cadenceTracker?.stop()
-                        } catch (_: Throwable) {
-                        }
-                        cadenceTracker = null
-                        val hasPermission = ContextCompat.checkSelfPermission(
-                            this,
-                            Manifest.permission.ACTIVITY_RECOGNITION,
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (!hasPermission) {
-                            settingsStore.linkStatus = "NO_PERMISSION"
-                            android.util.Log.w(TAG, "linked: ACTIVITY_RECOGNITION not granted")
-                            if (!config.linkFallbackToConfig) {
-                                stopLoop(resetProgress = false)
-                                stopSelf()
-                                return START_NOT_STICKY
-                            }
-                            android.util.Log.w(TAG, "linked: fallback to config cadence (no permission)")
-                        } else {
-                            val tr = com.ghostrun.app.location.SensorCadenceTracker(
-                                this,
-                                handlerThread.looper,
-                                config.linkIdleTimeoutSec,
-                            )
-                            if (tr.start()) {
-                                cadenceTracker = tr
-                                simulator?.setCadenceProvider { cadenceTracker?.currentCadenceSpm() }
-                                settingsStore.linkStatus = "ACTIVE"
-                                android.util.Log.i(TAG, "linked: sensor active")
-                            } else if (!config.linkFallbackToConfig) {
-                                settingsStore.linkStatus = "NO_SENSOR"
-                                android.util.Log.w(TAG, "linked: no sensor & fallback off")
-                                stopLoop(resetProgress = false)
-                                stopSelf()
-                                return START_NOT_STICKY
-                            } else {
-                                settingsStore.linkStatus = "NO_SENSOR"
-                                android.util.Log.w(TAG, "linked: sensor unavailable, fallback to config cadence")
-                            }
-                        }
+                    if (!syncCadenceTracker()) {
+                        stopLoop(resetProgress = false)
+                        stopSelf()
+                        return
                     }
                     latestHeartRateBpm = simulator?.currentHeartRateBpm ?: 0
                     startedByUser = true
                     prefs.edit()
-                        .putString(KEY_TRACK_JSON, trackJson)
+                        // 必须用运行态独立键：KEY_TRACK_JSON 是路线库的「当前路线」，
+                        // 模拟中用户切换路线会把这里存的续跑路线覆盖掉，
+                        // 进程被杀后就会跑在另一条路线上。
+                        .putString(SettingsStore.KEY_SIM_TRACK_JSON, trackJson)
                         .putBoolean(KEY_RUNNING, true)
                         .putBoolean(KEY_PAUSED, false)
                         .apply()
@@ -268,7 +342,7 @@ class MockLocationService : Service() {
                 } catch (t: Throwable) {
                     android.util.Log.e(TAG, "failed to start simulation", t)
                     stopSelf()
-                    return START_NOT_STICKY
+                    return
                 }
             }
 
@@ -281,11 +355,13 @@ class MockLocationService : Service() {
                     android.util.Log.w(TAG, "refuse ACTION_RESUME: route recording is active")
                     stopLoop(resetProgress = false)
                     stopSelf()
-                    return START_NOT_STICKY
+                    return
                 }
                 if (providerManager?.isGpsReady != true) {
                     providerManager?.register()
                 }
+                // 续跑前同样作废「自然跑完」标记：否则本次停止会漏掉进度复位。
+                finishedNaturally = false
                 resumeLoop()
             }
 
@@ -293,11 +369,9 @@ class MockLocationService : Service() {
                 // 统一收尾：停引擎 + unregister(gps+network) + 落盘复位 + 停 WiFi 策略
                 shutdownInternal()
                 stopSelf()
-                return START_NOT_STICKY
+                return
             }
         }
-        // 兜底：所有分支已自足，末尾不再返回 START_STICKY（AGENTS §5）
-        return START_NOT_STICKY
     }
 
     /**
@@ -309,7 +383,9 @@ class MockLocationService : Service() {
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         android.util.Log.i(TAG, "onTaskRemoved: shutting down and unregistering test providers")
-        shutdownInternal()
+        // 收尾必须与 tick 串行：主线程直接改 simulator / providerManager 会和正在跑的
+        // tick 撞车，表现为用已 unregister 的 provider 继续注入。
+        runOnEngineBlocking { shutdownInternal() }
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Throwable) {
@@ -348,6 +424,14 @@ class MockLocationService : Service() {
         }
         if (wasRunning) {
             android.util.Log.i(TAG, "system restart: resuming simulation loop")
+            // 进程被杀后 cadenceTracker 已经没了：LINKED 模式下必须重新接上传感器，
+            // 否则续跑会静默退回「按配置步频」而不是跟随真实跑步。
+            if (!syncCadenceTracker()) {
+                android.util.Log.w(TAG, "system restart: linked sensor unavailable, stopping")
+                releaseProvider()
+                stopSelf()
+                return START_NOT_STICKY
+            }
             running = false
             paused = false
             lastTickAt = 0L
@@ -404,13 +488,15 @@ class MockLocationService : Service() {
      *   实际根本没注入，属于**静默失效**。
      * - 注销成功也要告知，否则用户不确定真实 GPS 是否恢复（#26 的核心痛点）。
      *
-     * 必须在主线程调用（Service 的 onCreate / shutdownInternal 都在主线程）。
+     * 现在 onCreate 的注册与命令处理都在引擎线程上执行，Toast 必须投回主线程。
      */
     private fun showProviderToast(message: String) {
-        try {
-            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
-        } catch (t: Throwable) {
-            android.util.Log.w(TAG, "show provider toast failed", t)
+        mainHandler.post {
+            try {
+                android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
+            } catch (t: Throwable) {
+                android.util.Log.w(TAG, "show provider toast failed", t)
+            }
         }
     }
 
@@ -426,8 +512,26 @@ class MockLocationService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        // 统一收尾（幂等）：停引擎 + unregister(gps+network) + 落盘复位 + 还原 WiFi
-        shutdownInternal()
+        runOnEngineBlocking {
+            if (!finishedNaturally) {
+                // 统一收尾（幂等）：停引擎 + unregister(gps+network) + 落盘复位 + 还原 WiFi
+                shutdownInternal()
+            } else {
+                // 自然跑完：进度快照必须保留（shutdownInternal 的 stopLoop(resetProgress=true)
+                // 会把里程/步数清零），这里只兜底确保资源全部交还。
+                releaseProvider()
+                try {
+                    cadenceTracker?.stop()
+                } catch (_: Throwable) {
+                }
+                cadenceTracker = null
+                try {
+                    WifiRootController.restore(this)
+                } catch (_: Throwable) {
+                }
+                appliedWifiMode = null
+            }
+        }
         // 服务没了，岛也不该继续挂在前台（cancel 对不存在的通知是 no-op）
         cancelIslandIfAlone()
         releaseWakeLock()
@@ -447,7 +551,14 @@ class MockLocationService : Service() {
         } else {
             base.pacingMode
         }
-        val maxSpeed = intent.getDoubleExtra(EXTRA_MAX_SPEED, base.maxSpeedMps)
+        // Intent 是外部输入，maxSpeed 没有任何钳制：越界值会让 SimulationConfig 的
+        // require 抛异常（0 或 0.1..12 之外），整个 ACTION_START 直接崩。
+        val rawMaxSpeed = intent.getDoubleExtra(EXTRA_MAX_SPEED, base.maxSpeedMps)
+        val maxSpeed = if (rawMaxSpeed.isFinite() && (rawMaxSpeed == 0.0 || rawMaxSpeed in 0.1..12.0)) {
+            rawMaxSpeed
+        } else {
+            base.maxSpeedMps
+        }
         val loops = intent.getIntExtra(EXTRA_LOOPS, base.loopCount).coerceAtLeast(1)
         val gnssJitter = intent.getDoubleExtra(EXTRA_GNSS_JITTER, base.gnssSatelliteJitterRatio).coerceIn(0.0, 1.0)
         val pathJitter = intent.getDoubleExtra(EXTRA_PATH_JITTER, base.pathJitterMeters).coerceAtLeast(0.0)
@@ -479,8 +590,10 @@ class MockLocationService : Service() {
             altitudeJitterMeters = altJitter,
             heartRateProfile = hrProfile,
             heartRateJitterScale = hrJitterScale,
-            linkRatio = intent.getDoubleExtra(EXTRA_LINK_RATIO, base.linkRatio),
-            linkIdleTimeoutSec = intent.getDoubleExtra(EXTRA_LINK_IDLE_TIMEOUT_SEC, base.linkIdleTimeoutSec),
+            linkRatio = intent.getDoubleExtra(EXTRA_LINK_RATIO, base.linkRatio)
+                .takeIf { it.isFinite() }?.coerceIn(0.5, 3.0) ?: base.linkRatio,
+            linkIdleTimeoutSec = intent.getDoubleExtra(EXTRA_LINK_IDLE_TIMEOUT_SEC, base.linkIdleTimeoutSec)
+                .takeIf { it.isFinite() }?.coerceIn(1.0, 10.0) ?: base.linkIdleTimeoutSec,
             linkFallbackToConfig = intent.getBooleanExtra(EXTRA_LINK_FALLBACK, base.linkFallbackToConfig),
         )
     }
@@ -505,8 +618,9 @@ class MockLocationService : Service() {
         appliedWifiMode = wifiBlockMode
         try {
             if (wifiBlockMode == WifiBlockMode.SYSTEM_OFF) {
-                val ok = WifiRootController.disable(this)
-                android.util.Log.i(TAG, "applyWifiPolicy SYSTEM_OFF disable=" + ok)
+                // 异步执行（su 要等 root 授权弹窗），结果只写日志
+                WifiRootController.disable(this)
+                android.util.Log.i(TAG, "applyWifiPolicy SYSTEM_OFF disable requested")
             } else {
                 WifiRootController.restore(this)
                 android.util.Log.i(TAG, "applyWifiPolicy " + wifiBlockMode + " -> restore")
@@ -525,7 +639,9 @@ class MockLocationService : Service() {
         lastIslandUpdateAt = 0L
         updateNotification(runningText())
         pushIsland()
-        handler.post(tickRunnable)
+        // 递增代次：之前排队的 tick 全部作废，只留这一条链
+        tickToken++
+        postTick(tickToken, 0L)
         publishProgress()
     }
 
@@ -535,12 +651,15 @@ class MockLocationService : Service() {
         paused = true
         lastTickAt = 0L
         latestSpeedMps = 0.0
-        handler.removeCallbacks(tickRunnable)
+        tickToken++
+        handler.removeCallbacksAndMessages(null)
         lastGlobalWriteAt = 0L
         saveProgress()
         prefs.edit()
             .putBoolean(KEY_RUNNING, false)
             .putBoolean(KEY_PAUSED, true)
+            // 暂停期间没有注入，实时速度必须归零：留旧值会让模块以为还在移动。
+            .putFloat(SettingsStore.KEY_LIVE_SPEED, 0f)
             .apply()
         updateNotification(pausedText())
         pushIsland()
@@ -572,14 +691,17 @@ class MockLocationService : Service() {
         lastTickAt = 0L
         _currentLocation.value = null
         clearFrameState()
-        handler.removeCallbacks(tickRunnable)
+        tickToken++
+        handler.removeCallbacksAndMessages(null)
         if (resetProgress) {
             simulator = null
             _speedHistory.value = emptyList()
             prefs.edit()
                 .putFloat(KEY_DISTANCE, 0f)
                 .putLong(KEY_STEPS, 0L)
-                .putFloat(KEY_CADENCE, 0f)
+                .putFloat(SettingsStore.KEY_LIVE_CADENCE, 0f)
+                .putFloat(SettingsStore.KEY_SIM_DISTANCE_IN_LOOP, 0f)
+                .putInt(SettingsStore.KEY_SIM_LOOP_INDEX, 0)
                 .putLong(KEY_ELAPSED_MS, 0L)
                 .putInt(KEY_HEART_RATE, 0)
                 .putFloat(KEY_HR_CORE, 0f)
@@ -645,15 +767,30 @@ class MockLocationService : Service() {
         sendBroadcast(intent)
     }
 
-    private val tickRunnable = object : Runnable {
-        override fun run() {
-            if (!running) return
-            if (RouteRecordingService.isServiceActive.value) {
-                android.util.Log.w(TAG, "route recording active, stopping mock tick loop")
-                stopLoop(resetProgress = false)
-                return
-            }
-            val sim = simulator ?: return
+    /**
+     * 模拟循环的「代次」：每次 startLoop / stopLoop / pauseLoop 递增。
+     *
+     * 以前 tick 是单例 Runnable，stopLoop 只能 removeCallbacks——正在执行的那一次
+     * 拦不住，它跑完又会 postDelayed 自己；此时 startLoop 再 post 一条，
+     * 就有两条 tick 链同时跑（注入频率翻倍、速度系统性偏快）。带上代次后，
+     * 旧链的每一步都会因为代次不匹配而自行退出。
+     */
+    @Volatile
+    private var tickToken = 0
+
+    private fun postTick(token: Int, delayMs: Long) {
+        handler.postDelayed({ tickBody(token) }, delayMs)
+    }
+
+    private fun tickBody(token: Int) {
+        if (token != tickToken) return
+        if (!running) return
+        if (RouteRecordingService.isServiceActive.value) {
+            android.util.Log.w(TAG, "route recording active, stopping mock tick loop")
+            stopLoop(resetProgress = false)
+            return
+        }
+        val sim = simulator ?: return
 
             // 用真实时间差推进：postDelayed 的累计漂移会让「标称 1s 一帧」
             // 实际变成 1.0x s，注入速度就系统性低于配置值。
@@ -709,26 +846,62 @@ class MockLocationService : Service() {
             }
 
             if (frame.finished) {
+                // 路线自然跑完：必须完整收尾。
+                // 以前这里只 releaseProvider() 就 return，导致：
+                //   - SYSTEM_OFF 策略下整机 WiFi 永久停在关闭状态（用户以为断网了）；
+                //   - cadenceTracker 还在监听传感器、WakeLock 还在持有 → 后台永久耗电；
+                //   - 服务不 stopSelf()，前台通知一直挂着。
+                finishedNaturally = true
                 running = false
                 paused = false
+                startedByUser = false
                 lastTickAt = 0L
+                latestSpeedMps = 0.0
                 _currentLocation.value = null
                 clearFrameState()
+
+                // 停真实步频追踪
+                try {
+                    cadenceTracker?.stop()
+                } catch (_: Throwable) {
+                }
+                cadenceTracker = null
+
                 // 跑完必须交还定位：否则 mock provider 会继续挡着真实 GPS，
                 // 直到用户手动「停止」。下次 ACTION_START 会按需重新 register。
                 releaseProvider()
+
+                // 还原 WiFi，避免用户被留在断网状态
+                try {
+                    WifiRootController.restore(this)
+                } catch (_: Throwable) {
+                }
+                appliedWifiMode = null
+                try {
+                    settingsStore.linkStatus = "OFF"
+                } catch (_: Throwable) {
+                }
+
                 updateNotification("已完成")
                 cancelIslandIfAlone()
                 lastGlobalWriteAt = 0L
                 saveProgress()
                 publishProgress()
                 broadcastState()
+
+                // 资源全部交还后结束服务：finishedNaturally 已置位，
+                // onDestroy() 会走「只释放、不清零进度」分支，保住最终里程/步数。
+                releaseWakeLock()
+                try {
+                    stopForeground(STOP_FOREGROUND_DETACH)
+                } catch (_: Throwable) {
+                }
+                stopSelf()
                 return
             }
 
             saveProgressThrottled()
-            handler.postDelayed(this, config.tickMillis)
-        }
+            postTick(token, config.tickMillis)
     }
 
     /**
@@ -797,6 +970,10 @@ class MockLocationService : Service() {
                 .putFloat(SettingsStore.KEY_FRAME_ACCURACY, frame.gnss.accuracyMeters.toFloat())
                 .putInt(SettingsStore.KEY_FRAME_SIGNAL_QUALITY, frame.gnss.signalQuality)
                 .putBoolean(SettingsStore.KEY_FRAME_FIXED, frame.gnss.fixed)
+                // 实时速度走独立键：StepProvider 要的是「这一帧真实注入的速度」，
+                // 读 KEY_SPEED（用户配置的目标速度）会让 CADENCE / LINKED / 限速态下
+                // 模块拿到的速度与 Location.speed 不一致。
+                .putFloat(SettingsStore.KEY_LIVE_SPEED, frame.speedMps.toFloat())
                 .apply()
         } catch (t: Throwable) {
             android.util.Log.w(TAG, "publish frame state failed", t)
@@ -823,6 +1000,7 @@ class MockLocationService : Service() {
                 .remove(SettingsStore.KEY_FRAME_ACCURACY)
                 .remove(SettingsStore.KEY_FRAME_SIGNAL_QUALITY)
                 .remove(SettingsStore.KEY_FRAME_FIXED)
+                .remove(SettingsStore.KEY_LIVE_SPEED)
                 .apply()
         } catch (_: Throwable) {
         }
@@ -855,25 +1033,100 @@ class MockLocationService : Service() {
         )
     }
 
+    /**
+     * 按当前 [config] 的配速模式启停真实步频传感器。
+     *
+     * 必须在 ACTION_START / ACTION_UPDATE_CONFIG / 系统重启恢复三条路径都调用：
+     * 以前只有 ACTION_START 会接传感器，运行中把配速模式切到 LINKED 时传感器不会启动、
+     * 切走时也不会释放——用户看到「已开启联动」但步频完全不跟随真实跑步。
+     *
+     * @return false 表示需要停止模拟（传感器不可用且用户关闭了回退）。
+     */
+    private fun syncCadenceTracker(): Boolean {
+        if (config.pacingMode != com.ghostrun.core.sim.PacingMode.LINKED) {
+            // 切走 LINKED：必须停掉传感器并解除 provider，否则模拟器继续按真实步频跑。
+            try {
+                cadenceTracker?.stop()
+            } catch (_: Throwable) {
+            }
+            cadenceTracker = null
+            simulator?.setCadenceProvider(null)
+            settingsStore.linkStatus = "OFF"
+            return true
+        }
+
+        // 已经在跑且传感器可用：只重新接上 provider，不重建（避免重新注册监听器丢步数）。
+        if (cadenceTracker?.sensorAvailable == true) {
+            simulator?.setCadenceProvider { cadenceTracker?.currentCadenceSpm() }
+            settingsStore.linkStatus = "ACTIVE"
+            return true
+        }
+
+        try {
+            cadenceTracker?.stop()
+        } catch (_: Throwable) {
+        }
+        cadenceTracker = null
+
+        val hasPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACTIVITY_RECOGNITION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPermission) {
+            settingsStore.linkStatus = "NO_PERMISSION"
+            android.util.Log.w(TAG, "linked: ACTIVITY_RECOGNITION not granted")
+            simulator?.setCadenceProvider(null)
+            return config.linkFallbackToConfig
+        }
+
+        val tr = com.ghostrun.app.location.SensorCadenceTracker(
+            this,
+            handlerThread.looper,
+            config.linkIdleTimeoutSec,
+        )
+        return if (tr.start()) {
+            cadenceTracker = tr
+            simulator?.setCadenceProvider { cadenceTracker?.currentCadenceSpm() }
+            settingsStore.linkStatus = "ACTIVE"
+            android.util.Log.i(TAG, "linked: sensor active")
+            true
+        } else {
+            settingsStore.linkStatus = "NO_SENSOR"
+            android.util.Log.w(TAG, "linked: sensor unavailable")
+            simulator?.setCadenceProvider(null)
+            config.linkFallbackToConfig
+        }
+    }
+
     private fun restoreOrLoadConfig() {
+        // 升级用户的老 prefs 里续跑路线/实时步频还在旧键上，先搬过来再读，否则会丢续跑路线。
+        settingsStore.migrateRuntimeKeysIfNeeded()
         config = settingsStore.toSimulationConfig()
 
         // 进度恢复：如果上次有未完成的模拟，恢复它
-        val trackJson = prefs.getString(KEY_TRACK_JSON, null)
+        val trackJson = prefs.getString(SettingsStore.KEY_SIM_TRACK_JSON, null)
         val distance = prefs.getFloat(KEY_DISTANCE, 0f).toDouble()
         val steps = prefs.getLong(KEY_STEPS, 0L)
         if (!trackJson.isNullOrBlank() && distance > 0) {
             try {
                 val track = com.ghostrun.core.io.TrackJsonCodec.decode(trackJson)
                 if (track.isUsable()) {
+                    // 续跑必须重放路线自带参数：ACTION_START 时套用过的 TrackProfile
+                    // 只存在于内存里的 config，进程被杀后 config 会被全局设置重建。
+                    // 不重放的话，续跑会退回用户全局配速，与被杀之前的行为不一致。
+                    track.profile?.let { profile -> config = profile.applyTo(config) }
                     simulator = TrackSimulator(track, config)
-                    // 恢复进度（含心率惯性状态）
+                    // 恢复进度（含心率惯性状态）。
+                    // distanceInLoop / loopIndex 必须一起恢复：以前漏了这两项，
+                    // 重启后 totalDistance 还在、圈内位置却归零 → 注入点瞬移回路线起点。
                     simulator?.restore(
                         com.ghostrun.core.sim.SimSnapshot(
+                            distanceInLoop = prefs.getFloat(SettingsStore.KEY_SIM_DISTANCE_IN_LOOP, 0f).toDouble(),
+                            loopIndex = prefs.getInt(SettingsStore.KEY_SIM_LOOP_INDEX, 0),
                             totalDistanceMeters = distance,
                             stepCount = steps,
                             elapsedMillis = prefs.getLong(KEY_ELAPSED_MS, 0L),
-                            cadenceSpm = prefs.getFloat(KEY_CADENCE, 0f).toDouble(),
+                            cadenceSpm = prefs.getFloat(SettingsStore.KEY_LIVE_CADENCE, 0f).toDouble(),
                             heartRateCoreBpm = prefs.getFloat(KEY_HR_CORE, 0f).toDouble(),
                             heartRateDriftBpm = prefs.getFloat(KEY_HR_DRIFT, 0f).toDouble(),
                             heartRateActiveSeconds = prefs.getFloat(KEY_HR_ACTIVE_SEC, 0f).toDouble(),
@@ -903,15 +1156,23 @@ class MockLocationService : Service() {
             prefs.edit()
                 .putFloat(KEY_DISTANCE, snap.totalDistanceMeters.toFloat())
                 .putLong(KEY_STEPS, snap.stepCount)
-                .putFloat(KEY_CADENCE, snap.cadenceSpm.toFloat())
+                // 实时步频走独立键：和用户配置的基准步频（SettingsStore.KEY_CADENCE）共用
+                // 会把配置静默改写成实时值，正常停止时还会被写成 0。
+                .putFloat(SettingsStore.KEY_LIVE_CADENCE, snap.cadenceSpm.toFloat())
+                .putFloat(SettingsStore.KEY_SIM_DISTANCE_IN_LOOP, snap.distanceInLoop.toFloat())
+                .putInt(SettingsStore.KEY_SIM_LOOP_INDEX, snap.loopIndex)
+                // 模块靠这个判断状态是否还活着：服务被杀后 prefs 里的 running 会一直是 true
+                .putLong(SettingsStore.KEY_SIM_UPDATED_AT, System.currentTimeMillis())
                 .putLong(KEY_ELAPSED_MS, snap.elapsedMillis)
                 .putInt(KEY_HEART_RATE, latestHeartRateBpm)
                 .putFloat(KEY_HR_CORE, snap.heartRateCoreBpm.toFloat())
                 .putFloat(KEY_HR_DRIFT, snap.heartRateDriftBpm.toFloat())
                 .putFloat(KEY_HR_ACTIVE_SEC, snap.heartRateActiveSeconds.toFloat())
-                .putFloat(KEY_SPEED, config.targetSpeedMps.toFloat())
-                .putFloat(KEY_MAX_SPEED, config.maxSpeedMps.toFloat())
-                .putInt(KEY_LOOPS, config.loopCount)
+                // 绝不回写 KEY_SPEED / KEY_MAX_SPEED / KEY_LOOPS：这三个是**用户设置**键，
+                // 而 config 可能已套用单条路线的 TrackProfile（ACTION_START 时
+                // track.profile?.applyTo(config)）。回写会把路线自带参数持久化成
+                // 用户的全局设置——跑完一条带 profile 的路线，用户的默认配速/限速/圈数
+                // 就被静默篡改，而且再也改不回来（除非用户手动发现并改回去）。
                 .putBoolean(KEY_RUNNING, running)
                 .putBoolean(KEY_PAUSED, paused)
                 .apply()
@@ -1337,10 +1598,11 @@ class MockLocationService : Service() {
         private const val KEY_SPEED = "speed"
         private const val KEY_MAX_SPEED = "max_speed"
         private const val KEY_LOOPS = "loops"
-        private const val KEY_TRACK_JSON = "track_json"
+        // 注意：续跑路线用 SettingsStore.KEY_SIM_TRACK_JSON，实时步频用
+        // SettingsStore.KEY_LIVE_CADENCE —— 都不能再写回同名的用户设置键
+        // （"track_json" / "cadence"），否则会覆盖路线库与基准步频。
         private const val KEY_DISTANCE = "distance"
         private const val KEY_STEPS = "steps"
-        private const val KEY_CADENCE = "cadence"
         private const val KEY_RUNNING = "running"
         const val KEY_PAUSED = "paused"
         private const val KEY_HEART_RATE = "heart_rate"

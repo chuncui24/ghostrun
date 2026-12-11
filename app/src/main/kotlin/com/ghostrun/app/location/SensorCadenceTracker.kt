@@ -46,6 +46,8 @@ class SensorCadenceTracker(
 
     /** STEP_COUNTER 首个事件只记基线（累计值是开机以来的总数，不能当增量）。 */
     private var counterLastTotal = 0L
+    /** 上一个 STEP_COUNTER 事件的时刻，用来把批量步数摊开而不是全堆在同一时刻。 */
+    private var counterLastTimeMs = 0L
     private var counterPrimed = false
 
     /** 传感器是否注册成功；start() 成功后为 true。 */
@@ -63,13 +65,34 @@ class SensorCadenceTracker(
                         if (!counterPrimed) {
                             counterPrimed = true
                             counterLastTotal = total
+                            counterLastTimeMs = now
                             return
                         }
                         val delta = total - counterLastTotal
+                        val prevTime = counterLastTimeMs
                         counterLastTotal = total
+                        counterLastTimeMs = now
                         // 传感器重置（重启/清零）时 delta < 0，只重设基线不补步
                         if (delta > 0) {
-                            repeat(delta.toInt()) { stepTimestamps.addLast(now) }
+                            // 单次批量必须封顶：传感器故障或长时间批量上报时 delta 可能是
+                            // 十万级，repeat(delta) 会直接 OOM。正常 SENSOR_DELAY_NORMAL
+                            // 下一个事件只有 0~2 步。
+                            val clamped = delta.coerceAtMost(MAX_BATCH_STEPS)
+                            if (clamped < delta) {
+                                Log.w(
+                                    TAG,
+                                    "STEP_COUNTER batch clamped: delta=$delta -> $clamped " +
+                                        "（丢弃 ${delta - clamped} 步，防 OOM）",
+                                )
+                            }
+                            // 把这批步数均匀摊在 (prevTime, now] 内。全部记成 now 会让
+                            // 首秒的跨度趋近 0，步频算出来直接顶到上限 300 spm。
+                            val spanStart = maxOf(prevTime, now - WINDOW_MS)
+                            val span = (now - spanStart).coerceAtLeast(1L)
+                            val n = clamped.toInt()
+                            for (i in 1..n) {
+                                stepTimestamps.addLast(spanStart + span * i / n)
+                            }
                         }
                     }
                 }
@@ -190,5 +213,13 @@ class SensorCadenceTracker(
 
         /** 步时间戳滑动窗口：5 秒。 */
         private const val WINDOW_MS = 5000L
+
+        /**
+         * 单次 STEP_COUNTER 批量上报的步数上限。
+         *
+         * 正常 SENSOR_DELAY_NORMAL 下每事件 0~2 步；超过这个数说明传感器故障或长时间
+         * 批量上报。不封顶的话 repeat(delta) 会在十万级 delta 时直接 OOM。
+         */
+        private const val MAX_BATCH_STEPS = 50L
     }
 }

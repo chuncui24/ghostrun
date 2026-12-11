@@ -26,13 +26,13 @@
 
 ## 特点
 
-- **路线可编排** — Windows / Linux 桌面启动器里的高德底图编辑器：拖点画线、途经点、闭环、多路线库；注入用 WGS-84、显示用 GCJ-02，转换只在 `core` 一处实现。
-- **步频是真的** — 模拟运行时以 40 Hz 分发合成运动事件，按步频节拍产出 `STEP_COUNTER` / `STEP_DETECTOR` 与加速度；LSPosed 模块直接注入目标进程，不依赖假传感器。
-- **心率有模型** — Health Connect 心率按「静息 / 稳态 / 爬升 / 恢复」生理模型拟合，带漂移上限与微扰，不是一条死值。
-- **不断线** — 前台服务 + 墓碑恢复让模拟持续；GNSS 引擎带卫星数、横向与海拔抖动，路线跑完可自动续圈（无限跑）。
-- **三套皮肤** — Miuix（HyperOS 4 风格，默认）/ MD3E（Material 3 Expressive）/ COUI（ColorOS 17，基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit) 17），设置里即时切换，偏好保留到下次启动。
-- **HyperOS 4 适配** — 实况通知（进度 + 暂停 / 停止）、省电策略 / 自启动 / 后台弹出页面的跳转引导、最近任务隐身。
-- **纯本地** — 路线、配置、日志默认都留在本机；只有地图与搜索走网络，不需要账号。
+- **路线可编排** — 电脑端（Windows / Linux）提供高德地图编辑器：支持拖点画线、添加途经点、一键闭环、管理多条路线；内部自动处理地图坐标纠偏（WGS-84 与 GCJ-02 转换），不用手动折腾。
+- **步频更真实** — 模拟跑步时按设定的步频实时生成步数与运动加速度，直接作用于目标应用（通过 LSPosed 模块），不依赖假传感器，数据更自然。
+- **心率会波动** — 模拟心率会按照「静息 → 起步爬升 → 稳态跑步 → 跑后恢复」的真实生理曲线变化，并带有轻微自然波动，而不是一条死板的直线。
+- **后台不断线** — 通过前台保活与异常恢复机制确保持续运行；同时模拟真实的卫星信号（卫星数、定位与海拔微幅抖动），路线跑完后支持自动续圈（无限循环跑）。
+- **三套皮肤** — 内置小米 HyperOS 4 风格（默认）、Material 3 风格、OPPO ColorOS 17 风格，可在设置里随时切换并自动保存。
+- **HyperOS 4 深度适配** — 支持实况通知（直接看进度、暂停/停止）、一键跳转省电策略/自启动/后台弹出界面设置，以及从最近任务隐藏（`excludeFromRecents`，运行期即时生效）。
+- **数据纯本地** — 路线、设置和日志默认只保存在你自己的设备里；除加载地图和搜索地点外不联网，无需注册账号。
 
 ## 获取
 
@@ -163,7 +163,7 @@ make editor-linux          # 打 app-image：editor/build/jpackage/GhostRunEdito
 |---|---|---|---|
 | `core` | 纯 JVM Kotlin | 几何、WGS-84 / GCJ-02 转换、路线与 `TrackLibrary`、GNSS 模拟、心率模型、JSON 编解码 | 以源码为准 |
 | `editor` | JVM + 浏览器前端 | 本地 HTTP 服务 + 高德 JS 底图编辑器，jpackage 打包（Windows / Linux） | 以源码为准 |
-| `app` | Android / Compose | 三套皮肤、前台模拟服务、LSPosed 模块（Health Connect 心率、StepProvider 步频）、OOBE 与权限引导 | 0（依赖真机） |
+| `app` | Android / Compose | 三套皮肤、前台模拟服务、LSPosed 模块（Health Connect 心率、StepProvider 步频）、OOBE 与权限引导 | `:app:testDebugUnitTest`（纯 JVM 部分） |
 
 > 测试数量唯一真源是源码，不要抄历史数字。核对：`grep -rc "@Test" core/src/test editor/src/test | awk -F: '{s+=$2} END {print s}'`；新测试类须登记到对应 `build.gradle.kts` 的 `manualTest args(...)`，否则不跑也不报错。
 
@@ -173,7 +173,6 @@ make editor-linux          # 打 app-image：editor/build/jpackage/GhostRunEdito
 |---|---|---|
 | `AMAP_WEB_KEY` | 编辑器底图 / Android WebView 地图 | Web 端（JS API）Key；桌面可写 `local.properties` 或启动器设置，Android 在 App 内导入 |
 | `AMAP_WEB_SECURITY_CODE` | 编辑器底图 / Android WebView 地图 | JS API v2.0 安全密钥，存储位置同上 |
-| `AMAP_KEY` | —（历史遗留） | 原生 Android SDK Key，代码已不读；CI 仍会注入但与构建无关，无需配置 |
 
 地图走 WebView JS API，**不绑包名 + SHA1**；安全边界是控制台域名白名单 + 配额。
 
@@ -216,6 +215,6 @@ make editor-linux          # 打 app-image：editor/build/jpackage/GhostRunEdito
 
 - 本项目自有源码采用 **[GPL-3.0](./LICENSE)**；修改版与分发版需保留同样的许可与来源说明。
 - 来源：[Acooldog/fuckschoolrun](https://github.com/Acooldog/fuckschoolrun)（`f0d82ef`）→ [ZCShou/GoGoGo](https://github.com/ZCShou/GoGoGo)；上游源码未放入本仓库，需要时自行 clone。
-- 第三方组件保留各自许可：Miuix、[COUI-Kit](https://github.com/ItosEO/COUI-Kit)（MPL-2.0）、[LSPosed](https://github.com/LSPosed/LSPosed)、[libxposed/api](https://github.com/libxposed/api)、[libxposed/service](https://github.com/libxposed/service)、高德地图 SDK。
+- 第三方组件保留各自许可：Miuix、[COUI-Kit](https://github.com/ItosEO/COUI-Kit)（MPL-2.0）、[LSPosed](https://github.com/LSPosed/LSPosed)、[libxposed/api](https://github.com/libxposed/api)、[libxposed/service](https://github.com/libxposed/service)、高德地图 JS API（WebView 内加载，非原生 SDK 依赖）。
 - 名称与标识：ColorOS 归 OPPO，HyperOS 归小米，Material 3 归 Google，高德归高德软件所有；本项目与上述公司无隶属、授权或背书关系。
 - 免责声明见文首；使用即表示你已阅读并同意自行承担全部后果。

@@ -6,6 +6,7 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
+import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.xposed.ScopeTargets
 
@@ -69,8 +70,12 @@ class StepProvider : ContentProvider() {
                 val running = prefs.getBoolean(SettingsStore.KEY_RUNNING, false)
                 val paused = prefs.getBoolean(SettingsStore.KEY_PAUSED, false)
                 val steps = prefs.getLong(SettingsStore.KEY_STEPS, 0L)
-                val cadence = prefs.getFloat(SettingsStore.KEY_CADENCE, 172f)
-                val speed = prefs.getFloat(SettingsStore.KEY_SPEED, 2.8f)
+                // 实时步频走运行态键；KEY_CADENCE 是用户配置的基准步频，不能拿来当实时值
+                val cadence = prefs.getFloat(SettingsStore.KEY_LIVE_CADENCE, 0f)
+                // 实时速度走运行态键：KEY_SPEED 是用户配置的目标速度，
+                // CADENCE / LINKED / 限速态下与实际注入的 Location.speed 不一致，
+                // 模块据此合成的 $GPRMC 速度也就跟着错。
+                val speed = if (running) prefs.getFloat(SettingsStore.KEY_LIVE_SPEED, 0f) else 0f
                 val heartRate = prefs.getInt(SettingsStore.KEY_HEART_RATE, 0)
 
                 bundle.putBoolean("running", running)
@@ -82,6 +87,9 @@ class StepProvider : ContentProvider() {
                 bundle.putString("hr_strategy", store.heartRateStrategy.name)
                 bundle.putString("hr_profile", store.heartRateProfile.name)
                 bundle.putString("wifi_block", store.wifiBlockMode.name)
+                // 状态最后刷新时刻：GhostRun 进程活着但服务被杀时，prefs 里的 running 会
+                // 一直是 true，模块据此把过期状态按「已停止」处理，避免幽灵模拟。
+                bundle.putLong("updated_at", prefs.getLong(SettingsStore.KEY_SIM_UPDATED_AT, 0L))
 
                 // #75：目标 App 的 GNSS/罗盘伪装需要和注入 Location 同一帧的数据。
                 // 坐标用 long 位模式传（Bundle 的 getFloat 会让 39°N 附近产生 ~1m 误差）。
@@ -124,7 +132,8 @@ class StepProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 
     companion object {
-        const val AUTHORITY = "com.ghostrun.app.step_provider"
+        // 不能用 const：BuildConfig.APPLICATION_ID 不是编译期常量。
+        val AUTHORITY: String = BuildConfig.APPLICATION_ID + ".step_provider"
         val CONTENT_URI: Uri = Uri.parse("content://$AUTHORITY")
         const val METHOD_GET_SIM_STATE = "get_sim_state"
 

@@ -35,7 +35,9 @@ object NmeaGenerator {
     ): List<String> {
         val out = ArrayList<String>(8)
         out.add(gga(latitude, longitude, altitudeMeters, satellites, hdop, signalQuality, timeMillis))
-        out.add(rmc(latitude, longitude, speedMps, bearingDeg, timeMillis))
+        // 没有卫星 / 信号质量为 0 时 RMC 必须写 V（无效），否则等于谎报定位已锁定。
+        val hasFix = satellites > 0 && signalQuality > 0
+        out.add(rmc(latitude, longitude, speedMps, bearingDeg, timeMillis, valid = hasFix))
         val gpsSats = sats.filter { it.constellationType == GnssSynthesis.CONSTELLATION_GPS }
         if (gpsSats.isNotEmpty()) {
             out.add(gsa(hdop, gpsSats))
@@ -78,6 +80,8 @@ object NmeaGenerator {
         speedMps: Double,
         bearingDeg: Double,
         timeMillis: Long,
+        /** 定位是否有效。false 时状态位写 V（无效），供 messages() 按卫星状态传入。 */
+        valid: Boolean = true,
     ): String {
         val time = utc(timeMillis)
         val knots = speedMps.coerceAtLeast(0.0) * 1.943844
@@ -85,7 +89,9 @@ object NmeaGenerator {
         val body = buildString {
             append("GPRMC,")
             append(time.hhmmss).append('.').append(time.centis)
-            append(",A,")
+            // 没有卫星时还写 A（有效）等于谎报定位已锁定，目标 App 会按有效帧处理
+            // 一条根本没解算出来的位置。
+            append(if (valid) ",A," else ",V,")
             append(formatLatitude(latitude)).append(',').append(if (latitude >= 0) "N" else "S")
             append(',').append(formatLongitude(longitude)).append(',').append(if (longitude >= 0) "E" else "W")
             append(',').append(String.format(Locale.US, "%.2f", knots))
@@ -170,8 +176,15 @@ object NmeaGenerator {
 
     private fun formatAngle(value: Double, degreeDigits: Int): String {
         val absValue = kotlin.math.abs(value)
-        val degrees = absValue.toInt()
-        val minutes = (absValue - degrees) * 60.0
+        var degrees = absValue.toInt()
+        // 分位先按 4 位小数四舍五入再判断进位：直接截断会让 59.99996 输出成 59.9999
+        // （合法），但反过来 59.99996 截断成 59.9999 看似没事，真正的问题是进位——
+        // 不先四舍五入就判断不进位，会输出「度=59、分=60.0000」这种非法 NMEA。
+        var minutes = Math.round((absValue - degrees) * 60.0 * 10000.0) / 10000.0
+        if (minutes >= 60.0) {
+            degrees += 1
+            minutes = 0.0
+        }
         return String.format(Locale.US, "%0${degreeDigits}d%07.4f", degrees, minutes)
     }
 

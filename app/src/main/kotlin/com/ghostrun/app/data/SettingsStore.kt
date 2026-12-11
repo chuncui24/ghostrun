@@ -130,9 +130,22 @@ class SettingsStore(context: Context) {
             prefs.edit().putInt(KEY_LOOPS, value.coerceAtLeast(1)).apply()
         }
 
-    /** 最大速度上限，m/s；未设置时默认开启 5.0 m/s，0 = 不限。 */
+    /**
+     * 最大速度上限，m/s；未设置时默认开启 5.0 m/s，0 = 不限。
+     *
+     * 读盘必须钳制：`SimulationConfig` 对这个字段有 `require`（0 或 0.1..12），
+     * 而 `MainViewModel` 在构造时就调 [toSimulationConfig]——一份 `max_speed=0.05`
+     * 的备份（或手改过的值）会让 App 每次启动都崩，且界面出不来、无法自愈。
+     */
     var maxSpeedMps: Float
-        get() = if (prefs.contains(KEY_MAX_SPEED)) prefs.getFloat(KEY_MAX_SPEED, DEFAULT_MAX_SPEED_MPS) else DEFAULT_MAX_SPEED_MPS
+        get() {
+            val raw = if (prefs.contains(KEY_MAX_SPEED)) {
+                prefs.getFloat(KEY_MAX_SPEED, DEFAULT_MAX_SPEED_MPS)
+            } else {
+                DEFAULT_MAX_SPEED_MPS
+            }
+            return if (raw == 0f || raw in MIN_MAX_SPEED_MPS..MAX_MAX_SPEED_MPS) raw else DEFAULT_MAX_SPEED_MPS
+        }
         set(value) {
             val editor = prefs.edit().putFloat(KEY_MAX_SPEED, value)
             if (value > 0f) {
@@ -392,23 +405,41 @@ class SettingsStore(context: Context) {
     /**
      * 组装一份 [SimulationConfig]，与 [com.ghostrun.app.service.MockLocationService] 共用同一份持久化字段。
      */
+    /**
+     * 把 Float 安全转成 Double：NaN / Infinity 回落到默认值。
+     *
+     * 必须单独处理：`coerceIn` 对 NaN 无效（NaN 的比较恒为 false，会原样返回），
+     * 而 `SimulationConfig` 的 `require(x > 0.0)` 遇到 NaN 会抛。
+     */
+    private fun Float.safeDouble(default: Double): Double =
+        toDouble().takeIf { it.isFinite() } ?: default
+
+    /**
+     * 把当前落盘值组装成 [SimulationConfig]。
+     *
+     * 每个字段都必须先过 `safeDouble` 再 `coerceIn`：各 getter 是裸读 prefs，
+     * 只有 setter 才钳制，所以一份坏备份（或手改过的值）能绕过 UI 直接把越界值
+     * 送进 `SimulationConfig.init` 的 `require`，而 `MainViewModel` 构造时就调这里——
+     * 结果是每次启动都崩、界面出不来、无法自愈。
+     */
     fun toSimulationConfig(): SimulationConfig {
-        val speed = targetSpeedMps.toDouble().coerceAtLeast(0.1)
+        val rawMax = maxSpeedMps.safeDouble(DEFAULT_MAX_SPEED_MPS.toDouble())
         return SimulationConfig(
             pacingMode = pacingMode,
-            targetSpeedMps = speed,
-            baseCadenceSpm = baseCadenceSpm.toDouble().coerceAtLeast(1.0),
-            strideMeters = strideMeters.toDouble().coerceAtLeast(0.1),
+            targetSpeedMps = targetSpeedMps.safeDouble(2.8).coerceAtLeast(0.1),
+            baseCadenceSpm = baseCadenceSpm.safeDouble(172.0).coerceAtLeast(1.0),
+            strideMeters = strideMeters.safeDouble(0.85).coerceAtLeast(0.1),
             loopCount = loopCount.coerceAtLeast(1),
-            maxSpeedMps = maxSpeedMps.toDouble(),
-            gnssSatelliteJitterRatio = gnssSatelliteJitterRatio.toDouble(),
-            pathJitterMeters = pathJitterMeters.toDouble(),
+            // 0 = 不限速；其余必须落在 0.1..12（与 SimulationConfig 的 require 对齐）。
+            maxSpeedMps = if (rawMax == 0.0 || rawMax in 0.1..12.0) rawMax else DEFAULT_MAX_SPEED_MPS.toDouble(),
+            gnssSatelliteJitterRatio = gnssSatelliteJitterRatio.safeDouble(0.18).coerceIn(0.0, 1.0),
+            pathJitterMeters = pathJitterMeters.safeDouble(0.6).coerceAtLeast(0.0),
             pathJitterSide = pathJitterSide,
-            altitudeJitterMeters = altitudeJitterMeters.toDouble(),
+            altitudeJitterMeters = altitudeJitterMeters.safeDouble(0.4).coerceAtLeast(0.0),
             heartRateProfile = heartRateProfile,
-            heartRateJitterScale = heartRateJitterScale.toDouble(),
-            linkRatio = linkRatio.toDouble(),
-            linkIdleTimeoutSec = linkIdleTimeoutSec.toDouble(),
+            heartRateJitterScale = heartRateJitterScale.safeDouble(1.0).coerceIn(0.0, 2.0),
+            linkRatio = linkRatio.safeDouble(1.0).coerceIn(0.5, 3.0),
+            linkIdleTimeoutSec = linkIdleTimeoutSec.safeDouble(3.0).coerceIn(1.0, 10.0),
             linkFallbackToConfig = linkFallbackToConfig,
         )
     }
@@ -442,6 +473,49 @@ class SettingsStore(context: Context) {
             editor.putFloat(KEY_LAST_MAX_SPEED, cfg.maxSpeedMps.toFloat().coerceIn(1f, 12f))
         }
         editor.apply()
+    }
+
+    /**
+     * 一次性迁移：把旧版本混用键里的「运行态」复制到新的独立键。
+     *
+     * 旧版本里 `track_json` / `cadence` 同时承载用户设置与运行态（见 [KEY_SIM_TRACK_JSON] 处的说明）。
+     * 升级后新代码只读 `sim_track_json` / `live_cadence`，不迁移的话升级用户会：
+     *   - 丢续跑路线（老 prefs 里续跑路线写在 `track_json`）；
+     *   - 实时步频读到默认 0（老 prefs 里实时步频写在 `cadence`）。
+     *
+     * **只复制、绝不删除或改写旧键**：`track_json` / `cadence` 现在仍然分别是路线库的
+     * 「当前路线」与用户配置的基准步频，删掉会直接毁掉用户数据。
+     *
+     * 旧值语义有歧义（同一个键既存用户设置也存运行态，无法区分），因此只在
+     * 「上次确实有模拟在跑」时才迁移，避免把用户的当前路线误当成续跑路线、
+     * 把用户基准步频误当成实时步频。
+     *
+     * 幂等：迁移过就写 [KEY_RUNTIME_KEYS_MIGRATED]，重复调用直接返回。
+     */
+    fun migrateRuntimeKeysIfNeeded() {
+        if (prefs.getBoolean(KEY_RUNTIME_KEYS_MIGRATED, false)) return
+
+        val editor = prefs.edit()
+        // 只有上次确实在跑（running 或 paused）才迁移：否则 `track_json` 里就是用户的
+        // 当前路线、`cadence` 里就是用户基准步频，搬过去反而会制造「幽灵续跑」。
+        val simWasActive = prefs.getBoolean(KEY_RUNNING, false) || prefs.getBoolean(KEY_PAUSED, false)
+        if (simWasActive) {
+            prefs.getString(KEY_TRACK_JSON, null)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { editor.putString(KEY_SIM_TRACK_JSON, it) }
+            val liveCadence = prefs.getFloat(KEY_CADENCE, 0f)
+            if (liveCadence > 0f) editor.putFloat(KEY_LIVE_CADENCE, liveCadence)
+            // 旧版本没有这两个键，续跑时按 0 处理（回起点重新开始圈内位置）。
+            editor.putFloat(KEY_SIM_DISTANCE_IN_LOOP, 0f)
+            editor.putInt(KEY_SIM_LOOP_INDEX, 0)
+            // 旧版本没有 updated_at。写成当前时刻：迁移后服务马上会接手并持续刷新，
+            // 写 0 会让模块侧按「旧版本」处理而跳过过期判定（幽灵模拟）。
+            editor.putLong(KEY_SIM_UPDATED_AT, System.currentTimeMillis())
+        }
+        editor.putBoolean(KEY_RUNTIME_KEYS_MIGRATED, true)
+        // commit 而非 apply：调用方（Service.onCreate）紧接着就要读这些键，
+        // 异步落盘会读到还没写进去的旧值。
+        editor.commit()
     }
 
     companion object {
@@ -487,6 +561,36 @@ class SettingsStore(context: Context) {
         const val KEY_LINK_STATUS = "link_status"
 
         const val DEFAULT_MAX_SPEED_MPS = 5.0f
+
+        /** [maxSpeedMps] 的合法区间，与 `SimulationConfig` 的 require 对齐。 */
+        const val MIN_MAX_SPEED_MPS = 0.1f
+        const val MAX_MAX_SPEED_MPS = 12.0f
+
+        // ---- 模拟运行态（Service 写、Service / StepProvider / UI 读）----
+        // 这些键以前和用户设置共用（`track_json` / `cadence`），导致：
+        //   - 模拟中切换路线会覆盖服务的续跑路线，进程重启后跑在另一条路线上；
+        //   - 服务每 2s 把实时步频写进 `cadence`，正常停止时还写 0，
+        //     用户配置的基准步频被静默改写（下次模拟直接 1 步/分）。
+        // 现在运行态一律用独立键，用户设置键只由 UI 写。
+        /** 服务续跑用的路线 JSON（与路线库的 [KEY_TRACK_JSON] 语义不同）。 */
+        const val KEY_SIM_TRACK_JSON = "sim_track_json"
+        /** 运行期实时步频（与用户配置的基准步频 [KEY_CADENCE] 语义不同）。 */
+        const val KEY_LIVE_CADENCE = "live_cadence"
+        /**
+         * 运行期实时速度，m/s（与用户配置的目标速度 [KEY_SPEED] 语义不同）。
+         *
+         * StepProvider 以前误读 [KEY_SPEED]：CADENCE / LINKED / 暂停 / 限速态下，
+         * 模块拿到的速度与实际注入的 `Location.speed` 不一致，$GPRMC 也跟着错。
+         */
+        const val KEY_LIVE_SPEED = "live_speed"
+        /** 圈内已跑距离，进程被杀后据此回到原位置而不是跳回起点。 */
+        const val KEY_SIM_DISTANCE_IN_LOOP = "sim_distance_in_loop"
+        /** 当前圈序号。 */
+        const val KEY_SIM_LOOP_INDEX = "sim_loop_index"
+        /** 模拟状态最后刷新时刻（epoch ms）：模块据此判断状态是否还活着。 */
+        const val KEY_SIM_UPDATED_AT = "sim_updated_at"
+        /** 运行态键一次性迁移标记：见 [migrateRuntimeKeysIfNeeded]。 */
+        const val KEY_RUNTIME_KEYS_MIGRATED = "runtime_keys_migrated"
 
         // 以下 key 目前只有 UI 用
         const val KEY_PACING_MODE = "pacing_mode"

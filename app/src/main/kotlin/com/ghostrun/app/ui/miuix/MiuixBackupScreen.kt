@@ -297,7 +297,7 @@ private fun MiuixRestorePreviewDialog(
                     checked = restoreSettings,
                     onCheckedChange = { restoreSettings = it },
                     title = "恢复设置",
-                    summary = "配速、心率、GNSS、外观与注入作用域",
+                    summary = "配速、心率、定位拟真、外观与目标应用设置",
                 )
             } else {
                 Text(

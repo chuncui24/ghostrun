@@ -212,4 +212,41 @@ class TcxCodecTest {
         }
         assertEquals(TrackImportException.Reason.MALFORMED_XML, error.reason)
     }
+
+    @Test
+    fun `falls back to loose points when there is no Lap container`() {
+        // 点直接挂在 Activity 下、没有 Lap/Track 容器时，以前会解析成空路线。
+        val track = TcxCodec.parse(
+            tcx(
+                """
+                <Track>
+                  <Trackpoint><Position><LatitudeDegrees>36.667662</LatitudeDegrees><LongitudeDegrees>117.027707</LongitudeDegrees></Position></Trackpoint>
+                  <Trackpoint><Position><LatitudeDegrees>36.668</LatitudeDegrees><LongitudeDegrees>117.028</LongitudeDegrees></Position></Trackpoint>
+                </Track>
+                """
+            )
+        )
+        assertEquals(2, track.points.size)
+        assertEquals(36.667662, track.points[0].lat, 0.0)
+        assertEquals(117.027707, track.points[0].lng, 0.0)
+    }
+
+    @Test
+    fun `container points win over loose points`() {
+        val track = TcxCodec.parse(
+            tcx(
+                """
+                <Activities><Activity>
+                  <Trackpoint><Position><LatitudeDegrees>1.0</LatitudeDegrees><LongitudeDegrees>1.0</LongitudeDegrees></Position></Trackpoint>
+                  <Lap><Track>
+                    <Trackpoint><Position><LatitudeDegrees>36.667662</LatitudeDegrees><LongitudeDegrees>117.027707</LongitudeDegrees></Position></Trackpoint>
+                    <Trackpoint><Position><LatitudeDegrees>36.668</LatitudeDegrees><LongitudeDegrees>117.028</LongitudeDegrees></Position></Trackpoint>
+                  </Track></Lap>
+                </Activity></Activities>
+                """
+            )
+        )
+        assertEquals(2, track.points.size)
+        assertEquals(36.667662, track.points[0].lat, 0.0)
+    }
 }

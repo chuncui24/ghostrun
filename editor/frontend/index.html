@@ -121,7 +121,7 @@
   /* 左侧：路线列表 */
   #sidebar {
     width: 232px; flex: 0 0 auto; background: var(--panel);
-    border-right: 1px solid #333;
+    border-right: 1px solid var(--line);
     display: flex; flex-direction: column; min-height: 0;
   }
   #sidebar h3 {
@@ -350,7 +350,7 @@
   /* ---------- 底栏 ---------- */
   footer {
     flex: 0 0 auto; padding: 7px 14px; background: var(--panel);
-    border-top: 1px solid #333; font-size: 12px; color: var(--muted);
+    border-top: 1px solid var(--line); font-size: 12px; color: var(--muted);
     display: flex; gap: 16px; align-items: center;
   }
   footer .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); display: inline-block; margin-right: 6px; }
@@ -477,7 +477,7 @@
   <div class="sep"></div>
   <button id="btnSmooth" title="圆角化 + 插值加密一步到位">平滑轨迹</button>
   <button id="btnRound" title="只把尖角改成圆角">圆角</button>
-  <button id="btnDensify" title="按固定间隔插值加密">加密</button>
+  <button id="btnDensify" title="沿路线自动多加几个点，让路径更细腻（非文件加密）">加密</button>
   <div class="sep"></div>
   <span style="color:var(--muted);font-size:12px">模式</span>
   <button data-mode="draw" class="on">绘制</button>
@@ -577,8 +577,8 @@
           <span class="val" style="min-width:auto">圈</span>
         </div>
         <div class="hint">
-          <b>步频是第一性变量</b>：速度 = 步频 / 60 × 步幅。<br>
-          调速度会同步步幅，调步幅会同步速度，步频保持不动。
+          <b>以步频为基准</b>：速度 = 步频 ÷ 60 × 步幅。<br>
+          调速度时会自动调步幅，调步幅时会自动调速度，步频保持不变。
         </div>
       </div>
     </div>
@@ -598,7 +598,7 @@
         </div>
         <div class="hint">
           <b>平滑轨迹</b> = 圆角 + 加密，一步把直角拐弯变成贴地的弧线。<br>
-          只想改拐角用<b>圆角</b>，只想加密用<b>加密</b>。
+          只想磨圆拐角用<b>圆角</b>；只想让路径点更密集（非文件加密）用<b>加密</b>。
         </div>
       </div>
     </div>
@@ -625,7 +625,7 @@
     <p>在高德控制台创建「Web 端（JS API）」应用，填入 Key 与安全密钥。保存后编辑器会写入本地配置并重载页面，不需重新构建。</p>
     <label for="amapKeyInput">Key</label>
     <input type="text" id="amapKeyInput" autocomplete="off" spellcheck="false" placeholder="请输入 Web 端 Key">
-    <label for="amapSecInput">securityJsCode</label>
+    <label for="amapSecInput">安全密钥（securityJsCode）</label>
     <input type="text" id="amapSecInput" autocomplete="off" spellcheck="false" placeholder="请输入安全密钥">
     <div class="actions">
       <button id="btnAmapCancel">取消</button>

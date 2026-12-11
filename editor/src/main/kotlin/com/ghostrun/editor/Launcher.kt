@@ -2,6 +2,7 @@ package com.ghostrun.editor
 
 import androidx.compose.runtime.remember
 import androidx.compose.ui.window.application
+import com.ghostrun.editor.launcher.AppMutex
 import com.ghostrun.editor.launcher.GhostRunTray
 import com.ghostrun.editor.launcher.LauncherBackend
 import com.ghostrun.editor.launcher.LauncherController
@@ -29,6 +30,11 @@ fun main() {
     // 任何打到标准流的崩溃堆栈（含 Compose 内部吞掉的）都会留痕；启动成功后再切到编辑器 logs 目录。
     LauncherCrashLog.bootstrap()
     LauncherCrashLog.install()
+    // 让安装器（Inno Setup 的 AppMutex）能可靠发现本进程，
+    // 否则窗口收进托盘后覆盖安装会撞上被占用的 exe / jar。
+    // 放在 crash log 之后：acquire() 内部已兜住全部 Throwable，失败只会往 stderr 打一行，
+    // 而 stderr 此时已被 tee 进日志文件，不会丢。
+    AppMutex.acquire()
     LauncherCrashLog.launch("LauncherKt.main") {
         runLauncher()
     }

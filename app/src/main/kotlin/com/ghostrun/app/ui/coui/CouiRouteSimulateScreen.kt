@@ -34,6 +34,7 @@ import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.PrecheckSeverity
+import com.ghostrun.core.sim.SettingsMath
 import com.ghostrun.core.sim.SimulationConfig
 import com.ghostrun.core.sim.SimulationPrecheck
 import com.ghostrun.core.sim.SimulationPrecheckReport
@@ -206,9 +207,11 @@ internal fun CouiRouteSimulateScreen(
                 1 -> CouiParamSlider(
                     title = "步频",
                     valueText = String.format(Locale.US, "%.0f 步/分", config.baseCadenceSpm),
-                    fraction = ((config.baseCadenceSpm - 120.0) / 80.0).coerceIn(0.0, 1.0),
+                    // 与设置页同一套取值范围（60~200）：原来这里写死 120~200，
+                    // 设置页存下来的低步频在模拟页会被钳成 0 且一拖就跳到 120 以上。
+                    fraction = SettingsMath.cadenceFraction(config.baseCadenceSpm),
                 ) { fraction ->
-                    val newCadence = 120.0 + 80.0 * fraction
+                    val newCadence = SettingsMath.cadenceFromFraction(fraction)
                     onConfigChange(
                         config.copy(
                             pacingMode = PacingMode.CADENCE,

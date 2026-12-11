@@ -345,8 +345,8 @@ private fun ScopePage(
     onNext: () -> Unit,
 ) {
     DetailPage(
-        title = "注入作用域",
-        subtitle = "选择需要注入的目标 App；不选也能用基础模拟定位",
+        title = "目标应用管理",
+        subtitle = "勾选需要模拟步数和心率的运动 App（不选也能用基础定位模拟）",
         icon = stepOf(OobeStepId.LSPOSED).icon,
         onBack = onBack,
         primaryText = "下一步",
@@ -361,7 +361,7 @@ private fun ScopePage(
             showRequestButton = true,
         )
         Text(
-            text = "LSPosed 作用域只影响步频/传感器注入；基础模拟定位不需要它。",
+            text = "只有需要模拟步数、心率时才需要勾选目标 App；纯模拟定位可跳过。",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = LocalTextStyle.current.merge(M3eType.caption),
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),

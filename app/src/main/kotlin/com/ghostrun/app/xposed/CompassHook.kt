@@ -36,7 +36,17 @@ internal object CompassHook {
                         if (SensorHub.isCompassActive) {
                             val values = chain.args.getOrNull(1) as? FloatArray
                             if (values != null && values.isNotEmpty()) {
-                                values[0] = SensorHub.currentBearing
+                                // SensorManager.getOrientation 内部是 Math.atan2(...)，
+                                // values[0]（azimuth）单位是弧度、取值 [-π, π]；
+                                // 而 SensorHub.currentBearing 是角度、取值 [0, 360)。
+                                // 直接写角度会让目标 App 解析出数千至上万度航向，罗盘疯狂乱转。
+                                // 先折算成 (-180, 180] 再转弧度，量纲才对得上。
+                                //
+                                // 注意：TYPE_ORIENTATION 传感器事件的 values[0] 本身就是角度，
+                                // 那条路径（GhostRunSensorProxy）不需要也不能做这个转换。
+                                val deg = SensorHub.currentBearing
+                                val signedDeg = if (deg > 180f) deg - 360f else deg
+                                values[0] = Math.toRadians(signedDeg.toDouble()).toFloat()
                             }
                         }
                         return result

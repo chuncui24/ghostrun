@@ -256,6 +256,9 @@ private fun TrayMenuWindow(
             }
         },
     ) {
+        // AWT 的鼠标坐标、屏幕 bounds、insets 和 Compose Desktop 的 WindowPosition dp
+        // 都是同一套 DPI 缩放后的逻辑坐标，不要再乘除 density（21e7c6d 这样做过，
+        // 导致高分屏上菜单被甩到托盘左上方很远处）。
         // 先按固定尺寸算出托盘上方位置，再交给 WindowState 应用，避免窗口先闪到 (0,0)。
         LaunchedEffect(anchor) {
             val size = java.awt.Dimension(MENU_WIDTH.value.toInt(), MENU_HEIGHT.value.toInt())
@@ -627,6 +630,10 @@ private fun menuPosition(window: java.awt.Window, anchor: Point, size: java.awt.
         bounds.width - insets.left - insets.right,
         bounds.height - insets.top - insets.bottom,
     )
+    return trayMenuPosition(anchor, work, size)
+}
+
+internal fun trayMenuPosition(anchor: Point, work: Rectangle, size: java.awt.Dimension): Point {
     val gap = 10
     var x = anchor.x - size.width + 24
     var y = anchor.y - size.height - gap

@@ -49,7 +49,12 @@ object EditorData {
         val isWindows = System.getProperty("os.name").orEmpty().contains("Windows", ignoreCase = true)
         if (isWindows) {
             val localAppData = System.getenv("LOCALAPPDATA")
-            return if (localAppData.isNullOrBlank()) null else File(localAppData, "GhostRun/data")
+            if (!localAppData.isNullOrBlank()) return File(localAppData, "GhostRun/data")
+            // 安装版（jpackage）在 LOCALAPPDATA 缺失的会话里（计划任务 / 服务态）
+            // 绝不能回退到安装目录：卸载时 [UninstallDelete] 会把 {app}\app\editor\data
+            // 整个删掉，用户的路线会跟着没。退到用户主目录下的等价位置。
+            if (System.getProperty("jpackage.app-path").isNullOrBlank()) return null
+            return File(System.getProperty("user.home"), "AppData/Local/GhostRun/data")
         }
 
         // Linux 只有 jpackage 安装版才写用户目录；gradlew runLauncher 仍用仓库内数据。

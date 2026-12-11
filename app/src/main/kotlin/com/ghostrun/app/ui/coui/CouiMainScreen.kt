@@ -90,6 +90,22 @@ import kotlin.coroutines.cancellation.CancellationException
 private const val couiDialogLeaveDelayMs = 300L
 
 /**
+ * AnimatedContent 的页面键。
+ *
+ * `settings` 之前漏了：COUI 设置子页（关于 / 法律文档等）切换时 targetState 不变，
+ * 没有转场，内容还读实时状态。MD3E 那边已经按四个维度走，这里对齐。
+ */
+private data class CouiNavKey(
+    val page: Int,
+    val path: Int,
+    val settings: Int,
+    val permissionGuide: Boolean,
+) {
+    /** 谁更「靠里」：决定这次切换算前进还是返回。 */
+    fun rank(): Int = page * 1000 + path * 100 + settings * 10 + if (permissionGuide) 1 else 0
+}
+
+/**
  * COUI 主壳（ColorOS 17 / COUI-Kit）。
  *
  * 与 Miuix、MD3E 并列的第三套**独立界面套件**：
@@ -302,20 +318,25 @@ fun CouiMainScreen(
         val leavePage = scopeStopExitAfter
         scopeExitBusy = true
         scopeExitScope.launch {
-            if (killScope) {
-                val targets = ScopeTargets.effective(SettingsStore(scopeExitContext))
-                if (targets.isNotEmpty()) {
-                    val report = ScopeProcessController.forceStop(scopeExitContext, targets)
-                    Toast.makeText(scopeExitContext, report.summary(), Toast.LENGTH_LONG).show()
+            try {
+                if (killScope) {
+                    val targets = ScopeTargets.effective(SettingsStore(scopeExitContext))
+                    if (targets.isNotEmpty()) {
+                        val report = ScopeProcessController.forceStop(scopeExitContext, targets)
+                        Toast.makeText(scopeExitContext, report.summary(), Toast.LENGTH_LONG).show()
+                    }
                 }
-            }
-            onStop()
-            scopeExitBusy = false
-            scopeExitPrompt = false
-            if (leavePage) {
-                // 先让 COUI 弹窗退场，再切页；同帧切换会和 AnimatedContent 的滑动转场叠在一起。
-                delay(couiDialogLeaveDelayMs)
-                pathStage = 0
+                onStop()
+                scopeExitPrompt = false
+                if (leavePage) {
+                    // 先让 COUI 弹窗退场，再切页；同帧切换会和 AnimatedContent 的滑动转场叠在一起。
+                    delay(couiDialogLeaveDelayMs)
+                    pathStage = 0
+                }
+            } finally {
+                // 退场窗口期间一直占着 busy：提前放开的话，这 300ms 里再按一次返回
+                // 会重走一遍返回逻辑，可能二次切页或重弹确认框。
+                scopeExitBusy = false
             }
         }
     }
@@ -406,7 +427,7 @@ fun CouiMainScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 AnimatedContent(
-                    targetState = Triple(currentPage, pathStage, showPermissionGuide),
+                    targetState = CouiNavKey(currentPage, pathStage, settingsStage, showPermissionGuide),
                     modifier = Modifier.graphicsLayer {
                         val p = backProgress
                         val scale = 1f - 0.04f * p
@@ -417,8 +438,7 @@ fun CouiMainScreen(
                         shadowElevation = 16.dp.toPx() * p
                     },
                     transitionSpec = {
-                        fun rank(t: Triple<Int, Int, Boolean>) = t.first * 100 + t.second * 10 + (if (t.third) 1 else 0)
-                        val forward = rank(targetState) >= rank(initialState)
+                        val forward = targetState.rank() >= initialState.rank()
                         val spec = tween<androidx.compose.ui.unit.IntOffset>(260)
                         if (forward) {
                             ContentTransform(
@@ -437,7 +457,7 @@ fun CouiMainScreen(
                         }
                     },
                     label = "coui_page",
-                ) { (page, path, permissionGuide) ->
+                ) { (page, path, settings, permissionGuide) ->
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -553,7 +573,7 @@ fun CouiMainScreen(
                                 else -> CouiSettingsScreen(
                                     state = settingsState,
                                     actions = settingsActions,
-                                    stage = settingsStage,
+                                    stage = settings,
                                     onStageChange = { settingsStage = it },
                                     scrollState = settingsScrollState,
                                 )
@@ -595,12 +615,12 @@ fun CouiMainScreen(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         CouiText(
-                            text = "同时结束作用域进程",
+                            text = "同时关闭目标运动 App",
                             kind = CouiTextKind.ItemTitle,
                             color = CouiTheme.colorScheme.onSurface,
                         )
                         CouiText(
-                            text = "无 root 权限时仅结束后台进程",
+                            text = "避免真实定位恢复后被检测到坐标瞬间跳回；无 Root 时仅结束后台",
                             kind = CouiTextKind.ItemSummary,
                             color = CouiTheme.colorScheme.onSurfaceVariant,
                         )

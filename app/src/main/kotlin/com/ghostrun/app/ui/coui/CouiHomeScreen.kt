@@ -172,7 +172,7 @@ internal fun CouiHomeScreen(
             }
 
             CouiText(
-                text = "GhostRun 需要定位、悬浮窗与 LSPosed 框架才能完成位置模拟；本页只做环境结论与入口，诊断细节在设置页。",
+                text = "完成必要的定位与模拟位置授权即可开始使用；LSPosed 等增强项按需开启。",
                 kind = CouiTextKind.GroupFooter,
                 color = CouiTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
@@ -197,15 +197,15 @@ internal val EnvStatus.couiColor: androidx.compose.ui.graphics.Color
 private fun ScopeProcessGroup() {
     val actions = rememberScopeProcessActions()
     val primary = actions.primary
-    Group(title = "作用域进程") {
+    Group(title = "目标应用控制") {
         Item(
-            title = { CouiText(text = "强制停止作用域应用", kind = CouiTextKind.ItemTitle) },
+            title = { CouiText(text = "强制关闭目标应用", kind = CouiTextKind.ItemTitle) },
             summary = {
                 CouiText(
                     text = if (actions.targetCount == 0) {
-                        "作用域为空，先在 设置 → 注入作用域 勾选目标"
+                        "未选择目标应用，请先在 设置 → 目标应用管理 勾选"
                     } else {
-                        "结束 ${actions.targetCount} 个目标的全部进程（需 root）"
+                        "一键关闭 ${actions.targetCount} 个已选运动 App 的进程（需 Root，防止定位跳回被发现）"
                     },
                     kind = CouiTextKind.ItemSummary,
                     color = CouiTheme.colorScheme.onSurfaceVariant,
@@ -222,11 +222,11 @@ private fun ScopeProcessGroup() {
         )
         Divider()
         Item(
-            title = { CouiText(text = "启动作用域应用", kind = CouiTextKind.ItemTitle) },
+            title = { CouiText(text = "打开目标应用", kind = CouiTextKind.ItemTitle) },
             summary = {
                 CouiText(
-                    text = primary?.let { "打开「${it.label}」；模拟运行中才会读到模拟位置" }
-                        ?: "作用域里没有可启动的目标",
+                    text = primary?.let { "启动「${it.label}」；建议先开始模拟再打开它" }
+                        ?: "目标应用列表为空，请先在设置里勾选",
                     kind = CouiTextKind.ItemSummary,
                     color = CouiTheme.colorScheme.onSurfaceVariant,
                 )

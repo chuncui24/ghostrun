@@ -54,6 +54,9 @@ class SyncServer(
 
     private var server: HttpServer? = null
 
+    /** 长轮询用的执行器，close() 里必须一起关。 */
+    private var executor: java.util.concurrent.ExecutorService? = null
+
     /** 当前等待手机取走的同步命令；同一时间只允许一个，避免连点叠加。 */
     private data class PendingCommand(val id: String, val mode: String, var delivered: Boolean = false)
 
@@ -70,9 +73,10 @@ class SyncServer(
         s.createContext("/") { exchange ->
             respondJson(exchange, 404, error("not_found"))
         }
-        s.executor = Executors.newFixedThreadPool(5) { runnable ->
-            Thread(runnable, "ghostrun-sync").apply { isDaemon = true }
-        }
+        // 长轮询会把工作线程阻塞最多 30 秒。固定 5 线程的池在手机切前后台、
+        // 残留几条没断开的旧连接时会瞬间耗尽，之后手机取路线 / 回报结果全部被堵死。
+        // 虚拟线程按任务创建、不占平台线程，阻塞等待正是它的预期用法。
+        s.executor = Executors.newVirtualThreadPerTaskExecutor()
         s.start()
         server = s
         boundPort = s.address.port
@@ -86,6 +90,10 @@ class SyncServer(
             pendingCommand = null
             commandLock.notifyAll()
         }
+        // 以前只 stop 了 HttpServer，executor 从不关闭：每次重启服务都会留下一批
+        // 还在跑长轮询的线程。必须显式 shutdownNow。
+        runCatching { executor?.shutdownNow() }
+        executor = null
     }
 
     /**
@@ -127,6 +135,17 @@ class SyncServer(
             // 任意浏览器页面都带 Origin；手机原生请求不带。
             // 拒绝浏览器可以同时挡掉 DNS rebinding 和恶意网页的跨站请求。
             if (exchange.requestHeaders.getFirst("Origin") != null) {
+                respondJson(exchange, 403, error("origin_not_allowed"))
+                return
+            }
+            // Origin 只在 CORS 请求里出现。<img src> / <script src> 这类简单跨站 GET
+            // 不带 Origin，而 DNS rebinding 之后的请求连 Sec-Fetch-Site 都会变成 same-origin，
+            // 所以再加一道：浏览器显式标了跨站就直接拒。手机原生请求不带这个头。
+            val fetchSite = exchange.requestHeaders.getFirst("Sec-Fetch-Site")?.trim()
+            if (fetchSite != null &&
+                !fetchSite.equals("same-origin", ignoreCase = true) &&
+                !fetchSite.equals("none", ignoreCase = true)
+            ) {
                 respondJson(exchange, 403, error("origin_not_allowed"))
                 return
             }
@@ -263,11 +282,23 @@ class SyncServer(
         val waitSec = queryParam(exchange, "wait")?.toIntOrNull()?.coerceIn(0, MAX_COMMAND_WAIT_SEC)
             ?: DEFAULT_COMMAND_WAIT_SEC
         val command = awaitCommand(waitSec * 1000L)
-        respondJson(
-            exchange,
-            200,
-            JSONObject().put("ok", true).put("command", command ?: JSONObject.NULL),
-        )
+        // awaitCommand 返回的是内部对象，这里才序列化成手机认识的 {id, mode}。
+        val payload = command?.let {
+            JSONObject().put("id", it.id).put("mode", it.mode)
+        } ?: JSONObject.NULL
+        try {
+            respondJson(
+                exchange,
+                200,
+                JSONObject().put("ok", true).put("command", payload),
+            )
+        } catch (t: Throwable) {
+            // 写回失败说明这条长轮询已经死了（手机切后台 / 断网 / 进程被杀）。
+            // 命令不能跟着一起丢：放回队列，让下一次真正在线的轮询取走。
+            // 不放回的话，电脑点「推送」后手机永远收不到，用户只会看到一直转圈。
+            if (command != null) requeueCommand(command)
+            throw t
+        }
     }
 
     /** 手机执行完命令后回报结果；只认当前队列里的同 id 命令，重复回报当成功处理。 */
@@ -298,20 +329,37 @@ class SyncServer(
     }
 
     /** 阻塞等一条还没被取走的命令；超时返回 null。 */
-    private fun awaitCommand(waitMs: Long): JSONObject? {
+    private fun awaitCommand(waitMs: Long): PendingCommand? {
         val deadline = System.currentTimeMillis() + waitMs
         synchronized(commandLock) {
             while (server != null) {
                 val command = pendingCommand
                 if (command != null && !command.delivered) {
+                    // 先占位，防止两条并发长轮询拿到同一条命令。
+                    // 真正「送达」以写回成功为准，写失败由 requeueCommand 撤销。
                     command.delivered = true
-                    return JSONObject().put("id", command.id).put("mode", command.mode)
+                    return command
                 }
                 val left = deadline - System.currentTimeMillis()
                 if (left <= 0) return null
                 commandLock.wait(left)
             }
             return null
+        }
+    }
+
+    /**
+     * 响应写回失败时撤销占位，让命令回到可被取走的状态。
+     *
+     * 只在仍是同一条命令时撤销：期间电脑可能已经发了新命令或手机已回报结果。
+     */
+    private fun requeueCommand(command: PendingCommand) {
+        synchronized(commandLock) {
+            if (pendingCommand?.id == command.id) {
+                pendingCommand?.delivered = false
+                commandLock.notifyAll()
+                log("长轮询写回失败，命令已放回队列：${command.id}")
+            }
         }
     }
 
@@ -332,7 +380,10 @@ class SyncServer(
             respondJson(exchange, 404, error("sync_not_ready"))
             return
         }
-        val id = runCatching { URLDecoder.decode(rawId, StandardCharsets.UTF_8.name()) }.getOrElse { rawId }
+        // requestURI.path 已经是 URI 解码后的结果，这里不能再解一次：
+        // URLDecoder 会把「+」当成空格、还会把 %XX 再解一遍，
+        // 导致 id 里带 + 或 % 的路线永远对不上（手机侧正是用 encodeURIComponent 发的）。
+        val id = rawId
         if (id.isBlank() || id.length > MAX_TRACK_ID || '/' in id) {
             respondJson(exchange, 400, error("invalid_request"))
             return

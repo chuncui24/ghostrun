@@ -189,8 +189,9 @@ internal object GnssStatusHook {
 /** GnssStatus.Callback 的代理：真实回调正常透传，模拟运行期间改成合成状态。 */
 internal class GnssCallbackProxy(
     val original: GnssStatus.Callback,
-    private val executor: Executor?,
-    private val handler: Handler?,
+    // 热重载还原原始回调时要用同一组 executor/handler 重新注册，所以必须可读。
+    val executor: Executor?,
+    val handler: Handler?,
 ) : GnssStatus.Callback() {
 
     /** 本轮模拟是否已经给 App 发过 onStarted/onFirstFix。 */
@@ -238,8 +239,9 @@ internal class GnssCallbackProxy(
 /** OnNmeaMessageListener 的代理：真实 NMEA 在模拟期间丢弃，改发合成语句。 */
 internal class NmeaListenerProxy(
     val original: OnNmeaMessageListener,
-    private val executor: Executor?,
-    private val handler: Handler?,
+    // 同上：热重载还原时要按原参数重新注册。
+    val executor: Executor?,
+    val handler: Handler?,
 ) : OnNmeaMessageListener {
 
     override fun onNmeaMessage(message: String?, timestamp: Long) {
@@ -271,9 +273,17 @@ internal object GnssHub {
     private val callbacks = ConcurrentHashMap<GnssStatus.Callback, GnssCallbackProxy>()
     private val nmeaListeners = ConcurrentHashMap<OnNmeaMessageListener, NmeaListenerProxy>()
 
-    private val scheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
-        Thread(runnable, "GhostRun-Gnss").apply { isDaemon = true }
-    }
+    /**
+     * 调度线程。热重载时会被 shutdownNow()，所以必须能在新代重建——
+     * Executors 的 executor 一旦 shutdown 就永久拒绝新任务。
+     */
+    @Volatile private var scheduler: java.util.concurrent.ScheduledExecutorService =
+        newScheduler()
+
+    private fun newScheduler(): java.util.concurrent.ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "GhostRun-Gnss").apply { isDaemon = true }
+        }
 
     @Volatile private var tickerStarted = false
     @Volatile private var spoofingActive = false
@@ -281,7 +291,13 @@ internal object GnssHub {
     /** 合成状态每秒只构建一次，所有回调共享；构建失败后 30s 内不反复刷日志。 */
     @Volatile private var cachedStatus: GnssStatus? = null
     @Volatile private var cachedStatusAt: Long = 0L
-    @Volatile private var builderFailed = false
+    /**
+     * 构建失败后的冷却截止时刻。
+     *
+     * 以前用 boolean 熔断：一次构建失败（多半是系统版本差异导致 Builder 重载不匹配）
+     * 就永久回退真实 GNSS，即使之后条件恢复也不会再试。改成 30 秒冷却后重试。
+     */
+    @Volatile private var builderRetryAfter = 0L
     private var lastBuilderWarnAt = 0L
 
     fun shouldSpoof(): Boolean = SensorHub.isRunning && SensorHub.currentSatellites > 0 && SensorHub.currentFixed
@@ -331,6 +347,109 @@ internal object GnssHub {
         }
     }
 
+    /**
+     * 旧代退场：停调度线程、把 LocationManager 里的代理换回原始回调。
+     *
+     * 不做的话每次 API 102 热重载都会：
+     * - 泄漏一条 `GhostRun-Gnss` 后台线程（旧 scheduler 从不 shutdown）；
+     * - 旧代理继续挂在 LocationManager 上，与新代代理叠加回调，
+     *   目标 App 会收到重复的卫星状态，且旧代理持有旧 classloader 的引用。
+     *
+     * 全程 runCatching：热重载收尾失败不能连累主流程。
+     *
+     * @return classloader-neutral 的原始回调列表，供新代 [restoreAfterHotReload] 重新接管。
+     */
+    fun snapshotForHotReload(): Any? {
+        // 调度线程必须显式停：Executors 的线程不会随 classloader 卸载而回收。
+        runCatching { scheduler.shutdownNow() }
+        // 已 shutdown 的 executor 不能再用，重建一个留给新代。
+        scheduler = newScheduler()
+        tickerStarted = false
+        spoofingActive = false
+
+        val lm = runCatching {
+            SensorHub.getApplicationContext()?.getSystemService(LocationManager::class.java)
+        }.getOrNull()
+
+        val saved = ArrayList<Any?>()
+        for ((original, proxy) in callbacks) {
+            runCatching {
+                lm?.unregisterGnssStatusCallback(proxy)
+                if (proxy.executor != null) {
+                    lm?.registerGnssStatusCallback(proxy.executor, original)
+                } else if (proxy.handler != null) {
+                    lm?.registerGnssStatusCallback(original, proxy.handler)
+                } else {
+                    lm?.registerGnssStatusCallback(original)
+                }
+            }.onFailure { Log.w(TAG, "hot reload: restore gnss callback failed: ${it.message}") }
+            saved.add(arrayOf<Any?>(original, proxy.executor, proxy.handler, false))
+        }
+        for ((original, proxy) in nmeaListeners) {
+            runCatching {
+                lm?.removeNmeaListener(proxy)
+                if (proxy.executor != null) {
+                    lm?.addNmeaListener(proxy.executor, original)
+                } else if (proxy.handler != null) {
+                    lm?.addNmeaListener(original, proxy.handler)
+                } else {
+                    lm?.addNmeaListener(original)
+                }
+            }.onFailure { Log.w(TAG, "hot reload: restore nmea listener failed: ${it.message}") }
+            saved.add(arrayOf<Any?>(original, proxy.executor, proxy.handler, true))
+        }
+
+        callbacks.clear()
+        nmeaListeners.clear()
+        cachedStatus = null
+        cachedStatusAt = 0L
+        builderRetryAfter = 0L
+        Log.i(TAG, "GNSS hot reload snapshot prepared: listeners=" + saved.size)
+        return saved
+    }
+
+    /**
+     * 新代接管：把旧代还回来的原始回调重新换成新代代理，并重启调度线程。
+     *
+     * 原始回调在 [snapshotForHotReload] 里已经还原到 LocationManager 上，
+     * 这里必须再包一层新代理，否则热重载后目标 App 只会拿到真实 GNSS，
+     * 模拟卫星状态静默失效。
+     */
+    fun restoreAfterHotReload(savedState: Any?) {
+        val list = savedState as? List<*> ?: return
+        val lm = runCatching {
+            SensorHub.getApplicationContext()?.getSystemService(LocationManager::class.java)
+        }.getOrNull()
+
+        for (item in list) {
+            val arr = item as? Array<*> ?: continue
+            val original = arr.getOrNull(0) ?: continue
+            val executor = arr.getOrNull(1) as? Executor
+            val handler = arr.getOrNull(2) as? Handler
+            val isNmea = arr.getOrNull(3) as? Boolean ?: false
+            runCatching {
+                if (isNmea) {
+                    val listener = original as? OnNmeaMessageListener ?: return@runCatching
+                    lm?.removeNmeaListener(listener)
+                    val proxy = registerNmea(listener, executor, handler)
+                    if (executor != null) lm?.addNmeaListener(executor, proxy)
+                    else if (handler != null) lm?.addNmeaListener(proxy, handler)
+                    else lm?.addNmeaListener(proxy)
+                } else {
+                    val callback = original as? GnssStatus.Callback ?: return@runCatching
+                    lm?.unregisterGnssStatusCallback(callback)
+                    val proxy = registerCallback(callback, executor, handler)
+                    if (executor != null) lm?.registerGnssStatusCallback(executor, proxy)
+                    else if (handler != null) lm?.registerGnssStatusCallback(proxy, handler)
+                    else lm?.registerGnssStatusCallback(proxy)
+                }
+            }.onFailure { Log.w(TAG, "hot reload: re-register gnss proxy failed: ${it.message}") }
+        }
+
+        if (list.isNotEmpty()) ensureTicker()
+        Log.i(TAG, "GNSS hot reload restore done: listeners=" + list.size)
+    }
+
     private fun tick() {
         try {
             if (!shouldSpoof()) {
@@ -359,12 +478,16 @@ internal object GnssHub {
                 }
             }
 
-            val messages = syntheticNmea() ?: return
-            val timestamp = SystemClock.elapsedRealtimeNanos()
+            // NMEA 的时间戳必须取同一个 UTC 毫秒值：
+            // - OnNmeaMessageListener.onNmeaMessage 的 timestamp 按文档是 UTC 毫秒，
+            //   以前传 elapsedRealtimeNanos()（开机纳秒），数值放大百万倍且与语句内的
+            //   $GPGGA/$GPRMC 时间冲突，SDK 会直接丢弃或触发风控。
+            val nowMs = System.currentTimeMillis()
+            val messages = syntheticNmea(nowMs) ?: return
             for (proxy in nmeaListeners.values) {
                 proxy.deliver {
                     for (message in messages) {
-                        proxy.original.onNmeaMessage(message, timestamp)
+                        proxy.original.onNmeaMessage(message, nowMs)
                     }
                 }
             }
@@ -377,7 +500,7 @@ internal object GnssHub {
     fun syntheticStatus(): GnssStatus? {
         val now = SystemClock.elapsedRealtime()
         cachedStatus?.let { if (now - cachedStatusAt < STATUS_CACHE_MS) return it }
-        if (builderFailed) return null
+        if (now < builderRetryAfter) return null
 
         val satellites = GnssSynthesis.satellites(
             count = SensorHub.currentSatellites,
@@ -436,17 +559,22 @@ internal object GnssHub {
             cachedStatusAt = now
             status
         } catch (t: Throwable) {
-            builderFailed = true
+            builderRetryAfter = now + 30_000L
             if (now - lastBuilderWarnAt > 30_000L) {
                 lastBuilderWarnAt = now
-                Log.w(TAG, "build GnssStatus failed, fallback to real callback: " + t.message)
+                Log.w(TAG, "build GnssStatus failed, retry in 30s: " + t.message)
             }
             null
         }
     }
 
-    /** 与 GnssStatus 同一片星空的 NMEA；没有有效帧时返回 null。 */
-    fun syntheticNmea(): List<String>? {
+    /**
+     * 与 GnssStatus 同一片星空的 NMEA；没有有效帧时返回 null。
+     *
+     * @param timeMillis 语句内 UTC 时间与回调 timestamp 共用的同一个毫秒值，
+     *   由调用方传入以保证两处严格一致。
+     */
+    fun syntheticNmea(timeMillis: Long = System.currentTimeMillis()): List<String>? {
         if (SensorHub.currentSatellites <= 0) return null
         val sats = GnssSynthesis.satellites(
             count = SensorHub.currentSatellites,
@@ -467,7 +595,7 @@ internal object GnssHub {
             signalQuality = SensorHub.currentSignalQuality,
             speedMps = SensorHub.currentSpeed.toDouble(),
             bearingDeg = SensorHub.currentBearing.toDouble(),
-            timeMillis = System.currentTimeMillis(),
+            timeMillis = timeMillis,
             sats = sats,
         )
     }

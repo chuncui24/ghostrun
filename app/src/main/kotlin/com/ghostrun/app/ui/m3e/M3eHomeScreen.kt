@@ -188,14 +188,14 @@ internal fun M3eHomeScreen(
 private fun ScopeProcessCard() {
     val actions = rememberScopeProcessActions()
     val primary = actions.primary
-    M3eSectionLabel(text = "作用域进程")
+    M3eSectionLabel(text = "目标应用控制")
     M3eCard {
         M3eRow(
-            title = "强制停止作用域应用",
+            title = "强制关闭目标应用",
             subtitle = if (actions.targetCount == 0) {
-                "作用域为空，先在 设置 → 注入作用域 勾选目标"
+                "未选择目标应用，请先在 设置 → 目标应用管理 勾选"
             } else {
-                "结束 ${actions.targetCount} 个目标的全部进程（需 root）"
+                "一键关闭 ${actions.targetCount} 个已选运动 App 的进程（需 Root，防止定位跳回被发现）"
             },
             trailing = {
                 M3ePillButton(
@@ -208,8 +208,8 @@ private fun ScopeProcessCard() {
         )
         M3eDivider()
         M3eRow(
-            title = "启动作用域应用",
-            subtitle = primary?.let { "打开「${it.label}」；模拟运行中才会读到模拟位置" } ?: "作用域里没有可启动的目标",
+            title = "打开目标应用",
+            subtitle = primary?.let { "启动「${it.label}」；建议先开始模拟再打开它" } ?: "目标应用列表为空，请先在设置里勾选",
             trailing = {
                 M3ePillButton(
                     text = if (actions.busy) "处理中" else "启动",

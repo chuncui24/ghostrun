@@ -58,6 +58,10 @@ data class TrackSyncPlan(
  *
  * 删除在 C2 不传播：一端删掉、另一端没改时保持现状（`unchanged`），
  * 避免「手机清空数据」被误当成「删掉电脑上所有路线」。删除语义留给 C3。
+ *
+ * 例外：[pushMissingRemote] 为 `true`（手机端用户明确选择「推送到电脑」）时，
+ * 电脑上缺失的本地路线一律重新推送，不再尊重电脑端的删除；双向同步（`BOTH`）保持 `false`，
+ * 删除仍然不传播。
  */
 object TrackSyncPlanner {
 
@@ -65,6 +69,7 @@ object TrackSyncPlanner {
         local: List<SyncTrackMeta>,
         remote: List<SyncTrackMeta>,
         lastSynced: Map<String, String>,
+        pushMissingRemote: Boolean = false,
     ): TrackSyncPlan {
         val localById = local.associateBy { it.id }
         val remoteById = remote.associateBy { it.id }
@@ -97,6 +102,10 @@ object TrackSyncPlanner {
                 }
 
                 l != null -> when {
+                    // 用户明确选择「推送到电脑」时，电脑上缺失的本地路线一律重新推送
+                    pushMissingRemote -> pushes += TrackSyncAction(
+                        TrackSyncDirection.PUSH, id, l.name, remoteHash = null, localHash = l.hash,
+                    )
                     // 远端没有、也从没同步过：本地新录的路线，推给电脑
                     base == null -> pushes += TrackSyncAction(
                         TrackSyncDirection.PUSH, id, l.name, remoteHash = null, localHash = l.hash,

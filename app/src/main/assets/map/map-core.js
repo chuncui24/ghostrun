@@ -97,18 +97,16 @@
   }
 
   function clearTrackOverlays() {
+    // 不碰 state.overlays.current：当前位置蓝点由 updateCurrentPosition 独立管理，
+    // 这里清掉会让重绘后定位点闪一下消失（模拟运行中表现为蓝点反复闪丢）。
     clearOverlay(state.overlays.line);
     clearOverlay(state.overlays.start);
     clearOverlay(state.overlays.end);
-    clearOverlay(state.overlays.current);
     state.overlays.waypoints.forEach(clearOverlay);
-    state.overlays = {
-      line: null,
-      start: null,
-      end: null,
-      current: null,
-      waypoints: []
-    };
+    state.overlays.line = null;
+    state.overlays.start = null;
+    state.overlays.end = null;
+    state.overlays.waypoints = [];
   }
 
   function linePath() {
@@ -183,10 +181,12 @@
     }
     var position = toLngLat(points[points.length - 1]);
     if (!state.overlays.end) {
+      // size 必须与 .gr-badge 的 CSS 尺寸（10x10px）一致：传 30 会让高德按 30x30
+      // 的包围盒居中，实际 10px 的图标就整体偏到左上方 10px。
       state.overlays.end = marker(
         position,
         '<div class="gr-badge gr-end">终</div>',
-        30,
+        10,
         100
       );
       state.map.add(state.overlays.end);
@@ -201,9 +201,17 @@
   }
 
   function addWaypoint(index) {
-    if (!state.map || index <= 0 || index >= state.track.points.length - 1) return;
+    var points = state.track.points;
+    // 闭环时最后一个顶点也是途经点（起点≠终点时要标出来），否则闭环路线缺一个角。
+    // 开环时最后一个顶点由终点 marker 负责，不重复标。
+    var maxIndex = state.track.loop ? points.length - 1 : points.length - 2;
+    if (!state.map || index <= 0 || index > maxIndex) return;
+    // 闭环且末点与首点重合（闭合段），跳过：否则和起点 marker 叠在一起。
+    if (state.track.loop && index === points.length - 1 && samePoint(points[0], points[index])) {
+      return;
+    }
     var m = marker(
-      toLngLat(state.track.points[index]),
+      toLngLat(points[index]),
       '<div class="gr-waypoint"></div>',
       6,
       80
@@ -312,19 +320,26 @@
   function fitCamera(payload) {
     if (!state.map) return;
     var overlays = [];
+    var tempOverlays = [];
     if (state.overlays.line) overlays.push(state.overlays.line);
     if (state.overlays.start) overlays.push(state.overlays.start);
     if (state.overlays.end) overlays.push(state.overlays.end);
     if (overlays.length === 0 && state.track.points.length > 0) {
-      overlays = state.track.points.map(function (p) {
+      // 没有可见 overlay 时用隐形 Marker 撑出视野，用完必须删掉，
+      // 否则每次 fitCamera 都在地图上堆积一批不可见 Marker（内存泄漏）。
+      tempOverlays = state.track.points.map(function (p) {
         return new AMap.Marker({ position: toLngLat(p), visible: false });
       });
-      state.map.add(overlays);
+      overlays = tempOverlays;
+      state.map.add(tempOverlays);
     }
     if (overlays.length === 0) return;
     setProgrammaticCamera();
     var padding = payload.padding || [48, 48, 48, 48];
     state.map.setFitView(overlays, false, padding, 18);
+    if (tempOverlays.length > 0) {
+      state.map.remove(tempOverlays);
+    }
   }
 
   function setSatellite(enabled) {
@@ -528,8 +543,11 @@
 
     loadPromise.then(function (AMap) {
       fitViewport();
-      var center = payload.center && payload.center.length >= 2
-        ? toLngLat(normalizePoint(payload.center))
+      // normalizePoint 对越界 / NaN 坐标返回 null，不能直接喂给 toLngLat
+      // （它会读 point[1] → null[1] 抛 TypeError，地图整个白屏）。
+      var normalizedCenter = payload.center ? normalizePoint(payload.center) : null;
+      var center = normalizedCenter
+        ? toLngLat(normalizedCenter)
         : [117.000923, 36.675807];
       var wants3d = String(payload.viewMode || '2D').toUpperCase() === '3D';
       var canWebgl = false;

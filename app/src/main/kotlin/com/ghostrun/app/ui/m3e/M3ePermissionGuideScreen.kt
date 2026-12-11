@@ -69,7 +69,7 @@ internal fun M3ePermissionGuideScreen(
             M3eGuideRow(
                 icon = Icons.Filled.Info,
                 title = "定位权限",
-                subtitle = "ACCESS_FINE_LOCATION 用于地图显示与位置能力。",
+                subtitle = "精确定位权限，用于显示当前位置、绘制路线与录制真实轨迹。",
                 status = statusOf(checks, EnvironmentChecker.ID_LOCATION_PERMISSION),
                 actionText = "去授予",
                 onAction = onRequestLocation,
@@ -125,7 +125,7 @@ internal fun M3ePermissionGuideScreen(
             M3eGuideRow(
                 icon = Icons.Filled.Security,
                 title = "Root 权限",
-                subtitle = "用于免重启底层注入与特权系统操作（非必选）。",
+                subtitle = "用于更稳定地模拟步数、心率及自动授权（非必选，无 Root 也能模拟定位）。",
                 status = statusOf(checks, EnvironmentChecker.ID_ROOT),
                 actionText = "申请授权",
                 onAction = { RootChecker.requestRoot { } },
@@ -133,8 +133,8 @@ internal fun M3ePermissionGuideScreen(
             M3eDivider()
             M3eGuideRow(
                 icon = Icons.Filled.Layers,
-                title = "作用域（注入目标）",
-                subtitle = "向 LSPosed 申请把「预设勾选 + 自定义」的生效目标加入注入作用域。",
+                title = "目标应用授权",
+                subtitle = "向 LSPosed 申请对「设置 → 目标应用管理」中勾选的运动 App 生效。",
                 status = statusOf(checks, EnvironmentChecker.ID_SCOPE),
                 actionText = "申请加入",
                 onAction = {
@@ -142,7 +142,7 @@ internal fun M3ePermissionGuideScreen(
                     if (targets.isEmpty()) {
                         android.widget.Toast.makeText(
                             context,
-                            "先在 设置 → 注入作用域 里勾选目标",
+                            "未选择目标应用，请先在 设置 → 目标应用管理 里勾选",
                             android.widget.Toast.LENGTH_LONG,
                         ).show()
                     } else {
@@ -153,8 +153,8 @@ internal fun M3ePermissionGuideScreen(
             M3eDivider()
             M3eGuideRow(
                 icon = Icons.Filled.RestartAlt,
-                title = "模块热重载",
-                subtitle = "模块更新后无需重启目标应用：通过 LSPosed API 102 把新代码换入已注入进程。",
+                title = "功能即时生效（热重载）",
+                subtitle = "更新 GhostRun 后点击此项，无需重启运动 App 即可刷新模块功能（需框架支持）。",
                 status = null,
                 actionText = "立即重载",
                 onAction = {

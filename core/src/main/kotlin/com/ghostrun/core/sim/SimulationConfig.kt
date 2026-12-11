@@ -90,7 +90,7 @@ data class SimulationConfig(
         require(cadenceJitterRatio in 0.0..0.5) { "cadenceJitterRatio out of range" }
         require(cadenceSmoothing in 0.0..1.0) { "cadenceSmoothing out of range" }
         require(pathJitterMeters >= 0.0) { "pathJitterMeters must not be negative" }
-        require(altitudeJitterMeters >= 0.0) { "altitudeJitterMeters must be negative" }
+        require(altitudeJitterMeters >= 0.0) { "altitudeJitterMeters must not be negative" }
         require(gnssSatelliteJitterRatio in 0.0..1.0) { "gnssSatelliteJitterRatio must be 0..1" }
         require(heartRateJitterScale in 0.0..2.0) { "heartRateJitterScale must be 0..2" }
         require(linkRatio in 0.5..3.0) { "linkRatio must be in 0.5..3.0" }
@@ -166,7 +166,15 @@ data class SimulationConfig(
         PacingMode.LINKED -> baseCadenceSpm
     }
 
-    fun minCadence(): Double = (resolvedBaseCadence() * 0.75).coerceAtLeast(40.0)
+    /**
+     * 步频下限。
+     *
+     * 上界必须也夹在 260：`maxCadence()` 末尾有 `coerceAtLeast(minCadence())`，
+     * 而 SPEED 模式下 `resolvedBaseCadence()` = 速度/步幅×60 可以远大于 260
+     * （12 m/s 配 0.45 m 步幅 → 1600 spm），此时 minCadence 会把 maxCadence
+     * 顶回 1200 以上，注入的步频直接突破生理极限。
+     */
+    fun minCadence(): Double = (resolvedBaseCadence() * 0.75).coerceIn(40.0, 260.0)
 
     fun maxCadence(): Double = (resolvedBaseCadence() * 1.25).coerceAtMost(260.0).coerceAtLeast(minCadence())
 

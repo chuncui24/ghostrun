@@ -10,20 +10,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -43,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -51,10 +57,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ghostrun.app.ui.m3e.M3eConfirmDialog
 import com.ghostrun.app.ui.m3e.M3eIconButton
 import com.ghostrun.app.ui.m3e.M3ePillButton
 import com.ghostrun.app.ui.m3e.M3eRadius
 import com.ghostrun.app.ui.m3e.M3eSpace
+import com.ghostrun.app.ui.m3e.M3eStatus
 import com.ghostrun.app.ui.m3e.M3eType
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.ui.map.MapPlaceResult
@@ -67,7 +75,11 @@ import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackGeometry
 import com.ghostrun.core.sim.PacingMode
+import com.ghostrun.core.sim.PrecheckSeverity
+import com.ghostrun.core.sim.SettingsMath
 import com.ghostrun.core.sim.SimulationConfig
+import com.ghostrun.core.sim.SimulationPrecheck
+import com.ghostrun.core.sim.SimulationPrecheckReport
 import java.util.Locale
 
 /**
@@ -164,13 +176,22 @@ fun RouteEditorScreen(
             cameraTarget = cameraTarget,
             onMapClick = { clicked ->
                 val first = track.points.firstOrNull()
+                val last = track.points.lastOrNull()
+                // 与 Miuix / COUI 一致：只有「未闭环 + 点在首点极近处（<= 12m）+ 远离末点（> 25m）」才闭合。
+                // 原来这里既没有 25m 的末点保护、阈值也放宽到 20m，并且已闭环时再点首点会直接解除闭环，
+                // 而解除/闭合都不入撤销栈 —— 手滑点一下就改掉路线且找不回来。
                 val nearFirst = first != null && track.points.size >= 3 &&
-                    Geo.distanceMeters(clicked, first.toGeo()) < 20.0
-                if (nearFirst) {
-                    onTrackToggleLoop(!track.loop)
+                    Geo.distanceMeters(clicked, first.toGeo()) <= 12.0 &&
+                    (last == null || Geo.distanceMeters(clicked, last.toGeo()) > 25.0)
+                if (nearFirst && !track.loop) {
+                    rememberCurrent()
+                    onTrackToggleLoop(true)
+                    processingNote = "已连接首末点闭合路线，可点撤销恢复"
                 } else {
                     rememberCurrent()
                     onTrackPointAdd(clicked)
+                    // 加点后上一条操作提示已经过时；直接清掉，避免「已清空路线，可点撤销恢复」挂在地图上。
+                    processingNote = null
                 }
             },
         )
@@ -404,6 +425,20 @@ fun RouteSimulateScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("速度", "步频", "步幅", "联动")
     val scopeActions = rememberScopeProcessActions()
+    // 镜头是否跟随当前模拟点；用户一拖地图就自动停跟随，避免和用户抢镜头。
+    var followLocation by remember { mutableStateOf(true) }
+    // 启动前联合检查：Miuix / COUI 两侧早就有，MD3E 之前直接 onStart()，
+    // 路线有跳变、境外点、步频与速度不匹配时没有任何提示。
+    var precheckReport by remember { mutableStateOf<SimulationPrecheckReport?>(null) }
+
+    fun requestStart() {
+        val report = SimulationPrecheck.inspect(track, config)
+        if (report.isClean) {
+            onStart()
+        } else {
+            precheckReport = report
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -414,6 +449,8 @@ fun RouteSimulateScreen(
             track = track,
             currentLocation = currentLocation,
             satelliteMap = satelliteMap,
+            followTarget = if (followLocation) currentLocation else null,
+            onUserInteract = { followLocation = false },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -459,6 +496,10 @@ fun RouteSimulateScreen(
                 M3eMapLayerChip(
                     satelliteMap = satelliteMap,
                     onToggle = onToggleSatelliteMap,
+                )
+                M3eFollowChip(
+                    following = followLocation,
+                    onToggle = { followLocation = !followLocation },
                 )
             }
         }
@@ -549,9 +590,11 @@ fun RouteSimulateScreen(
                 1 -> M3eParamSlider(
                     title = "步频",
                     valueText = String.format(Locale.US, "%.0f 步/分", config.baseCadenceSpm),
-                    fraction = ((config.baseCadenceSpm - 120.0) / 80.0).coerceIn(0.0, 1.0),
+                    // 与设置页同一套取值范围（60~200）：原来这里写死 120~200，
+                    // 设置页存下来的低步频在模拟页会被钳成 0 且一拖就跳到 120 以上。
+                    fraction = SettingsMath.cadenceFraction(config.baseCadenceSpm),
                 ) { fraction ->
-                    val newCadence = 120.0 + 80.0 * fraction
+                    val newCadence = SettingsMath.cadenceFromFraction(fraction)
                     val newSpeed = config.speedForCadence(newCadence)
                     onConfigChange(
                         config.copy(
@@ -575,33 +618,83 @@ fun RouteSimulateScreen(
                         ),
                     )
                 }
-                else -> Row(
+                else -> Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(M3eSpace.d8),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "真实跑步联动",
-                            color = MaterialTheme.colorScheme.onSurface,
-                            style = LocalTextStyle.current.merge(M3eType.bodyEmphasis),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "真实跑步联动",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = LocalTextStyle.current.merge(M3eType.bodyEmphasis),
+                            )
+                            Text(
+                                text = "按手机真实步频驱动虚拟跑步；需授予「身体活动」权限。",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = LocalTextStyle.current.merge(M3eType.captionSmall),
+                            )
+                        }
+                        Switch(
+                            checked = config.pacingMode == PacingMode.LINKED,
+                            onCheckedChange = { on ->
+                                onConfigChange(
+                                    config.copy(
+                                        pacingMode = if (on) PacingMode.LINKED else PacingMode.CADENCE,
+                                    ),
+                                )
+                            },
                         )
+                    }
+
+                    // 联动打开后才出现的三个细项：Miuix 侧早就有，MD3E 之前只有总开关，
+                    // 联动比例 / 断流阈值 / 回退策略只能去设置页或别的皮肤里改。
+                    if (config.pacingMode == PacingMode.LINKED) {
+                        M3eParamSlider(
+                            title = "联动比例",
+                            valueText = String.format(Locale.US, "%.2fx", config.linkRatio),
+                            fraction = ((config.linkRatio - 0.5) / 2.5).coerceIn(0.0, 1.0),
+                        ) { f ->
+                            val stepped = (Math.round((0.5 + 2.5 * f) * 10.0) / 10.0).coerceIn(0.5, 3.0)
+                            onConfigChange(config.copy(linkRatio = stepped))
+                        }
+                        M3eParamSlider(
+                            title = "空闲停跑阈值",
+                            valueText = String.format(Locale.US, "%.0f s", config.linkIdleTimeoutSec),
+                            fraction = ((config.linkIdleTimeoutSec - 1.0) / 9.0).coerceIn(0.0, 1.0),
+                        ) { f ->
+                            val stepped = Math.round(1.0 + 9.0 * f).toDouble().coerceIn(1.0, 10.0)
+                            onConfigChange(config.copy(linkIdleTimeoutSec = stepped))
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "传感器不可用时回退固定配速",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = LocalTextStyle.current.merge(M3eType.bodySmall),
+                            )
+                            Switch(
+                                checked = config.linkFallbackToConfig,
+                                onCheckedChange = { on ->
+                                    onConfigChange(config.copy(linkFallbackToConfig = on))
+                                },
+                            )
+                        }
+
                         Text(
-                            text = "按手机真实步频驱动虚拟跑步；需授予「身体活动」权限。",
+                            text = String.format(Locale.US, "真实步频 %.0f 步/分", cadenceSpm),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = LocalTextStyle.current.merge(M3eType.captionSmall),
                         )
                     }
-                    Switch(
-                        checked = config.pacingMode == PacingMode.LINKED,
-                        onCheckedChange = { on ->
-                            onConfigChange(
-                                config.copy(
-                                    pacingMode = if (on) PacingMode.LINKED else PacingMode.CADENCE,
-                                ),
-                            )
-                        },
-                    )
                 }
             }
 
@@ -656,7 +749,7 @@ fun RouteSimulateScreen(
                         when {
                             running -> onPause()
                             paused -> onResume()
-                            else -> onStart()
+                            else -> requestStart()
                         }
                     },
                     primary = true,
@@ -671,6 +764,65 @@ fun RouteSimulateScreen(
                 )
             }
         }
+    }
+
+    // 组合期直接读 precheckReport：点击写入后本帧就会重组成弹窗（与 Miuix 侧同口径）。
+    precheckReport?.let { report ->
+        val blocking = report.hasBlockingErrors
+        M3eConfirmDialog(
+            title = if (blocking) "无法启动模拟" else "模拟前检查提醒",
+            text = "路线 " + report.trackReport.pointCount + " 点 · 总长 " +
+                String.format(Locale.US, "%.1f m", report.trackReport.lengthMeters),
+            confirmLabel = if (blocking) "返回调整" else "仍要启动",
+            dismissLabel = if (blocking) "关闭" else "返回调整",
+            onConfirm = {
+                precheckReport = null
+                if (!blocking) onStart()
+            },
+            onDismiss = { precheckReport = null },
+            extraContent = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(M3eSpace.d8),
+                ) {
+                    report.issues.forEach { issue ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(M3eSpace.d8),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = M3eSpace.d6)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (issue.severity == PrecheckSeverity.ERROR) {
+                                            M3eStatus.error
+                                        } else {
+                                            M3eStatus.warning
+                                        },
+                                    ),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = issue.title,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    style = LocalTextStyle.current.merge(M3eType.bodyEmphasis),
+                                )
+                                Text(
+                                    text = issue.detail,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = LocalTextStyle.current.merge(M3eType.captionSmall),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -777,6 +929,36 @@ private fun M3eMapLayerChip(
             Icon(
                 imageVector = Icons.Filled.Layers,
                 contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+        },
+        shape = RoundedCornerShape(M3eRadius.chip),
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
+    )
+}
+
+@Composable
+private fun M3eFollowChip(
+    following: Boolean,
+    onToggle: () -> Unit,
+) {
+    FilterChip(
+        selected = following,
+        onClick = onToggle,
+        label = {
+            Text(
+                text = if (following) "跟随" else "自由",
+                style = LocalTextStyle.current.merge(M3eType.captionSmall),
+                maxLines = 1,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Filled.MyLocation,
+                contentDescription = "跟随当前模拟位置",
                 modifier = Modifier.size(16.dp),
             )
         },

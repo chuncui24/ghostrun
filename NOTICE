@@ -11,3 +11,39 @@ the Free Software Foundation, either version 3 of the License, or
 
 See the LICENSE file at the repository root for the full text of the
 GNU General Public License v3.0.
+
+---
+
+## Third-party references
+
+### Xiaomi HyperOS focus notification / super island protocol
+
+`app/src/main/kotlin/com/ghostrun/app/service/HyperIsland.kt` implements Xiaomi
+HyperOS focus notifications and the "super island" using the vendor protocol:
+
+- Xiaomi HyperOS Developer Platform, "开发指南" (pId=2131)
+- Xiaomi HyperOS Developer Platform, "常见 Q&A" (pId=2146)
+- 《小米超级岛通知模板库》
+
+The protocol field names (`miui.focus.param`, `miui.focus.pics`,
+`miui.focus.actions`, `param_v2`, `param_island`, `bigIslandArea`,
+`smallIslandArea`, `chatInfo`, `imageTextInfoLeft`, `textInfo`, `picInfo`, …)
+and the template combination used are those required to interoperate with the
+system, as documented by Xiaomi.
+
+### History: earlier NexioSchedule-derived implementation (AGPL-3.0)
+
+An earlier revision of `HyperIsland.kt` was organized after
+`IslandNotificationHelper` from NexioSchedule (https://github.com/HaoZai000/NexioSchedule),
+which is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
+AGPL-3.0 and GPL-3.0 are not the same license.
+
+That implementation has been rewritten and is no longer present in the tree.
+The current file is organized by the Xiaomi protocol layering described above,
+and no longer references NexioSchedule.
+
+This NOTICE does not itself determine whether that earlier revision was a
+derivative work of the AGPL-3.0 source, nor what obligations attached to
+distributions made while it was in the tree. Releases published from that
+earlier revision may carry obligations that this file does not resolve.
+If that matters for your distribution, consult the upstream author or counsel.

@@ -15,9 +15,9 @@ data class AmapWebConfig(
     val key: String,
     val securityJsCode: String,
 ) {
-    /** 只有字母数字才允许拼进 HTML/JS；高德 Key 与安全码本身都满足这个字符集。 */
+    /** 只有字母数字（外加高德 Key 里常见的 - _）才允许拼进 HTML/JS。 */
     private fun String.safeToken(): String =
-        if (matches(Regex("^[A-Za-z0-9]{8,64}$"))) this else ""
+        if (matches(Regex("^[A-Za-z0-9_-]{8,64}$"))) this else ""
 
     /** 注入 index.html 用的安全值；非法字符一律清空，避免把引号/标签拼进页面。 */
     val safeKey: String get() = key.safeToken()
@@ -39,6 +39,30 @@ data class AmapWebConfig(
         fun resolve(home: File, dataDir: File): AmapWebConfig {
             val runtime = fromProperties(runtimeFile(dataDir))
             if (runtime.isComplete()) return runtime
+            return fromLocalProperties(home)
+        }
+
+        /**
+         * 统一解析，三个来源按优先级取第一个「配置完整」的：
+         *
+         * 1. `dataDir/amap.properties` —— 网页端「保存并重载」写入的运行时值
+         * 2. 启动器设置页（`launcher.properties`）
+         * 3. 项目根 `local.properties` —— 本地开发的默认值
+         *
+         * 以前这三条路径各读各的：LauncherBackend 不读运行时文件、EditorApiHandler
+         * 不读启动器设置。结果是网页端导入的 Key 永远不生效，而启动器里填的 Key
+         * 又让网页端一直红字报「未配置」。
+         */
+        fun resolveAll(
+            home: File,
+            dataDir: File,
+            launcherKey: String = "",
+            launcherSecurityJsCode: String = "",
+        ): AmapWebConfig {
+            val runtime = fromProperties(runtimeFile(dataDir))
+            if (runtime.isComplete()) return runtime
+            val fromLauncher = AmapWebConfig(launcherKey.trim(), launcherSecurityJsCode.trim())
+            if (fromLauncher.isComplete()) return fromLauncher
             return fromLocalProperties(home)
         }
 

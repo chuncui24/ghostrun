@@ -71,8 +71,12 @@ class GhostRunModule : XposedModule() {
     override fun onHotReloading(param: XposedModuleInterface.HotReloadingParam): Boolean {
         Log.i(TAG, "onHotReloading: package=$hookTargetPackage")
         return try {
+            // GnssHub 必须与 SensorHub 一并收尾：只清 SensorHub 的话，
+            // 每次热重载都会泄漏一条 GhostRun-Gnss 调度线程，且旧代理继续挂在
+            // LocationManager 上与新代叠加回调。
+            val gnssState = runCatching { GnssHub.snapshotForHotReload() }.getOrNull()
             val savedState = SensorHub.snapshotForHotReload(hookTargetPackage)
-            param.setSavedInstanceState(savedState)
+            param.setSavedInstanceState(arrayListOf<Any?>(savedState, gnssState))
             Log.i(TAG, "onHotReloading accepted, savedState prepared")
             true
         } catch (t: Throwable) {
@@ -111,6 +115,10 @@ class GhostRunModule : XposedModule() {
             installAllHooks()
         }
         SensorHub.restoreAfterHotReload(param.savedInstanceState, startWorker = true)
+        // GnssHub 与 SensorHub 一并恢复：旧代已把原始回调还回 LocationManager，
+        // 这里必须重新包上新代代理，否则热重载后模拟卫星状态静默失效。
+        runCatching { GnssHub.restoreAfterHotReload(SensorHub.unwrapGnssState(param.savedInstanceState)) }
+            .onFailure { Log.w(TAG, "restore GnssHub failed: ${it.message}") }
         Log.i(TAG, "onHotReloaded completed: package=$packageName")
     }
 
@@ -207,12 +215,33 @@ class GhostRunModule : XposedModule() {
                                 return chain.proceed()
                             }
                             if (originalListener != null) {
-                                val proxy = SensorHub.removeProxy(originalListener)
-                                if (proxy != null) {
-                                    SensorHub.removeRegistration(originalListener)
-                                    val newArgs = chain.args.toTypedArray()
-                                    newArgs[0] = proxy
-                                    return chain.proceed(newArgs)
+                                val sensorArg = chain.args.getOrNull(1) as? Sensor
+                                if (sensorArg != null) {
+                                    // unregisterListener(listener, sensor)：只摘掉这一个传感器的代理。
+                                    // 以前按 listener 摘，会把同一 listener 上其它传感器的代理一起误删。
+                                    val proxy = SensorHub.removeProxy(originalListener, sensorArg)
+                                    if (proxy != null) {
+                                        SensorHub.removeRegistration(originalListener, sensorArg)
+                                        val newArgs = chain.args.toTypedArray()
+                                        newArgs[0] = proxy
+                                        return chain.proceed(newArgs)
+                                    }
+                                } else {
+                                    // unregisterListener(listener)：该 listener 名下的传感器全部注销。
+                                    val removed = SensorHub.removeAllProxies(originalListener)
+                                    if (removed.isNotEmpty()) {
+                                        SensorHub.removeAllRegistrations(originalListener)
+                                        // chain.proceed 只能带走一个代理，其余的由我们自己摘掉。
+                                        // 传进去的 removed[i] 是 GhostRunSensorProxy，
+                                        // 会命中上面的「已是代理」分支直接透传，不会递归套代理。
+                                        val manager = chain.thisObject as? SensorManager
+                                        for (i in 0 until removed.size - 1) {
+                                            runCatching { manager?.unregisterListener(removed[i]) }
+                                        }
+                                        val newArgs = chain.args.toTypedArray()
+                                        newArgs[0] = removed.last()
+                                        return chain.proceed(newArgs)
+                                    }
                                 }
                             }
                             return chain.proceed()
@@ -245,7 +274,10 @@ class GhostRunModule : XposedModule() {
                         "isWifiEnabled" -> {
                             hook(method).setId("wifi.WifiManager." + method.name).intercept(object : XposedInterface.Hooker {
                                 override fun intercept(chain: XposedInterface.Chain): Any? {
-                                    if (SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
+                                    // 必须同时判运行态：currentWifiBlockMode 是跨进程同步来的陈旧值，
+                                    // 模拟停止 / 用户撤销授权后若不判 isCompassActive，
+                                    // 目标 App 会一直被谎报「WiFi 已断开」。
+                                    if (!SensorHub.isCompassActive || SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
                                     return false
                                 }
                             })
@@ -254,7 +286,10 @@ class GhostRunModule : XposedModule() {
                         "getWifiState" -> {
                             hook(method).setId("wifi.WifiManager." + method.name).intercept(object : XposedInterface.Hooker {
                                 override fun intercept(chain: XposedInterface.Chain): Any? {
-                                    if (SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
+                                    // 必须同时判运行态：currentWifiBlockMode 是跨进程同步来的陈旧值，
+                                    // 模拟停止 / 用户撤销授权后若不判 isCompassActive，
+                                    // 目标 App 会一直被谎报「WiFi 已断开」。
+                                    if (!SensorHub.isCompassActive || SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
                                     return WifiManager.WIFI_STATE_DISABLED
                                 }
                             })
@@ -289,7 +324,10 @@ class GhostRunModule : XposedModule() {
                 try {
                     hook(method).setId("wifi.WifiInfo." + method.name).intercept(object : XposedInterface.Hooker {
                         override fun intercept(chain: XposedInterface.Chain): Any? {
-                            if (SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
+                            // 必须同时判运行态：currentWifiBlockMode 是跨进程同步来的陈旧值，
+                                    // 模拟停止 / 用户撤销授权后若不判 isCompassActive，
+                                    // 目标 App 会一直被谎报「WiFi 已断开」。
+                                    if (!SensorHub.isCompassActive || SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
                             return fake
                         }
                     })
@@ -312,7 +350,10 @@ class GhostRunModule : XposedModule() {
                 try {
                     hook(method).setId("wifi.NetworkCapabilities.hasTransport").intercept(object : XposedInterface.Hooker {
                         override fun intercept(chain: XposedInterface.Chain): Any? {
-                            if (SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
+                            // 必须同时判运行态：currentWifiBlockMode 是跨进程同步来的陈旧值，
+                                    // 模拟停止 / 用户撤销授权后若不判 isCompassActive，
+                                    // 目标 App 会一直被谎报「WiFi 已断开」。
+                                    if (!SensorHub.isCompassActive || SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
                             if (chain.args.getOrNull(0) == NetworkCapabilities.TRANSPORT_WIFI) return false
                             return chain.proceed()
                         }
@@ -345,7 +386,7 @@ class GhostRunModule : XposedModule() {
             // 拿不到就回退预设，不影响 hook 安装。
             val context = resolveAppContext() ?: return PRESET_TARGETS.toSet()
             val bundle = context.contentResolver.call(
-                Uri.parse("content://com.ghostrun.app.step_provider"),
+                Uri.parse("content://" + com.ghostrun.app.BuildConfig.APPLICATION_ID + ".step_provider"),
                 com.ghostrun.app.provider.StepProvider.METHOD_GET_SCOPE_TARGETS,
                 null,
                 null,
@@ -410,14 +451,15 @@ internal class GhostRunSensorProxy(
 ) : SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent) {
+        // 计步器基线必须在任何分支之前更新：真实硬件事件即使在模拟期间也要先记下
+        // 开机累计值，否则停模拟后基线丢失，步数会瞬间暴跳。
+        if (event.sensor.type == Sensor.TYPE_STEP_COUNTER && event.values.isNotEmpty()) {
+            event.values[0] = SensorHub.resolveStepCounterFromHardware(
+                event.values[0].toLong(),
+            ).toFloat()
+        }
         if (SensorHub.isRunning || SensorHub.isCompassActive) {
             when (event.sensor.type) {
-                Sensor.TYPE_STEP_COUNTER -> {
-                    val liveSteps = SensorHub.currentSteps
-                    if (liveSteps > 0L) {
-                        event.values[0] = liveSteps.toFloat()
-                    }
-                }
                 Sensor.TYPE_STEP_DETECTOR -> {
                     event.values[0] = 1.0f
                 }
@@ -432,6 +474,9 @@ internal class GhostRunSensorProxy(
                 Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR -> rewriteRotationVector(event)
                 Sensor.TYPE_ORIENTATION -> {
                     if (SensorHub.isCompassActive && event.values.isNotEmpty()) {
+                        // TYPE_ORIENTATION 传感器事件的 azimuth 本身就是角度（0..360），
+                        // 与 SensorHub.currentBearing 同量纲，不需要再转弧度
+                        // （只有 SensorManager.getOrientation 出口才是弧度，见 CompassHook）。
                         event.values[0] = SensorHub.currentBearing
                     }
                 }
@@ -496,8 +541,28 @@ internal class GhostRunSensorProxy(
  */
 internal object SensorHub {
     private const val TAG = "GhostRunXposedHub"
-    private val proxies = ConcurrentHashMap<SensorEventListener, GhostRunSensorProxy>()
-    private val registrations = ConcurrentHashMap<SensorEventListener, SensorRegistration>()
+
+    /**
+     * 以 (listener 引用, sensor) 为复合键。
+     *
+     * 以前只用 listener 做键：目标 App 经常用同一个 listener 注册加速度 + 计步 + 心率
+     * 多个传感器，此时后注册的传感器会拿到「第一个传感器的代理」，
+     * 结果是步数/心率完全不发，且 unregister 时互相误删。
+     */
+    private class ListenerSensorKey(
+        val listener: SensorEventListener,
+        val sensor: Sensor,
+    ) {
+        // listener 必须按引用比（不能用 equals）：App 可能自己重写 equals。
+        override fun equals(other: Any?): Boolean =
+            other is ListenerSensorKey && listener === other.listener && sensor == other.sensor
+
+        override fun hashCode(): Int =
+            31 * System.identityHashCode(listener) + sensor.hashCode()
+    }
+
+    private val proxies = ConcurrentHashMap<ListenerSensorKey, GhostRunSensorProxy>()
+    private val registrations = ConcurrentHashMap<ListenerSensorKey, SensorRegistration>()
 
     /**
      * 热重载还原原始监听器期间为 true：registerListener 的 hook 直接透传，
@@ -533,6 +598,49 @@ internal object SensorHub {
 
     private val heartRateHistory = HeartRateHistoryBuffer()
 
+    // ---- TYPE_STEP_COUNTER 单调基线（P0-4）----
+    // 计步器语义是「开机以来的累计步数」，只能单调不减。直接下发从 0 起步的模拟步数
+    // 会有两个坑：开机走过路后模拟值 < 真实基线 → App 算出负增量，计步卡在 0；
+    // 停止模拟后瞬间跳回真实累计值 → 步数暴跳。
+    // 所以对外一律报「基线 + 本次模拟步数」，并用 lastReported 兜住单调性。
+    private val stepLock = Any()
+    private var hardwareBaseSteps: Long = 0L
+    private var simSessionBaseSteps: Long = 0L
+    private var lastReportedStepCounter: Long = 0L
+    private var lastSyncedSimSteps: Long = 0L
+    private var wasRunningForSteps: Boolean = false
+
+    /** 收到真实硬件计步事件时更新基线，并保证对外上报值严格单调不减。 */
+    fun resolveStepCounterFromHardware(rawHardwareSteps: Long): Long = synchronized(stepLock) {
+        if (rawHardwareSteps > hardwareBaseSteps) {
+            hardwareBaseSteps = rawHardwareSteps
+        }
+        val effective = if (isRunning && currentSteps > 0L) {
+            maxOf(lastReportedStepCounter, simSessionBaseSteps + currentSteps)
+        } else {
+            maxOf(lastReportedStepCounter, rawHardwareSteps)
+        }
+        lastReportedStepCounter = effective
+        effective
+    }
+
+    /** 后台主动合成计步事件时，返回「开机基线 + 本次模拟步数」的单调总值。 */
+    fun currentMonotonicStepCounter(): Long = synchronized(stepLock) {
+        val effective = maxOf(lastReportedStepCounter, simSessionBaseSteps + currentSteps)
+        lastReportedStepCounter = effective
+        effective
+    }
+
+    /** 新开一轮模拟时把会话基线锁在当前最高值上，避免步数回退。 */
+    private fun onSimStepStateUpdated(running: Boolean, steps: Long) = synchronized(stepLock) {
+        val startedNewSession = running && (!wasRunningForSteps || steps < lastSyncedSimSteps)
+        if (startedNewSession) {
+            simSessionBaseSteps = maxOf(hardwareBaseSteps, lastReportedStepCounter)
+        }
+        wasRunningForSteps = running
+        lastSyncedSimSteps = steps
+    }
+
     @Volatile private var workerStarted = false
     @Volatile private var workerStopRequested = false
     @Volatile private var workerThread: Thread? = null
@@ -560,17 +668,36 @@ internal object SensorHub {
 
     fun getOrCreateProxy(original: SensorEventListener, sensor: Sensor): GhostRunSensorProxy {
         startWorkerIfNeeded()
-        return proxies.computeIfAbsent(original) {
+        return proxies.computeIfAbsent(ListenerSensorKey(original, sensor)) {
             GhostRunSensorProxy(original, sensor)
         }
     }
 
-    fun removeProxy(original: SensorEventListener): GhostRunSensorProxy? {
-        return proxies.remove(original)
+    /** 注销指定 listener 上的指定传感器代理（双参 unregisterListener）。 */
+    fun removeProxy(original: SensorEventListener, sensor: Sensor): GhostRunSensorProxy? {
+        return proxies.remove(ListenerSensorKey(original, sensor))
     }
 
-    fun removeRegistration(original: SensorEventListener) {
-        registrations.remove(original)
+    /** 注销该 listener 名下的全部传感器代理（单参 unregisterListener）。 */
+    fun removeAllProxies(original: SensorEventListener): List<GhostRunSensorProxy> {
+        val removed = mutableListOf<GhostRunSensorProxy>()
+        val it = proxies.entries.iterator()
+        while (it.hasNext()) {
+            val entry = it.next()
+            if (entry.key.listener === original) {
+                removed += entry.value
+                it.remove()
+            }
+        }
+        return removed
+    }
+
+    fun removeRegistration(original: SensorEventListener, sensor: Sensor) {
+        registrations.remove(ListenerSensorKey(original, sensor))
+    }
+
+    fun removeAllRegistrations(original: SensorEventListener) {
+        registrations.keys.removeIf { it.listener === original }
     }
 
     /**
@@ -608,7 +735,7 @@ internal object SensorHub {
             }
             else -> 0
         }
-        registrations[original] = SensorRegistration(
+        registrations[ListenerSensorKey(original, sensor)] = SensorRegistration(
             manager = manager,
             original = original,
             sensor = sensor,
@@ -628,7 +755,9 @@ internal object SensorHub {
         val savedRegistrations = ArrayList<Any?>()
         for (reg in registrations.values) {
             try {
-                proxies[reg.original]?.let { proxy -> reg.manager.unregisterListener(proxy) }
+                proxies[ListenerSensorKey(reg.original, reg.sensor)]?.let { proxy ->
+                    reg.manager.unregisterListener(proxy)
+                }
                 registerOriginal(reg)
             } catch (t: Throwable) {
                 Log.w(TAG, "hot reload: restore original listener failed: " + t.message)
@@ -666,6 +795,13 @@ internal object SensorHub {
         meta["latBits"] = currentLatBits
         meta["lngBits"] = currentLngBits
         meta["altitude"] = currentAltitude
+        // 计步基线跨代传递：漏掉会让热重载后步数回退到「从 0 起步」，
+        // 目标 App 立刻算出负增量、计步卡 0。
+        synchronized(stepLock) {
+            meta["hwBaseSteps"] = hardwareBaseSteps
+            meta["simBaseSteps"] = simSessionBaseSteps
+            meta["lastReportedSteps"] = lastReportedStepCounter
+        }
 
         registrations.clear()
         proxies.clear()
@@ -675,9 +811,28 @@ internal object SensorHub {
         return arrayListOf<Any?>(meta, savedRegistrations)
     }
 
-    fun packageFromSavedState(state: Any?): String? {
+    /**
+     * 取出 SensorHub 那一层状态。
+     *
+     * 热重载的 savedInstanceState 现在是 `[sensorState, gnssState]`
+     * （GnssHub 也要跨代收尾），而 sensorState 本身又是 `[meta, registrations]`。
+     * 这里按「首元素是不是 ArrayList」判断是否被包过一层，
+     * 兼容升级前已经存下的旧形态。
+     */
+    private fun unwrapSensorState(state: Any?): ArrayList<*>? {
         val list = state as? ArrayList<*> ?: return null
-        val meta = list.getOrNull(0) as? Map<*, *> ?: return null
+        val first = list.getOrNull(0)
+        return if (first is ArrayList<*>) first else list
+    }
+
+    /** 取出 GnssHub 那一层状态（未包装时为 null）。 */
+    internal fun unwrapGnssState(state: Any?): Any? {
+        val list = state as? ArrayList<*> ?: return null
+        return if (list.getOrNull(0) is ArrayList<*>) list.getOrNull(1) else null
+    }
+
+    fun packageFromSavedState(state: Any?): String? {
+        val meta = unwrapSensorState(state)?.getOrNull(0) as? Map<*, *> ?: return null
         return meta["package"] as? String
     }
 
@@ -687,7 +842,8 @@ internal object SensorHub {
      */
     fun restoreAfterHotReload(state: Any?, startWorker: Boolean) {
         try {
-            val list = state as? ArrayList<*> ?: return
+            // savedInstanceState 现在是 [sensorState, gnssState]，要先拆出 sensorState 那一层。
+            val list = unwrapSensorState(state) ?: return
             val meta = list.getOrNull(0) as? Map<*, *> ?: return
             isRunning = meta["running"] as? Boolean ?: false
             currentSteps = (meta["steps"] as? Number)?.toLong() ?: 0L
@@ -707,6 +863,11 @@ internal object SensorHub {
             currentLatBits = (meta["latBits"] as? Number)?.toLong() ?: 0L
             currentLngBits = (meta["lngBits"] as? Number)?.toLong() ?: 0L
             currentAltitude = (meta["altitude"] as? Number)?.toFloat() ?: 0f
+            synchronized(stepLock) {
+                hardwareBaseSteps = (meta["hwBaseSteps"] as? Number)?.toLong() ?: 0L
+                simSessionBaseSteps = (meta["simBaseSteps"] as? Number)?.toLong() ?: 0L
+                lastReportedStepCounter = (meta["lastReportedSteps"] as? Number)?.toLong() ?: 0L
+            }
 
             val savedRegistrations = list.getOrNull(1) as? List<*> ?: emptyList<Any?>()
             isHotReloadPassThrough = true
@@ -726,7 +887,7 @@ internal object SensorHub {
                         manager.unregisterListener(original, sensor)
                         val proxy = getOrCreateProxy(original, sensor)
                         registerProxy(manager, proxy, sensor, samplingPeriodUs, maxReportLatencyUs, handler, kind)
-                        registrations[original] = SensorRegistration(
+                        registrations[ListenerSensorKey(original, sensor)] = SensorRegistration(
                             manager = manager,
                             original = original,
                             sensor = sensor,
@@ -861,7 +1022,7 @@ internal object SensorHub {
         // 1. 首选通道：StepProvider ContentProvider —— 直接读 GhostRun 的 prefs，实时且
         //    不依赖 WRITE_SECURE_SETTINGS。
         try {
-            val uri = Uri.parse("content://com.ghostrun.app.step_provider")
+            val uri = Uri.parse("content://" + com.ghostrun.app.BuildConfig.APPLICATION_ID + ".step_provider")
             val bundle = context.contentResolver.call(uri, "get_sim_state", null, null)
             if (bundle != null && bundle.getBoolean(com.ghostrun.app.provider.StepProvider.KEY_DENIED, false)) {
                 // 用户已在作用域中显式取消授权：立即归零停止合成，禁止回退 RemotePreferences / Settings.Global。
@@ -875,13 +1036,25 @@ internal object SensorHub {
                     hrStrategy = "SMART_PROTECT",
                     hrProfile = "STANDARD",
                     sourceLabel = "StepProvider(denied)",
+                    // 必须显式归零：applySyncedState 的 wifiBlock 默认 null 表示「保持原值」，
+                    // 授权被撤销后 HOOK_TARGET 会一直留在 currentWifiBlockMode 里。
+                    wifiBlock = "OFF",
                 )
                 return
             }
             if (bundle != null && bundle.containsKey("running")) {
+                // 过期判定：GhostRun 进程活着但服务被杀时，prefs 里的 running 会一直是 true，
+                // 不判过期就会一直「幽灵模拟」。0 = 旧版本没有该字段，维持旧行为。
+                val updatedAt = bundle.getLong("updated_at", 0L)
+                val ageMs = if (updatedAt > 0L) System.currentTimeMillis() - updatedAt else 0L
+                val fresh = ageMs <= STALE_STATE_MS
+                if (!fresh && System.currentTimeMillis() - lastStaleWarnAt > 10_000L) {
+                    lastStaleWarnAt = System.currentTimeMillis()
+                    Log.w(TAG, "StepProvider 状态已过期 ${ageMs}ms，按停止处理")
+                }
                 applySyncedState(
-                    running = bundle.getBoolean("running", false),
-                    paused = bundle.getBoolean("paused", false),
+                    running = bundle.getBoolean("running", false) && fresh,
+                    paused = bundle.getBoolean("paused", false) && fresh,
                     steps = bundle.getLong("steps", 0L),
                     cadence = bundle.getFloat("cadence", 172f),
                     speed = bundle.getFloat("speed", 2.8f),
@@ -889,14 +1062,15 @@ internal object SensorHub {
                     hrStrategy = bundle.getString("hr_strategy", "SMART_PROTECT") ?: "SMART_PROTECT",
                     hrProfile = bundle.getString("hr_profile", "STANDARD") ?: "STANDARD",
                     sourceLabel = "StepProvider",
-                    wifiBlock = bundle.getString("wifi_block", "OFF") ?: "OFF",
+                    // 状态过期时同样归零：模拟早已停了，不能继续伪装 WiFi 断开。
+                    wifiBlock = if (fresh) bundle.getString("wifi_block", "OFF") ?: "OFF" else "OFF",
                     // #75：同一帧的定位/卫星状态，供 GnssStatus / NMEA / 罗盘合成
                     bearing = bundle.getFloat("frame_bearing", 0f),
                     satellites = bundle.getInt("satellites", 0),
                     signalQuality = bundle.getInt("signal_quality", 0),
                     hdop = bundle.getFloat("hdop", 0f),
                     accuracy = bundle.getFloat("accuracy", 0f),
-                    fixed = bundle.getBoolean("fixed", false),
+                    fixed = bundle.getBoolean("fixed", false) && fresh,
                     latBits = bundle.getLong("frame_lat_bits", 0L),
                     lngBits = bundle.getLong("frame_lng_bits", 0L),
                     altitude = bundle.getFloat("frame_alt", 0f),
@@ -1000,10 +1174,16 @@ internal object SensorHub {
             currentHeartRateStrategy != hrStrategy ||
             currentHeartRateProfile != hrProfile
 
+        // 必须在更新 isRunning / currentSteps 之前调用：会话基线要按「上一轮」的状态判定。
+        onSimStepStateUpdated(running, steps)
+
         isRunning = running
         isPaused = paused
         currentSteps = steps
-        currentCadence = cadence.coerceIn(60f, 260f)
+        // 低于 20 spm 视为静止，归零而不是强夹到 60：否则 LINKED 模式下用户站着
+        // 不动，模块仍按 60 spm 原地发假步。dispatchSyntheticEvents 用 20 作为
+        // 运动判定阈值，两处必须一致。
+        currentCadence = if (cadence < 20f) 0f else cadence.coerceIn(20f, 260f)
         currentSpeed = speed
         currentHeartRateBpm = heartRate
         currentHeartRateStrategy = hrStrategy
@@ -1068,12 +1248,16 @@ internal object SensorHub {
     private fun dispatchSyntheticEvents(nowUptime: Long) {
         val nowNanos = SystemClock.elapsedRealtimeNanos()
         val timeSec = SystemClock.elapsedRealtime() / 1000.0
-        val freq = (currentCadence / 60.0).coerceIn(1.0, 4.5)
+        // 静止判定：LINKED 模式下真实步频为 0 表示用户停下来了。
+        // 以前 cadence 被 coerceIn(60f, 260f) 强夹成 60 spm，站着不动也在原地
+        // 继续发假步和摆动的加速度，目标 App 的「静止检测」会被骗过。
+        val moving = currentCadence >= 20f
+        val freq = if (moving) (currentCadence / 60.0).coerceIn(0.33, 4.5) else 0.0
         val phase = 2.0 * Math.PI * freq * timeSec
 
-        // 步频周期 (ms) = 60000 / cadence
-        val stepIntervalMs = (60000.0 / freq / 60.0).toLong().coerceIn(200L, 1000L)
-        val shouldEmitStepDetector = (nowUptime - lastStepDetectorTime >= stepIntervalMs)
+        // 步频周期 (ms) = 60000 / cadence；静止时不发步进事件。
+        val stepIntervalMs = if (moving) (1000.0 / freq).toLong().coerceIn(200L, 3000L) else Long.MAX_VALUE
+        val shouldEmitStepDetector = moving && (nowUptime - lastStepDetectorTime >= stepIntervalMs)
         if (shouldEmitStepDetector) {
             lastStepDetectorTime = nowUptime
         }
@@ -1097,18 +1281,25 @@ internal object SensorHub {
             (sin(phase) * 4.2).toFloat()
         )
         val stepDetectorValues = floatArrayOf(1.0f)
-        val stepCounterValues = floatArrayOf(currentSteps.toFloat())
+        // 必须走单调基线：直接发 currentSteps（从 0 起步）会让开机走过路的 App
+        // 算出负增量，计步卡在 0；停止模拟后又瞬间跳回真实累计值。
+        val stepCounterValues = floatArrayOf(currentMonotonicStepCounter().toFloat())
 
         for (proxy in proxies.values) {
             try {
                 when (proxy.sensor.type) {
                     Sensor.TYPE_ACCELEROMETER -> {
-                        val event = SensorEventFactory.create(proxy.sensor, accelValues, nowNanos)
-                        if (event != null) deliverSensorEvent(proxy.original, event)
+                        // 静止时不发摆动的加速度，否则目标 App 的「静止检测」会被骗过。
+                        if (moving) {
+                            val event = SensorEventFactory.create(proxy.sensor, accelValues, nowNanos)
+                            if (event != null) deliverSensorEvent(proxy.original, event)
+                        }
                     }
                     Sensor.TYPE_LINEAR_ACCELERATION -> {
-                        val event = SensorEventFactory.create(proxy.sensor, linearAccelValues, nowNanos)
-                        if (event != null) deliverSensorEvent(proxy.original, event)
+                        if (moving) {
+                            val event = SensorEventFactory.create(proxy.sensor, linearAccelValues, nowNanos)
+                            if (event != null) deliverSensorEvent(proxy.original, event)
+                        }
                     }
                     Sensor.TYPE_STEP_DETECTOR -> {
                         if (shouldEmitStepDetector) {
@@ -1145,7 +1336,13 @@ internal object SensorHub {
         }
     }
 
-    private fun getApplicationContext(): Context? {
+    /**
+     * 取当前进程的 Application Context。
+     *
+     * internal 而不是 private：[GnssHub] 热重载收尾时也要用（要把 LocationManager 里的
+     * 代理换回原始回调），两处必须走同一套反射实现。
+     */
+    internal fun getApplicationContext(): Context? {
         return try {
             val clazz = Class.forName("android.app.ActivityThread")
             val method = clazz.getMethod("currentApplication")
