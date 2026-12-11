@@ -105,7 +105,7 @@ jobs:
             exit 0
           fi
           mkdir -p keystore
-          echo "$KEYSTORE_B64" | base64 -d > keystore/ghostrun.jks
+          printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > keystore/ghostrun.jks
 
       - name: Make gradlew executable
         run: chmod +x gradlew

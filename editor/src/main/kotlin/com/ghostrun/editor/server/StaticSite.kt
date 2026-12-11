@@ -17,6 +17,15 @@ import java.nio.charset.StandardCharsets
 object StaticSite {
 
     fun serve(exchange: HttpExchange, dir: File, cfg: AmapWebConfig, runtimeConfig: File? = null) {
+        serve(exchange, dir, { cfg }, runtimeConfig)
+    }
+
+    fun serve(
+        exchange: HttpExchange,
+        dir: File,
+        cfgProvider: () -> AmapWebConfig,
+        runtimeConfig: File? = null,
+    ) {
         if (!LoopbackHttpGuard.isAllowedHost(exchange.requestHeaders.getFirst("Host"))) {
             sendText(exchange, 403, "403 Forbidden")
             return
@@ -24,7 +33,7 @@ object StaticSite {
 
         exchange.responseHeaders.add("X-Content-Type-Options", "nosniff")
         exchange.responseHeaders.add("X-Frame-Options", "DENY")
-        exchange.responseHeaders.add("Referrer-Policy", "no-referrer")
+        exchange.responseHeaders.add("Referrer-Policy", "strict-origin-when-cross-origin")
 
         var path = exchange.requestURI.path ?: "/"
         if (path == "/" || path.isEmpty()) path = "/index.html"
@@ -67,6 +76,7 @@ object StaticSite {
         }
 
         val bytes = if (f.name == "index.html") {
+            val cfg = cfgProvider()
             f.readText(Charsets.UTF_8)
                 .replace("__AMAP_KEY__", cfg.safeKey)
                 .replace("__AMAP_SEC__", cfg.safeSecurityJsCode)

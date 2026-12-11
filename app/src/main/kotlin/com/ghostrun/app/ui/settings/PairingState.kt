@@ -255,6 +255,7 @@ class PairingState(context: Context) {
             when (mode) {
                 TrackSyncMode.PUSH -> pushSummary = summary
                 TrackSyncMode.PULL -> pullSummary = summary
+                TrackSyncMode.UPLOAD_LOGS -> message = summary
                 TrackSyncMode.BOTH -> {
                     pushSummary = summary
                     pullSummary = summary

@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -112,7 +113,11 @@ internal fun MiuixSimulateScreen(
     // HWUI 的 WebView Overlay(Vulkan) 绘制路径里触发 SIGTRAP。这里改成给玻璃面板一个
     // **独立的 Compose 背景层**（地图同色系的纵向渐变），只采这一层，不采 WebView，
     // 既保住面板的 24px 模糊+噪点材质，也不会把地图的 Vulkan 图层带进采样链。
-    val mapGlassBackdrop = rememberLayerBackdrop()
+    val mapGlassBackdrop = if (isRuntimeShaderSupported()) {
+        rememberLayerBackdrop()
+    } else {
+        null
+    }
 
     fun handleStartClick() {
         val report = SimulationPrecheck.inspect(track, config)
@@ -124,18 +129,19 @@ internal fun MiuixSimulateScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             // 页面自己处理系统栏：外层不再统一加 padding，内容才能穿透到底栏下面。
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
+        val bottomPanelMaxHeight = (maxHeight - 140.dp).coerceAtLeast(360.dp)
         // 玻璃面板的采样源：只画一层 surface 渐变，不包含 WebView。
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(mapGlassBackdrop)
+                .then(if (mapGlassBackdrop != null) Modifier.layerBackdrop(mapGlassBackdrop) else Modifier)
                 .background(
                     Brush.verticalGradient(
                         listOf(
@@ -229,9 +235,9 @@ internal fun MiuixSimulateScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                // 底部面板在小屏/横屏下会占掉大半屏，限制高度并允许内部滚动，
-                // 至少保证地图还留得下一条可视区域、操作按钮不会被挤出屏幕。
-                .heightIn(max = 360.dp)
+                // 底部面板在小屏/横屏下可能超出可用高度，按屏幕剩余空间限制最大高度并允许内部滚动，
+                // 正常竖屏下可完整展示 Slider 与开始按钮，横屏/极小屏下仍保留顶部地图可视区。
+                .heightIn(max = bottomPanelMaxHeight)
                 .miuixScrollEndHaptic()
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp),
