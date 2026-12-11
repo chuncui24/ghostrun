@@ -54,7 +54,7 @@ sealed interface PushTrackResult {
     /** 电脑上这条路线在拉取之后被改过；调用方应重新规划而不是覆盖。 */
     data class Conflict(val remoteHash: String) : PushTrackResult
 
-    data class Err(val message: String) : PushTrackResult
+    data class Err(val message: String, val offline: Boolean = false) : PushTrackResult
 }
 
 /** 电脑发起的同步命令（PR-C2）：手机取走后按 [mode] 跑同步。 */
@@ -65,7 +65,12 @@ data class SyncCommand(
 
 sealed interface SyncResult<out T> {
     data class Ok<T>(val value: T) : SyncResult<T>
-    data class Err(val message: String) : SyncResult<Nothing>
+
+    /**
+     * [offline] 表示这次失败发生在「没连上电脑」这一层（拒绝连接 / 超时 / DNS），
+     * 而不是电脑回了 HTTP 错误。设置页据此把「已配对」改成「未连接」。
+     */
+    data class Err(val message: String, val offline: Boolean = false) : SyncResult<Nothing>
 }
 
 /**
@@ -231,7 +236,7 @@ object SyncClient {
             .put("track", runCatching { JSONObject(trackJson) }.getOrNull() ?: JSONObject())
             .toString()
         return when (val raw = rawRequest(host, port, "PUT", path, body, token, UPLOAD_TIMEOUT_MS)) {
-            is SyncResult.Err -> PushTrackResult.Err(raw.message)
+            is SyncResult.Err -> PushTrackResult.Err(raw.message, raw.offline)
             is SyncResult.Ok -> {
                 val response = raw.value
                 when {
@@ -281,7 +286,7 @@ object SyncClient {
         readTimeoutMs: Int = READ_TIMEOUT_MS,
     ): SyncResult<RawResponse> {
         val url = runCatching { URL("http://$host:$port$path") }.getOrElse {
-            return SyncResult.Err("地址格式不对：$host:$port")
+            return SyncResult.Err("地址格式不对：$host:$port", offline = true)
         }
         var connection: HttpURLConnection? = null
         return try {
@@ -308,7 +313,7 @@ object SyncClient {
             val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
             SyncResult.Ok(RawResponse(code, json))
         } catch (t: Throwable) {
-            SyncResult.Err(networkMessage(t))
+            SyncResult.Err(networkMessage(t), offline = true)
         } finally {
             connection?.disconnect()
         }

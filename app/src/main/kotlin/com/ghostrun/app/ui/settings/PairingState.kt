@@ -47,6 +47,28 @@ class PairingState(context: Context) {
 
     var paired by mutableStateOf(store.isPaired)
 
+    /**
+     * 最近一次测试/同步看到的连通状态：
+     * null = 还没测过，true = 连得上，false = 连不上。
+     * 不能把「有令牌」当成「现在能连上」——电脑关机/换 Wi-Fi 时两者会分叉。
+     */
+    var online by mutableStateOf<Boolean?>(null)
+
+    /** 配对卡片标题：测过之后明确显示「已连接 / 未连接」，而不是一直挂「已配对」。 */
+    val pairedStatusTitle: String
+        get() = when (online) {
+            true -> "已连接"
+            false -> "未连接"
+            null -> "已配对"
+        }
+
+    val pairedStatusSummary: String
+        get() = if (online == false && pairedSummary.isNotBlank()) {
+            "配对记录还在 · $pairedSummary"
+        } else {
+            pairedSummary
+        }
+
     /** 已配对时的摘要：`DESKTOP-XXX · 192.168.1.7:8790`。 */
     var pairedSummary by mutableStateOf(
         if (store.isPaired) "${store.pcName} · ${store.host}:${store.port}" else "",
@@ -99,6 +121,7 @@ class PairingState(context: Context) {
                     val info = result.value
                     store.save(endpoint.first, endpoint.second, info.token, info.pcName)
                     paired = true
+                    online = true
                     pairedSummary = "${info.pcName} · ${endpoint.first}:${endpoint.second}"
                     address = "${endpoint.first}:${endpoint.second}"
                     pin = ""
@@ -128,11 +151,19 @@ class PairingState(context: Context) {
             }
             testing = false
             message = when (result) {
-                is SyncResult.Ok -> "连接正常：电脑上有 ${result.value.tracks} 条路线"
+                is SyncResult.Ok -> {
+                    online = true
+                    "连接正常：电脑上有 ${result.value.tracks} 条路线"
+                }
                 is SyncResult.Err -> {
                     // 401 说明电脑端没有这台设备的记录（重置过数据/解除了配对）：
-                    // 把本机状态也清掉，别继续显示「已配对」骗人
-                    if (result.message.contains("配对已失效")) clearPaired()
+                    // 把本机状态也清掉，别继续显示「已配对」骗人。
+                    // 其余网络层失败保留令牌，只把状态标成「未连接」——电脑可能只是关机了。
+                    if (result.message.contains("配对已失效")) {
+                        clearPaired()
+                    } else {
+                        online = !result.offline
+                    }
                     result.message
                 }
             }
@@ -148,6 +179,8 @@ class PairingState(context: Context) {
         if (endpoint.first != store.host || endpoint.second != store.port) {
             store.updateEndpoint(endpoint.first, endpoint.second)
             pairedSummary = "${store.pcName} · ${endpoint.first}:${endpoint.second}"
+            // 换了地址就没有「上次测过」的结论了，等下一次测试再显示已连接/未连接。
+            online = null
         }
         return endpoint
     }
@@ -155,6 +188,7 @@ class PairingState(context: Context) {
     private fun clearPaired() {
         store.clear()
         paired = false
+        online = null
         pairedSummary = ""
         pin = ""
         pushSummary = null
@@ -164,6 +198,7 @@ class PairingState(context: Context) {
     fun unpair() {
         store.clear()
         paired = false
+        online = null
         pairedSummary = ""
         address = ""
         pin = ""
@@ -225,7 +260,13 @@ class PairingState(context: Context) {
                     pullSummary = summary
                 }
             }
-            if (outcome.failures.any { it.contains("配对已失效") }) clearPaired()
+            if (outcome.failures.any { it.contains("配对已失效") }) {
+                clearPaired()
+            } else if (outcome.offline) {
+                online = false
+            } else if (outcome.ok) {
+                online = true
+            }
             if (outcome.pulled > 0 || outcome.pushed > 0) onLibraryChanged()
         }
     }

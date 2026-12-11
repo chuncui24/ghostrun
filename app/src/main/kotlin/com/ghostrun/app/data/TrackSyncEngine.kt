@@ -12,6 +12,8 @@ data class TrackSyncOutcome(
     val pushed: Int = 0,
     val conflicts: List<String> = emptyList(),
     val failures: List<String> = emptyList(),
+    /** 失败原因是「连不上电脑」而不是电脑返回的业务错误。 */
+    val offline: Boolean = false,
 ) {
     val ok: Boolean get() = failures.isEmpty()
 
@@ -99,7 +101,10 @@ class TrackSyncEngine(
         }
 
         val remote = when (val result = SyncClient.tracks(host, port, token)) {
-            is SyncResult.Err -> return TrackSyncOutcome(failures = listOf(result.message))
+            is SyncResult.Err -> return TrackSyncOutcome(
+                failures = listOf(result.message),
+                offline = result.offline,
+            )
             is SyncResult.Ok -> result.value
         }
         if (remote.schema != SyncClient.SCHEMA_VERSION) {
@@ -119,12 +124,16 @@ class TrackSyncEngine(
         val failures = mutableListOf<String>()
         var pulled = 0
         var pushed = 0
+        var offline = false
         val conflicts = plan.conflicts.toMutableList()
 
         if (mode != TrackSyncMode.PUSH) {
             for (action in plan.pulls) {
                 when (val result = SyncClient.track(host, port, token, action.id)) {
-                    is SyncResult.Err -> failures += "${action.name}：${result.message}"
+                    is SyncResult.Err -> {
+                        failures += "${action.name}：${result.message}"
+                        offline = offline || result.offline
+                    }
                     is SyncResult.Ok -> {
                         val track = runCatching { TrackJsonCodec.decode(result.value.json) }.getOrNull()
                         if (track == null || track.id != action.id) {
@@ -157,7 +166,10 @@ class TrackSyncEngine(
                     }
 
                     is PushTrackResult.Conflict -> conflicts += action.name
-                    is PushTrackResult.Err -> failures += "${action.name}：${result.message}"
+                    is PushTrackResult.Err -> {
+                        failures += "${action.name}：${result.message}"
+                        offline = offline || result.offline
+                    }
                 }
             }
         }
@@ -171,6 +183,7 @@ class TrackSyncEngine(
             pushed = pushed,
             conflicts = conflicts.distinct(),
             failures = failures,
+            offline = offline,
         )
     }
 

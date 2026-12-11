@@ -385,8 +385,8 @@ private fun SyncSection(onLibraryChanged: () -> Unit) {
         if (state.paired) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
-                    title = "已配对",
-                    summary = state.pairedSummary,
+                    title = state.pairedStatusTitle,
+                    summary = state.pairedStatusSummary,
                 )
                 BasicComponent(
                     title = if (state.testing) "正在测试连接…" else "测试连接",
