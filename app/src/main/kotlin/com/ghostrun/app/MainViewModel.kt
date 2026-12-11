@@ -279,11 +279,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         val granted = ESSENTIAL_PERMISSIONS.all {
             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         }
-        _uiState.update {
-            it.copy(
-                permissionGranted = granted,
-                mockPermission = MockLocationPermission.isGranted(context),
-            )
+        _uiState.update { it.copy(permissionGranted = granted) }
+        // MockLocationPermission.isGranted 要读 Settings 里是否选了本应用，
+        // 属于跨进程 Binder 调用，挪到 IO 线程，别卡主线程。
+        viewModelScope.launch {
+            val mockOk = withContext(Dispatchers.IO) { MockLocationPermission.isGranted(context) }
+            _uiState.update { it.copy(mockPermission = mockOk) }
         }
     }
 
@@ -601,9 +602,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
 
     override fun onStop() {
         val context = getApplication<Application>()
-        context.startService(Intent(context, MockLocationService::class.java).apply {
-            action = MockLocationService.ACTION_STOP
-        })
+        val state = _uiState.value
+        // 服务没在跑就别发 ACTION_STOP：startService 会把已经销毁的服务重新拉起来，
+        // onCreate 又会注册 provider 并弹一条 Toast，与「已停止」的界面状态矛盾。
+        if (state.running || state.paused ||
+            com.ghostrun.app.location.LocationLeakGuard.isMockServiceRunning(context)
+        ) {
+            context.startService(Intent(context, MockLocationService::class.java).apply {
+                action = MockLocationService.ACTION_STOP
+            })
+        }
         _uiState.update {
             it.copy(
                 running = false,

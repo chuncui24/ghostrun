@@ -333,7 +333,11 @@ object SyncClient {
         /** 连接建立后立刻回调；可取消的长轮询用它拿到 connection 以便取消时 disconnect。 */
         onConnection: ((HttpURLConnection) -> Unit)? = null,
     ): SyncResult<RawResponse> {
-        val url = runCatching { URL("http://$host:$port$path") }.getOrElse {
+        // IPv6 字面量必须加方括号：fe80::1 直接拼进 URL 会让 InetAddress 解析失败。
+        val cleanHost = host.trim().let { h ->
+            if (h.contains(':') && !h.startsWith("[")) "[$h]" else h
+        }
+        val url = runCatching { URL("http://$cleanHost:$port$path") }.getOrElse {
             return SyncResult.Err("地址格式不对：$host:$port", offline = true)
         }
         var connection: HttpURLConnection? = null

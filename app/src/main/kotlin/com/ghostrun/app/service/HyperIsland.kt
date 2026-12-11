@@ -73,6 +73,8 @@ internal object HyperIsland {
         val paused: Boolean,
         val toggleIntent: PendingIntent,
         val stopIntent: PendingIntent,
+        /** 点击卡片跳哪个页：true=模拟页，false=录制页。 */
+        val openSimulate: Boolean = false,
     )
 
     // ---------- 能力探测 ----------
@@ -211,7 +213,7 @@ internal object HyperIsland {
             .setSmallIcon(card.smallIconRes)
             .setContentTitle(card.notificationTitle)
             .setContentText(card.shadeText)
-            .setContentIntent(contentIntent(context))
+            .setContentIntent(contentIntent(context, card.openSimulate))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -259,14 +261,21 @@ internal object HyperIsland {
         manager.createNotificationChannel(channel)
     }
 
-    private fun contentIntent(context: Context): PendingIntent {
+    /**
+     * 卡片点击意图。
+     *
+     * [openSimulate] 必须由调用方显式指定：以前这里写死 EXTRA_OPEN_SIMULATE=true，
+     * 导致点「路径录制」的岛也会跳进模拟页。
+     */
+    private fun contentIntent(context: Context, openSimulate: Boolean): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra(MainActivity.EXTRA_OPEN_SIMULATE, true)
+            if (openSimulate) putExtra(MainActivity.EXTRA_OPEN_SIMULATE, true)
         }
+        // 两种意图用不同 requestCode，否则 FLAG_UPDATE_CURRENT 会让后者覆盖前者。
         return PendingIntent.getActivity(
             context,
-            REQ_OPEN_SIMULATE,
+            if (openSimulate) REQ_OPEN_SIMULATE else REQ_OPEN_RECORDING,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -403,4 +412,5 @@ internal object HyperIsland {
     private const val REQ_TOGGLE = 21
     private const val REQ_STOP = 22
     private const val REQ_OPEN_SIMULATE = 23
+    private const val REQ_OPEN_RECORDING = 24
 }

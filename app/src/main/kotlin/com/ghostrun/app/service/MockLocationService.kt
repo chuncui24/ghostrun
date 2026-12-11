@@ -551,7 +551,14 @@ class MockLocationService : Service() {
         } else {
             base.pacingMode
         }
-        val maxSpeed = intent.getDoubleExtra(EXTRA_MAX_SPEED, base.maxSpeedMps)
+        // Intent 是外部输入，maxSpeed 没有任何钳制：越界值会让 SimulationConfig 的
+        // require 抛异常（0 或 0.1..12 之外），整个 ACTION_START 直接崩。
+        val rawMaxSpeed = intent.getDoubleExtra(EXTRA_MAX_SPEED, base.maxSpeedMps)
+        val maxSpeed = if (rawMaxSpeed.isFinite() && (rawMaxSpeed == 0.0 || rawMaxSpeed in 0.1..12.0)) {
+            rawMaxSpeed
+        } else {
+            base.maxSpeedMps
+        }
         val loops = intent.getIntExtra(EXTRA_LOOPS, base.loopCount).coerceAtLeast(1)
         val gnssJitter = intent.getDoubleExtra(EXTRA_GNSS_JITTER, base.gnssSatelliteJitterRatio).coerceIn(0.0, 1.0)
         val pathJitter = intent.getDoubleExtra(EXTRA_PATH_JITTER, base.pathJitterMeters).coerceAtLeast(0.0)
@@ -583,8 +590,10 @@ class MockLocationService : Service() {
             altitudeJitterMeters = altJitter,
             heartRateProfile = hrProfile,
             heartRateJitterScale = hrJitterScale,
-            linkRatio = intent.getDoubleExtra(EXTRA_LINK_RATIO, base.linkRatio),
-            linkIdleTimeoutSec = intent.getDoubleExtra(EXTRA_LINK_IDLE_TIMEOUT_SEC, base.linkIdleTimeoutSec),
+            linkRatio = intent.getDoubleExtra(EXTRA_LINK_RATIO, base.linkRatio)
+                .takeIf { it.isFinite() }?.coerceIn(0.5, 3.0) ?: base.linkRatio,
+            linkIdleTimeoutSec = intent.getDoubleExtra(EXTRA_LINK_IDLE_TIMEOUT_SEC, base.linkIdleTimeoutSec)
+                .takeIf { it.isFinite() }?.coerceIn(1.0, 10.0) ?: base.linkIdleTimeoutSec,
             linkFallbackToConfig = intent.getBooleanExtra(EXTRA_LINK_FALLBACK, base.linkFallbackToConfig),
         )
     }

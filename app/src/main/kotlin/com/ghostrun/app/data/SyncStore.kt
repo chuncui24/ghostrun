@@ -73,13 +73,26 @@ class SyncStore(context: Context) {
     }
 
     fun clear() {
-        prefs.edit()
+        val endpoint = if (host.isNotBlank()) "$host:$port" else null
+        val editor = prefs.edit()
             .remove(KEY_HOST)
             .remove(KEY_PORT)
             .remove(KEY_TOKEN)
             .remove(KEY_PC_NAME)
             .remove(KEY_PAIRED_AT)
-            .commit()
+        // 解绑必须同时清掉这台电脑的同步基线：留着的话重新配对后
+        // TrackSyncPlanner 会拿旧指纹当基线，把「本地改过」的路线误判成「两端一致」，
+        // 结果是用户的新编辑被静默跳过。
+        if (endpoint != null) {
+            val raw = prefs.getString(KEY_LAST_SYNCED, null)
+            val root = raw?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+            if (root != null && root.has(endpoint)) {
+                root.remove(endpoint)
+                editor.putString(KEY_LAST_SYNCED, root.toString())
+            }
+        }
+        editor.commit()
     }
 
     /**
