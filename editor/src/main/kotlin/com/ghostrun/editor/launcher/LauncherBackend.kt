@@ -69,13 +69,17 @@ object LauncherBackend {
         // 安装版数据在系统用户目录（Windows %LOCALAPPDATA%\GhostRun\data，Linux ~/.local/share/GhostRun/data），升级/卸载不碰用户路线
         val dataDir = EditorData.resolve(home, log)
 
-        // Key 优先级：设置页里填的 > 打包时带的 local.properties（默认值）。
-        // 这样非开发者拿到安装包也能直接在设置里配自己的 Key，不用改配置文件。
-        val fileCfg = AmapWebConfig.fromLocalProperties(home)
-        val cfg = AmapWebConfig(
-            key = settings.amapKey.trim().ifBlank { fileCfg.key },
-            securityJsCode = settings.amapSecurityJsCode.trim().ifBlank { fileCfg.securityJsCode },
-        )
+        // 每次请求实时解析：网页端「保存并重载」写入新 Key 后，刷新页面必须立刻生效。
+        // StaticSite 与 /api/config 共用这一个解析器，两边永远同源。
+        val resolveAmap = {
+            AmapWebConfig.resolveAll(
+                home = home,
+                dataDir = dataDir,
+                launcherKey = settings.amapKey,
+                launcherSecurityJsCode = settings.amapSecurityJsCode,
+            )
+        }
+        val cfg = resolveAmap()
         val keyConfigured = cfg.isComplete()
         log("amap key  = " + if (keyConfigured) "***${cfg.key.takeLast(4)}" else tr(lang, "(未配置)", "(not set)"))
         if (!keyConfigured) {
@@ -85,7 +89,11 @@ object LauncherBackend {
         val apiPort = findFreePort(settings.apiPort)
         // 一次性令牌：前端放在 config.js 里带回来，本机其它进程没有就读不到/改不了。
         val token = LocalToken.random()
-        val apiServer = EditorApiServer(port = apiPort, handler = EditorApiHandler(dataDir), token = token)
+        val apiServer = EditorApiServer(
+            port = apiPort,
+            handler = EditorApiHandler(dataDir, resolveAmap),
+            token = token,
+        )
         var webServer: HttpServer? = null
         try {
             apiServer.start()
@@ -108,7 +116,7 @@ object LauncherBackend {
             val webPort = findFreePort(settings.webPort, avoid = apiPort)
             val srv = HttpServer.create(InetSocketAddress("127.0.0.1", webPort), 0)
             webServer = srv
-            srv.createContext("/") { exchange -> StaticSite.serve(exchange, frontendDir, cfg, configFile) }
+            srv.createContext("/") { exchange -> StaticSite.serve(exchange, frontendDir, resolveAmap, configFile) }
             srv.start()
             val webUrl = "http://127.0.0.1:$webPort/"
             log(tr(lang, "前端      = $webUrl", "Frontend  = $webUrl"))

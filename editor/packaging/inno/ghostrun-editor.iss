@@ -79,8 +79,15 @@ Filename: "{app}\{#MyAppExeName}"; Description: "运行 {#MyAppName}"; Flags: no
 [Registry]
 ; 启动器用 HKCU\...\Run\GhostRunEditor 实现开机自启（见 launcher/LauncherSettings.kt）。
 ; 卸载时必须清掉，否则每次登录 Windows 都会去启动一个已被删除的 exe 并弹「找不到文件」。
-; ValueType: none + uninsdeletekey = 安装时不动它（保留用户的自启设置），只在卸载时删除。
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "GhostRunEditor"; ValueType: none; Flags: uninsdeletekey
+;
+; 标志必须用 uninsdeletevalue（只删 GhostRunEditor 这一个值）。
+; 绝不能用 uninsdeletekey：它的语义是「卸载时删除整个键，包含其下所有值与子键」，
+; 而 Run 是 Windows 自身在用的键——用它会把用户当前账户下微信 / OneDrive / Steam /
+; 代理工具等全部开机自启项一次性清空。Inno Setup 的防灾保护只拦「Subkey 为空或只有反斜杠」，
+; 拦不住这种指向系统键的情况。
+;
+; ValueType: none = 安装时不动它（保留用户在设置页里的自启选择），只在卸载时删除。
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "GhostRunEditor"; ValueType: none; Flags: uninsdeletevalue
 
 [UninstallDelete]
 ; 用户路线库保留，卸载不删数据。

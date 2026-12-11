@@ -35,7 +35,15 @@ import java.io.File
  *   PUT    /api/tracks/{id}/points/{index}  移点
  *   GET    /api/demo               示例路线
  */
-class EditorApiHandler(private val dataDir: File) : ApiHandler {
+/**
+ * [amapResolver] 由调用方注入：必须与 StaticSite 用同一个解析器，
+ * 否则 `/api/config` 说「地图已就绪」而页面里注入的却是空 Key（反之亦然）。
+ * 不传时退回只读运行时文件 + local.properties（单测用）。
+ */
+class EditorApiHandler(
+    private val dataDir: File,
+    private val amapResolver: (() -> com.ghostrun.editor.map.AmapWebConfig)? = null,
+) : ApiHandler {
 
     private val tracksDir = File(dataDir, "tracks")
 
@@ -122,7 +130,8 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
     private fun handleConfig(): ApiResponse {
         // local.properties 在项目根目录，不在 dataDir 的父目录
         val rootDir = findProjectRoot()
-        val webCfg = com.ghostrun.editor.map.AmapWebConfig.resolve(rootDir, dataDir)
+        val webCfg = amapResolver?.invoke()
+            ?: com.ghostrun.editor.map.AmapWebConfig.resolve(rootDir, dataDir)
         val o = JSONObject()
         o.put("ok", true)
         o.put("mapReady", webCfg.isComplete())
@@ -135,7 +144,8 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
     /** 只返回是否配置，不回传 key / securityJsCode 明文。 */
     private fun handleAmapConfig(): ApiResponse =
         ApiResponse.ok(amapConfigJson(
-            com.ghostrun.editor.map.AmapWebConfig.resolve(findProjectRoot(), dataDir),
+            amapResolver?.invoke()
+                ?: com.ghostrun.editor.map.AmapWebConfig.resolve(findProjectRoot(), dataDir),
         ).toString())
 
     private fun handleSaveAmapConfig(body: String): ApiResponse {
@@ -521,7 +531,11 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
         if (trimmed == "." || trimmed == ".." || trimmed.isEmpty()) {
             throw IllegalArgumentException("invalid track id")
         }
-        val file = File(tracksDir, sanitizeFileName(trimmed) + ".json")
+        // 先按约定名找；找不到就扫目录按 track.id 定位真实文件。
+        // SyncTrackStore / EditorBackupStore 遇到重名会落成 <id>-2.json，
+        // 只按文件名猜的话，列表里列得出的路线点进去编辑 / 删除 / 导出全部 404。
+        val direct = File(tracksDir, sanitizeFileName(trimmed) + ".json")
+        val file = if (direct.isFile) direct else (findFileByTrackId(trimmed) ?: direct)
         val basePath = tracksDir.canonicalFile.toPath()
         val targetPath = file.canonicalFile.toPath()
         if (!targetPath.startsWith(basePath)) {
@@ -530,8 +544,49 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
         return file
     }
 
+    /**
+     * 扫目录按 track.id 找真实文件。
+     *
+     * 与 SyncTrackStore.readAll() 的口径一致：同一 id 出现在多个文件里时
+     * 只认文件名排序最前的那份。
+     */
+    private fun findFileByTrackId(id: String): File? {
+        val files = tracksDir.listFiles { f ->
+            f.isFile && f.extension.equals("json", ignoreCase = true)
+        } ?: return null
+        for (f in files.sortedBy { it.name }) {
+            val t = runCatching { TrackJsonCodec.decodeFile(f) }.getOrNull() ?: continue
+            if (t.id == id) return f
+        }
+        return null
+    }
+
+    /**
+     * 先写临时文件再原子替换：网页编辑与手机同步并发时，
+     * 直接覆写可能让对方读到半截 JSON。
+     */
     private fun saveTrack(id: String, track: Track) {
-        TrackJsonCodec.encodeToFile(track, trackFile(id))
+        writeAtomically(track, trackFile(id))
+    }
+
+    private fun writeAtomically(track: Track, target: File) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        TrackJsonCodec.encodeToFile(track, tmp)
+        try {
+            java.nio.file.Files.move(
+                tmp.toPath(),
+                target.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: Throwable) {
+            java.nio.file.Files.move(
+                tmp.toPath(),
+                target.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+        }
     }
 
     private fun saveTrackFile(fileName: String, track: Track) {

@@ -105,7 +105,7 @@ class EditorSecurityTest {
 
         val webServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         webServer.createContext("/") { ex ->
-            StaticSite.serve(ex, frontend, AmapWebConfig("", ""), runtimeConfig)
+            StaticSite.serve(ex, frontend, { AmapWebConfig("", "") }, runtimeConfig)
         }
         webServer.start()
         val port = webServer.address.port

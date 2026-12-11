@@ -241,6 +241,11 @@
     $('fLoop').checked = t ? !!t.loop : true;
     $('btnLoop').classList.toggle('on', t ? !!t.loop : true);
 
+    // 圈数从路线自带的 profile 回填；没有 profile 的旧路线退回默认 1 圈。
+    const loops = (t && t.profile && t.profile.loopCount) || 1;
+    state.sim.loops = loops;
+    $('fLoops').value = loops;
+
     const pts = t ? t.points.length : 0;
     const len = t ? t.lengthMeters : 0;
     $('sPoints').textContent = pts;
@@ -522,6 +527,48 @@
     } catch (e) { msg('新建失败：' + e.message, 'err'); }
   }
 
+  /**
+   * 把一条只存在于内存的路线落成真实路线。
+   *
+   * /tracks/demo 是即时生成的示例（id="demo"），磁盘上没有 demo.json，
+   * 直接编辑会 404。落盘后返回带真实 id 的路线。
+   */
+  async function materializeTrack(track) {
+    const created = await api('POST', '/tracks', { name: track.name, loop: !!track.loop });
+    return api('PUT', '/tracks/' + encodeURIComponent(created.id),
+      Object.assign({}, track, { id: created.id }));
+  }
+
+  /**
+   * 另存为：新建一条路线并把当前点位、闭环与 profile 一起写进去。
+   *
+   * 以前这里绑的是 saveTrack（PUT 同 id），点「另存为」实际是覆盖当前路线，
+   * 用户以为存了副本其实把原路线改掉了。
+   */
+  function saveTrackAs() {
+    if (!state.current) { msg('没有可另存的路线', 'err'); return; }
+    const name = prompt('另存为新路线名称', state.current.name + ' 副本');
+    if (name == null || !name.trim()) return;
+    return enqueueOp(async () => {
+      try {
+        // 必须在排队之后读 state.current：否则存的是排队前的旧快照。
+        if (!state.current) { msg('没有可另存的路线', 'err'); return; }
+        const created = await api('POST', '/tracks', {
+          name: name.trim(),
+          loop: !!state.current.loop,
+        });
+        const saved = await api('PUT', '/tracks/' + encodeURIComponent(created.id),
+          Object.assign({}, state.current, { id: created.id, name: name.trim() }));
+        state.current = saved;
+        state.dirty = false;
+        await refreshTracks();
+        syncPanel();
+        drawTrack();
+        msg('已另存为「' + name.trim() + '」');
+      } catch (e) { msg('另存为失败：' + e.message, 'err'); }
+    });
+  }
+
   function saveTrack() {
     if (!state.current) { msg('没有可保存的路线', 'err'); return; }
     return enqueueOp(async () => {
@@ -747,7 +794,7 @@
 
     $('btnNew').addEventListener('click', newTrack);
     $('btnSave').addEventListener('click', saveTrack);
-    $('btnSaveAs').addEventListener('click', saveTrack);
+    $('btnSaveAs').addEventListener('click', saveTrackAs);
     $('btnFit').addEventListener('click', fitView);
     $('btnLoop').addEventListener('click', toggleLoop);
     $('btnOpen').addEventListener('click', () => {
@@ -900,6 +947,14 @@
     });
     $('fLoops').addEventListener('input', () => {
       state.sim.loops = Math.max(1, +$('fLoops').value || 1);
+      // 圈数是 TrackProfile 里唯一前端能承载的字段，必须落到 state.current.profile
+      // 才会随路线存盘；只改 state.sim 的话保存后刷新就丢了。
+      if (state.current) {
+        state.current.profile = Object.assign({}, state.current.profile, {
+          loopCount: state.sim.loops,
+        });
+        state.dirty = true;
+      }
     });
 
     // 键盘
@@ -1294,7 +1349,10 @@
     } else {
       try {
         const demo = await api('GET', '/tracks/demo');
-        state.current = demo;
+        // 示例的 id 是 "demo"，磁盘上没有这个文件。必须先落成真实路线，
+        // 否则用户一加 / 改 / 平滑 / 保存就会吃 404「track demo not found」。
+        state.current = await materializeTrack(demo);
+        await refreshTracks();
         syncPanel();
         msg('已载入示例路线');
       } catch (e) {

@@ -16,7 +16,16 @@ import java.nio.charset.StandardCharsets
  */
 object StaticSite {
 
-    fun serve(exchange: HttpExchange, dir: File, cfg: AmapWebConfig, runtimeConfig: File? = null) {
+    /**
+     * [cfgProvider] 每个请求实时调用：网页端「保存并重载」写入新 Key 后，
+     * 刷新页面必须立刻拿到新值。传静态 cfg 的话刷新永远还是启动时的旧值。
+     */
+    fun serve(
+        exchange: HttpExchange,
+        dir: File,
+        cfgProvider: () -> AmapWebConfig,
+        runtimeConfig: File? = null,
+    ) {
         if (!LoopbackHttpGuard.isAllowedHost(exchange.requestHeaders.getFirst("Host"))) {
             sendText(exchange, 403, "403 Forbidden")
             return
@@ -67,6 +76,7 @@ object StaticSite {
         }
 
         val bytes = if (f.name == "index.html") {
+            val cfg = cfgProvider()
             f.readText(Charsets.UTF_8)
                 .replace("__AMAP_KEY__", cfg.safeKey)
                 .replace("__AMAP_SEC__", cfg.safeSecurityJsCode)
