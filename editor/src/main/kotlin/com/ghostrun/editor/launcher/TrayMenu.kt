@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowDecoration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.isTraySupported
@@ -256,11 +257,19 @@ private fun TrayMenuWindow(
             }
         },
     ) {
+        // MENU_WIDTH / MENU_HEIGHT 是 dp，menuPosition 要的是像素尺寸；算出来的 point 也是
+        // 像素，交给 WindowPosition 时要换回 dp。两处都漏了换算的话，高分屏上右键菜单会明显漂移。
+        // density 必须在 @Composable 上下文里读，LaunchedEffect 里不行。
+        val density = LocalDensity.current.density
+
         // 先按固定尺寸算出托盘上方位置，再交给 WindowState 应用，避免窗口先闪到 (0,0)。
         LaunchedEffect(anchor) {
-            val size = java.awt.Dimension(MENU_WIDTH.value.toInt(), MENU_HEIGHT.value.toInt())
+            val size = java.awt.Dimension(
+                (MENU_WIDTH.value * density).toInt(),
+                (MENU_HEIGHT.value * density).toInt(),
+            )
             val point = menuPosition(window, anchor, size)
-            windowState.position = WindowPosition(point.x.dp, point.y.dp)
+            windowState.position = WindowPosition((point.x / density).dp, (point.y / density).dp)
             withFrameNanos { }
             window.toFront()
             window.requestFocus()

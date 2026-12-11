@@ -92,7 +92,6 @@
     '以步频为基准': 'Cadence is the primary variable',
     '：速度 = 步频 ÷ 60 × 步幅。': ': speed = cadence / 60 × stride.',
     '调速度时会自动调步幅，调步幅时会自动调速度，步频保持不变。': 'Changing speed adjusts stride, and vice versa; cadence stays fixed.',
-    '平滑轨迹': 'Smooth',
     ' = 圆角 + 加密，一步把直角拐弯变成贴地的弧线。': ' = rounding + densifying: turn sharp corners into smooth arcs in one step.',
     '只想磨圆拐角用': 'Use ',
     '；只想让路径点更密集（非文件加密）用': ' for corners only, ',
@@ -154,7 +153,6 @@
     '请输入安全密钥': 'Enter the security code',
     '重命名': 'Rename',
     '删除': 'Delete',
-    '切换主题': 'Toggle theme',
     '不适用': 'N/A'
   };
 
@@ -347,20 +345,47 @@
     apply(document.body);
   }
 
-  // 二次渲染（列表、提示、右键菜单）也跟着翻
+  // 二次渲染（列表、提示、右键菜单）也跟着翻。
+  //
+  // 只处理「这次真正变化的节点」，不再每次重扫整棵 document.body：
+  // 鼠标在地图上移动时 #coords 会高频更新文本，旧实现每次都触发全量 DOM 递归扫描，
+  // 英文模式下肉眼可见卡顿。
   let queued = false;
-  const observer = new MutationObserver(() => {
-    if (queued) return;
+  const pending = new Set();
+  const observer = new MutationObserver((records) => {
+    for (let i = 0; i < records.length; i++) {
+      const r = records[i];
+      if (r.type === 'characterData') {
+        if (r.target && r.target.parentNode) pending.add(r.target);
+      } else if (r.type === 'childList') {
+        for (let j = 0; j < r.addedNodes.length; j++) pending.add(r.addedNodes[j]);
+      } else if (r.type === 'attributes') {
+        pending.add(r.target);
+      }
+    }
+    if (queued || pending.size === 0) return;
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      apply(document.body);
+      const nodes = Array.from(pending);
+      pending.clear();
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        // 节点可能已被移除；仍在文档里才翻。
+        if (n && n.isConnected !== false) apply(n);
+      }
     });
   });
 
   function start() {
     applyDocument();
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ATTR_NAMES,
+  });
   }
 
   if (document.readyState === 'loading') {

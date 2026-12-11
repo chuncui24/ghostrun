@@ -400,6 +400,9 @@
         state.current = t;
         state.selected = t.points.length - 1;
         drawTrack();
+        // 左侧列表的点数 / 长度要跟着刷新：以前只重画地图，
+        // 侧边栏一直停在旧值，用户以为没加上。
+        renderTrackList();
         msg('已添加第 ' + t.points.length + ' 个点');
       } catch (e) { msg('添加失败：' + e.message, 'err'); }
     });
@@ -701,8 +704,14 @@
       });
 
       map.on('click', (e) => {
-        // 点在搜索框/结果列表上时不加点（这些元素在地图之上）
-        const el = document.elementFromPoint(e.pixel.getX(), e.pixel.getY());
+        // 点在搜索框/结果列表上时不加点（这些元素在地图之上）。
+        // e.pixel 是相对 #map 容器的坐标，elementFromPoint 要的是视口坐标，
+        // 必须加上容器的 getBoundingClientRect 偏移，否则判断点错元素。
+        const rect = $('map').getBoundingClientRect();
+        const el = document.elementFromPoint(
+          rect.left + e.pixel.getX(),
+          rect.top + e.pixel.getY(),
+        );
         if (el && $('searchBox').contains(el)) return;
         if (state.mode !== 'draw') return;
         addPoint(e.lnglat.getLat(), e.lnglat.getLng());
@@ -1182,7 +1191,17 @@
   }
 
   function clearSearchMarkers() {
-    searchMarkers.forEach(m => { try { map && map.remove(m); } catch (_) {} });
+    // 列表里混着两种东西：AMap 覆盖物（Marker）和包了一层 { remove: () => info.close() } 的
+    // InfoWindow 代理。map.remove() 只认覆盖物，对后者无效——旧弹窗永远关不掉，
+    // 搜索几次后地图上会堆一排。逐个按能力分派。
+    searchMarkers.forEach(m => {
+      try {
+        if (!m) return;
+        if (typeof m.close === 'function') m.close();
+        else if (typeof m.remove === 'function') m.remove();
+        else if (map) map.remove(m);
+      } catch (_) {}
+    });
     searchMarkers = [];
   }
 

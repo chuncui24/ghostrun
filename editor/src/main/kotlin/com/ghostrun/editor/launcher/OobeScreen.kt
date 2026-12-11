@@ -106,7 +106,10 @@ fun OobeScreen(
     val doneCenter = Offset(w / 2f, h * 0.35f)
 
     val center = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
-    val heroSize = remember { Animatable(OobeTokens.HeroWelcomeDp) }
+    // heroSize 存的是**像素**（下面 .size((heroSize.value / density).dp) 会除回去）。
+    // 所有 animateTo / snapTo 的目标值都必须乘 density——漏乘的话在 150%/200% 缩放屏上
+    // 切页后图标会明显缩小（dp 数值被当成像素用）。
+    val heroSize = remember { Animatable(OobeTokens.HeroWelcomeDp * density) }
     val page = remember { Animatable(0f) }
     val chrome = remember { Animatable(0f) }
     val gradient = remember { Animatable(1f) }
@@ -126,7 +129,7 @@ fun OobeScreen(
             page.snapTo(0f)
             chrome.snapTo(0f)
             launch { center.animateTo(headerCenter, tween(OobeTokens.WelcomeMorphMs, easing = OobeTokens.EaseHero)) }
-            launch { heroSize.animateTo(OobeTokens.HeroHeaderDp, tween(OobeTokens.WelcomeMorphMs, easing = OobeTokens.EaseHero)) }
+            launch { heroSize.animateTo(OobeTokens.HeroHeaderDp * density, tween(OobeTokens.WelcomeMorphMs, easing = OobeTokens.EaseHero)) }
             launch { wordAlpha.animateTo(0f, tween(150, easing = OobeTokens.EasePage)) }
             launch { gradient.animateTo(0f, tween(640, easing = OobeTokens.EasePage)) }
             launch { arrow.animateTo(1f, tween(420, easing = OobeTokens.EaseHero)) }
@@ -141,7 +144,7 @@ fun OobeScreen(
         scene = Scene.Done
         scope.launch {
             launch { center.animateTo(doneCenter, tween(OobeTokens.HeroMorphMs, easing = OobeTokens.EaseHero)) }
-            launch { heroSize.animateTo(OobeTokens.HeroDoneDp, tween(OobeTokens.HeroMorphMs, easing = OobeTokens.EaseHero)) }
+            launch { heroSize.animateTo(OobeTokens.HeroDoneDp * density, tween(OobeTokens.HeroMorphMs, easing = OobeTokens.EaseHero)) }
             launch { gradient.animateTo(1f, tween(520, easing = OobeTokens.EasePage)) }
             launch { page.animateTo(0f, tween(220, easing = OobeTokens.EasePage)) }
             launch { chrome.animateTo(0f, tween(160)) }
@@ -162,7 +165,7 @@ fun OobeScreen(
         step = 2
         scope.launch {
             launch { center.animateTo(welcomeCenter, tween(OobeTokens.WelcomeMorphMs, easing = OobeTokens.EaseHero)) }
-            launch { heroSize.animateTo(OobeTokens.HeroWelcomeDp, tween(OobeTokens.WelcomeMorphMs, easing = OobeTokens.EaseHero)) }
+            launch { heroSize.animateTo(OobeTokens.HeroWelcomeDp * density, tween(OobeTokens.WelcomeMorphMs, easing = OobeTokens.EaseHero)) }
             launch { gradient.animateTo(1f, tween(520, easing = OobeTokens.EasePage)) }
             launch { arrow.animateTo(0f, tween(420, easing = OobeTokens.EaseHero)) }
             launch { page.animateTo(0f, tween(200, easing = OobeTokens.EasePage)) }
@@ -181,7 +184,7 @@ fun OobeScreen(
             doneAlpha.animateTo(0f, tween(160))
             wordAlpha.animateTo(0f, tween(160))
             launch { center.animateTo(welcomeCenter, tween(OobeTokens.WelcomeMorphMs, easing = OobeTokens.EaseHero)) }
-            launch { heroSize.animateTo(OobeTokens.HeroWelcomeDp, tween(OobeTokens.WelcomeMorphMs, easing = OobeTokens.EaseHero)) }
+            launch { heroSize.animateTo(OobeTokens.HeroWelcomeDp * density, tween(OobeTokens.WelcomeMorphMs, easing = OobeTokens.EaseHero)) }
             launch { gradient.animateTo(1f, tween(520, easing = OobeTokens.EasePage)) }
             launch { arrow.animateTo(0f, tween(420, easing = OobeTokens.EaseHero)) }
             launch { arrowAlpha.animateTo(1f, tween(200)) }
@@ -612,7 +615,7 @@ private fun ColumnScope.LanguagePage() {
             title = tr(lang, "跟随系统", "System default"),
             description = tr(
                 lang,
-                "使用系统显示语言（当前为简体中文）",
+                "使用系统显示语言（当前为${if (systemUiLang() == UiLang.Zh) "简体中文" else "英文"}）",
                 "Use the system display language (currently ${if (systemUiLang() == UiLang.Zh) "Simplified Chinese" else "English"})",
             ),
             selected = form.languageIndex == 0,

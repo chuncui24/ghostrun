@@ -8,10 +8,12 @@
 ;
 ; 构建：
 ;   python editor/packaging/inno/make-inno-art.py
-;   "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" /DMySourceDir=<app-image> /DMyAppVersion=1.0.4 /O<输出目录> editor/packaging/inno/ghostrun-editor.iss
+;   "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" /DMySourceDir=<app-image> /DMyAppVersion=<版本号> /O<输出目录> editor/packaging/inno/ghostrun-editor.iss
+;   版本号必须由构建方传入：写死的默认值会让安装包显示一个与实际不符的版本。
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.4"
+  ; 兜底值：正常构建一定会用 /DMyAppVersion 覆盖它。
+  #define MyAppVersion "0.0.0"
 #endif
 #ifndef MySourceDir
   #define MySourceDir "..\..\build\jpackage\GhostRunEditor"
@@ -49,6 +51,8 @@ WizardSmallImageFile=ghostrun-wizard-small.bmp,ghostrun-wizard-small-150.bmp
 WizardImageStretch=no
 WizardBackColor=#1E1E1E
 WizardResizable=no
+; x64compatible 覆盖 x64 与 ARM64（Inno Setup 6.3+），与 jpackage 的 windows-x64 / windows-arm64 产物一致。
+; 不要收窄成 x64：ARM64 包也要能装。
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes

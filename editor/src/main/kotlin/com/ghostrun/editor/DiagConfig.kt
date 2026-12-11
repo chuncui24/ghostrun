@@ -14,7 +14,11 @@ fun main() {
     println("security   = ${if (cfg.securityJsCode.isEmpty()) "(empty)" else "len=${cfg.securityJsCode.length}"}")
     println("cwd        = ${java.io.File(".").absolutePath}")
 
-    // 顺便看看 local.properties 实际内容（只打印键名和长度）
+    // 顺便看看 local.properties 有哪些键。
+    //
+    // 只打印键名与长度，绝不打印值：local.properties 里可能有 KEYSTORE_PASSWORD，
+    // 旧实现对超过 10 个字符的值打印前 6 位、对更短的值**整个打印出来**，
+    // 短口令会原样落到控制台 / 诊断日志里。
     val f = java.io.File("local.properties")
     println("=== local.properties exists=${f.exists()} path=${f.absolutePath} ===")
     if (f.exists()) {
@@ -25,8 +29,7 @@ fun main() {
             if (eq > 0) {
                 val k = t.substring(0, eq).trim()
                 val v = t.substring(eq + 1).trim()
-                val shown = if (v.length > 10) "${v.take(6)}...(${v.length})" else "[$v]"
-                println("  $k = $shown")
+                println("  $k = (len=${v.length})")
             }
         }
     }

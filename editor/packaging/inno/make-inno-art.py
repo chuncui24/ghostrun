@@ -5,9 +5,30 @@ Inno Setup 的 modern / dark 样式使用：
   WizardSmallImageFile  右上角小图，100% DPI 为 55×55，150% 为 66×66
 全部输出 24-bit BMP。
 """
+import os
+import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
+
+# 向导图上的版本号：优先取环境变量 GHOSTRUN_VERSION，其次从同目录的 .iss 里
+# 读 #define MyAppVersion，最后退回占位符。写死会让图上长期显示一个不存在的版本。
+def _resolve_version() -> str:
+    env = os.environ.get("GHOSTRUN_VERSION", "").strip()
+    if env:
+        return env
+    iss = Path(__file__).resolve().parent / "ghostrun-editor.iss"
+    try:
+        text = iss.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r'#define\s+MyAppVersion\s+"([^"]+)"', text)
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    return "0.0.0"
+
+
+VERSION_TEXT = _resolve_version()
 
 HERE = Path(__file__).resolve().parent
 ICON = HERE.parent / "app-icon.ico"
@@ -83,7 +104,8 @@ def draw_wizard(width: int, height: int) -> Image.Image:
 
     # 左下角版本胶囊
     draw.rounded_rectangle((*xy(40, 268), *xy(84, 284)), radius=round(8 * s), fill=(48, 48, 48), outline=(70, 70, 70), width=1)
-    draw.text(xy(48, 271), "1.0.4", font=font(FONT_REG, round(8 * s)), fill=TEXT_DIM)
+    # 版本号必须跟着构建走，写死会让向导图长期显示一个不存在的版本。
+    draw.text(xy(48, 271), VERSION_TEXT, font=font(FONT_REG, round(8 * s)), fill=TEXT_DIM)
     return img
 
 
