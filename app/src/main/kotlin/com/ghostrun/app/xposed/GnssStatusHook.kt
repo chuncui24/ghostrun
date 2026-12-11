@@ -359,12 +359,16 @@ internal object GnssHub {
                 }
             }
 
-            val messages = syntheticNmea() ?: return
-            val timestamp = SystemClock.elapsedRealtimeNanos()
+            // NMEA 的时间戳必须取同一个 UTC 毫秒值：
+            // - OnNmeaMessageListener.onNmeaMessage 的 timestamp 按文档是 UTC 毫秒，
+            //   以前传 elapsedRealtimeNanos()（开机纳秒），数值放大百万倍且与语句内的
+            //   $GPGGA/$GPRMC 时间冲突，SDK 会直接丢弃或触发风控。
+            val nowMs = System.currentTimeMillis()
+            val messages = syntheticNmea(nowMs) ?: return
             for (proxy in nmeaListeners.values) {
                 proxy.deliver {
                     for (message in messages) {
-                        proxy.original.onNmeaMessage(message, timestamp)
+                        proxy.original.onNmeaMessage(message, nowMs)
                     }
                 }
             }
@@ -445,8 +449,13 @@ internal object GnssHub {
         }
     }
 
-    /** 与 GnssStatus 同一片星空的 NMEA；没有有效帧时返回 null。 */
-    fun syntheticNmea(): List<String>? {
+    /**
+     * 与 GnssStatus 同一片星空的 NMEA；没有有效帧时返回 null。
+     *
+     * @param timeMillis 语句内 UTC 时间与回调 timestamp 共用的同一个毫秒值，
+     *   由调用方传入以保证两处严格一致。
+     */
+    fun syntheticNmea(timeMillis: Long = System.currentTimeMillis()): List<String>? {
         if (SensorHub.currentSatellites <= 0) return null
         val sats = GnssSynthesis.satellites(
             count = SensorHub.currentSatellites,
@@ -467,7 +476,7 @@ internal object GnssHub {
             signalQuality = SensorHub.currentSignalQuality,
             speedMps = SensorHub.currentSpeed.toDouble(),
             bearingDeg = SensorHub.currentBearing.toDouble(),
-            timeMillis = System.currentTimeMillis(),
+            timeMillis = timeMillis,
             sats = sats,
         )
     }
