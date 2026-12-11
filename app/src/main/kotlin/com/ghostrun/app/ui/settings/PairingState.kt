@@ -56,17 +56,17 @@ class PairingState(context: Context) {
 
     /** 配对卡片标题：测过之后明确显示「已连接 / 未连接」，而不是一直挂「已配对」。 */
     val pairedStatusTitle: String
-        get() = when (online) {
-            true -> "已连接"
-            false -> "未连接"
-            null -> "已配对"
+        get() = when {
+            testing -> "正在连接…"
+            online == true -> "已连接"
+            online == false -> "未连接"
+            else -> "已配对"
         }
 
     val pairedStatusSummary: String
-        get() = if (online == false && pairedSummary.isNotBlank()) {
-            "配对记录还在 · $pairedSummary"
-        } else {
-            pairedSummary
+        get() = when {
+            online == false && pairedSummary.isNotBlank() -> "点此重连 · 配对记录还在 · $pairedSummary"
+            else -> pairedSummary
         }
 
     /** 已配对时的摘要：`DESKTOP-XXX · 192.168.1.7:8790`。 */

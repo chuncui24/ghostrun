@@ -387,6 +387,7 @@ private fun SyncSection(onLibraryChanged: () -> Unit) {
                 BasicComponent(
                     title = state.pairedStatusTitle,
                     summary = state.pairedStatusSummary,
+                    onClick = { gate.test() },
                 )
                 BasicComponent(
                     title = if (state.testing) "正在测试连接…" else "测试连接",
