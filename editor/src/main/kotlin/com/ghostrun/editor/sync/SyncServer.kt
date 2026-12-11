@@ -136,6 +136,17 @@ class SyncServer(
                 respondJson(exchange, 403, error("origin_not_allowed"))
                 return
             }
+            // Origin 只在 CORS 请求里出现。<img src> / <script src> 这类简单跨站 GET
+            // 不带 Origin，而 DNS rebinding 之后的请求连 Sec-Fetch-Site 都会变成 same-origin，
+            // 所以再加一道：浏览器显式标了跨站就直接拒。手机原生请求不带这个头。
+            val fetchSite = exchange.requestHeaders.getFirst("Sec-Fetch-Site")?.trim()
+            if (fetchSite != null &&
+                !fetchSite.equals("same-origin", ignoreCase = true) &&
+                !fetchSite.equals("none", ignoreCase = true)
+            ) {
+                respondJson(exchange, 403, error("origin_not_allowed"))
+                return
+            }
             exchange.responseHeaders.add("Cache-Control", "no-store")
 
             val path = exchange.requestURI.path
@@ -366,7 +377,10 @@ class SyncServer(
             respondJson(exchange, 404, error("sync_not_ready"))
             return
         }
-        val id = runCatching { URLDecoder.decode(rawId, StandardCharsets.UTF_8.name()) }.getOrElse { rawId }
+        // requestURI.path 已经是 URI 解码后的结果，这里不能再解一次：
+        // URLDecoder 会把「+」当成空格、还会把 %XX 再解一遍，
+        // 导致 id 里带 + 或 % 的路线永远对不上（手机侧正是用 encodeURIComponent 发的）。
+        val id = rawId
         if (id.isBlank() || id.length > MAX_TRACK_ID || '/' in id) {
             respondJson(exchange, 400, error("invalid_request"))
             return

@@ -35,8 +35,15 @@ object SingleInstance {
     fun acquire(onCommand: (String) -> Unit): Boolean {
         val fileLock = acquireFileLock()
 
-        // 明确拿不到锁：已经有实例在跑，让它干活
-        if (fileLock == false) return !notifyExisting()
+        // 明确拿不到锁：已经有实例在跑。文件锁是权威判据——
+        // 端口握手失败只说明 IPC 通道没通（8799 被占用 / 已有实例还没起好监听），
+        // 不代表没有实例。返回 !notifyExisting() 会在握手失败时返回 true，
+        // 反而启动第二个进程去写同一份数据目录，直接违背文件锁防双开的初衷。
+        // 通知不上就安静退出，用户再点一次即可。
+        if (fileLock == false) {
+            notifyExisting()
+            return false
+        }
 
         val server = try {
             ServerSocket().apply {
@@ -61,7 +68,9 @@ object SingleInstance {
      * @return true = 本进程持有锁；false = 别的进程持有；null = 锁机制不可用。
      */
     private fun acquireFileLock(): Boolean? = try {
-        val dir = File(System.getProperty("java.io.tmpdir") ?: ".").absoluteFile
+        // 锁文件必须放用户私有目录：java.io.tmpdir 在多用户 Linux 上是共享的，
+        // A 用户持有的锁会让 B 用户永远起不来（且 B 完全没有提示）。
+        val dir = lockDir()
         val f = File(dir, LOCK_FILE_NAME)
         val ch = FileChannel.open(
             f.toPath(),
@@ -79,6 +88,17 @@ object SingleInstance {
         }
     } catch (_: Throwable) {
         null
+    }
+
+    /**
+     * 锁文件所在目录：跟着启动器设置走（Windows %APPDATA%\GhostRun、
+     * Linux $XDG_CONFIG_HOME/GhostRun），都是当前用户私有。
+     * 取不到时退回临时目录——宁可多用户互相干扰，也不能完全放弃防双开。
+     */
+    private fun lockDir(): File = runCatching {
+        LauncherSettingsStore.file().parentFile ?: throw IllegalStateException("no parent")
+    }.getOrElse {
+        File(System.getProperty("java.io.tmpdir") ?: ".").absoluteFile
     }
 
     private fun startIpcServer(server: ServerSocket, onCommand: (String) -> Unit) {

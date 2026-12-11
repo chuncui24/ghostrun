@@ -421,10 +421,14 @@ class LauncherController {
     }
 
     fun closeSync() {
-        // 只退回主界面：服务继续跑，手机不需要因为电脑上关了个页面就重新配对。
+        // 有配对设备时服务继续跑：手机不需要因为电脑上关了个页面就重新配对。
         screen = LauncherScreen.Main
         syncPairing.closePairing()
         syncPin = ""
+        // 但一台都不剩时没必要继续让 8790 监听 0.0.0.0：
+        // revokeSyncDevice 在 Sync 页撤销最后一台时不会停（见那里的条件），
+        // 不在这里补上的话撤销完返回主界面，端口会一直开着。
+        if (syncDevices.isEmpty()) stopSyncServer()
     }
 
     /** 重新生成 PIN（旧的立即失效）。 */
@@ -642,36 +646,43 @@ class LauncherController {
         val target = chooseFile(owner, tr(lang, "导出备份", "Export backup"), FileDialog.SAVE) {
             EditorBackupStore.defaultBackupFileName()
         } ?: return
-        runCatching { backupStore.exportBackup(target) }
-            .onSuccess { backup ->
-                log(tr(lang, "已导出备份：${target.absolutePath}", "Backup exported: ${target.absolutePath}"))
-                notice = tr(
-                    lang,
-                    "备份已导出：${backup.library.tracks.size} 条路线 · ${backup.settings.size} 项设置",
-                    "Backup exported: ${backup.library.tracks.size} routes · ${backup.settings.size} settings",
-                )
-            }
-            .onFailure {
-                log(tr(lang, "导出备份失败：${it.message ?: it.javaClass.simpleName}", "Export failed: ${it.message ?: it.javaClass.simpleName}"))
-                backupDialog = BackupDialog.Message(
-                    tr(lang, "导出失败", "Export failed"),
-                    it.message ?: tr(lang, "无法写入文件", "Cannot write the file"),
-                )
-            }
+        // 写 JSON 要读整座路线库，大库会卡住界面线程；FileDialog 已经返回了，
+        // 剩下纯粹是磁盘 I/O，丢给后台线程。
+        thread(name = "ghostrun-backup-export") {
+            runCatching { backupStore.exportBackup(target) }
+                .onSuccess { backup ->
+                    log(tr(lang, "已导出备份：${target.absolutePath}", "Backup exported: ${target.absolutePath}"))
+                    notice = tr(
+                        lang,
+                        "备份已导出：${backup.library.tracks.size} 条路线 · ${backup.settings.size} 项设置",
+                        "Backup exported: ${backup.library.tracks.size} routes · ${backup.settings.size} settings",
+                    )
+                }
+                .onFailure {
+                    log(tr(lang, "导出备份失败：${it.message ?: it.javaClass.simpleName}", "Export failed: ${it.message ?: it.javaClass.simpleName}"))
+                    backupDialog = BackupDialog.Message(
+                        tr(lang, "导出失败", "Export failed"),
+                        it.message ?: tr(lang, "无法写入文件", "Cannot write the file"),
+                    )
+                }
+        }
     }
 
     /** 选备份文件并解码，成功进入恢复预览。 */
     fun chooseBackupToRestore(owner: Window?) {
         val source = chooseFile(owner, tr(lang, "选择备份文件", "Choose a backup file"), FileDialog.LOAD) { null } ?: return
-        runCatching { backupStore.readBackup(source) }
-            .onSuccess { backup -> backupDialog = BackupDialog.RestorePreview(backup, source.name) }
-            .onFailure {
-                log(tr(lang, "读取备份失败：${it.message ?: it.javaClass.simpleName}", "Read backup failed: ${it.message ?: it.javaClass.simpleName}"))
-                backupDialog = BackupDialog.Message(
-                    tr(lang, "读取失败", "Read failed"),
-                    it.message ?: tr(lang, "不是有效的备份文件", "Not a valid backup file"),
-                )
-            }
+        // 解码要读整个文件并校验，丢给后台线程，别卡界面。
+        thread(name = "ghostrun-backup-read") {
+            runCatching { backupStore.readBackup(source) }
+                .onSuccess { backup -> backupDialog = BackupDialog.RestorePreview(backup, source.name) }
+                .onFailure {
+                    log(tr(lang, "读取备份失败：${it.message ?: it.javaClass.simpleName}", "Read backup failed: ${it.message ?: it.javaClass.simpleName}"))
+                    backupDialog = BackupDialog.Message(
+                        tr(lang, "读取失败", "Read failed"),
+                        it.message ?: tr(lang, "不是有效的备份文件", "Not a valid backup file"),
+                    )
+                }
+        }
     }
 
     fun setRestoreSettings(value: Boolean) {
@@ -754,7 +765,12 @@ class LauncherController {
         val before = settings
         runCatching { backupStore.clearAllData() }
             .onSuccess {
-                settings = LauncherSettings()
+                // 磁盘上的配对令牌已删，但内存里的 syncPairing 与正在跑的 syncServer 还留着：
+                // 不停掉的话 8790 继续监听、已配对设备照常握手，等于没清。
+                runCatching { syncPairing.revokeAll() }
+                stopSyncServer()
+                syncDevices = syncPairing.devices()
+                settings = LauncherSettings().copy(oobeDone = true)
                 syncAutoStart(before)
                 backupDialog = null
                 notice = tr(lang, "已清除全部本地数据", "All local data cleared")

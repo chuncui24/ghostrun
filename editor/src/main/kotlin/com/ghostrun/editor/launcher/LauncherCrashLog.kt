@@ -34,6 +34,10 @@ object LauncherCrashLog {
     @Volatile private var originErr: PrintStream = System.err
     @Volatile private var originOut: PrintStream = System.out
     private val lock = Any()
+    private val fileLock = Any()
+
+    /** 单个日志文件上限：超过就轮转成 .1。 */
+    private const val MAX_LOG_BYTES = 8L * 1024 * 1024
 
     /** main() 第一行调用：确定早期日志文件并安装 tee。幂等。 */
     fun bootstrap() {
@@ -58,6 +62,12 @@ object LauncherCrashLog {
     fun promoteToLogDir(home: File) {
         synchronized(lock) {
             val dir = File(home, "logs").apply { mkdirs() }
+            // 安装目录（如 Program Files）普通用户只读：写不进去就留在启动期的临时文件，
+            // 不要为了「换个好看的位置」把日志丢掉。
+            if (!dir.isDirectory || !dir.canWrite()) {
+                originErr.println("[GhostRun] 日志目录不可写，继续使用：" + (logFile?.absolutePath ?: "(无)"))
+                return
+            }
             val target = File(dir, "launcher.log")
             val prev = logFile
             logFile = target
@@ -148,18 +158,69 @@ object LauncherCrashLog {
      * 把写到标准流的字节同时转发到**原始 stderr**（jpackage launcher / 控制台仍能看到）+ 当前日志文件。
      * 统一转 stderr：崩溃堆栈本来就是往 stderr 打的，这样最不丢信息。
      */
+    /**
+     * 把写到标准流的字节同时转发到**原始 stderr**（jpackage launcher / 控制台仍能看到）+ 当前日志文件。
+     * 统一转 stderr：崩溃堆栈本来就是往 stderr 打的，这样最不丢信息。
+     */
     private class TeePrintStream(file: File?) : PrintStream(originErr, true, Charsets.UTF_8.name()) {
+
         @Volatile private var target: File? = file
+        /** 长连接写入：以前每次 write 都 appendText 开关一次文件，高频日志下既慢又容易互相踩。 */
+        @Volatile private var stream: java.io.FileOutputStream? = openStream(file)
+
+        /**
+         * 落盘一律写**原始字节**，不做 String 转换。
+         *
+         * 以前 write(b: Int) 把单个字节强转成 UTF-8 字符串：一个汉字是 3 个字节，
+         * 逐字节写入时每一步都解不出完整字符，中文直接碎成乱码。
+         * 按字节写就不会有这个问题——分块边界不影响结果。
+         */
+        private fun sinkBytes(bytes: ByteArray, off: Int, len: Int) {
+            val s = stream ?: return
+            synchronized(fileLock) {
+                runCatching {
+                    if (rotateIfNeeded()) return@runCatching
+                    s.write(bytes, off, len)
+                    s.flush()
+                }
+            }
+        }
+
         override fun write(b: ByteArray, off: Int, len: Int) {
             originErr.write(b, off, len) // 保留原始输出
-            val t = target ?: logFile ?: return
-            runCatching { t.appendText(String(b, off, len, Charsets.UTF_8)) }
+            sinkBytes(b, off, len)
         }
+
         override fun write(b: Int) {
             originErr.write(b)
-            val t = target ?: logFile ?: return
-            runCatching { t.appendText(String(byteArrayOf(b.toByte()), Charsets.UTF_8)) }
+            sinkBytes(byteArrayOf(b.toByte()), 0, 1)
         }
-        fun retarget(f: File) { target = f }
+
+        /** 超过上限就把当前文件改名成 .1 再重开，避免日志无限增长把磁盘撑满。 */
+        private fun rotateIfNeeded(): Boolean {
+            val f = target ?: return false
+            if (!f.isFile || f.length() < MAX_LOG_BYTES) return false
+            runCatching {
+                stream?.close()
+                val backup = File(f.parentFile, f.name + ".1")
+                backup.delete()
+                f.renameTo(backup)
+                stream = openStream(f)
+            }
+            return true
+        }
+
+        fun retarget(f: File) {
+            synchronized(fileLock) {
+                runCatching { stream?.close() }
+                target = f
+                stream = openStream(f)
+            }
+        }
+
+        private fun openStream(f: File?): java.io.FileOutputStream? = runCatching {
+            f?.parentFile?.mkdirs()
+            f?.let { java.io.FileOutputStream(it, true) }
+        }.getOrNull()
     }
 }

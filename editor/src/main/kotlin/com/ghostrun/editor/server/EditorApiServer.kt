@@ -27,11 +27,17 @@ class EditorApiServer(
 
     private var server: HttpServer? = null
 
+    /** 请求处理线程池；close() 里必须一起关，否则每次重启泄漏 4 条非守护线程。 */
+    private var executor: java.util.concurrent.ExecutorService? = null
+
     /** 启动，返回实际监听的 URL。 */
     fun start(): String {
         val s = HttpServer.create(InetSocketAddress(host, port), 0)
-        // 用固定线程池，避免每次请求新建线程
-        s.executor = Executors.newFixedThreadPool(4)
+        // 用固定线程池，避免每次请求新建线程。必须显式 daemon：默认线程是非守护的，
+        // close() 忘了关就会让 JVM 退不出去（每次重启泄漏 4 条）。
+        s.executor = Executors.newFixedThreadPool(4) { runnable ->
+            Thread(runnable, "ghostrun-editor-api").apply { isDaemon = true }
+        }.also { executor = it }
 
         s.createContext("/api/") { exchange -> dispatch(exchange) }
         s.createContext("/") { exchange ->
@@ -93,7 +99,14 @@ class EditorApiServer(
             // 避免同源外页面、本地其它进程或跨站请求直接读取路线库/配置。
             val isHealthProbe = method == "GET" && path == "health"
             if (token != null && !isHealthProbe) {
-                if (exchange.requestHeaders.getFirst(TOKEN_HEADER) != token) {
+                // 常量时间比较：普通 != 会随匹配前缀长度提前返回，
+                // 本机其它进程可以靠响应时间逐字节试探令牌。
+                val given = exchange.requestHeaders.getFirst(TOKEN_HEADER)
+                if (given == null || !java.security.MessageDigest.isEqual(
+                        given.toByteArray(StandardCharsets.UTF_8),
+                        token.toByteArray(StandardCharsets.UTF_8),
+                    )
+                ) {
                     respond(exchange, 403, """{"error":"invalid token"}""")
                     return
                 }
@@ -139,6 +152,8 @@ class EditorApiServer(
         } catch (_: Throwable) {
         }
         server = null
+        runCatching { executor?.shutdownNow() }
+        executor = null
     }
 
     /** 有上限地读请求体：readBytes() 无上限，本机进程一个超大 POST 就能把内存打满。 */
@@ -161,8 +176,15 @@ class EditorApiServer(
     companion object {
         const val TOKEN_HEADER = "X-GhostRun-Token"
 
-        /** 单请求体上限 8MiB：最大的导入/备份也够用。 */
-        private const val MAX_BODY_BYTES = 8 * 1024 * 1024
+        /**
+         * 单请求体上限 16MiB。
+         *
+         * 前端宣称支持 10MB GPX/TCX 导入（app.js 的 IMPORT_MAX_BYTES），但导入走
+         * JSON 封装（{fileName, content}），XML 里的引号 / 反斜杠 / 控制字符都要转义，
+         * 实际请求体通常比原文件大 1.1~1.5 倍。原先 8MiB 的上限会让 8~10MB 的
+         * 合法文件直接被 413 拒掉，与前端提示自相矛盾。
+         */
+        private const val MAX_BODY_BYTES = 16 * 1024 * 1024
 
         fun jsonEscape(s: String): String {
             val sb = StringBuilder(s.length + 8)
