@@ -32,14 +32,14 @@
 - **不断线** — 前台服务 + 墓碑恢复让模拟持续；GNSS 引擎带卫星数、横向与海拔抖动，路线跑完可自动续圈（无限跑）。
 - **三套皮肤** — Miuix（HyperOS 4 风格，默认）/ MD3E（Material 3 Expressive）/ COUI（ColorOS 17，基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit) 17），设置里即时切换，偏好保留到下次启动。
 - **HyperOS 4 适配** — 实况通知（进度 + 暂停 / 停止）、省电策略 / 自启动 / 后台弹出页面的跳转引导、最近任务隐身。
-- **纯本地** — 路线、配置、日志默认都留在本机（日志可选上传 WebDAV 备份）；只有地图与搜索走网络，不需要账号。
+- **纯本地** — 路线、配置、日志默认都留在本机；只有地图与搜索走网络，不需要账号。
 
 ## 获取
 
 - **自己构建**（推荐）：见下方[快速开始](#快速开始)；Android APK 在 `app/build/outputs/apk/release/`，桌面编辑器在 `editor/build/jpackage/GhostRunEditor/`。
 - **Release 页**：最新正式版在 [Releases](https://github.com/chuncui24/ghostrun/releases)。同一次 Release 提供 Android APK（`GhostRun-<版本>-arm64-v8a.apk`）、Windows 编辑器（`GhostRunEditor-<版本>-win-x64.zip` 与 `GhostRunEditor-<版本>-win-arm64.zip`），附 `SHA256SUMS.txt`。Linux 桌面编辑器不在 Release 里提供，请在 Linux 上本地 `make editor-linux` 构建。
 - **CI 一键构建（临时包）**：GitHub → Actions → `Build All (三端)` → `Run workflow`，选分支后点一次，Android / Windows x64 / Windows ARM64 三个 job 并行构建；在同一次 run 的 Artifacts 里下载 `ghostrun-release-arm64`（Release APK）、`ghostrun-editor-windows`（Windows x64 zip）、`ghostrun-editor-windows-arm64`（Windows ARM64 zip）。产物保留 1 天，要长期保存或对外发布请走 Release。Linux 桌面版本地构建，不进 CI。
-- **单端 CI**：也可以单独运行 `Android Build` 或 `Desktop Editor Build`，手动运行同样会上传对应 artifact（目前 PR 不触发 CI，无需考虑 PR 上传）。
+- **单端 CI**：也可以单独运行 `Android Build` 或 `Desktop Editor Build`，手动运行同样会上传对应 artifact（仅手动运行上传，PR / push 不上传 artifact）。
 - **Fork / 新仓库首次启用**：如果 Actions 页提示 workflows 被禁用，点一次 `I understand my workflows, go ahead and enable them`（允许工作流），之后 `Build All (三端)` 的按钮才可用。
 
 Android 对外只发 **release arm64-v8a**，不再发 debug 包；桌面端只发 app-image 绿色包。
@@ -62,9 +62,6 @@ Android 对外只发 **release arm64-v8a**，不再发 debug 包；桌面端只�
 | 桌面端 | Windows 10/11 x64 或 Windows on ARM（ARM64）/ Linux x64（X11 或 XWayland） |
 
 `build.cmd` 是 Windows 入口；Linux / macOS 用 `./gradlew`。`editor` 是纯 JVM 本地服务 + 浏览器前端，任何平台都能跑；`jpackage` 打包支持 Windows（x64 / ARM64）和 Linux（各自在本平台执行，不能跨平台打包）。
-
-> [!IMPORTANT]
-> `gradle.properties` 里钉死了维护者本机的 Windows JDK 路径（`D:/AndroidToolchain/jdk21`）。Linux / macOS 跑 `./gradlew` 必须加 `-Dorg.gradle.java.home="$JAVA_HOME"`，否则会找不到该路径。CI 已统一用这个参数覆盖。
 
 ### 1. 克隆与本地配置
 
@@ -150,13 +147,13 @@ make editor-linux          # 打 app-image：editor/build/jpackage/GhostRunEdito
 | Workflow | 触发 | 内容 | 产物 |
 |---|---|---|---|
 | `build-all.yml` | 手动 `Run workflow`（一键） | 并行调用 `android-build.yml` + `desktop-build.yml`，一次构建 APK + Windows 桌面（x64 / ARM64） | `ghostrun-release-arm64` / `ghostrun-editor-windows` / `ghostrun-editor-windows-arm64`（保留 1 天） |
-| `android-build.yml` | **仅手动 / `Build All` 调用**（PR/push 自动触发已暂停，`app/**` 等路径规则暂存于 git 历史） | `:core:manualTest` + `:app:assembleRelease` | `ghostrun-release-arm64`（仅手动运行上传） |
-| `desktop-build.yml` | **仅手动 / `Build All` 调用**（同上） | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor`（Windows x64 / ARM64） | `ghostrun-editor-windows` / `ghostrun-editor-windows-arm64`（仅手动运行上传） |
+| `android-build.yml` | PR / push (`main`) + 手动 / `Build All` | `:core:manualTest` + `:app:testDebugUnitTest` + `:app:assembleRelease` | `ghostrun-release-arm64`（仅手动运行上传） |
+| `desktop-build.yml` | PR / push (`main`) + 手动 / `Build All` | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor`（Windows x64 / ARM64，含敏感文件拦截） | `ghostrun-editor-windows` / `ghostrun-editor-windows-arm64`（仅手动运行上传） |
 | `auto-release.yml` | 手动 dispatch（选 patch / minor / major） | 推 `vX.Y.Z` tag，再 dispatch `release.yml` | — |
 | `release.yml` | `v*` tag 或手动 dispatch | 构建 Android APK + Windows x64/ARM64 编辑器，合成**一个** GitHub Release；更新日志按 Android / 桌面端（Windows）分开，并把 README 版本号回写成该版本 | GitHub Release |
 
 > [!NOTE]
-> **2026-12 起 CI 自动触发（PR / push）已暂停**（本机月额度用尽），两个编译 workflow 目前只由手动 `Run workflow` 或 `Build All (三端)` 调用；原路径过滤规则保留在 workflow 文件的 git 历史里，**计划 2027-01 恢复**（新签名 key 已配 Secrets，恢复后才会被 CI 使用），届时把 `on:` 中的 `pull_request` / `push` 块加回即可。`core/**` 与根 Gradle 配置仍由各端共用（桌面端在 `windows-latest` / `windows-11-arm` 分别打包；Linux 桌面版本地构建，CI 不出包）。想一次拿齐 APK + Windows 桌面（x64 / ARM64），用 `Build All (三端)` 手动跑一次。高德 Key 从仓库 Secrets 注入：`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`（`AMAP_KEY` 为历史遗留，代码不读）；未配置时为空字符串，构建照常、地图不可用。
+> `android-build.yml` 与 `desktop-build.yml` 均按改动路径触发（`core/**` 与根 Gradle 配置改动时各端都会跑），PR / push 阶段不上传 artifact。正式签名口令与高德密钥不再写入 `local.properties`，桌面打包产物和 Release ZIP 也会校验并拦截 `local.properties`、keystore 及开发轨迹文件。想一次拿齐 APK + Windows 桌面（x64 / ARM64），可用 `Build All (三端)` 手动跑一次。高德 Web Key 由用户在桌面启动器或 App 内自行填入（申请见 [CREDENTIALS.md](./CREDENTIALS.md)）。
 
 发版是手动的：Actions → `Auto Release` → `Run workflow`，选 `patch` / `minor` / `major` 后，它会推 `vX.Y.Z` tag 并 dispatch `release.yml`——Android 与桌面端（Windows）产物在同一个 Release 里，不再分多个发。README 的版本徽章与「当前版本」行由 `release.yml` 自动回写。也可以直接打并推 `vX.Y.Z` tag 触发 `release.yml`。完整流程、tag 规则和一次性配置见 [docs/release.md](./docs/release.md)。
 

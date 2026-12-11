@@ -147,7 +147,7 @@ object GhostRunLegal {
             ),
             h("八、第三方内容"),
             p(
-                "本软件内使用的高德地图服务、MiSans 字体及其他第三方组件由其提供方负责，" +
+                "本软件内使用的高德地图服务及其他第三方组件由其提供方负责，" +
                     "相关使用受各自服务条款与许可协议约束。",
             ),
         ),
@@ -261,7 +261,6 @@ object GhostRunLegal {
                 "libxposed API / service（Apache-2.0）。",
                 "LSPosed（GPL-3.0）：运行环境注入框架。",
                 "高德地图 JS API / SDK：高德开放平台服务条款。",
-                "MiSans 字体：小米 MiSans 字体知识产权许可协议（免费商用）。",
             ),
             h("七、商标"),
             p(
@@ -272,8 +271,7 @@ object GhostRunLegal {
             p(
                 "GPL-3.0：https://www.gnu.org/licenses/gpl-3.0.html ；" +
                     "COUI-Kit：https://github.com/ItosEO/COUI-Kit ；" +
-                    "LSPosed：https://github.com/LSPosed/LSPosed ；" +
-                    "MiSans 许可：https://hyperos.mi.com/font-download/",
+                    "LSPosed：https://github.com/LSPosed/LSPosed",
             ),
         ),
     )

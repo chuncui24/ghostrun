@@ -61,10 +61,8 @@ Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: checkedonce
 
 [Files]
-; 程序本体（app-image）。路线库不放进安装目录，避免覆盖用户数据。
-Source: "{#MySourceDir}\*"; DestDir: "{app}"; Excludes: "app\editor\data\tracks\*"; Flags: ignoreversion recursesubdirs createallsubdirs
-; 首次安装放一份示例路线到用户数据目录；已有文件不覆盖，卸载也不删。
-Source: "{#MySourceDir}\app\editor\data\tracks\*.json"; DestDir: "{localappdata}\GhostRun\data\tracks"; Flags: onlyifdoesntexist uninsneveruninstall
+; 程序本体（app-image）。路线库和本地配置不放进安装目录，避免覆盖用户数据或带入开发配置。
+Source: "{#MySourceDir}\*"; DestDir: "{app}"; Excludes: "app\editor\data\tracks\*;app\local.properties"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

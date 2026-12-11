@@ -12,20 +12,40 @@
 # 发版：统一的 v* tag 触发 release.yml（Android + Windows x64/ARM64 + Linux 合成一个 Release），见 docs/release.md。
 #
 # 一键三端：build-all.yml 会以 workflow_call 调用本文件；也可手动 workflow_dispatch。
-# 【2026-12 起】自动触发（pull_request / push）已停用——本机月 CI 额度用完，改本地编译；
-#   仅保留手动 / build-all 调用，恢复时把 on: 下的 PR/push 块加回。
 #
 # 说明：
 #   - :editor:packageEditor 出 Windows app-image（Linux 包改为本地构建，CI 不再生产）。
-#   - Windows ARM64 用 windows-11-arm + editorOnly 跳过 :app（该镜像没有 Android SDK）。
+#   - 两个 Windows job 均加 -Pghostrun.editorOnly=true 跳过 :app，且不写入任何 local.properties 或高德 Secret。
 #   - 两个 package 任务都是 jpackage Exec，捕获了 script 对象，无法写入配置缓存，因此显式 --no-configuration-cache。
 #   - jpackage 在非 ASCII 路径下会报「目标目录不可写」；GitHub runner 路径是 ASCII，不受影响。
 name: Desktop Editor Build
 
 on:
-  # 2026-12：本机月 CI 额度已用尽，暂停一切自动触发（PR / push），改本地编译。
-  # 恢复方式：把下面的 pull_request / push 块加回来即可（原块见 git 历史）。
-  # 目前仅保留手动 workflow_dispatch 与 build-all 的 workflow_call（额度恢复后手动跑）。
+  pull_request:
+    paths:
+      - "editor/**"
+      - "core/**"
+      - "gradle/**"
+      - "gradlew"
+      - "gradlew.bat"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - "local.properties.example"
+      - ".github/workflows/desktop-build.yml"
+  push:
+    branches: [ main ]
+    paths:
+      - "editor/**"
+      - "core/**"
+      - "gradle/**"
+      - "gradlew"
+      - "gradlew.bat"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - "local.properties.example"
+      - ".github/workflows/desktop-build.yml"
   workflow_dispatch:
   # 由 build-all.yml 一键调用；此时 github.event_name 仍是调用方的 workflow_dispatch。
   workflow_call:
@@ -55,15 +75,8 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Prepare local.properties (sdk.dir + AMap web keys from Secrets)
-        shell: pwsh
-        run: |
-          "sdk.dir=$env:ANDROID_SDK_ROOT" | Out-File -Encoding ascii local.properties
-          "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" | Out-File -Encoding ascii -Append local.properties
-          "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" | Out-File -Encoding ascii -Append local.properties
-
       - name: Unit tests + build app-image (jpackage)
-        run: ./gradlew :core:manualTest :editor:manualTest :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.jpackage.java.home=$env:JAVA_HOME" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+        run: ./gradlew :core:manualTest :editor:manualTest :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editorOnly=true" "-Pghostrun.jpackage.java.home=$env:JAVA_HOME" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
 
       - name: Check app-image exists
         shell: pwsh
@@ -77,9 +90,23 @@ jobs:
         shell: pwsh
         run: |
           $src = "editor/build/jpackage/GhostRunEditor"
+          $zipPath = "ghostrun-editor-windows-x64.zip"
           # zip 根目录保留 GhostRunEditor，解压即用，和 Release 的 Windows 包结构一致。
-          Compress-Archive -LiteralPath $src -DestinationPath "ghostrun-editor-windows-x64.zip" -CompressionLevel Optimal
-          Get-Item "ghostrun-editor-windows-x64.zip" | Select-Object Name, Length
+          Compress-Archive -LiteralPath $src -DestinationPath $zipPath -CompressionLevel Optimal
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zipPath).Path)
+          try {
+            $bad = $zip.Entries | Where-Object {
+              $n = $_.FullName -replace '\\', '/'
+              $n -match '(^|/)(local\.properties(\.bak)?|keystore\.properties|ghostrun\.properties|amap\.properties|launcher\.properties)$|\.(jks|keystore|p12|pepk|pem|pfx|key)$|editor/(frontend|data)/config\.js$|editor/data/tracks/'
+            } | Select-Object -ExpandProperty FullName
+            if ($bad) {
+              throw ("Refusing to upload: sensitive or dev files found in zip:`n" + ($bad -join "`n"))
+            }
+          } finally {
+            $zip.Dispose()
+          }
+          Get-Item $zipPath | Select-Object Name, Length
 
       # 只有手动触发（单独运行或 build-all 调用）才上传，PR / push 不占 artifact 配额。
       - name: Upload Windows editor
@@ -136,8 +163,22 @@ jobs:
         shell: pwsh
         run: |
           $src = "editor/build/jpackage/GhostRunEditor"
-          Compress-Archive -LiteralPath $src -DestinationPath "ghostrun-editor-windows-arm64.zip" -CompressionLevel Optimal
-          Get-Item "ghostrun-editor-windows-arm64.zip" | Select-Object Name, Length
+          $zipPath = "ghostrun-editor-windows-arm64.zip"
+          Compress-Archive -LiteralPath $src -DestinationPath $zipPath -CompressionLevel Optimal
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zipPath).Path)
+          try {
+            $bad = $zip.Entries | Where-Object {
+              $n = $_.FullName -replace '\\', '/'
+              $n -match '(^|/)(local\.properties(\.bak)?|keystore\.properties|ghostrun\.properties|amap\.properties|launcher\.properties)$|\.(jks|keystore|p12|pepk|pem|pfx|key)$|editor/(frontend|data)/config\.js$|editor/data/tracks/'
+            } | Select-Object -ExpandProperty FullName
+            if ($bad) {
+              throw ("Refusing to upload: sensitive or dev files found in zip:`n" + ($bad -join "`n"))
+            }
+          } finally {
+            $zip.Dispose()
+          }
+          Get-Item $zipPath | Select-Object Name, Length
 
       # 只有手动触发（单独运行或 build-all 调用）才上传，PR / push 不占 artifact 配额。
       - name: Upload Windows ARM64 editor
