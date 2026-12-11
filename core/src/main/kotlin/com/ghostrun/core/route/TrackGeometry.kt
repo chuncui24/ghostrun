@@ -18,6 +18,23 @@ import kotlin.math.sqrt
  */
 object TrackGeometry {
 
+    /**
+     * 加密允许的最小步长（米）。
+     *
+     * 步长是外部传入的（编辑器 API 直接取请求体里的 `stepMeters`），没有下限时
+     * 1cm 这种值会让一条 10km 路线产出百万个点，把堆打满、JVM 直接崩。
+     * 0.5m 已经远小于任何真实 GPS 采样间距，再密没有意义。
+     */
+    const val MIN_DENSIFY_STEP_METERS: Double = 0.5
+
+    /**
+     * 加密后允许的最大点数。
+     *
+     * 超限直接抛 [IllegalArgumentException]（编辑器 API 会转成 400），
+     * 宁可拒绝一次操作，也不能让一个手滑的参数把进程写爆。
+     */
+    const val MAX_DENSIFY_POINTS: Int = 200_000
+
     // ---------- 插值加密 ----------
 
     /**
@@ -26,12 +43,16 @@ object TrackGeometry {
      * 用途：手绘的轨迹点很稀（比如每 50m 一个），模拟时轨迹会是折线，
      * 加密后能更贴合真实运动路径。
      *
-     * @param stepMeters 采样间隔，米。小于等于 0 表示不处理。
+     * @param stepMeters 采样间隔，米。小于等于 0 表示不处理；
+     *   正数会被夹到 [MIN_DENSIFY_STEP_METERS] 以上。
      * @param keepOriginal 是否保留原始点。false 时只输出等距采样点。
      * @return 加密后的轨迹
+     * @throws IllegalArgumentException 输出点数超过 [MAX_DENSIFY_POINTS]。
      */
     fun densify(track: Track, stepMeters: Double, keepOriginal: Boolean = true): Track {
         if (stepMeters <= 0.0 || track.points.size < 2) return track
+        // 极小步长一律抬到下限：这是「参数写错」而不是「用户想要 1cm 一个点」
+        val step = stepMeters.coerceAtLeast(MIN_DENSIFY_STEP_METERS)
 
         val pts = track.points
         val out = ArrayList<TrackPoint>()
@@ -47,14 +68,19 @@ object TrackGeometry {
             if (segLen <= 0.0) continue
 
             var consumed = 0.0
-            // 在段内按 stepMeters 切分
-            while (sinceLast + (segLen - consumed) >= stepMeters) {
-                val need = stepMeters - sinceLast
+            // 在段内按 step 切分
+            while (sinceLast + (segLen - consumed) >= step) {
+                val need = step - sinceLast
                 consumed += need
                 val ratio = consumed / segLen
                 val p = Geo.interpolate(a, b, ratio)
                 out.add(TrackPoint(p.lat, p.lng, p.alt))
                 sinceLast = 0.0
+                if (out.size > MAX_DENSIFY_POINTS) {
+                    throw IllegalArgumentException(
+                        "加密后点数超过上限 $MAX_DENSIFY_POINTS（步长 ${step}m，路线 ${track.points.size} 点）",
+                    )
+                }
             }
             sinceLast += (segLen - consumed)
 
@@ -66,6 +92,11 @@ object TrackGeometry {
                 if (Geo.distanceMeters(lastOut.toGeo(), orig.toGeo()) > 0.01) {
                     out.add(orig)
                     sinceLast = 0.0
+                    if (out.size > MAX_DENSIFY_POINTS) {
+                        throw IllegalArgumentException(
+                            "加密后点数超过上限 $MAX_DENSIFY_POINTS（步长 ${step}m，路线 ${track.points.size} 点）",
+                        )
+                    }
                 }
             }
         }

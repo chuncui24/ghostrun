@@ -116,7 +116,8 @@ object BackupCodec {
      */
     fun decode(json: String): GhostRunBackup {
         val root = try {
-            JSONObject(json)
+            // 带 UTF-8 BOM 的文件（Windows 记事本存过）直接喂给 JSONObject 会报「不是 JSON」
+            JSONObject(json.removePrefix("\uFEFF"))
         } catch (e: Throwable) {
             throw IllegalArgumentException("不是有效的 JSON 文件", e)
         }

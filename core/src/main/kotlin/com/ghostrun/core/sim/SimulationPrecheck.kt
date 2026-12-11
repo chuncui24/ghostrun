@@ -49,8 +49,8 @@ object SimulationPrecheck {
             if (trackReport.zeroOriginCount > 0) {
                 issues += PrecheckIssue(
                     severity = PrecheckSeverity.WARNING,
-                    title = "包含 (0, 0) 脏点",
-                    detail = "检测到 ${trackReport.zeroOriginCount} 个接近原点 (0, 0) 的异常坐标。",
+                    title = "路线包含无效坐标点",
+                    detail = "检测到 ${trackReport.zeroOriginCount} 个位于地球原点的异常坐标，请检查或重新绘制。",
                 )
             }
             if (trackReport.outOfChinaCount > 0) {
@@ -124,8 +124,8 @@ object SimulationPrecheck {
         if (config.gnssSatelliteJitterRatio <= 0.0 && config.pathJitterMeters <= 0.0) {
             issues += PrecheckIssue(
                 severity = PrecheckSeverity.WARNING,
-                title = "GNSS 仿真抖动已关闭",
-                detail = "卫星数与轨迹横向抖动均为 0，输出轨迹将过于规律。",
+                title = "定位拟真抖动已关闭",
+                detail = "当前未开启卫星信号和轨迹微幅偏移，跑出的路线会像尺子画的一样笔直，建议适当开启。",
             )
         }
 

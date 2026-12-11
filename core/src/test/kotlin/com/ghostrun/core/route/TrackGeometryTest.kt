@@ -285,6 +285,64 @@ class TrackGeometryTest {
     // ================= 防呆 =================
 
     @Test
+    fun `densify clamps tiny step to minimum`() {
+        // 1cm 步长以前会让一条 10km 路线产出百万点把堆打满；现在必须被抬到下限。
+        val t = lineTrack(3)   // 100m
+        val d = TrackGeometry.densify(t, 0.01)
+
+        // 100m / 0.5m 下限 ≈ 200 个点量级；按 1cm 算会是 10000 个。
+        assertTrue(
+            d.points.size < 1000,
+            "步长应被夹到 ${TrackGeometry.MIN_DENSIFY_STEP_METERS}m，实际产出 ${d.points.size} 点",
+        )
+        assertTrue(d.points.size >= 100, "下限也不该把点数压得太少：${d.points.size}")
+    }
+
+    @Test
+    fun `densify at exactly minimum step matches clamped result`() {
+        // 传入下限本身与传入更小值应得到同样结果（证明是 coerce 而不是别的分支）。
+        val t = lineTrack(3)
+        val atMin = TrackGeometry.densify(t, TrackGeometry.MIN_DENSIFY_STEP_METERS)
+        val belowMin = TrackGeometry.densify(t, 0.001)
+        assertEquals(atMin.points.size, belowMin.points.size)
+    }
+
+    @Test
+    fun `densify throws when output exceeds point cap`() {
+        // 造一条足够长的路线 + 最小步长，必然突破上限。
+        val base = GeoPoint(36.0, 117.0)
+        val longTrack = Track(
+            id = "long", name = "超长",
+            points = (0..2).map { TrackPoint.of(Geo.offset(base, it * 400_000.0, 45.0)) },
+        )
+        val ex = runCatching {
+            TrackGeometry.densify(longTrack, TrackGeometry.MIN_DENSIFY_STEP_METERS)
+        }.exceptionOrNull()
+
+        assertTrue(ex is IllegalArgumentException, "超限应抛 IllegalArgumentException，实际：$ex")
+        assertTrue(
+            ex.message.orEmpty().contains(TrackGeometry.MAX_DENSIFY_POINTS.toString()),
+            "异常信息应带上上限，实际：${ex.message}",
+        )
+    }
+
+    @Test
+    fun `densify normal step stays well under cap`() {
+        // 常规用法（10m 步长）绝不该触到上限，否则就是误伤。
+        val t = rightAngleTrack()
+        val d = TrackGeometry.densify(t, 10.0)
+        assertTrue(d.points.size < TrackGeometry.MAX_DENSIFY_POINTS)
+    }
+
+    @Test
+    fun `densify non-positive step still returns input unchanged`() {
+        // 夹取不能破坏「<=0 表示不处理」的既有约定。
+        val t = lineTrack(3)
+        assertEquals(t.points.size, TrackGeometry.densify(t, 0.0).points.size)
+        assertEquals(t.points.size, TrackGeometry.densify(t, -5.0).points.size)
+    }
+
+    @Test
     fun `geometry ops do not mutate input track`() {
         val t = rightAngleTrack()
         val originalSize = t.points.size
