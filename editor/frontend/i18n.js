@@ -202,7 +202,7 @@
     [/^已设为闭环$/, 'Route set to closed loop'],
     [/^已设为开放路线$/, 'Route set to open'],
     [/^高德地图脚本加载失败，检查网络$/, 'AMap script failed to load — check your network'],
-    [/^地图就绪 · 点击加点，滚轮缩放，右键平移$/, 'Map ready · click to add points, scroll to zoom, right-drag to pan'],
+    [/^地图就绪 · 左键点击加点，左键拖动平移，滚轮缩放$/, 'Map ready · left-click to add points, left-drag to pan, scroll to zoom'],
     [/^地图初始化失败：(.+)$/, 'Map initialization failed: $1'],
     [/^模式：(.+)$/, 'Mode: $1'],
     [/^清空所有点？$/, 'Clear all points?'],

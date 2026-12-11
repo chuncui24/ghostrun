@@ -233,7 +233,7 @@ internal fun M3eSettingsScreen(
             onBack = { onStageChange(0) },
             scrollState = subPageScrollState,
         ) {
-            M3ePairingSection()
+            M3ePairingSection(onLibraryChanged = actions.onReloadFromPreferences)
         }
 
         in M3E_LEGAL_DOC_STAGES -> {
@@ -834,11 +834,11 @@ private fun M3eStealthSection(
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun M3ePairingSection() {
+private fun M3ePairingSection(onLibraryChanged: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember { PairingState(context) }
-    val gate = rememberPairingGate(state, scope)
+    val gate = rememberPairingGate(state, scope, onLibraryChanged)
     var address by remember { mutableStateOf(state.address) }
     var pin by remember { mutableStateOf("") }
 
@@ -879,17 +879,31 @@ private fun M3ePairingSection() {
 
         if (state.paired) {
             M3eSegmentedGroup {
-                M3eSegment(index = 0, count = 3) {
+                M3eSegment(index = 0, count = 5) {
                     M3eRow(title = "已配对", subtitle = state.pairedSummary)
                 }
-                M3eSegment(index = 1, count = 3) {
+                M3eSegment(index = 1, count = 5) {
                     M3eRow(
                         title = if (state.testing) "正在测试连接…" else "测试连接",
                         subtitle = "确认电脑在同一网络、令牌仍然有效",
                         onClick = { gate.test() },
                     )
                 }
-                M3eSegment(index = 2, count = 3) {
+                M3eSegment(index = 2, count = 5) {
+                    M3eRow(
+                        title = if (state.syncingPush) "正在推送到电脑…" else "推送到电脑",
+                        subtitle = state.pushSummary ?: "把手机上录的路线推到电脑",
+                        onClick = { gate.push() },
+                    )
+                }
+                M3eSegment(index = 3, count = 5) {
+                    M3eRow(
+                        title = if (state.syncingPull) "正在从电脑拉取…" else "从电脑拉取",
+                        subtitle = state.pullSummary ?: "把电脑上改过的路线拉到手机",
+                        onClick = { gate.pull() },
+                    )
+                }
+                M3eSegment(index = 4, count = 5) {
                     M3eRow(
                         title = "断开配对",
                         subtitle = "只清手机上的令牌；电脑端可另行解除",
@@ -1119,15 +1133,6 @@ private fun M3eAppearanceSection(
                     "Miuix 在它自己的主题设置页里维护同样的选项。",
             )
         }
-    }
-
-    Spacer(modifier = Modifier.height(M3eSpace.d10))
-
-    M3eCard {
-        M3eRow(
-            title = "日志 WebDAV 上传（规划中）",
-            subtitle = "后续将支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
-        )
     }
 }
 

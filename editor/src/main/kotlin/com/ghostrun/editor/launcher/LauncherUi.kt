@@ -922,7 +922,8 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
 /**
  * 手机连接（PR-C1）。
  *
- * 服务只在页面打开期间存活：进来 bind 端口 + 生成 PIN，返回 / 退出即释放。
+ * 进来生成一张新 PIN；只要有已配对设备，服务在启动器起来后就会一直跑，
+ * 离开页面只关闭配对窗口，已配对的手机照常同步，重启电脑也不用重配。
  * 页面只展示地址、一次性配对码和已配对设备名，不碰令牌本身。
  */
 @Composable
@@ -1145,6 +1146,53 @@ private fun ColumnScope.SyncScreen(controller: LauncherController) {
                                 }
                             }
                         }
+
+                        SmallTitle(
+                            text = t("路线同步", "Track sync"),
+                            textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
+                        )
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = 18.dp,
+                            insideMargin = PaddingValues(16.dp),
+                            colors = CardDefaults.defaultColors(),
+                        ) {
+                            Text(
+                                text = t(
+                                    "电脑上改完路线可以推给手机；手机上录的新路线也可以拉回电脑。手机需开着 GhostRun（前台）。",
+                                    "Push edits from this PC to the phone, or pull new recordings back. Keep GhostRun open in the foreground on the phone.",
+                                ),
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                LinkButton(
+                                    text = t("推送到手机", "Push to phone"),
+                                    onClick = { controller.requestPhoneSync("pull") },
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                LinkButton(
+                                    text = t("从手机拉取", "Pull from phone"),
+                                    onClick = { controller.requestPhoneSync("push") },
+                                )
+                            }
+                            controller.syncCommandStatus?.let { status ->
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = status,
+                                    color = if (controller.syncCommandRunning) {
+                                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurface
+                                    },
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                )
+                            }
+                        }
                     }
 
                     SmallTitle(
@@ -1156,10 +1204,10 @@ private fun ColumnScope.SyncScreen(controller: LauncherController) {
                         text = t(
                             "1. 手机和电脑连同一个 Wi-Fi；校园网隔离客户端时，用手机开热点给电脑连。\n" +
                                 "2. 手机 GhostRun「设置 → 与电脑连接」，填上面的地址和配对码。\n" +
-                                "3. 配对成功后离开本页，端口自动关闭；下次配对重新进来生成新码。",
+                                "3. 配对成功后电脑会在后台保持服务，重启电脑也不用重新配对；只有上面「已配对设备」清空才会关端口。",
                             "1. Put the phone and PC on the same Wi-Fi; if the campus network isolates clients, use a phone hotspot.\n" +
                                 "2. In GhostRun open Settings → Connect to PC and enter the address and code above.\n" +
-                                "3. Leaving this page closes the port; come back for a fresh code next time.",
+                                "3. Once paired the PC keeps the service running in the background — no re-pairing after a restart. The port closes only when the paired list above is empty.",
                         ),
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         fontSize = 12.sp,

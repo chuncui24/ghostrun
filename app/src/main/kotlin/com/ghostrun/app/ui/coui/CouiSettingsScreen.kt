@@ -199,7 +199,7 @@ internal fun CouiSettingsScreen(
         }
 
         COUI_SETTINGS_STAGE_PAIRING -> CouiSettingsSubPage("与电脑连接", onBack = { onStageChange(0) }) {
-            CouiPairingSection()
+            CouiPairingSection(onLibraryChanged = actions.onReloadFromPreferences)
         }
 
         in COUI_LEGAL_DOC_STAGES -> {
@@ -307,11 +307,11 @@ private fun CouiSettingsHome(
 // ------------------------------------------------------------------ 与电脑连接
 
 @Composable
-private fun CouiPairingSection() {
+private fun CouiPairingSection(onLibraryChanged: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember { PairingState(context) }
-    val gate = rememberPairingGate(state, scope)
+    val gate = rememberPairingGate(state, scope, onLibraryChanged)
     var address by remember { mutableStateOf(state.address) }
     var pin by remember { mutableStateOf("") }
 
@@ -372,6 +372,42 @@ private fun CouiPairingSection() {
                     summary = {
                         CouiText(
                             text = "确认电脑在同一网络、令牌仍然有效",
+                            kind = CouiTextKind.ItemSummary,
+                            color = CouiTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    trailing = { CouiChevron() },
+                )
+                Divider()
+                Item(
+                    onClick = { gate.push() },
+                    title = {
+                        CouiText(
+                            text = if (state.syncingPush) "正在推送到电脑…" else "推送到电脑",
+                            kind = CouiTextKind.ItemTitle,
+                        )
+                    },
+                    summary = {
+                        CouiText(
+                            text = state.pushSummary ?: "把手机上录的路线推到电脑",
+                            kind = CouiTextKind.ItemSummary,
+                            color = CouiTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    trailing = { CouiChevron() },
+                )
+                Divider()
+                Item(
+                    onClick = { gate.pull() },
+                    title = {
+                        CouiText(
+                            text = if (state.syncingPull) "正在从电脑拉取…" else "从电脑拉取",
+                            kind = CouiTextKind.ItemTitle,
+                        )
+                    },
+                    summary = {
+                        CouiText(
+                            text = state.pullSummary ?: "把电脑上改过的路线拉到手机",
                             kind = CouiTextKind.ItemSummary,
                             color = CouiTheme.colorScheme.onSurfaceVariant,
                         )
@@ -890,17 +926,6 @@ private fun CouiAppearanceSection(state: SettingsState, actions: SettingsActions
             summary = {
                 CouiText(
                     text = "COUI 固定使用 ColorOS 强调色，不参与 Material You 取色；这三个选项只在 MD3E 与 Miuix 生效。",
-                    kind = CouiTextKind.ItemSummary,
-                    color = CouiTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-        )
-        Divider()
-        Item(
-            title = { CouiText(text = "日志 WebDAV 上传（规划中）", kind = CouiTextKind.ItemTitle) },
-            summary = {
-                CouiText(
-                    text = "后续支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
                     kind = CouiTextKind.ItemSummary,
                     color = CouiTheme.colorScheme.onSurfaceVariant,
                 )

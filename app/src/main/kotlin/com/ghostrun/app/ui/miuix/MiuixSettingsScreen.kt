@@ -246,7 +246,7 @@ internal fun MiuixSettingsScreen(
         }
 
         12 -> SettingsSubPage(topPadding = topPadding) {
-            SyncSection()
+            SyncSection(onLibraryChanged = actions.onReloadFromPreferences)
         }
 
         else -> SettingsHome(
@@ -325,11 +325,11 @@ private fun AmapKeySection() {
  * 只做配对与连通性测试；路线 / 参数同步在 PR-C2 接到这个通道上。
  */
 @Composable
-private fun SyncSection() {
+private fun SyncSection(onLibraryChanged: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember { PairingState(context) }
-    val gate = rememberPairingGate(state, scope)
+    val gate = rememberPairingGate(state, scope, onLibraryChanged)
     val addressState = rememberTextFieldState(initialText = state.address)
     val pinState = rememberTextFieldState(initialText = "")
 
@@ -392,6 +392,16 @@ private fun SyncSection() {
                     title = if (state.testing) "正在测试连接…" else "测试连接",
                     summary = "确认电脑还在同一网络、令牌仍然有效",
                     onClick = { gate.test() },
+                )
+                BasicComponent(
+                    title = if (state.syncingPush) "正在推送到电脑…" else "推送到电脑",
+                    summary = state.pushSummary ?: "把手机上录的路线推到电脑",
+                    onClick = { gate.push() },
+                )
+                BasicComponent(
+                    title = if (state.syncingPull) "正在从电脑拉取…" else "从电脑拉取",
+                    summary = state.pullSummary ?: "把电脑上改过的路线拉到手机",
+                    onClick = { gate.pull() },
                 )
                 BasicComponent(
                     title = "断开配对",
@@ -1306,11 +1316,6 @@ private fun AppearanceSection(
             BasicComponent(
                 title = "AMOLED 纯黑",
                 summary = "Miuix 跟随官方 Dark 色板，不提供纯黑；需要纯黑请切到 MD3E 主题。",
-            )
-
-            BasicComponent(
-                title = "日志 WebDAV 上传（规划中）",
-                summary = "后续将支持模拟日志归档与 WebDAV 同步；当前版本未接入。",
             )
         }
     }

@@ -141,6 +141,8 @@ App：NsdManager 注册 _ghostrun._tcp，附带设备名 + 端口
 
 ### 5.3 接口草案
 
+> C1/C2 已按实现调整，实际协议以 §9.1 为准。
+
 ```
 GET  /api/info              → {name, version, hasRoute}
 POST /api/pair              → {pin} → {token}
@@ -199,3 +201,84 @@ Android 17（API 37）的「本地网络保护」：没授 `ACCESS_LOCAL_NETWORK
 Windows 侧还有一层独立的坑：jpackage 打出来的程序没有防火墙规则，WLAN 被判定为「公用网络」时 8790 的入站会被整段丢弃。排查时先看 `Get-NetTCPConnection -LocalPort 8790` 是否在听，再从手机 `curl http://<ip>:8790/api/info` 验证，两步都通才轮到 PIN。
 
 风险更新：mDNS 暂未接入（§7 的 AP 隔离结论没变），C1 先用「手输 IP + PORT」跑通；C2 再评估 mDNS / 热点兜底的优先级。
+
+## 9. 实现记录：PR-C2 路线库同步（2026-12-11）
+
+在 C1 通道上接「路线库双向同步」。只同步路线本身（`id / name / points / loop / createdAt / profile`）；两端的设置项集合几乎不重叠（电脑端只有端口/自启/托盘，手机端是模拟参数），全量同步设置既没有语义也会互相覆盖，因此 C2 不做设置同步。
+
+### 9.1 接口（需要 `X-GhostRun-Token`）
+
+```
+GET /api/sync/tracks          → {schema, tracks:[{id,name,hash,pointCount}]}
+GET /api/sync/tracks/{id}     → {hash, track:{…单条路线 JSON（WGS-84）…}}
+PUT /api/sync/tracks/{id}     → {baseHash, track} → {hash}
+                                 baseHash 与磁盘当前指纹不一致 → 409 {error:"conflict", hash:<当前指纹>}
+GET /api/sync/commands?wait=25 → {command:{id,mode} | null}   手机长轮询电脑发起的同步
+POST /api/sync/commands/{id}/result → {ok, summary}            手机回报执行结果
+```
+
+- `hash` 由 `core.sync.TrackFingerprint` 计算：按固定顺序拼 id/name/loop/createdAt/profile/点序列后取 SHA-256。不能直接哈希 `TrackJsonCodec.encode()` 的字符串——`JSONObject` 底层是 HashMap，字段顺序在不同 JVM 上不保证一致。
+- 上行业务体上限 4MB（配对请求仍是 8KB）；路径 id 与 body 里的 track.id 不一致直接 400，避免写到别的文件名下。
+
+### 9.2 同步规则（`core.sync.TrackSyncPlanner`，纯函数）
+
+| 本地 | 远端 | 动作 |
+|---|---|---|
+| 与基线一致 | 变了 | 拉取 |
+| 变了 | 与基线一致 | 推送 |
+| 两端都变且不相同 | — | 冲突，跳过（不自动合并） |
+| 只有一端有、从未同步 | — | 有的一端推给另一端 |
+| 一端删除、另一端没改 | — | 保持现状（C2 不传播删除） |
+| 一端删除、另一端改过 | — | 冲突 |
+
+基线按「电脑地址:端口」分开存（`last_synced` 里的 JSON 对象），换电脑重新配对后所有路线按首次同步处理，不会被旧基线误判成冲突。
+
+### 9.3 文件
+
+| 端 | 文件 | 作用 |
+|---|---|---|
+| core | `core/.../sync/TrackFingerprint.kt` | 两端一致的内容指纹 |
+| core | `core/.../sync/TrackSyncPlanner.kt` | 拉/推/冲突决策，纯函数 |
+| editor | `editor/.../sync/SyncTrackStore.kt` | 复用 `dataDir/tracks/*.json`，写入带乐观锁、临时文件替换 |
+| editor | `editor/.../sync/SyncServer.kt` | 新增三条 `/api/sync/tracks*` 路由 |
+| app | `app/.../data/SyncClient.kt` | 列表 / 单条读取 / 上行写入 |
+| app | `app/.../data/TrackSyncEngine.kt` | 按计划执行并写回 `tracks_json` |
+| app | `app/.../ui/settings/PairingState.kt` | 「推送到电脑」「从电脑拉取」两个动作，三主题共用 |
+
+### 9.4 已知边界
+
+- 删除不传播、冲突不自动合并（留给 C3：按点序列做三方合并或让用户选一边）；
+- 同步是手动触发（设置页点「推送到电脑」或「从电脑拉取」），没有后台自动同步；
+- 同名路线允许共存（按 id 识别），列表里可能出现两条同名，属于用户数据本身的状态。
+
+## 10. 修复记录：重启后两端仍显示「已配对」（2026-12-11）
+
+现象：重启电脑端后，手机和电脑都还显示已配对，但实际连不上。
+
+根因不是配对文件丢了（`paired-devices.properties`、令牌校验、`/api/sync/state` 都正常），而是**同步服务只在「手机连接」页面存活**：`closeSync()` 会 `stopSyncServer()`，进程重启后没有任何人再把 8790 架起来。两端 UI 展示的都是持久化的配对记录，记录在、服务不在，就成了「显示已配对但用不了」。此外手机把 `host:port` 写死，电脑换 IP 后也没有补救入口。
+
+改动：
+
+1. **服务随启动恢复。** `LauncherController.startInternal()` 成功后调 `resumeSyncForPairedDevices()`：只要有 ≥1 台已配对设备就 bind `syncPort`，不生成 PIN（没人看着时不放出可用配对码）。`openSync()` 仍会生成新 PIN；`closeSync()` 只关配对窗口，不再关端口。
+2. **解除最后一台设备才关端口。** `revokeSyncDevice()` 在列表清空且不在配对页时停止服务；退出程序照旧停。
+3. **手机可改地址不重配对。** `SyncStore.updateEndpoint()` 只改 host/port、保留令牌；「测试连接」「推送到电脑」「从电脑拉取」都会先把输入框地址落盘，电脑 DHCP 换 IP 后直接改地址即可。
+4. **401 不再装死。** 测试或同步收到「配对已失效」（电脑重置数据 / 解除过配对）时，手机清空本地配对状态并提示重新配对，不再保留一个假的「已配对」。
+
+## 11. 双向触发：手机推电脑 / 电脑推手机（2026-12-11）
+
+C2 原先只有手机设置页一个「同步路线」按钮，电脑改完路线得跑去手机上点一下；后来又把手机上的一个双向按钮拆成了「推送到电脑」「从电脑拉取」两个入口——方向写在按钮上，不再靠用户理解「双向」到底覆盖哪边。
+
+- **手机 → 电脑**：设置页「推送到电脑」，`TrackSyncMode.PUSH`，只推不收；「从电脑拉取」则是 `PULL`，只收不推。两个结果分别记录。
+- **电脑 → 手机**：电脑「手机连接」页多了「推送到手机」和「从手机拉取」，分别让手机只 `PULL` / 只 `PUSH`。
+
+传输仍然只有「电脑监听 8790、手机当客户端」一条路：手机不是服务端，锁屏/后台也起不了稳定监听。所以电脑侧不是直接连手机，而是把命令排进 `SyncServer` 的队列：
+
+1. 电脑点按钮 → `SyncServer.requestSync(mode)` 生成一个命令（同一时间只保留一条）；
+2. 手机 App 前台时在 `MainViewModel` 里长轮询 `GET /api/sync/commands?wait=25`（`onResume` 启动、`onStop` 停）；
+3. 手机取到命令，按 `mode` 跑同一个 `TrackSyncEngine`，再 `POST /api/sync/commands/{id}/result`；
+4. 电脑把结果文案写回「手机连接」页；60 秒没等到就提示「手机没有响应」。
+
+边界：手机必须开着 GhostRun（前台）且在同一 Wi-Fi；这是有意的取舍——为了局域网同步常驻一个前台服务/通知不值得。命令只投递一次，手机取走后崩溃不会重放，电脑重点一次即可。手机端 `TrackSyncEngine` 加了进程内互斥锁，电脑命令和设置页手动同步撞车时串行执行。
+
+
+

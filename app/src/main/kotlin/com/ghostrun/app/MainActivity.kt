@@ -90,6 +90,8 @@ class MainActivity : ComponentActivity() {
         // 从设置页回来后重新检查权限，并同步后台服务最新进度
         viewModel.refreshPermissions()
         viewModel.syncProgressFromPrefs()
+        // 前台挂上电脑主动同步的长轮询；onStop 会停，避免后台空转
+        viewModel.startSyncCommandListener()
         // 隐身：个别 ROM 在进程重启/任务重建后会丢任务级标记，回前台再兜一次。
         applyRecentsVisibility(viewModel.uiState.value.hideInRecents)
     }
@@ -105,6 +107,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        viewModel.stopSyncCommandListener()
         viewModel.flushPendingConfig()
         super.onStop()
     }

@@ -2,6 +2,7 @@ package com.ghostrun.editor.sync
 
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Properties
@@ -42,6 +43,9 @@ class SyncPairing(
     private var pin: String = ""
     private var pinExpiresAt: Long = 0L
     private var failedAttempts: Int = 0
+
+    /** lastSeenAt 每次请求都变，但没必要每次都落盘；最多一分钟写一次。 */
+    private var lastSeenPersistedAt: Long = 0L
 
     init {
         runCatching { load() }
@@ -121,7 +125,11 @@ class SyncPairing(
 
         val touched = found.copy(lastSeenAt = clock())
         devices[touched.id] = touched
-        persist()
+        // 手机每 25 秒长轮询一次；每次都写盘既没必要也增加掉电写坏的风险。
+        if (touched.lastSeenAt - lastSeenPersistedAt >= LAST_SEEN_PERSIST_MS) {
+            lastSeenPersistedAt = touched.lastSeenAt
+            persist()
+        }
         return touched
     }
 
@@ -165,6 +173,12 @@ class SyncPairing(
         }
     }
 
+    /**
+     * 配对记录落盘：先写同目录临时文件，再原子替换。
+     *
+     * 直接 `outputStream()` 覆盖时，进程在写到一半被强杀/断电会留下半截文件，
+     * 下次启动解析不出设备——「配过一次就永久保存」就断在这里。
+     */
     private fun persist() {
         runCatching {
             storeFile.parentFile?.mkdirs()
@@ -177,7 +191,22 @@ class SyncPairing(
                 p.setProperty("d$i.pairedAt", d.pairedAt.toString())
                 p.setProperty("d$i.lastSeenAt", d.lastSeenAt.toString())
             }
-            storeFile.outputStream().use { p.store(it, "GhostRun paired devices") }
+            val tmp = File(storeFile.parentFile, storeFile.name + ".tmp")
+            tmp.outputStream().use { out ->
+                p.store(out, "GhostRun paired devices")
+                out.flush()
+            }
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    storeFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: Throwable) {
+                // 个别文件系统不支持 ATOMIC_MOVE；退回普通替换，至少内容已经写完整
+                Files.move(tmp.toPath(), storeFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
             restrictPermissions()
         }
     }
@@ -201,5 +230,8 @@ class SyncPairing(
 
         private const val TOKEN_BYTES = 32
         private const val MAX_DEVICE_NAME = 48
+
+        /** 长轮询会不断刷新 lastSeenAt；最多一分钟落一次盘。 */
+        private const val LAST_SEEN_PERSIST_MS = 60_000L
     }
 }
