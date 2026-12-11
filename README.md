@@ -6,7 +6,7 @@
 
 **Android 虚拟定位 / 路线模拟 · 桌面路线编辑器（Windows / Linux）**
 
-![version](https://img.shields.io/badge/version-0.6.10-blue)
+![version](https://img.shields.io/badge/version-0.6.16-blue)
 ![minSdk](https://img.shields.io/badge/minSdk-31-3DDC84?logo=android&logoColor=white)
 ![platform](https://img.shields.io/badge/platform-Android%20%7C%20Windows%20%7C%20Linux-2ea44f)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?logo=kotlin&logoColor=white)
@@ -22,7 +22,7 @@
 > [!CAUTION]
 > 仅供合法合规的开发、调试、学习与研究使用。请勿用于作弊、绕过平台规则或其他违法违规用途；使用者自行承担全部后果。
 
-当前版本 `0.6.10`（versionCode 610）· `core` / `editor` / `app` 三模块 · 三套界面皮肤。
+当前版本 `0.6.16`（versionCode 616）· `core` / `editor` / `app` 三模块 · 三套界面皮肤。
 
 ## 特点
 

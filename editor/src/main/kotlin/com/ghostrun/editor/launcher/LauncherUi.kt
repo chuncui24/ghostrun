@@ -55,6 +55,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -293,7 +294,8 @@ private fun FrameWindowScope.LauncherContent(
 
             Column(
                 Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .padding(horizontal = ContentPadding),
             ) {
                 when (controller.screen) {
@@ -399,19 +401,27 @@ private fun ColumnScope.MainScreen(controller: LauncherController, icon: Painter
         if (controller.showLogs) {
             LogPanel(controller.logs, Modifier.weight(1f).fillMaxWidth())
         } else {
-            ServiceCard(controller, icon)
+            // 手机连接放在首页最上面：已配对设备可以直接一键同步，不用再进设置。
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            ) {
+                PhonePairingCard(controller)
 
-            if (controller.phase == LauncherPhase.Ready && !controller.keyConfigured) {
                 Spacer(Modifier.height(12.dp))
-                KeyWarningCard(onClick = controller::openSettings)
-            }
+                ServiceCard(controller, icon)
 
-            controller.notice?.let {
-                Spacer(Modifier.height(12.dp))
-                Text(it, color = MiuixTheme.colorScheme.primary, fontSize = 12.sp, lineHeight = 16.sp)
-            }
+                if (controller.phase == LauncherPhase.Ready && !controller.keyConfigured) {
+                    Spacer(Modifier.height(12.dp))
+                    KeyWarningCard(onClick = controller::openSettings)
+                }
 
-            Spacer(Modifier.weight(1f))
+                controller.notice?.let {
+                    Spacer(Modifier.height(12.dp))
+                    Text(it, color = MiuixTheme.colorScheme.primary, fontSize = 12.sp, lineHeight = 16.sp)
+                }
+
+                Spacer(Modifier.height(8.dp))
+            }
         }
 
         Spacer(Modifier.height(16.dp))
@@ -598,6 +608,151 @@ private fun KeyWarningCard(onClick: () -> Unit) {
     }
 }
 
+/**
+ * 首页的手机连接卡片：状态、已配对设备和常用同步动作直接露出，
+ * 点卡片进入完整配对页（地址、配对码、解除配对、使用说明）。
+ */
+@Composable
+private fun PhonePairingCard(controller: LauncherController) {
+    val paired = controller.syncDevices.isNotEmpty()
+    val statusText = when {
+        controller.syncStarting -> t("正在启动…", "Starting…")
+        controller.syncError != null -> t("连接失败", "Connection failed")
+        paired -> t("已配对 ${controller.syncDevices.size} 台", "${controller.syncDevices.size} paired")
+        else -> t("未配对", "Not paired")
+    }
+    val statusColor = when {
+        controller.syncError != null -> Bad
+        paired -> Good
+        else -> Muted
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = controller::openSync),
+        cornerRadius = 18.dp,
+        insideMargin = PaddingValues(16.dp),
+        colors = CardDefaults.defaultColors(),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(18.dp)) {
+                    val stroke = 1.6.dp.toPx()
+                    drawRoundRect(
+                        color = Accent,
+                        topLeft = Offset(size.width * 0.27f, size.height * 0.05f),
+                        size = Size(size.width * 0.46f, size.height * 0.9f),
+                        cornerRadius = CornerRadius(2.5.dp.toPx()),
+                        style = Stroke(stroke),
+                    )
+                    drawCircle(
+                        color = Accent,
+                        radius = 1.2.dp.toPx(),
+                        center = Offset(size.width / 2f, size.height * 0.82f),
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = t("手机连接", "Phone pairing"),
+                        color = MiuixTheme.colorScheme.onSurface,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = statusText,
+                        color = statusColor,
+                        fontSize = 11.sp,
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = if (paired) {
+                        controller.syncDevices.joinToString("、") { it.name }
+                    } else {
+                        t(
+                            "同一 Wi-Fi 下，用 App 输入地址和配对码",
+                            "On the same Wi-Fi, enter the address and code in the app",
+                        )
+                    },
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (paired) t("管理 ›", "Manage ›") else t("开始配对 ›", "Pair ›"),
+                color = Accent,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+
+        if (paired) {
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(thickness = 1.dp, color = MiuixTheme.colorScheme.dividerLine)
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = t("电脑地址", "PC address"),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        fontSize = 11.sp,
+                    )
+                    Text(
+                        text = controller.syncAddress.ifBlank { "—" },
+                        color = MiuixTheme.colorScheme.onSurface,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+                LinkButton(
+                    text = if (controller.syncCopied) t("已复制", "Copied") else t("复制", "Copy"),
+                    onClick = controller::copySyncAddress,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LinkButton(
+                    text = t("推送到手机", "Push to phone"),
+                    onClick = { controller.requestPhoneSync("pull") },
+                )
+                Spacer(Modifier.width(4.dp))
+                LinkButton(
+                    text = t("从手机拉取", "Pull from phone"),
+                    onClick = { controller.requestPhoneSync("push") },
+                )
+            }
+            controller.syncCommandStatus?.let { status ->
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = status,
+                    color = if (controller.syncCommandRunning) {
+                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    } else {
+                        MiuixTheme.colorScheme.onSurface
+                    },
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+            }
+        }
+    }
+}
+
 // ---------------- 设置页 ----------------
 
 @Composable
@@ -698,27 +853,6 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
                 SettingRow(label = t("Web 端口", "Web port")) {
                     PortField(controller.settings.webPort, controller::updateWebPort)
                 }
-            }
-
-            SmallTitle(
-                text = t("手机连接", "Phone pairing"),
-                textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
-            )
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 18.dp,
-                insideMargin = PaddingValues(0.dp),
-                colors = CardDefaults.defaultColors(),
-            ) {
-                BackupRow(
-                    title = t("与手机配对", "Pair with a phone"),
-                    subtitle = t(
-                        "同一 Wi-Fi 下，用 App 填电脑地址和一次性配对码",
-                        "On the same Wi-Fi, enter the PC address and a one-time code in the app",
-                    ),
-                    onClick = controller::openSync,
-                )
             }
 
             SmallTitle(
