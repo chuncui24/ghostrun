@@ -65,7 +65,7 @@ class PairingState(context: Context) {
 
     val pairedStatusSummary: String
         get() = when {
-            online == false && pairedSummary.isNotBlank() -> "点此重连 · 配对记录还在 · $pairedSummary"
+            online == false && pairedSummary.isNotBlank() -> "点此一键连接 · 配对记录还在 · $pairedSummary"
             else -> pairedSummary
         }
 
