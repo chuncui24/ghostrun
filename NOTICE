@@ -11,3 +11,28 @@ the Free Software Foundation, either version 3 of the License, or
 
 See the LICENSE file at the repository root for the full text of the
 GNU General Public License v3.0.
+
+---
+
+## Third-party references
+
+### NexioSchedule (AGPL-3.0)
+
+`app/src/main/kotlin/com/ghostrun/app/service/HyperIsland.kt` implements
+HyperOS "super island" notifications. Its approach was modeled on
+`IslandNotificationHelper` from NexioSchedule (https://github.com/HaoZai000/NexioSchedule),
+which is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
+
+This project as a whole is licensed under GPL-3.0. The AGPL-3.0 and GPL-3.0
+licenses are not the same license, and how they interact for code derived
+from an AGPL-3.0 source is a question this NOTICE does not resolve.
+
+Action required before relying on this file as a complete license statement:
+confirm with the upstream author (or counsel) whether the island code is a
+derivative work of the AGPL-3.0 source, and if so whether the combined work
+must be relicensed. If it must, either obtain a compatible license from the
+upstream author, or rewrite `HyperIsland.kt` from the public HyperOS
+notification protocol documentation.
+
+Until that is resolved, treat `HyperIsland.kt` as carrying an unresolved
+licensing question rather than as covered by the GPL-3.0 grant above.

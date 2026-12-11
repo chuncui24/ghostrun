@@ -192,14 +192,16 @@ build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0
 > Linux / macOS：把 `build.cmd` 换成 `./gradlew`，并加 `-Dorg.gradle.java.home="$JAVA_HOME"`；或用仓库根 `make`（`make check` / `make apk` / `make editor-linux` …，`make` 无参看帮助）。桌面打包用 `./gradlew :editor:packageEditorLinux`（只能在 Linux 上执行；CI 不再出 Linux 包，需本地构建）。
 
 > **云编译（GitHub Actions）**：`.github/workflows/android-build.yml` 在 Ubuntu runner 上跑
-> 等价于 `build.cmd check` 的单测（`:core:manualTest :editor:manualTest`）+ `:app:assembleRelease`。
-> CI **不经过 `build.cmd`**，直接用 `./gradlew`，且必须用 `-Dorg.gradle.java.home="$JAVA_HOME"`
-> 覆盖 `gradle.properties` 里钉死的 Windows JDK 路径。CI 出的是 arm64-v8a Release APK
+> 等价于 `build.cmd check` 的单测（`:core:manualTest :app:testDebugUnitTest`）+ `:app:assembleRelease`；
+> `:editor:manualTest` 由 `desktop-build.yml` 跑。
+> CI **不经过 `build.cmd`**，直接用 `./gradlew`，并用 `-Dorg.gradle.java.home="$JAVA_HOME"` 指定 JDK
+> （`gradle.properties` 里早先钉死的 Windows JDK 路径已删除，本机与 CI 都由环境变量提供）。CI 出的是 arm64-v8a Release APK
 > （R8 + 资源收缩，与正式发版同一条链路）；高德 Web Key 从 Secrets 注入，
 > 未配置时地图不可用（只为验证编译/签名/可安装）。桌面端另由 `.github/workflows/desktop-build.yml`
 > 在 `windows-latest` / `windows-11-arm` 上分别出 Windows x64、Windows ARM64 编辑器包（Linux 桌面版本地 `make editor-linux`，CI 不再出）。
 > 想一次拿齐 APK + Windows 桌面（x64/ARM64）：Actions → `Build All (三端)` → `Run workflow`，它用 `workflow_call` 调上面两个
-> workflow，三个 job 并行，产物保留 1 天；**2026-12 起 PR / push 自动触发已暂停（额度用尽），目前只手动 / `Build All` 调用，原路径过滤规则见 git 历史；计划 2027-01 恢复（新签名 key 已配 Secrets）。**
+> workflow，三个 job 并行，产物保留 1 天。两个 workflow 都配置了 `pull_request` / `push` 触发并带路径过滤
+> （只改 `app/**` 不触发桌面端，反之亦然），另可手动 / `Build All` 调用。
 
 ### 4.2 构建失败排查顺序（别乱试）
 
