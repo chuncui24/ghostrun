@@ -35,6 +35,8 @@
   let searchResults = [];    // 最近一次搜索结果
   let satelliteLayer = null; // 卫星图层（按需挂到地图上）
   let satelliteOn = false;   // 当前是否显示卫星影像
+  let autoRefreshing = false;
+  let lastTracksSig = '';
 
   const $ = (id) => document.getElementById(id);
 
@@ -321,13 +323,34 @@
   async function refreshTracks() {
     try {
       const data = await api('GET', '/tracks');
-      state.tracks = data.tracks || [];
+      const tracks = data.tracks || [];
+      state.tracks = tracks;
+      lastTracksSig = JSON.stringify(tracks);
       renderTrackList();
       if (data.corrupt && data.corrupt.length) {
         msg('有 ' + data.corrupt.length + ' 个路线文件损坏，已跳过：' + data.corrupt.join('、'), 'err');
       }
     } catch (e) {
       $('trackList').innerHTML = '<div class="empty">加载失败：' + escapeHtml(e.message) + '</div>';
+    }
+  }
+
+  async function autoRefreshTracks() {
+    if (autoRefreshing || document.visibilityState !== 'visible') return;
+    autoRefreshing = true;
+    try {
+      const data = await api('GET', '/tracks');
+      const tracks = data.tracks || [];
+      const sig = JSON.stringify(tracks);
+      if (sig !== lastTracksSig) {
+        lastTracksSig = sig;
+        state.tracks = tracks;
+        renderTrackList();
+      }
+    } catch (_) {
+      // 后台轮询出错时静默忽略，保留当前列表
+    } finally {
+      autoRefreshing = false;
     }
   }
 
@@ -1588,6 +1611,10 @@
         msg('初始化完成');
       }
     }
+
+    window.addEventListener('focus', autoRefreshTracks);
+    document.addEventListener('visibilitychange', autoRefreshTracks);
+    setInterval(autoRefreshTracks, 8000);
   }
 
   if (document.readyState === 'loading') {

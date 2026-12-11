@@ -16,6 +16,8 @@ data class TrackSyncOutcome(
     val uploadedLogs: Int = 0,
     /** 失败原因是「连不上电脑」而不是电脑返回的业务错误。 */
     val offline: Boolean = false,
+    val localCount: Int = 0,
+    val unchanged: Int = 0,
 ) {
     val ok: Boolean get() = failures.isEmpty()
 
@@ -28,7 +30,13 @@ data class TrackSyncOutcome(
         append(
             when (mode) {
                 TrackSyncMode.PULL -> "手机拉取 $pulled 条"
-                TrackSyncMode.PUSH -> "手机推送 $pushed 条"
+                TrackSyncMode.PUSH -> when {
+                    pushed == 0 && conflicts.isEmpty() && failures.isEmpty() && localCount == 0 ->
+                        "手机上还没有路线可推送"
+                    pushed == 0 && conflicts.isEmpty() && failures.isEmpty() ->
+                        "电脑上已是最新，无需推送（$unchanged 条两端一致）"
+                    else -> "手机推送 $pushed 条"
+                }
                 TrackSyncMode.UPLOAD_LOGS -> "已上传运行日志（$uploadedLogs 行）"
                 TrackSyncMode.BOTH -> "同步完成：拉取 $pulled 条、推送 $pushed 条"
             },
@@ -144,7 +152,12 @@ class TrackSyncEngine(
         val remoteMeta = remote.tracks.map {
             SyncTrackMeta(id = it.id, name = it.name, hash = it.hash, pointCount = it.pointCount)
         }
-        val plan = TrackSyncPlanner.plan(localMeta, remoteMeta, lastSynced)
+        val plan = TrackSyncPlanner.plan(
+            localMeta,
+            remoteMeta,
+            lastSynced,
+            pushMissingRemote = mode == TrackSyncMode.PUSH,
+        )
         val baselines = lastSynced.toMutableMap()
         baselines.putAll(plan.synced)
 
@@ -183,7 +196,7 @@ class TrackSyncEngine(
                     port = port,
                     token = token,
                     id = track.id,
-                    baseHash = lastSynced[track.id],
+                    baseHash = action.remoteHash,
                     trackJson = TrackJsonCodec.encode(track),
                 )
                 when (result) {
@@ -213,6 +226,8 @@ class TrackSyncEngine(
             conflicts = conflicts.distinct(),
             failures = failures,
             offline = offline,
+            localCount = library.tracks.size,
+            unchanged = plan.unchanged,
         )
     }
 
