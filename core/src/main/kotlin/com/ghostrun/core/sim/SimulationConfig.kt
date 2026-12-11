@@ -90,7 +90,7 @@ data class SimulationConfig(
         require(cadenceJitterRatio in 0.0..0.5) { "cadenceJitterRatio out of range" }
         require(cadenceSmoothing in 0.0..1.0) { "cadenceSmoothing out of range" }
         require(pathJitterMeters >= 0.0) { "pathJitterMeters must not be negative" }
-        require(altitudeJitterMeters >= 0.0) { "altitudeJitterMeters must be negative" }
+        require(altitudeJitterMeters >= 0.0) { "altitudeJitterMeters must not be negative" }
         require(gnssSatelliteJitterRatio in 0.0..1.0) { "gnssSatelliteJitterRatio must be 0..1" }
         require(heartRateJitterScale in 0.0..2.0) { "heartRateJitterScale must be 0..2" }
         require(linkRatio in 0.5..3.0) { "linkRatio must be in 0.5..3.0" }

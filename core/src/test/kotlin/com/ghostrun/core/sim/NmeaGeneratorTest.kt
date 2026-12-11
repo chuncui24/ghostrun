@@ -124,4 +124,55 @@ class NmeaGeneratorTest {
         assertEquals(1, messages.count { it.startsWith("\$GPGGA") })
         assertEquals(1, messages.count { it.startsWith("\$GPRMC") })
     }
+
+    // ---------- P2-5 ----------
+
+    @Test
+    fun `formatAngle carries minutes at 60 into degrees`() {
+        // 36.99999999 → 度=36、分位四舍五入后是 60.0000，必须进位成 37 度 00.0000。
+        // 不进位会输出「3637 60.0000」这种非法 NMEA。
+        val text = NmeaGenerator.formatLatitude(36.99999999)
+        assertEquals("3700.0000", text)
+    }
+
+    @Test
+    fun `formatAngle keeps normal values untouched`() {
+        assertEquals("3640.0597", NmeaGenerator.formatLatitude(36.667662))
+    }
+
+    @Test
+    fun `rmc marks invalid when there are no satellites`() {
+        val messages = NmeaGenerator.messages(
+            latitude = 36.667662,
+            longitude = 117.027707,
+            altitudeMeters = 50.0,
+            satellites = 0,
+            hdop = 1.0,
+            signalQuality = 0,
+            speedMps = 0.0,
+            bearingDeg = 0.0,
+            timeMillis = 1_764_000_000_000L,
+            sats = emptyList(),
+        )
+        val rmc = messages.first { it.startsWith("\$GPRMC") }
+        assertTrue(rmc.contains(",V,"), "无卫星时状态位必须是 V：$rmc")
+    }
+
+    @Test
+    fun `rmc marks valid when satellites are present`() {
+        val messages = NmeaGenerator.messages(
+            latitude = 36.667662,
+            longitude = 117.027707,
+            altitudeMeters = 50.0,
+            satellites = 9,
+            hdop = 1.0,
+            signalQuality = 2,
+            speedMps = 4.0,
+            bearingDeg = 45.0,
+            timeMillis = 1_764_000_000_000L,
+            sats = GnssSynthesis.satellites(9, 2, 45.0, 0.0),
+        )
+        val rmc = messages.first { it.startsWith("\$GPRMC") }
+        assertTrue(rmc.contains(",A,"), "有卫星时状态位必须是 A：$rmc")
+    }
 }

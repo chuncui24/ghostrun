@@ -24,7 +24,9 @@ object TcxCodec {
         val handler = TcxHandler()
         TrackImportXml.parseXml(text, handler)
 
-        val points = handler.points
+        // 没有 <Lap>/<Course> 容器时，点是直接挂在根下的（looseBuffer）。
+        // 以前只读 handler.points，这种 TCX 会解析成空路线。
+        val points = handler.points.ifEmpty { handler.loosePoints }
         val name = handler.name ?: fallbackName
 
         return TrackImportXml.buildTrack(
@@ -48,6 +50,8 @@ object TcxCodec {
 
         var points: List<TrackPoint> = emptyList()
             private set
+        /** 不在任何 <Lap>/<Course> 容器里的游离点；points 为空时兜底用。 */
+        val loosePoints: List<TrackPoint> get() = looseBuffer.points
         var name: String? = null
             private set
         var firstTimeMillis: Long? = null

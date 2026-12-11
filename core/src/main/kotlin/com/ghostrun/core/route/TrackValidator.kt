@@ -64,6 +64,17 @@ object TrackValidator {
             }
         }
 
+        // 闭环路线的闭合段（末点 → 首点）也是实际会跑的一段，
+        // 上面的循环只覆盖相邻点，漏检会让一条「首尾相距 10 公里」的闭环路线
+        // 通过校验，模拟时在闭合处瞬间跳点。
+        if (track.loop && pts.size >= 2) {
+            val closeDist = Geo.distanceMeters(pts.last().toGeo(), pts.first().toGeo())
+            if (closeDist > MAX_SEGMENT_METERS) {
+                jumpCount++
+                if (closeDist > maxJump) maxJump = closeDist
+            }
+        }
+
         return TrackValidationReport(
             pointCount = pts.size,
             lengthMeters = track.lengthMeters(),
