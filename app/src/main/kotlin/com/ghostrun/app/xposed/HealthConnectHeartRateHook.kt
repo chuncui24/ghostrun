@@ -318,7 +318,14 @@ internal object HealthConnectHeartRateHook {
         val clampedStart = rawStart
             .coerceAtMost(clampedEnd)
             .coerceAtLeast(clampedEnd - MAX_QUERY_WINDOW_MS)
-        return clampedStart to clampedEnd
+        // start == end（startTime > now 被钳到 end）会让 IntervalRecord 抛异常、
+        // FORCE_INJECT 静默回退空响应。保证至少 1 秒窗口。
+        val safeStart = if (clampedStart >= clampedEnd) {
+            (clampedEnd - 1_000L).coerceAtLeast(0L)
+        } else {
+            clampedStart
+        }
+        return safeStart to clampedEnd
     }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)

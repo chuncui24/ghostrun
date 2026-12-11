@@ -115,8 +115,21 @@ object RootChecker {
 
     /**
      * 异步申请 root 权限，触发系统 Magisk/KernelSU/APatch 授权弹窗。
+     *
+     * @param packageName 要授予 WRITE_SECURE_SETTINGS 的包名；调用方应传
+     *   `context.packageName`，fork 改包名后硬编码会 grant 给不存在的包。
+     * @param onResult **在主线程回调**（调用方多半直接更新 UI）。
      */
-    fun requestRoot(onResult: (Boolean) -> Unit) {
+    fun requestRoot(
+        packageName: String = "com.ghostrun.app",
+        onResult: (Boolean) -> Unit,
+    ) {
+        // 包名会拼进 su -c 的 shell 字符串，必须先收敛字符集防注入。
+        val safePkg = packageName.takeIf { it.matches(Regex("[A-Za-z0-9._]+")) }
+            ?: "com.ghostrun.app"
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        fun deliver(ok: Boolean) = mainHandler.post { onResult(ok) }
+
         Thread {
             try {
                 val process = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()
@@ -124,7 +137,7 @@ object RootChecker {
                 if (!finished) {
                     process.destroyForcibly()
                     Log.i(TAG, "requestRoot: timeout")
-                    onResult(false)
+                    deliver(false)
                     return@Thread
                 }
                 val line = runCatching {
@@ -137,16 +150,16 @@ object RootChecker {
                     try {
                         val grant = ProcessBuilder(
                             "su", "-c",
-                            "pm grant com.ghostrun.app android.permission.WRITE_SECURE_SETTINGS",
+                            "pm grant $safePkg android.permission.WRITE_SECURE_SETTINGS",
                         ).redirectErrorStream(true).start()
                         if (!grant.waitFor(10, TimeUnit.SECONDS)) grant.destroyForcibly()
                     } catch (_: Throwable) {
                     }
                 }
-                onResult(ok)
+                deliver(ok)
             } catch (t: Throwable) {
                 Log.e(TAG, "requestRoot error", t)
-                onResult(false)
+                deliver(false)
             }
         }.start()
     }

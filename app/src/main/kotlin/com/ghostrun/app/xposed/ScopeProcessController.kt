@@ -217,7 +217,9 @@ object ScopeProcessController {
             process = proc
             val finished = proc.waitFor(ROOT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             if (!finished) {
-                proc.destroy()
+                // destroy() 只是发 SIGTERM，su / 被它拉起的子进程可能忽略，
+                // 结果是超时后进程继续占着。必须 destroyForcibly 强杀。
+                proc.destroyForcibly()
                 Log.w(TAG, "su timeout: $script")
                 RootResult(ok = false, exitCode = -1, output = "", timedOut = true)
             } else {
@@ -229,7 +231,7 @@ object ScopeProcessController {
             Log.w(TAG, "runRoot failed: $script", t)
             RootResult(ok = false, exitCode = -1, output = t.message ?: t.javaClass.simpleName)
         } finally {
-            runCatching { process?.destroy() }
+            runCatching { process?.destroyForcibly() }
         }
     }
 }

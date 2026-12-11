@@ -291,7 +291,13 @@ internal object GnssHub {
     /** 合成状态每秒只构建一次，所有回调共享；构建失败后 30s 内不反复刷日志。 */
     @Volatile private var cachedStatus: GnssStatus? = null
     @Volatile private var cachedStatusAt: Long = 0L
-    @Volatile private var builderFailed = false
+    /**
+     * 构建失败后的冷却截止时刻。
+     *
+     * 以前用 boolean 熔断：一次构建失败（多半是系统版本差异导致 Builder 重载不匹配）
+     * 就永久回退真实 GNSS，即使之后条件恢复也不会再试。改成 30 秒冷却后重试。
+     */
+    @Volatile private var builderRetryAfter = 0L
     private var lastBuilderWarnAt = 0L
 
     fun shouldSpoof(): Boolean = SensorHub.isRunning && SensorHub.currentSatellites > 0 && SensorHub.currentFixed
@@ -397,7 +403,7 @@ internal object GnssHub {
         nmeaListeners.clear()
         cachedStatus = null
         cachedStatusAt = 0L
-        builderFailed = false
+        builderRetryAfter = 0L
         Log.i(TAG, "GNSS hot reload snapshot prepared: listeners=" + saved.size)
         return saved
     }
@@ -494,7 +500,7 @@ internal object GnssHub {
     fun syntheticStatus(): GnssStatus? {
         val now = SystemClock.elapsedRealtime()
         cachedStatus?.let { if (now - cachedStatusAt < STATUS_CACHE_MS) return it }
-        if (builderFailed) return null
+        if (now < builderRetryAfter) return null
 
         val satellites = GnssSynthesis.satellites(
             count = SensorHub.currentSatellites,
@@ -553,10 +559,10 @@ internal object GnssHub {
             cachedStatusAt = now
             status
         } catch (t: Throwable) {
-            builderFailed = true
+            builderRetryAfter = now + 30_000L
             if (now - lastBuilderWarnAt > 30_000L) {
                 lastBuilderWarnAt = now
-                Log.w(TAG, "build GnssStatus failed, fallback to real callback: " + t.message)
+                Log.w(TAG, "build GnssStatus failed, retry in 30s: " + t.message)
             }
             null
         }

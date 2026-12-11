@@ -1180,7 +1180,10 @@ internal object SensorHub {
         isRunning = running
         isPaused = paused
         currentSteps = steps
-        currentCadence = cadence.coerceIn(60f, 260f)
+        // 低于 20 spm 视为静止，归零而不是强夹到 60：否则 LINKED 模式下用户站着
+        // 不动，模块仍按 60 spm 原地发假步。dispatchSyntheticEvents 用 20 作为
+        // 运动判定阈值，两处必须一致。
+        currentCadence = if (cadence < 20f) 0f else cadence.coerceIn(20f, 260f)
         currentSpeed = speed
         currentHeartRateBpm = heartRate
         currentHeartRateStrategy = hrStrategy
@@ -1245,12 +1248,16 @@ internal object SensorHub {
     private fun dispatchSyntheticEvents(nowUptime: Long) {
         val nowNanos = SystemClock.elapsedRealtimeNanos()
         val timeSec = SystemClock.elapsedRealtime() / 1000.0
-        val freq = (currentCadence / 60.0).coerceIn(1.0, 4.5)
+        // 静止判定：LINKED 模式下真实步频为 0 表示用户停下来了。
+        // 以前 cadence 被 coerceIn(60f, 260f) 强夹成 60 spm，站着不动也在原地
+        // 继续发假步和摆动的加速度，目标 App 的「静止检测」会被骗过。
+        val moving = currentCadence >= 20f
+        val freq = if (moving) (currentCadence / 60.0).coerceIn(0.33, 4.5) else 0.0
         val phase = 2.0 * Math.PI * freq * timeSec
 
-        // 步频周期 (ms) = 60000 / cadence
-        val stepIntervalMs = (60000.0 / freq / 60.0).toLong().coerceIn(200L, 1000L)
-        val shouldEmitStepDetector = (nowUptime - lastStepDetectorTime >= stepIntervalMs)
+        // 步频周期 (ms) = 60000 / cadence；静止时不发步进事件。
+        val stepIntervalMs = if (moving) (1000.0 / freq).toLong().coerceIn(200L, 3000L) else Long.MAX_VALUE
+        val shouldEmitStepDetector = moving && (nowUptime - lastStepDetectorTime >= stepIntervalMs)
         if (shouldEmitStepDetector) {
             lastStepDetectorTime = nowUptime
         }
@@ -1282,12 +1289,17 @@ internal object SensorHub {
             try {
                 when (proxy.sensor.type) {
                     Sensor.TYPE_ACCELEROMETER -> {
-                        val event = SensorEventFactory.create(proxy.sensor, accelValues, nowNanos)
-                        if (event != null) deliverSensorEvent(proxy.original, event)
+                        // 静止时不发摆动的加速度，否则目标 App 的「静止检测」会被骗过。
+                        if (moving) {
+                            val event = SensorEventFactory.create(proxy.sensor, accelValues, nowNanos)
+                            if (event != null) deliverSensorEvent(proxy.original, event)
+                        }
                     }
                     Sensor.TYPE_LINEAR_ACCELERATION -> {
-                        val event = SensorEventFactory.create(proxy.sensor, linearAccelValues, nowNanos)
-                        if (event != null) deliverSensorEvent(proxy.original, event)
+                        if (moving) {
+                            val event = SensorEventFactory.create(proxy.sensor, linearAccelValues, nowNanos)
+                            if (event != null) deliverSensorEvent(proxy.original, event)
+                        }
                     }
                     Sensor.TYPE_STEP_DETECTOR -> {
                         if (shouldEmitStepDetector) {
