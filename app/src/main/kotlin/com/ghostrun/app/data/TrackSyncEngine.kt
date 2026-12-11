@@ -54,8 +54,14 @@ enum class TrackSyncMode(val wire: String) {
     }
 }
 
-/** 同一时刻只允许一个同步在跑：设置页手动同步与电脑命令可能撞在一起。 */
-private val SYNC_LOCK = Any()
+/**
+ * 路线库的跨线程互斥锁。
+ *
+ * 不只串行化多个 `run()`：`MainViewModel.saveLibraryState()` 在 persistExecutor 上
+ * 写 `tracks_json` 时也必须拿同一把锁，否则「同步读库 → 用户改路线 → 同步把旧快照
+ * 写回」会静默丢掉用户的修改。
+ */
+internal val SYNC_LOCK = Any()
 
 /**
  * 手机侧的路线库同步执行器（PR-C2）。
@@ -174,7 +180,9 @@ class TrackSyncEngine(
             }
         }
 
-        if (pulled > 0 || pushed > 0) persist(library)
+        // 只有真的拉到了路线才写回：只推送时本地库根本没变，写回等于用「同步开始时
+        // 读到的旧快照」覆盖用户在这期间做的编辑。
+        if (pulled > 0) persist(library)
         // 基线即使这次没传输也要落盘：首次同步时「两端一致」的路线靠它建立基线
         sync.saveLastSynced(endpoint, baselines)
 

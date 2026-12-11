@@ -143,6 +143,55 @@ class MockLocationService : Service() {
     @Volatile
     private var latestSpeedMps: Double = 0.0
 
+    /**
+     * 主线程 Handler：引擎线程要弹 Toast / stopSelf 时用它投递回主线程。
+     */
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /**
+     * 把对 simulator / providerManager / cadenceTracker 的读写串行到引擎线程。
+     *
+     * 这些对象都不是线程安全的，而 tick 跑在 handlerThread、命令处理跑在主线程，
+     * 两边并发读写会破坏随机源与进度状态。已在引擎线程上时直接执行，避免多余投递。
+     */
+    private fun postToEngine(block: () -> Unit) {
+        if (!::handler.isInitialized ||
+            android.os.Looper.myLooper() == handlerThread.looper
+        ) {
+            block()
+        } else {
+            handler.post(block)
+        }
+    }
+
+    /**
+     * 同步在引擎线程执行，用于 onDestroy / onTaskRemoved 的收尾。
+     *
+     * 必须等收尾跑完再让 Service 真正销毁，否则 tick 可能还在用已经 unregister 的
+     * provider 注入坐标。带超时：引擎线程卡住时宁可跳过收尾也不能 ANR。
+     */
+    private fun runOnEngineBlocking(timeoutMs: Long = 1_000L, block: () -> Unit) {
+        if (!::handler.isInitialized || !handlerThread.isAlive ||
+            android.os.Looper.myLooper() == handlerThread.looper
+        ) {
+            block()
+            return
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val posted = handler.post {
+            try {
+                block()
+            } finally {
+                latch.countDown()
+            }
+        }
+        if (posted) {
+            runCatching {
+                latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         // 上次若异常退出没来得及恢复 WiFi，这里先自愈，再谈后续策略
@@ -155,26 +204,33 @@ class MockLocationService : Service() {
         handlerThread.start()
         handler = Handler(handlerThread.looper)
 
-        // 注册模拟 Provider（仅在非路径录制状态下注册，录制期间严禁注入）
-        val pm = com.ghostrun.app.location.TestProviderManager(locationManager)
-        providerManager = pm
-        if (!RouteRecordingService.isServiceActive.value) {
-            // 进程级兜底：register() 内部先 removeTestProvider 再 add（§3.5），
-            // 即使上次崩溃/被杀残留了 provider，本次启动也会一并清掉。
-            val registered = pm.register()
-            if (registered) {
-                showProviderToast("模拟定位已就绪（gps + network）")
+        // Provider 注册与进度恢复都丢到引擎线程：addTestProvider 是 Binder 调用，
+        // 在主线程上系统繁忙时会卡住甚至 ANR。
+        // handler 是 FIFO，onCreate 投递的块一定先于后续 onStartCommand 投递的块执行，
+        // 所以命令处理时 providerManager 一定已经就绪。
+        postToEngine {
+            // 注册模拟 Provider（仅在非路径录制状态下注册，录制期间严禁注入）
+            val pm = com.ghostrun.app.location.TestProviderManager(locationManager)
+            providerManager = pm
+            if (!RouteRecordingService.isServiceActive.value) {
+                // 进程级兜底：register() 内部先 removeTestProvider 再 add（§3.5），
+                // 即使上次崩溃/被杀残留了 provider，本次启动也会一并清掉。
+                val registered = pm.register()
+                if (registered) {
+                    showProviderToast("模拟定位已就绪（gps + network）")
+                } else {
+                    android.util.Log.e(TAG, "failed to register test provider — mock location permission not granted?")
+                    // 报忧：注册失败用户必须知道，否则会以为在跑但实际没注入
+                    showProviderToast("模拟位置权限未授予，无法注入定位")
+                }
             } else {
-                android.util.Log.e(TAG, "failed to register test provider — mock location permission not granted?")
-                // 报忧：注册失败用户必须知道，否则会以为在跑但实际没注入
-                showProviderToast("模拟位置权限未授予，无法注入定位")
+                // 录制态下不注册，但要显式清掉可能残留的旧 provider，避免无人收尾
+                try {
+                    pm.unregister()
+                } catch (_: Throwable) {
+                }
             }
-        } else {
-            // 录制态下不注册，但要显式清掉可能残留的旧 provider，避免无人收尾
-            try {
-                pm.unregister()
-            } catch (_: Throwable) {
-            }
+            restoreOrLoadConfig()
         }
 
         createNotificationChannel()
@@ -188,16 +244,27 @@ class MockLocationService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification("准备中"))
 
         acquireWakeLock()
-        restoreOrLoadConfig()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // intent 为 null 说明是被系统重新拉起（非用户主动启动）。
-        // 绝不能因 sticky 复活去 register 一个「该停止」的 provider，也不注入默认坐标（§3.3）。
+        // 全部命令处理都丢到引擎线程，与 tick 串行（simulator / providerManager 都不是
+        // 线程安全的）。intent 必须在主线程先拷贝一份：post 之后原 Intent 对象可能被复用。
         if (intent == null) {
-            return resumeAfterSystemRestart()
+            // intent 为 null 说明是被系统重新拉起（非用户主动启动）。
+            // 绝不能因 sticky 复活去 register 一个「该停止」的 provider，也不注入默认坐标（§3.3）。
+            postToEngine { resumeAfterSystemRestart() }
+            // 统一返回 STICKY：真正「没得续跑」的分支会在引擎线程里 stopSelf()，
+            // stopSelf 优先于 STICKY，不会被系统反复拉起。
+            return START_STICKY
         }
 
+        val intentCopy = Intent(intent)
+        postToEngine { handleAction(intentCopy) }
+        return START_NOT_STICKY
+    }
+
+    /** 命令处理本体，只在引擎线程上执行。 */
+    private fun handleAction(intent: Intent) {
         when (intent.action) {
             ACTION_UPDATE_CONFIG -> {
                 config = readConfigFromIntent(intent, config)
@@ -209,7 +276,7 @@ class MockLocationService : Service() {
                 if (!syncCadenceTracker()) {
                     stopLoop(resetProgress = false)
                     stopSelf()
-                    return START_NOT_STICKY
+                    return
                 }
                 lastGlobalWriteAt = 0L
                 saveProgress()
@@ -224,7 +291,7 @@ class MockLocationService : Service() {
                     android.util.Log.w(TAG, "refuse ACTION_START: route recording is active")
                     stopLoop(resetProgress = false)
                     stopSelf()
-                    return START_NOT_STICKY
+                    return
                 }
                 if (providerManager?.isGpsReady != true) {
                     providerManager?.register()
@@ -233,14 +300,14 @@ class MockLocationService : Service() {
                 if (trackJson.isNullOrBlank()) {
                     // 没有路线就拒绝启动，绝不能注入默认坐标
                     stopSelf()
-                    return START_NOT_STICKY
+                    return
                 }
 
                 try {
                     val track = com.ghostrun.core.io.TrackJsonCodec.decode(trackJson)
                     if (!track.isUsable()) {
                         stopSelf()
-                        return START_NOT_STICKY
+                        return
                     }
                     config = readConfigFromIntent(intent, settingsStore.toSimulationConfig())
                     // 路线自带参数（PR-A）：逐项覆盖全局，缺失/非法项回退全局。
@@ -257,7 +324,7 @@ class MockLocationService : Service() {
                     if (!syncCadenceTracker()) {
                         stopLoop(resetProgress = false)
                         stopSelf()
-                        return START_NOT_STICKY
+                        return
                     }
                     latestHeartRateBpm = simulator?.currentHeartRateBpm ?: 0
                     startedByUser = true
@@ -275,7 +342,7 @@ class MockLocationService : Service() {
                 } catch (t: Throwable) {
                     android.util.Log.e(TAG, "failed to start simulation", t)
                     stopSelf()
-                    return START_NOT_STICKY
+                    return
                 }
             }
 
@@ -288,7 +355,7 @@ class MockLocationService : Service() {
                     android.util.Log.w(TAG, "refuse ACTION_RESUME: route recording is active")
                     stopLoop(resetProgress = false)
                     stopSelf()
-                    return START_NOT_STICKY
+                    return
                 }
                 if (providerManager?.isGpsReady != true) {
                     providerManager?.register()
@@ -302,11 +369,9 @@ class MockLocationService : Service() {
                 // 统一收尾：停引擎 + unregister(gps+network) + 落盘复位 + 停 WiFi 策略
                 shutdownInternal()
                 stopSelf()
-                return START_NOT_STICKY
+                return
             }
         }
-        // 兜底：所有分支已自足，末尾不再返回 START_STICKY（AGENTS §5）
-        return START_NOT_STICKY
     }
 
     /**
@@ -318,7 +383,9 @@ class MockLocationService : Service() {
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         android.util.Log.i(TAG, "onTaskRemoved: shutting down and unregistering test providers")
-        shutdownInternal()
+        // 收尾必须与 tick 串行：主线程直接改 simulator / providerManager 会和正在跑的
+        // tick 撞车，表现为用已 unregister 的 provider 继续注入。
+        runOnEngineBlocking { shutdownInternal() }
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Throwable) {
@@ -421,13 +488,15 @@ class MockLocationService : Service() {
      *   实际根本没注入，属于**静默失效**。
      * - 注销成功也要告知，否则用户不确定真实 GPS 是否恢复（#26 的核心痛点）。
      *
-     * 必须在主线程调用（Service 的 onCreate / shutdownInternal 都在主线程）。
+     * 现在 onCreate 的注册与命令处理都在引擎线程上执行，Toast 必须投回主线程。
      */
     private fun showProviderToast(message: String) {
-        try {
-            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
-        } catch (t: Throwable) {
-            android.util.Log.w(TAG, "show provider toast failed", t)
+        mainHandler.post {
+            try {
+                android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
+            } catch (t: Throwable) {
+                android.util.Log.w(TAG, "show provider toast failed", t)
+            }
         }
     }
 
@@ -443,23 +512,25 @@ class MockLocationService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        if (!finishedNaturally) {
-            // 统一收尾（幂等）：停引擎 + unregister(gps+network) + 落盘复位 + 还原 WiFi
-            shutdownInternal()
-        } else {
-            // 自然跑完：进度快照必须保留（shutdownInternal 的 stopLoop(resetProgress=true)
-            // 会把里程/步数清零），这里只兜底确保资源全部交还。
-            releaseProvider()
-            try {
-                cadenceTracker?.stop()
-            } catch (_: Throwable) {
+        runOnEngineBlocking {
+            if (!finishedNaturally) {
+                // 统一收尾（幂等）：停引擎 + unregister(gps+network) + 落盘复位 + 还原 WiFi
+                shutdownInternal()
+            } else {
+                // 自然跑完：进度快照必须保留（shutdownInternal 的 stopLoop(resetProgress=true)
+                // 会把里程/步数清零），这里只兜底确保资源全部交还。
+                releaseProvider()
+                try {
+                    cadenceTracker?.stop()
+                } catch (_: Throwable) {
+                }
+                cadenceTracker = null
+                try {
+                    WifiRootController.restore(this)
+                } catch (_: Throwable) {
+                }
+                appliedWifiMode = null
             }
-            cadenceTracker = null
-            try {
-                WifiRootController.restore(this)
-            } catch (_: Throwable) {
-            }
-            appliedWifiMode = null
         }
         // 服务没了，岛也不该继续挂在前台（cancel 对不存在的通知是 no-op）
         cancelIslandIfAlone()

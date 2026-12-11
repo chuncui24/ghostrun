@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -205,7 +206,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
                     continue
                 }
                 val command = withContext(Dispatchers.IO) {
-                    SyncClient.nextCommand(syncStore.host, syncStore.port, syncStore.token)
+                    // 用可取消版：切后台取消协程时能真正掐断那条最长 33 秒的阻塞 socket。
+                    SyncClient.nextCommandCancellable(syncStore.host, syncStore.port, syncStore.token)
                 }
                 when (command) {
                     is SyncResult.Err -> delay(5_000)
@@ -310,12 +312,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         val lib = TrackLibrary(state.tracks, state.activeTrackId).normalized()
         _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
         persistExecutor.execute {
-            settings.tracksJson = TrackJsonCodec.encodeLibrary(lib)
-            settings.activeTrackId = lib.activeTrackId
-            // 归一化后的库可能是空的（用户删掉最后一条）。这里必须同时清掉兼容字段，
-            // 否则下次启动会走「空库 → 回退 track_json」的迁移分支，把已删路线复活。
-            val active = lib.activeTrack
-            settings.trackJson = active?.let { TrackJsonCodec.encode(it) }
+            // 必须拿同步用的同一把锁：否则「同步读库 → 用户改路线 → 同步写回旧快照」
+            // 会静默丢掉用户刚做的编辑（两条链路各自持锁等于没锁）。
+            synchronized(com.ghostrun.app.data.SYNC_LOCK) {
+                settings.tracksJson = TrackJsonCodec.encodeLibrary(lib)
+                settings.activeTrackId = lib.activeTrackId
+                // 归一化后的库可能是空的（用户删掉最后一条）。这里必须同时清掉兼容字段，
+                // 否则下次启动会走「空库 → 回退 track_json」的迁移分支，把已删路线复活。
+                val active = lib.activeTrack
+                settings.trackJson = active?.let { TrackJsonCodec.encode(it) }
+            }
         }
     }
 
@@ -559,6 +565,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         }
         if (RouteRecordingService.isServiceActive.value) {
             stopRouteRecording()
+            // 必须等录制真正退出再起模拟，否则新服务会因 isServiceActive 仍为 true
+            // 而拒绝启动并自杀，UI 却已显示「运行中」。
+            viewModelScope.launch { awaitRecordingStopped() }
         }
 
         val intent = Intent(context, MockLocationService::class.java).apply {
@@ -608,6 +617,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         }
     }
 
+    // ---------- 模拟 ↔ 录制互斥切换 ----------
+
+    /**
+     * 等录制服务真正退出（最多 [timeoutMs]）。
+     *
+     * `ACTION_STOP` 是异步的：立刻起 MockLocationService 时 `isServiceActive` 可能
+     * 还是 true，新服务会直接拒绝启动并 `stopSelf()`，UI 却已经显示「运行中」。
+     */
+    private suspend fun awaitRecordingStopped(timeoutMs: Long = 1_000L) {
+        if (!RouteRecordingService.isServiceActive.value) return
+        kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            RouteRecordingService.isServiceActive.first { active: Boolean -> !active }
+        }
+    }
+
+    /** 等模拟服务真正停止（最多 [timeoutMs]），理由同 [awaitRecordingStopped]。 */
+    private suspend fun awaitSimulationStopped(timeoutMs: Long = 1_000L) {
+        val p = MockLocationService.progress.value
+        if (!p.running && !p.paused) return
+        kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            MockLocationService.progress.first { p: com.ghostrun.app.service.SimProgress ->
+                !p.running && !p.paused
+            }
+        }
+    }
+
     // ---------- 路径录制 ----------
 
     private fun hasLocationPermission(): Boolean =
@@ -626,6 +661,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         if (!hasLocationPermission()) return
         if (_uiState.value.running || _uiState.value.paused) {
             onStop()
+            // 同上：等模拟真正停掉再起录制，避免两边互相拒绝启动。
+            viewModelScope.launch { awaitSimulationStopped() }
         }
         val context = getApplication<Application>()
         context.startForegroundService(Intent(context, RouteRecordingService::class.java).apply {
@@ -637,6 +674,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         if (!hasLocationPermission()) return
         if (_uiState.value.running || _uiState.value.paused) {
             onStop()
+            // 同上：等模拟真正停掉再起录制，避免两边互相拒绝启动。
+            viewModelScope.launch { awaitSimulationStopped() }
         }
         val context = getApplication<Application>()
         context.startForegroundService(Intent(context, RouteRecordingService::class.java).apply {
@@ -655,6 +694,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         if (!hasLocationPermission()) return
         if (_uiState.value.running || _uiState.value.paused) {
             onStop()
+            // 同上：等模拟真正停掉再起录制，避免两边互相拒绝启动。
+            viewModelScope.launch { awaitSimulationStopped() }
         }
         val context = getApplication<Application>()
         context.startForegroundService(Intent(context, RouteRecordingService::class.java).apply {

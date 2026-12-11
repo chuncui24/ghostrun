@@ -136,6 +136,51 @@ object SyncClient {
         }
 
     /**
+     * 可取消版长轮询。
+     *
+     * 阻塞版 [nextCommand] 挂在 `withContext(Dispatchers.IO)` 上时，协程取消并不会
+     * 打断 `HttpURLConnection` 的阻塞读——App 切后台后这条最长 33 秒的 socket 仍然
+     * 占着，反复切前后台会在后台堆积长连接与 IO 线程。
+     *
+     * 这里用 `invokeOnCancellation` 拿到 connection 并立刻 `disconnect()`，
+     * 让取消能真正掐断 socket。
+     */
+    suspend fun nextCommandCancellable(
+        host: String,
+        port: Int,
+        token: String,
+        waitSeconds: Int = 25,
+    ): SyncResult<SyncCommand?> = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        val wait = waitSeconds.coerceIn(1, 30)
+        val connRef = java.util.concurrent.atomic.AtomicReference<HttpURLConnection?>(null)
+        // 取消时立刻断开：disconnect 会让阻塞读抛异常，从而解除挂起。
+        cont.invokeOnCancellation {
+            runCatching { connRef.get()?.disconnect() }
+        }
+        val result = request(
+            host = host,
+            port = port,
+            method = "GET",
+            path = "/api/sync/commands?wait=$wait",
+            body = null,
+            token = token,
+            readTimeoutMs = wait * 1000 + 8_000,
+            onConnection = { conn -> connRef.set(conn) },
+        ).map { json ->
+            json.optJSONObject("command")?.let { command ->
+                val id = command.optString("id")
+                if (id.isBlank()) {
+                    null
+                } else {
+                    SyncCommand(id = id, mode = TrackSyncMode.fromWire(command.optString("mode")))
+                }
+            }
+        }
+        // 已取消时 resume 会抛，CancellationException 是正常路径，吞掉即可。
+        if (cont.isActive) cont.resume(result) { _, _, _ -> }
+    }
+
+    /**
      * 长轮询电脑发起的同步命令（PR-C2 反向触发）。
      *
      * 没有命令时服务端会挂到 [waitSeconds] 秒再回 `command: null`；
@@ -262,8 +307,9 @@ object SyncClient {
         body: String?,
         token: String?,
         readTimeoutMs: Int = READ_TIMEOUT_MS,
+        onConnection: ((HttpURLConnection) -> Unit)? = null,
     ): SyncResult<JSONObject> = when (
-        val raw = rawRequest(host, port, method, path, body, token, readTimeoutMs)
+        val raw = rawRequest(host, port, method, path, body, token, readTimeoutMs, onConnection)
     ) {
         is SyncResult.Err -> raw
         is SyncResult.Ok -> {
@@ -284,6 +330,8 @@ object SyncClient {
         body: String?,
         token: String?,
         readTimeoutMs: Int = READ_TIMEOUT_MS,
+        /** 连接建立后立刻回调；可取消的长轮询用它拿到 connection 以便取消时 disconnect。 */
+        onConnection: ((HttpURLConnection) -> Unit)? = null,
     ): SyncResult<RawResponse> {
         val url = runCatching { URL("http://$host:$port$path") }.getOrElse {
             return SyncResult.Err("地址格式不对：$host:$port", offline = true)
@@ -302,6 +350,7 @@ object SyncClient {
                 }
                 if (token != null) setRequestProperty(TOKEN_HEADER, token)
             }
+            onConnection?.invoke(connection)
 
             if (body != null) {
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }

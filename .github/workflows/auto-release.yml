@@ -53,6 +53,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      # 正式 tag 只能从 main 打：否则在功能分支上误触发就会发出一个来源不明的正式版。
+      - name: Guard main branch
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::Auto Release 只能在 main 分支触发，当前 ref=${GITHUB_REF}"
+            exit 1
+          fi
+
       # 手动触发：不再按 diff 判断是否发版，由人决定何时发；bump 输入决定升哪一位。
       - name: Compute next version
         id: version
