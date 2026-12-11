@@ -53,6 +53,10 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 RestartApplications=no
+; 应用启动时创建同名互斥量（见 launcher/AppMutex.kt）。
+; 没有它时：窗口收进托盘后 Restart Manager 枚举不到顶层窗口，
+; 安装器检测不到实例，覆盖安装会撞上被 JVM 占用的 exe / jar。
+AppMutex=GhostRunEditorSingleInstance
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
@@ -72,8 +76,16 @@ Name: "{autodesktop}\{#MyAppShortName}"; Filename: "{app}\{#MyAppExeName}"; Task
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "运行 {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
+[Registry]
+; 启动器用 HKCU\...\Run\GhostRunEditor 实现开机自启（见 launcher/LauncherSettings.kt）。
+; 卸载时必须清掉，否则每次登录 Windows 都会去启动一个已被删除的 exe 并弹「找不到文件」。
+; ValueType: none + uninsdeletekey = 安装时不动它（保留用户的自启设置），只在卸载时删除。
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "GhostRunEditor"; ValueType: none; Flags: uninsdeletekey
+
 [UninstallDelete]
 ; 用户路线库保留，卸载不删数据。
+; 注意：安装版的用户数据固定在 %LOCALAPPDATA%\GhostRun\data（EditorData.kt），
+; 不会再落进安装目录，所以这里删掉随包的示例路线目录是安全的。
 Type: filesandordirs; Name: "{app}\app\editor\data"
 
 [Messages]

@@ -30,15 +30,38 @@ import java.io.File
  *   PUT    /api/tracks/{id}         更新路线
  *   DELETE /api/tracks/{id}         删除路线
  *   POST   /api/tracks/{id}/points  追加点
+ *   DELETE /api/tracks/{id}/points  一次清空全部点
  *   DELETE /api/tracks/{id}/points/{index}  删点
  *   PUT    /api/tracks/{id}/points/{index}  移点
  *   GET    /api/demo               示例路线
  */
 class EditorApiHandler(private val dataDir: File) : ApiHandler {
 
-    private val tracksDir = File(dataDir, "tracks").apply { mkdirs() }
+    private val tracksDir = File(dataDir, "tracks")
+
+    /**
+     * 路线目录是否可用。
+     *
+     * `mkdirs()` 失败（权限 / 磁盘满 / 路径被文件占住）时以前会被静默忽略，
+     * 接着 `listFiles()` 返回 null、列表接口返回空库——用户看到「路线全没了」
+     * 却没有任何解释。这里把失败变成明确的启动期错误。
+     */
+    private val tracksDirReady: Boolean = tracksDir.isDirectory || tracksDir.mkdirs()
+
+    /**
+     * 每条路线一把锁：写操作都是「读整条 → 改 → 写整条」，
+     * 并发请求（前端连点加点 / 连删点）会各自读到同一份旧快照再互相覆盖，
+     * 表现为静默丢点。锁把同一条路线的写串行化。
+     */
+    private val trackLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+    private fun <T> withTrackLock(id: String, block: () -> T): T =
+        synchronized(trackLocks.getOrPut(id) { Any() }) { block() }
 
     override fun handle(method: String, path: String, body: String): ApiResponse {
+        if (!tracksDirReady && path.startsWith("tracks")) {
+            return ApiResponse.error("路线目录不可用：${tracksDir.absolutePath}")
+        }
         val segs = path.split('/').filter { it.isNotEmpty() }
         return try {
             when {
@@ -148,6 +171,9 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
 
     private fun handleListTracks(): ApiResponse {
         val arr = JSONArray()
+        // 解析失败的文件以前直接跳过，用户只会看到「路线少了几条」而没有任何线索。
+        // 这里把坏文件名一起回给前端，让它能明确提示。
+        val corrupt = JSONArray()
         tracksDir.listFiles { f -> f.isFile && f.extension == "json" }
             ?.sortedBy { it.name }
             ?.forEach { f ->
@@ -155,11 +181,15 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
                     // 读盘是 WGS-84，转成 GCJ-02 给前端
                     val t = TrackJsonCodec.decodeFile(f)
                     arr.put(trackSummary(t, f.nameWithoutExtension))
-                } catch (_: Exception) {
-                    // 坏文件跳过，不让整个列表挂掉
+                } catch (e: Exception) {
+                    corrupt.put(f.name)
+                    java.util.logging.Logger.getLogger("GhostRunEditor")
+                        .warning("坏路线文件已跳过：${f.absolutePath}（${e.message}）")
                 }
             }
-        return ApiResponse.ok(JSONObject().put("tracks", arr).toString())
+        return ApiResponse.ok(
+            JSONObject().put("tracks", arr).put("corrupt", corrupt).toString(),
+        )
     }
 
     /** 导出全部路线库：读盘（WGS-84）原样 encodeLibrary，下载为 ghostrun-tracks.json。 */
@@ -202,9 +232,9 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
             return ApiResponse.download(TrackJsonCodec.encode(t), "ghostrun-$safe.json")
         }
 
-        // points 子资源
+        // points 子资源（写操作要加锁）
         if (segs.size >= 3 && segs[2] == "points") {
-            return handlePoints(method, id, segs, body)
+            return withTrackLock(id) { handlePoints(method, id, segs, body) }
         }
 
         return when (method) {
@@ -212,17 +242,26 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
                 val t = loadTrack(id) ?: return ApiResponse.notFound("track $id not found")
                 ApiResponse.ok(trackJson(toDisplay(t)))
             }
-            "PUT" -> {
+            "PUT" -> withTrackLock(id) {
                 // 前端发来的是 GCJ-02，存盘必须转成 WGS-84
                 val incoming = TrackJsonCodec.decode(body)
-                val merged = fromDisplay(incoming.copy(id = id))
+                // profile 只在 App 端导入时写入，前端不懂这个字段、也不会回传：
+                // 直接用 decode 的结果覆盖会把路线级模拟参数（圈数/抖动）悄悄擦掉。
+                val existing = loadTrack(id)
+                val merged = fromDisplay(
+                    incoming.copy(id = id, profile = incoming.profile ?: existing?.profile),
+                )
                 saveTrack(id, merged)
                 ApiResponse.ok(trackJson(toDisplay(merged)))
             }
-            "DELETE" -> {
+            "DELETE" -> withTrackLock(id) {
                 val f = trackFile(id)
-                if (!f.exists()) return ApiResponse.notFound("track $id not found")
-                f.delete()
+                if (!f.exists()) return@withTrackLock ApiResponse.notFound("track $id not found")
+                // 文件被占用（编辑器/杀软/同步盘）时 delete() 返回 false，
+                // 以前照样回 deleted:true，用户以为删掉了、刷新又出现。
+                if (!f.delete() && f.exists()) {
+                    return@withTrackLock ApiResponse.error("删除失败：文件被占用（${f.name}）")
+                }
                 ApiResponse.ok("""{"deleted":true}""")
             }
             else -> ApiResponse.badRequest("unsupported method $method")
@@ -235,6 +274,15 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
         val track = loadTrack(id) ?: return ApiResponse.notFound("track $id not found")
         val display = toDisplay(track)
         val pts = display.points.toMutableList()
+
+        // DELETE /api/tracks/{id}/points  一次清空全部点。
+        // 前端以前是逐点 DELETE：N 个点 = N 次「读整条 + 写整条」，几千点时界面要卡几分钟，
+        // 而且中途任何一次失败都会被前端吞掉，最后仍提示「已清空」——实际是半清空状态。
+        if (method == "DELETE" && segs.size == 3) {
+            val cleared = display.copy(points = emptyList())
+            saveTrack(id, fromDisplay(cleared))
+            return ApiResponse.ok(trackJson(cleared))
+        }
 
         // POST /api/tracks/{id}/points  追加一个或多个点
         if (method == "POST" && segs.size == 3) {
@@ -308,13 +356,16 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
      * 插值加密。
      * body: {"stepMeters":5, "keepOriginal":true}
      */
-    private fun handleDensify(id: String, body: String): ApiResponse {
-        val track = loadTrack(id) ?: return ApiResponse.notFound("track $id not found")
+    private fun handleDensify(id: String, body: String): ApiResponse = withTrackLock(id) {
+        val track = loadTrack(id) ?: return@withTrackLock ApiResponse.notFound("track $id not found")
         val o = parseBody(body)
         val step = o.optDouble("stepMeters", 5.0)
         val keep = o.optBoolean("keepOriginal", true)
 
         val display = toDisplay(track)
+        // stepMeters 由调用方给：下限由 TrackGeometry 兜住（极小值会 OOM），
+        // 这里再挡掉非有限数，避免 NaN 走进几何运算。
+        if (!step.isFinite()) return@withTrackLock ApiResponse.badRequest("stepMeters 必须是非负有限数")
         val result = com.ghostrun.core.route.TrackGeometry.densify(display, step, keep)
         saveTrack(id, fromDisplay(result))
 
@@ -323,18 +374,21 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
             .put("stepMeters", step)
             .put("before", display.points.size)
             .put("after", result.points.size)
-        return ApiResponse.ok(trackJson(result, meta))
+        ApiResponse.ok(trackJson(result, meta))
     }
 
     /**
      * 圆角化。
      * body: {"radiusMeters":6, "minAngleDeg":45}
      */
-    private fun handleRound(id: String, body: String): ApiResponse {
-        val track = loadTrack(id) ?: return ApiResponse.notFound("track $id not found")
+    private fun handleRound(id: String, body: String): ApiResponse = withTrackLock(id) {
+        val track = loadTrack(id) ?: return@withTrackLock ApiResponse.notFound("track $id not found")
         val o = parseBody(body)
         val radius = o.optDouble("radiusMeters", 6.0)
         val minAngle = o.optDouble("minAngleDeg", 45.0)
+        if (!radius.isFinite() || !minAngle.isFinite()) {
+            return@withTrackLock ApiResponse.badRequest("radiusMeters / minAngleDeg 必须是有限数")
+        }
 
         val display = toDisplay(track)
         val result = com.ghostrun.core.route.TrackGeometry.roundCorners(display, radius, minAngle)
@@ -343,22 +397,26 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
         val meta = JSONObject()
             .put("op", "round")
             .put("radiusMeters", radius)
+            .put("minAngleDeg", minAngle)
             .put("before", display.points.size)
             .put("after", result.points.size)
             .put("lenBefore", display.lengthMeters())
             .put("lenAfter", result.lengthMeters())
-        return ApiResponse.ok(trackJson(result, meta))
+        ApiResponse.ok(trackJson(result, meta))
     }
 
     /**
      * 圆角 + 加密一步到位。
      * body: {"radiusMeters":6, "stepMeters":3}
      */
-    private fun handleSmooth(id: String, body: String): ApiResponse {
-        val track = loadTrack(id) ?: return ApiResponse.notFound("track $id not found")
+    private fun handleSmooth(id: String, body: String): ApiResponse = withTrackLock(id) {
+        val track = loadTrack(id) ?: return@withTrackLock ApiResponse.notFound("track $id not found")
         val o = parseBody(body)
         val radius = o.optDouble("radiusMeters", 6.0)
         val step = o.optDouble("stepMeters", 3.0)
+        if (!radius.isFinite() || !step.isFinite()) {
+            return@withTrackLock ApiResponse.badRequest("radiusMeters / stepMeters 必须是有限数")
+        }
 
         val display = toDisplay(track)
         val result = com.ghostrun.core.route.TrackGeometry.smooth(display, radius, step)
@@ -370,7 +428,7 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
             .put("stepMeters", step)
             .put("before", display.points.size)
             .put("after", result.points.size)
-        return ApiResponse.ok(trackJson(result, meta))
+        ApiResponse.ok(trackJson(result, meta))
     }
 
     /** body 为空或非法时返回空对象，避免整个请求挂掉。 */
@@ -516,6 +574,17 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
             arr.put(JSONObject().put("lat", p.lat).put("lng", p.lng).put("alt", p.alt))
         }
         root.put("points", arr)
+        // profile 原样回给前端：PUT 时带回来才不会把路线级模拟参数擦掉
+        // （服务端 PUT 另有「用已有 profile 兜底」的合并逻辑，这里是让前端也能看到）。
+        t.profile?.let { profile ->
+            val p = JSONObject()
+            profile.loopCount?.let { p.put("loopCount", it) }
+            profile.pathJitterMeters?.let { p.put("pathJitterMeters", it) }
+            profile.pathJitterSide?.let { p.put("pathJitterSide", it.name) }
+            profile.altitudeJitterMeters?.let { p.put("altitudeJitterMeters", it) }
+            profile.gnssSatelliteJitterRatio?.let { p.put("gnssSatelliteJitterRatio", it) }
+            root.put("profile", p)
+        }
         if (meta != null) root.put("_meta", meta)
         return root.toString()
     }

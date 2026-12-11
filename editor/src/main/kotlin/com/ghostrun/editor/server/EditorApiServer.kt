@@ -133,7 +133,9 @@ class EditorApiServer(
 
     override fun close() {
         try {
-            server?.stop(0)
+            // stop(0) 会立刻掐断在途请求：正在落盘的保存被中断，叠加非原子写就可能
+            // 留下半截 JSON（读侧会把它当成「路线不存在」）。给 1 秒让在途请求收尾。
+            server?.stop(1)
         } catch (_: Throwable) {
         }
         server = null

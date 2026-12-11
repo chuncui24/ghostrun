@@ -15,9 +15,9 @@ data class AmapWebConfig(
     val key: String,
     val securityJsCode: String,
 ) {
-    /** 只有字母数字才允许拼进 HTML/JS；高德 Key 与安全码本身都满足这个字符集。 */
+    /** 只有字母数字（外加高德 Key 里常见的 - _）才允许拼进 HTML/JS。 */
     private fun String.safeToken(): String =
-        if (matches(Regex("^[A-Za-z0-9]{8,64}$"))) this else ""
+        if (matches(Regex("^[A-Za-z0-9_-]{8,64}$"))) this else ""
 
     /** 注入 index.html 用的安全值；非法字符一律清空，避免把引号/标签拼进页面。 */
     val safeKey: String get() = key.safeToken()

@@ -85,11 +85,16 @@ object LauncherSettingsStore {
         }
     }
 
-    fun save(settings: LauncherSettings) = save(file(), settings)
+    fun save(settings: LauncherSettings): Boolean = save(file(), settings)
 
-    /** 写到指定文件；备份恢复与单测用。 */
-    fun save(f: File, settings: LauncherSettings) {
-        runCatching {
+    /**
+     * 写到指定文件；备份恢复与单测用。
+     *
+     * @return true = 已落盘；false = 写失败（磁盘满 / 权限 / 被占用）。
+     *   以前失败被静默吞掉，UI 照样提示「已保存」，重启后设置凭空丢失。
+     */
+    fun save(f: File, settings: LauncherSettings): Boolean {
+        return try {
             f.parentFile?.mkdirs()
             val p = Properties()
             p.setProperty("apiPort", settings.apiPort.toString())
@@ -102,6 +107,10 @@ object LauncherSettingsStore {
             p.setProperty("language", settings.language)
             p.setProperty("oobeDone", settings.oobeDone.toString())
             f.outputStream().use { p.store(it, "GhostRun 启动器设置") }
+            true
+        } catch (t: Throwable) {
+            System.err.println("保存启动器设置失败（${f.absolutePath}）：${t.message ?: t.javaClass.simpleName}")
+            false
         }
     }
 }

@@ -38,6 +38,17 @@
 
   const $ = (id) => document.getElementById(id);
 
+  // ---------- 写操作串行化 ----------
+  // 后端对每条路线加了锁，但「读整条 → 改 → 写整条」还需要前端按顺序发：
+  // 连点地图时并发 POST 会各自基于同一份旧快照写入、互相覆盖（表现为丢点）。
+  // 串成一条链后，每个操作都基于上一个响应回来之后的最新 state.current。
+  let opChain = Promise.resolve();
+  function enqueueOp(fn) {
+    const run = opChain.then(fn);
+    opChain = run.then(() => {}, () => {});
+    return run;
+  }
+
   // ---------- 工具 ----------
   function msg(text, kind) {
     $('stMsg').textContent = text;
@@ -112,6 +123,9 @@
       const data = await api('GET', '/tracks');
       state.tracks = data.tracks || [];
       renderTrackList();
+      if (data.corrupt && data.corrupt.length) {
+        msg('有 ' + data.corrupt.length + ' 个路线文件损坏，已跳过：' + data.corrupt.join('、'), 'err');
+      }
     } catch (e) {
       $('trackList').innerHTML = '<div class="empty">加载失败：' + escapeHtml(e.message) + '</div>';
     }
@@ -153,26 +167,28 @@
     });
   }
 
-  async function renameTrack(id) {
+  function renameTrack(id) {
     const item = state.tracks.find(t => t.id === id);
     const name = prompt('重命名路线', item ? item.name : '');
     if (name == null) return;
     const trimmed = name.trim();
     if (!trimmed) return;
-    try {
-      // PUT 需要整条路线：先取完整数据，只改 name 再写回，避免把点/闭环覆盖掉
-      const full = await api('GET', '/tracks/' + encodeURIComponent(id));
-      full.name = trimmed;
-      await api('PUT', '/tracks/' + encodeURIComponent(id), full);
-      if (state.current && state.current.id === id) {
-        state.current.name = trimmed;
-        syncPanel();
+    return enqueueOp(async () => {
+      try {
+        // PUT 需要整条路线：先取完整数据，只改 name 再写回，避免把点/闭环覆盖掉
+        const full = await api('GET', '/tracks/' + encodeURIComponent(id));
+        full.name = trimmed;
+        await api('PUT', '/tracks/' + encodeURIComponent(id), full);
+        if (state.current && state.current.id === id) {
+          state.current.name = trimmed;
+          syncPanel();
+        }
+        await refreshTracks();
+        msg('已重命名为「' + trimmed + '」');
+      } catch (e) {
+        msg('重命名失败：' + e.message, 'err');
       }
-      await refreshTracks();
-      msg('已重命名为「' + trimmed + '」');
-    } catch (e) {
-      msg('重命名失败：' + e.message, 'err');
-    }
+    });
   }
 
   async function deleteTrack(id) {
@@ -336,17 +352,25 @@
 
   function enableDrag(marker, index) {
     marker.setDraggable(true);
-    marker.on('dragend', async () => {
+    marker.on('dragend', () => {
       const c = marker.getCenter();
-      const orig = (state.current && state.current.points[index]) || {};
-      const p = { lat: c.getLat(), lng: c.getLng(), alt: orig.alt != null ? orig.alt : 0 };
-      try {
-        const t = await api('PUT', '/tracks/' + state.current.id + '/points/' + index, p);
-        state.current = t;
-        state.selected = index;
-        drawTrack();
-        msg('点 ' + (index + 1) + ' 已移动');
-      } catch (e) { msg('移动失败：' + e.message, 'err'); }
+      const lat = c.getLat();
+      const lng = c.getLng();
+      enqueueOp(async () => {
+        if (!state.current || index >= state.current.points.length) {
+          msg('点序已变化，请重新拖动', 'err');
+          return;
+        }
+        const orig = state.current.points[index] || {};
+        const p = { lat, lng, alt: orig.alt != null ? orig.alt : 0 };
+        try {
+          const t = await api('PUT', '/tracks/' + encodeURIComponent(state.current.id) + '/points/' + index, p);
+          state.current = t;
+          state.selected = index;
+          drawTrack();
+          msg('点 ' + (index + 1) + ' 已移动');
+        } catch (e) { msg('移动失败：' + e.message, 'err'); }
+      });
     });
   }
 
@@ -361,32 +385,44 @@
     }
   }
 
-  async function addPoint(lat, lng) {
-    if (!state.current) { msg('先新建或载入一条路线', 'err'); return; }
-    try {
-      const t = await api('POST', '/tracks/' + state.current.id + '/points',
-                          { lat, lng, alt: 0 });
-      state.current = t;
-      state.selected = t.points.length - 1;
-      drawTrack();
-      msg('已添加第 ' + t.points.length + ' 个点');
-    } catch (e) { msg('添加失败：' + e.message, 'err'); }
+  function addPoint(lat, lng) {
+    if (!state.current) { msg('先新建或载入一条路线', 'err'); return Promise.resolve(); }
+    return enqueueOp(async () => {
+      if (!state.current) { msg('先新建或载入一条路线', 'err'); return; }
+      try {
+        const t = await api('POST', '/tracks/' + encodeURIComponent(state.current.id) + '/points',
+                            { lat, lng, alt: 0 });
+        state.current = t;
+        state.selected = t.points.length - 1;
+        drawTrack();
+        msg('已添加第 ' + t.points.length + ' 个点');
+      } catch (e) { msg('添加失败：' + e.message, 'err'); }
+    });
   }
 
-  async function deletePoint(i) {
-    if (!state.current) return;
-    try {
-      const t = await api('DELETE', '/tracks/' + state.current.id + '/points/' + i);
-      state.current = t;
-      state.selected = -1;
-      drawTrack();
-      refreshTracks();
-      msg('已删除第 ' + (i + 1) + ' 个点');
-    } catch (e) { msg('删除失败：' + e.message, 'err'); }
+  function deletePoint(i) {
+    if (!state.current) return Promise.resolve();
+    return enqueueOp(async () => {
+      if (!state.current) return;
+      // 排队期间前面的操作可能已经改了点序：下标越界就放弃，
+      // 否则会把「删第 N 个点」变成「删另一个点」。
+      if (i < 0 || i >= state.current.points.length) {
+        msg('点序已变化，请重新选择要删除的点', 'err');
+        return;
+      }
+      try {
+        const t = await api('DELETE', '/tracks/' + encodeURIComponent(state.current.id) + '/points/' + i);
+        state.current = t;
+        state.selected = -1;
+        drawTrack();
+        refreshTracks();
+        msg('已删除第 ' + (i + 1) + ' 个点');
+      } catch (e) { msg('删除失败：' + e.message, 'err'); }
+    });
   }
 
   // 把面板输入的经纬度应用到选中点
-  async function applyPointCoords() {
+  function applyPointCoords() {
     if (!state.current) { msg('先选中一条路线', 'err'); return; }
     const i = state.selected;
     if (i < 0) { msg('先在图上选中一个点', 'err'); return; }
@@ -394,45 +430,57 @@
     const lng = parseFloat($('pLng').value);
     if (!isFinite(lat) || !isFinite(lng)) { msg('经纬度格式不对', 'err'); return; }
     if (Math.abs(lat) > 85 || Math.abs(lng) > 180) { msg('经纬度超出范围', 'err'); return; }
-    try {
-      const orig = state.current.points[i] || { alt: 0 };
-      const t = await api('PUT', '/tracks/' + state.current.id + '/points/' + i,
-                          { lat, lng, alt: orig.alt != null ? orig.alt : 0 });
-      state.current = t;
-      state.selected = i;
-      drawTrack();
-      msg('已更新第 ' + (i + 1) + ' 个点坐标');
-    } catch (e) { msg('更新失败：' + e.message, 'err'); }
+    return enqueueOp(async () => {
+      if (!state.current || i >= state.current.points.length) {
+        msg('点序已变化，请重新选择', 'err');
+        return;
+      }
+      try {
+        const orig = state.current.points[i] || { alt: 0 };
+        const t = await api('PUT', '/tracks/' + encodeURIComponent(state.current.id) + '/points/' + i,
+                            { lat, lng, alt: orig.alt != null ? orig.alt : 0 });
+        state.current = t;
+        state.selected = i;
+        drawTrack();
+        msg('已更新第 ' + (i + 1) + ' 个点坐标');
+      } catch (e) { msg('更新失败：' + e.message, 'err'); }
+    });
   }
 
   // 在选中点之后插入一个新点（初值取选中点与下一点的中点，末端则略作偏移）
-  async function insertPointAfter() {
+  function insertPointAfter() {
     if (!state.current) { msg('先选中一条路线', 'err'); return; }
     const i = state.selected;
     if (i < 0) { msg('先在图上选中一个点', 'err'); return; }
-    const pts = state.current.points;
-    const a = pts[i];
-    let lat, lng, alt;
-    if (i + 1 < pts.length) {
-      const b = pts[i + 1];
-      lat = (a.lat + b.lat) / 2;
-      lng = (a.lng + b.lng) / 2;
-      alt = ((a.alt || 0) + (b.alt || 0)) / 2;
-    } else {
-      // 末尾：沿最后一段方向外推一点，方便直接拖动
-      const prev = i > 0 ? pts[i - 1] : a;
-      lat = a.lat + (a.lat - prev.lat);
-      lng = a.lng + (a.lng - prev.lng);
-      alt = a.alt || 0;
-    }
-    try {
-      const t = await api('POST', '/tracks/' + state.current.id + '/points/' + (i + 1),
-                          { lat, lng, alt });
-      state.current = t;
-      state.selected = i + 1;
-      drawTrack();
-      msg('已在第 ' + (i + 1) + ' 个点后插入新点');
-    } catch (e) { msg('插入失败：' + e.message, 'err'); }
+    return enqueueOp(async () => {
+      if (!state.current || i >= state.current.points.length) {
+        msg('点序已变化，请重新选择', 'err');
+        return;
+      }
+      const pts = state.current.points;
+      const a = pts[i];
+      let lat, lng, alt;
+      if (i + 1 < pts.length) {
+        const b = pts[i + 1];
+        lat = (a.lat + b.lat) / 2;
+        lng = (a.lng + b.lng) / 2;
+        alt = ((a.alt || 0) + (b.alt || 0)) / 2;
+      } else {
+        // 末尾：沿最后一段方向外推一点，方便直接拖动
+        const prev = i > 0 ? pts[i - 1] : a;
+        lat = a.lat + (a.lat - prev.lat);
+        lng = a.lng + (a.lng - prev.lng);
+        alt = a.alt || 0;
+      }
+      try {
+        const t = await api('POST', '/tracks/' + encodeURIComponent(state.current.id) + '/points/' + (i + 1),
+                            { lat, lng, alt });
+        state.current = t;
+        state.selected = i + 1;
+        drawTrack();
+        msg('已在第 ' + (i + 1) + ' 个点后插入新点');
+      } catch (e) { msg('插入失败：' + e.message, 'err'); }
+    });
   }
 
   // ---------- 导入 GPX / TCX ----------
@@ -474,14 +522,20 @@
     } catch (e) { msg('新建失败：' + e.message, 'err'); }
   }
 
-  async function saveTrack() {
+  function saveTrack() {
     if (!state.current) { msg('没有可保存的路线', 'err'); return; }
-    try {
-      await api('PUT', '/tracks/' + state.current.id, state.current);
-      state.dirty = false;
-      refreshTracks();
-      msg('已保存 ' + state.current.name);
-    } catch (e) { msg('保存失败：' + e.message, 'err'); }
+    return enqueueOp(async () => {
+      if (!state.current) { msg('没有可保存的路线', 'err'); return; }
+      try {
+        // 必须在排队之后读 state.current：否则存的是排队前的旧快照，会把
+        // 排在前面那次操作的结果覆盖掉。
+        const t = await api('PUT', '/tracks/' + encodeURIComponent(state.current.id), state.current);
+        state.current = t;
+        state.dirty = false;
+        refreshTracks();
+        msg('已保存 ' + t.name);
+      } catch (e) { msg('保存失败：' + e.message, 'err'); }
+    });
   }
 
   // ---------- 导出 GhostRun JSON ----------
@@ -539,15 +593,19 @@
     if (!silent) msg('已适应窗口');
   }
 
-  async function toggleLoop() {
+  function toggleLoop() {
     if (!state.current) return;
-    state.current.loop = !state.current.loop;
-    try {
-      state.current = await api('PUT', '/tracks/' + state.current.id, state.current);
-      drawTrack();
-      refreshTracks();
-      msg(state.current.loop ? '已设为闭环' : '已设为开放路线');
-    } catch (e) { msg('更新失败：' + e.message, 'err'); }
+    return enqueueOp(async () => {
+      if (!state.current) return;
+      // 在排队之后才翻转，避免把「排队前的快照 + 新 loop」写回去
+      const body = Object.assign({}, state.current, { loop: !state.current.loop });
+      try {
+        state.current = await api('PUT', '/tracks/' + encodeURIComponent(body.id), body);
+        drawTrack();
+        refreshTracks();
+        msg(state.current.loop ? '已设为闭环' : '已设为开放路线');
+      } catch (e) { msg('更新失败：' + e.message, 'err'); }
+    });
   }
 
   // ---------- 地图初始化 ----------
@@ -763,27 +821,37 @@
       if ($('searchBox').contains(e.target)) return;
       box.classList.remove('show');
     });
-    $('btnClear').addEventListener('click', async () => {
+    $('btnClear').addEventListener('click', () => {
       if (!state.current) return;
       if (!confirm('清空所有点？')) return;
-      const t = state.current;
-      for (let i = t.points.length - 1; i >= 0; i--) {
-        try { await api('DELETE', '/tracks/' + t.id + '/points/' + i); } catch (_) {}
-      }
-      await loadTrack(t.id);
-      refreshTracks();
-      msg('已清空');
+      // 一次调用清空：以前是逐点 DELETE（几千点 = 几千次全量读写），
+      // 既会卡界面几分钟，中途失败又会被吞掉、留下半清空状态还提示「已清空」。
+      enqueueOp(async () => {
+        if (!state.current) return;
+        try {
+          const t = await api('DELETE', '/tracks/' + encodeURIComponent(state.current.id) + '/points');
+          state.current = t;
+          state.selected = -1;
+          drawTrack();
+          await refreshTracks();
+          msg('已清空');
+        } catch (e) { msg('清空失败：' + e.message, 'err'); }
+      });
     });
 
     // 名称编辑
-    $('fName').addEventListener('change', async () => {
+    $('fName').addEventListener('change', () => {
       if (!state.current) return;
-      state.current.name = $('fName').value || '未命名路线';
-      try {
-        await api('PUT', '/tracks/' + state.current.id, state.current);
-        refreshTracks();
-        msg('名称已更新');
-      } catch (e) { msg('保存失败：' + e.message, 'err'); }
+      const name = $('fName').value || '未命名路线';
+      enqueueOp(async () => {
+        if (!state.current) return;
+        const body = Object.assign({}, state.current, { name });
+        try {
+          state.current = await api('PUT', '/tracks/' + encodeURIComponent(body.id), body);
+          refreshTracks();
+          msg('名称已更新');
+        } catch (e) { msg('保存失败：' + e.message, 'err'); }
+      });
     });
 
     $('fLoop').addEventListener('change', toggleLoop);
@@ -1161,26 +1229,29 @@
     btn.disabled = true;
     btn.textContent = '处理中…';
 
-    try {
-      const t = await api('POST',
-        '/tracks/' + state.current.id + '/' + op, body);
-      const meta = t._meta || {};
-      state.current = t;
-      state.selected = -1;
-      drawTrack();
-      refreshTracks();
+    return enqueueOp(async () => {
+      if (!state.current) { btn.disabled = false; btn.textContent = orig; return; }
+      try {
+        const t = await api('POST',
+          '/tracks/' + encodeURIComponent(state.current.id) + '/' + op, body);
+        const meta = t._meta || {};
+        state.current = t;
+        state.selected = -1;
+        drawTrack();
+        refreshTracks();
 
-      if (meta.before !== undefined) {
-        msg(label + '完成：' + meta.before + ' → ' + meta.after + ' 点');
-      } else {
-        msg(label + '完成');
+        if (meta.before !== undefined) {
+          msg(label + '完成：' + meta.before + ' → ' + meta.after + ' 点');
+        } else {
+          msg(label + '完成');
+        }
+      } catch (e) {
+        msg(label + '失败：' + e.message, 'err');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
       }
-    } catch (e) {
-      msg(label + '失败：' + e.message, 'err');
-    } finally {
-      btn.disabled = false;
-      btn.textContent = orig;
-    }
+    });
   }
   async function boot() {
     let savedTheme = 'dark';

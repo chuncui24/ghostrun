@@ -944,7 +944,7 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
             ) {
                 BackupRow(
                     title = t("导出备份", "Export backup"),
-                    subtitle = t("启动器设置与路线库导出为 JSON 文件", "Export launcher settings and routes as a JSON file"),
+                    subtitle = t("将启动器设置和所有路线打包导出为备份文件", "Export launcher settings and routes as a backup file"),
                     onClick = { controller.exportBackup(window) },
                 )
                 HorizontalDivider(
@@ -1011,8 +1011,8 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
             Spacer(Modifier.height(10.dp))
             Text(
                 text = t(
-                    "端口被占用时自动往后找空闲端口；开机自启仅在安装版可用。",
-                    "Ports shift automatically when busy. Launch at startup works in the installed build only.",
+                    "普通用户无需修改端口，保持默认即可（若端口冲突软件会自动切换）；开机自启仅在安装版可用。",
+                    "Default ports work for most users (auto-shifts when busy). Launch at startup works in the installed build only.",
                 ),
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 fontSize = 11.sp,

@@ -90,7 +90,9 @@ class EditorBackupStore(
         val defaults = LauncherSettings()
             .copy(amapKey = current.amapKey, amapSecurityJsCode = current.amapSecurityJsCode)
             .normalized()
-        LauncherSettingsStore.save(settingsFile, defaults)
+        if (!LauncherSettingsStore.save(settingsFile, defaults)) {
+            throw IllegalStateException("写入启动器设置失败：${settingsFile.absolutePath}")
+        }
     }
 
     /** 清除全部本地数据：启动器设置、路线库、运行时高德配置。 */
@@ -119,30 +121,57 @@ class EditorBackupStore(
             autoStart = settings.booleans["autoStart"] ?: current.autoStart,
             closeToTray = settings.booleans["closeToTray"] ?: current.closeToTray,
         ).normalized()
-        LauncherSettingsStore.save(settingsFile, next)
+        if (!LauncherSettingsStore.save(settingsFile, next)) {
+            throw IllegalStateException("写入启动器设置失败：${settingsFile.absolutePath}")
+        }
     }
 
-    /** 路线库整体替换：先删旧 json，再按路线 id 落盘（文件名冲突时自动加后缀）。 */
+    /**
+     * 路线库整体替换：先在暂存目录写完全部新文件，成功后再整体换上去。
+     *
+     * 以前是「先删旧 json，再逐个写新 json」：中途磁盘满 / 某条路线编码抛异常 / 进程被杀，
+     * 旧库已经没了、新库只写了一半 —— 用户原有路线全部丢失且无法回滚。
+     * 现在失败时旧库原封不动。
+     */
     private fun replaceLibrary(library: TrackLibrary) {
         val tracks = library.tracks
         if (tracks.size > MAX_TRACKS) {
             throw IllegalArgumentException("备份里的路线过多（${tracks.size} 条，上限 $MAX_TRACKS）")
         }
-        tracksDir.mkdirs()
-        tracksDir.listFiles { f -> f.isFile && f.extension.equals("json", ignoreCase = true) }
-            ?.forEach { it.delete() }
+        val parent = tracksDir.parentFile ?: throw IllegalStateException("数据目录不可用：$dataDir")
+        parent.mkdirs()
+        val stamp = System.currentTimeMillis()
+        val staging = File(parent, "tracks.restore-$stamp")
+        val previous = File(parent, "tracks.old-$stamp")
+        staging.mkdirs()
 
-        val used = mutableSetOf<String>()
-        tracks.forEachIndexed { index, track ->
-            val base = sanitizeFileName(track.id.ifBlank { "track-${index + 1}" })
-            var name = base
-            var suffix = 2
-            while (name in used || File(tracksDir, "$name.json").exists()) {
-                name = "$base-$suffix"
-                suffix++
+        try {
+            val used = mutableSetOf<String>()
+            tracks.forEachIndexed { index, track ->
+                val base = sanitizeFileName(track.id.ifBlank { "track-${index + 1}" })
+                var name = base
+                var suffix = 2
+                while (name in used || File(staging, "$name.json").exists()) {
+                    name = "$base-$suffix"
+                    suffix++
+                }
+                used += name
+                TrackJsonCodec.encodeToFile(track, File(staging, "$name.json"))
             }
-            used += name
-            TrackJsonCodec.encodeToFile(track, File(tracksDir, "$name.json"))
+
+            // 旧目录挪走 → 新目录上位 → 成功后才删旧目录；任何一步失败都回滚
+            val hadOld = tracksDir.exists()
+            if (hadOld && !tracksDir.renameTo(previous)) {
+                throw IllegalStateException("无法移开现有路线库：${tracksDir.absolutePath}")
+            }
+            if (!staging.renameTo(tracksDir)) {
+                if (hadOld) runCatching { previous.renameTo(tracksDir) }
+                throw IllegalStateException("无法替换路线库：${tracksDir.absolutePath}")
+            }
+            runCatching { previous.deleteRecursively() }
+        } catch (t: Throwable) {
+            runCatching { staging.deleteRecursively() }
+            throw t
         }
     }
 
