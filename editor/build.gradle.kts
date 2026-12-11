@@ -568,6 +568,7 @@ val manualTest by tasks.registering(JavaExec::class) {
     mainClass.set("org.junit.runner.JUnitCore")
     args(
         "com.ghostrun.editor.map.WebMercatorTest",
+        "com.ghostrun.editor.launcher.TrayMenuPositionTest",
         "com.ghostrun.editor.server.EditorApiHandlerTest",
         "com.ghostrun.editor.server.EditorLogApiTest",
         "com.ghostrun.editor.server.EditorSecurityTest",
