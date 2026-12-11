@@ -204,6 +204,13 @@ class MockLocationService : Service() {
                 readWifiBlockMode(intent)
                 applyWifiPolicy()
                 simulator?.updateConfig(config)
+                // 运行中切配速模式必须同步启停传感器：否则切到 LINKED 不生效、
+                // 切走时传感器继续监听（后台耗电）。
+                if (!syncCadenceTracker()) {
+                    stopLoop(resetProgress = false)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 lastGlobalWriteAt = 0L
                 saveProgress()
                 publishProgress()
@@ -247,47 +254,10 @@ class MockLocationService : Service() {
                     _speedHistory.value = emptyList()
                     simulator = TrackSimulator(track, config)
                     // LINKED：把真实步频传感器接到模拟器上（startLoop 之前）
-                    if (config.pacingMode == com.ghostrun.core.sim.PacingMode.LINKED) {
-                        try {
-                            cadenceTracker?.stop()
-                        } catch (_: Throwable) {
-                        }
-                        cadenceTracker = null
-                        val hasPermission = ContextCompat.checkSelfPermission(
-                            this,
-                            Manifest.permission.ACTIVITY_RECOGNITION,
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (!hasPermission) {
-                            settingsStore.linkStatus = "NO_PERMISSION"
-                            android.util.Log.w(TAG, "linked: ACTIVITY_RECOGNITION not granted")
-                            if (!config.linkFallbackToConfig) {
-                                stopLoop(resetProgress = false)
-                                stopSelf()
-                                return START_NOT_STICKY
-                            }
-                            android.util.Log.w(TAG, "linked: fallback to config cadence (no permission)")
-                        } else {
-                            val tr = com.ghostrun.app.location.SensorCadenceTracker(
-                                this,
-                                handlerThread.looper,
-                                config.linkIdleTimeoutSec,
-                            )
-                            if (tr.start()) {
-                                cadenceTracker = tr
-                                simulator?.setCadenceProvider { cadenceTracker?.currentCadenceSpm() }
-                                settingsStore.linkStatus = "ACTIVE"
-                                android.util.Log.i(TAG, "linked: sensor active")
-                            } else if (!config.linkFallbackToConfig) {
-                                settingsStore.linkStatus = "NO_SENSOR"
-                                android.util.Log.w(TAG, "linked: no sensor & fallback off")
-                                stopLoop(resetProgress = false)
-                                stopSelf()
-                                return START_NOT_STICKY
-                            } else {
-                                settingsStore.linkStatus = "NO_SENSOR"
-                                android.util.Log.w(TAG, "linked: sensor unavailable, fallback to config cadence")
-                            }
-                        }
+                    if (!syncCadenceTracker()) {
+                        stopLoop(resetProgress = false)
+                        stopSelf()
+                        return START_NOT_STICKY
                     }
                     latestHeartRateBpm = simulator?.currentHeartRateBpm ?: 0
                     startedByUser = true
@@ -387,6 +357,14 @@ class MockLocationService : Service() {
         }
         if (wasRunning) {
             android.util.Log.i(TAG, "system restart: resuming simulation loop")
+            // 进程被杀后 cadenceTracker 已经没了：LINKED 模式下必须重新接上传感器，
+            // 否则续跑会静默退回「按配置步频」而不是跟随真实跑步。
+            if (!syncCadenceTracker()) {
+                android.util.Log.w(TAG, "system restart: linked sensor unavailable, stopping")
+                releaseProvider()
+                stopSelf()
+                return START_NOT_STICKY
+            }
             running = false
             paused = false
             lastTickAt = 0L
@@ -975,6 +953,71 @@ class MockLocationService : Service() {
         )
     }
 
+    /**
+     * 按当前 [config] 的配速模式启停真实步频传感器。
+     *
+     * 必须在 ACTION_START / ACTION_UPDATE_CONFIG / 系统重启恢复三条路径都调用：
+     * 以前只有 ACTION_START 会接传感器，运行中把配速模式切到 LINKED 时传感器不会启动、
+     * 切走时也不会释放——用户看到「已开启联动」但步频完全不跟随真实跑步。
+     *
+     * @return false 表示需要停止模拟（传感器不可用且用户关闭了回退）。
+     */
+    private fun syncCadenceTracker(): Boolean {
+        if (config.pacingMode != com.ghostrun.core.sim.PacingMode.LINKED) {
+            // 切走 LINKED：必须停掉传感器并解除 provider，否则模拟器继续按真实步频跑。
+            try {
+                cadenceTracker?.stop()
+            } catch (_: Throwable) {
+            }
+            cadenceTracker = null
+            simulator?.setCadenceProvider(null)
+            settingsStore.linkStatus = "OFF"
+            return true
+        }
+
+        // 已经在跑且传感器可用：只重新接上 provider，不重建（避免重新注册监听器丢步数）。
+        if (cadenceTracker?.sensorAvailable == true) {
+            simulator?.setCadenceProvider { cadenceTracker?.currentCadenceSpm() }
+            settingsStore.linkStatus = "ACTIVE"
+            return true
+        }
+
+        try {
+            cadenceTracker?.stop()
+        } catch (_: Throwable) {
+        }
+        cadenceTracker = null
+
+        val hasPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACTIVITY_RECOGNITION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPermission) {
+            settingsStore.linkStatus = "NO_PERMISSION"
+            android.util.Log.w(TAG, "linked: ACTIVITY_RECOGNITION not granted")
+            simulator?.setCadenceProvider(null)
+            return config.linkFallbackToConfig
+        }
+
+        val tr = com.ghostrun.app.location.SensorCadenceTracker(
+            this,
+            handlerThread.looper,
+            config.linkIdleTimeoutSec,
+        )
+        return if (tr.start()) {
+            cadenceTracker = tr
+            simulator?.setCadenceProvider { cadenceTracker?.currentCadenceSpm() }
+            settingsStore.linkStatus = "ACTIVE"
+            android.util.Log.i(TAG, "linked: sensor active")
+            true
+        } else {
+            settingsStore.linkStatus = "NO_SENSOR"
+            android.util.Log.w(TAG, "linked: sensor unavailable")
+            simulator?.setCadenceProvider(null)
+            config.linkFallbackToConfig
+        }
+    }
+
     private fun restoreOrLoadConfig() {
         // 升级用户的老 prefs 里续跑路线/实时步频还在旧键上，先搬过来再读，否则会丢续跑路线。
         settingsStore.migrateRuntimeKeysIfNeeded()
@@ -988,6 +1031,10 @@ class MockLocationService : Service() {
             try {
                 val track = com.ghostrun.core.io.TrackJsonCodec.decode(trackJson)
                 if (track.isUsable()) {
+                    // 续跑必须重放路线自带参数：ACTION_START 时套用过的 TrackProfile
+                    // 只存在于内存里的 config，进程被杀后 config 会被全局设置重建。
+                    // 不重放的话，续跑会退回用户全局配速，与被杀之前的行为不一致。
+                    track.profile?.let { profile -> config = profile.applyTo(config) }
                     simulator = TrackSimulator(track, config)
                     // 恢复进度（含心率惯性状态）。
                     // distanceInLoop / loopIndex 必须一起恢复：以前漏了这两项，
@@ -1041,9 +1088,11 @@ class MockLocationService : Service() {
                 .putFloat(KEY_HR_CORE, snap.heartRateCoreBpm.toFloat())
                 .putFloat(KEY_HR_DRIFT, snap.heartRateDriftBpm.toFloat())
                 .putFloat(KEY_HR_ACTIVE_SEC, snap.heartRateActiveSeconds.toFloat())
-                .putFloat(KEY_SPEED, config.targetSpeedMps.toFloat())
-                .putFloat(KEY_MAX_SPEED, config.maxSpeedMps.toFloat())
-                .putInt(KEY_LOOPS, config.loopCount)
+                // 绝不回写 KEY_SPEED / KEY_MAX_SPEED / KEY_LOOPS：这三个是**用户设置**键，
+                // 而 config 可能已套用单条路线的 TrackProfile（ACTION_START 时
+                // track.profile?.applyTo(config)）。回写会把路线自带参数持久化成
+                // 用户的全局设置——跑完一条带 profile 的路线，用户的默认配速/限速/圈数
+                // 就被静默篡改，而且再也改不回来（除非用户手动发现并改回去）。
                 .putBoolean(KEY_RUNNING, running)
                 .putBoolean(KEY_PAUSED, paused)
                 .apply()

@@ -166,7 +166,15 @@ data class SimulationConfig(
         PacingMode.LINKED -> baseCadenceSpm
     }
 
-    fun minCadence(): Double = (resolvedBaseCadence() * 0.75).coerceAtLeast(40.0)
+    /**
+     * 步频下限。
+     *
+     * 上界必须也夹在 260：`maxCadence()` 末尾有 `coerceAtLeast(minCadence())`，
+     * 而 SPEED 模式下 `resolvedBaseCadence()` = 速度/步幅×60 可以远大于 260
+     * （12 m/s 配 0.45 m 步幅 → 1600 spm），此时 minCadence 会把 maxCadence
+     * 顶回 1200 以上，注入的步频直接突破生理极限。
+     */
+    fun minCadence(): Double = (resolvedBaseCadence() * 0.75).coerceIn(40.0, 260.0)
 
     fun maxCadence(): Double = (resolvedBaseCadence() * 1.25).coerceAtMost(260.0).coerceAtLeast(minCadence())
 

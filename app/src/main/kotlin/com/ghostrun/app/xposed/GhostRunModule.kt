@@ -71,8 +71,12 @@ class GhostRunModule : XposedModule() {
     override fun onHotReloading(param: XposedModuleInterface.HotReloadingParam): Boolean {
         Log.i(TAG, "onHotReloading: package=$hookTargetPackage")
         return try {
+            // GnssHub 必须与 SensorHub 一并收尾：只清 SensorHub 的话，
+            // 每次热重载都会泄漏一条 GhostRun-Gnss 调度线程，且旧代理继续挂在
+            // LocationManager 上与新代叠加回调。
+            val gnssState = runCatching { GnssHub.snapshotForHotReload() }.getOrNull()
             val savedState = SensorHub.snapshotForHotReload(hookTargetPackage)
-            param.setSavedInstanceState(savedState)
+            param.setSavedInstanceState(arrayListOf<Any?>(savedState, gnssState))
             Log.i(TAG, "onHotReloading accepted, savedState prepared")
             true
         } catch (t: Throwable) {
@@ -111,6 +115,10 @@ class GhostRunModule : XposedModule() {
             installAllHooks()
         }
         SensorHub.restoreAfterHotReload(param.savedInstanceState, startWorker = true)
+        // GnssHub 与 SensorHub 一并恢复：旧代已把原始回调还回 LocationManager，
+        // 这里必须重新包上新代代理，否则热重载后模拟卫星状态静默失效。
+        runCatching { GnssHub.restoreAfterHotReload(SensorHub.unwrapGnssState(param.savedInstanceState)) }
+            .onFailure { Log.w(TAG, "restore GnssHub failed: ${it.message}") }
         Log.i(TAG, "onHotReloaded completed: package=$packageName")
     }
 
@@ -266,7 +274,10 @@ class GhostRunModule : XposedModule() {
                         "isWifiEnabled" -> {
                             hook(method).setId("wifi.WifiManager." + method.name).intercept(object : XposedInterface.Hooker {
                                 override fun intercept(chain: XposedInterface.Chain): Any? {
-                                    if (SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
+                                    // 必须同时判运行态：currentWifiBlockMode 是跨进程同步来的陈旧值，
+                                    // 模拟停止 / 用户撤销授权后若不判 isCompassActive，
+                                    // 目标 App 会一直被谎报「WiFi 已断开」。
+                                    if (!SensorHub.isCompassActive || SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
                                     return false
                                 }
                             })
@@ -275,7 +286,10 @@ class GhostRunModule : XposedModule() {
                         "getWifiState" -> {
                             hook(method).setId("wifi.WifiManager." + method.name).intercept(object : XposedInterface.Hooker {
                                 override fun intercept(chain: XposedInterface.Chain): Any? {
-                                    if (SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
+                                    // 必须同时判运行态：currentWifiBlockMode 是跨进程同步来的陈旧值，
+                                    // 模拟停止 / 用户撤销授权后若不判 isCompassActive，
+                                    // 目标 App 会一直被谎报「WiFi 已断开」。
+                                    if (!SensorHub.isCompassActive || SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
                                     return WifiManager.WIFI_STATE_DISABLED
                                 }
                             })
@@ -310,7 +324,10 @@ class GhostRunModule : XposedModule() {
                 try {
                     hook(method).setId("wifi.WifiInfo." + method.name).intercept(object : XposedInterface.Hooker {
                         override fun intercept(chain: XposedInterface.Chain): Any? {
-                            if (SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
+                            // 必须同时判运行态：currentWifiBlockMode 是跨进程同步来的陈旧值，
+                                    // 模拟停止 / 用户撤销授权后若不判 isCompassActive，
+                                    // 目标 App 会一直被谎报「WiFi 已断开」。
+                                    if (!SensorHub.isCompassActive || SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
                             return fake
                         }
                     })
@@ -333,7 +350,10 @@ class GhostRunModule : XposedModule() {
                 try {
                     hook(method).setId("wifi.NetworkCapabilities.hasTransport").intercept(object : XposedInterface.Hooker {
                         override fun intercept(chain: XposedInterface.Chain): Any? {
-                            if (SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
+                            // 必须同时判运行态：currentWifiBlockMode 是跨进程同步来的陈旧值，
+                                    // 模拟停止 / 用户撤销授权后若不判 isCompassActive，
+                                    // 目标 App 会一直被谎报「WiFi 已断开」。
+                                    if (!SensorHub.isCompassActive || SensorHub.currentWifiBlockMode != "HOOK_TARGET") return chain.proceed()
                             if (chain.args.getOrNull(0) == NetworkCapabilities.TRANSPORT_WIFI) return false
                             return chain.proceed()
                         }
@@ -791,9 +811,28 @@ internal object SensorHub {
         return arrayListOf<Any?>(meta, savedRegistrations)
     }
 
-    fun packageFromSavedState(state: Any?): String? {
+    /**
+     * 取出 SensorHub 那一层状态。
+     *
+     * 热重载的 savedInstanceState 现在是 `[sensorState, gnssState]`
+     * （GnssHub 也要跨代收尾），而 sensorState 本身又是 `[meta, registrations]`。
+     * 这里按「首元素是不是 ArrayList」判断是否被包过一层，
+     * 兼容升级前已经存下的旧形态。
+     */
+    private fun unwrapSensorState(state: Any?): ArrayList<*>? {
         val list = state as? ArrayList<*> ?: return null
-        val meta = list.getOrNull(0) as? Map<*, *> ?: return null
+        val first = list.getOrNull(0)
+        return if (first is ArrayList<*>) first else list
+    }
+
+    /** 取出 GnssHub 那一层状态（未包装时为 null）。 */
+    internal fun unwrapGnssState(state: Any?): Any? {
+        val list = state as? ArrayList<*> ?: return null
+        return if (list.getOrNull(0) is ArrayList<*>) list.getOrNull(1) else null
+    }
+
+    fun packageFromSavedState(state: Any?): String? {
+        val meta = unwrapSensorState(state)?.getOrNull(0) as? Map<*, *> ?: return null
         return meta["package"] as? String
     }
 
@@ -803,7 +842,8 @@ internal object SensorHub {
      */
     fun restoreAfterHotReload(state: Any?, startWorker: Boolean) {
         try {
-            val list = state as? ArrayList<*> ?: return
+            // savedInstanceState 现在是 [sensorState, gnssState]，要先拆出 sensorState 那一层。
+            val list = unwrapSensorState(state) ?: return
             val meta = list.getOrNull(0) as? Map<*, *> ?: return
             isRunning = meta["running"] as? Boolean ?: false
             currentSteps = (meta["steps"] as? Number)?.toLong() ?: 0L
@@ -996,6 +1036,9 @@ internal object SensorHub {
                     hrStrategy = "SMART_PROTECT",
                     hrProfile = "STANDARD",
                     sourceLabel = "StepProvider(denied)",
+                    // 必须显式归零：applySyncedState 的 wifiBlock 默认 null 表示「保持原值」，
+                    // 授权被撤销后 HOOK_TARGET 会一直留在 currentWifiBlockMode 里。
+                    wifiBlock = "OFF",
                 )
                 return
             }
@@ -1019,7 +1062,8 @@ internal object SensorHub {
                     hrStrategy = bundle.getString("hr_strategy", "SMART_PROTECT") ?: "SMART_PROTECT",
                     hrProfile = bundle.getString("hr_profile", "STANDARD") ?: "STANDARD",
                     sourceLabel = "StepProvider",
-                    wifiBlock = bundle.getString("wifi_block", "OFF") ?: "OFF",
+                    // 状态过期时同样归零：模拟早已停了，不能继续伪装 WiFi 断开。
+                    wifiBlock = if (fresh) bundle.getString("wifi_block", "OFF") ?: "OFF" else "OFF",
                     // #75：同一帧的定位/卫星状态，供 GnssStatus / NMEA / 罗盘合成
                     bearing = bundle.getFloat("frame_bearing", 0f),
                     satellites = bundle.getInt("satellites", 0),
@@ -1280,7 +1324,13 @@ internal object SensorHub {
         }
     }
 
-    private fun getApplicationContext(): Context? {
+    /**
+     * 取当前进程的 Application Context。
+     *
+     * internal 而不是 private：[GnssHub] 热重载收尾时也要用（要把 LocationManager 里的
+     * 代理换回原始回调），两处必须走同一套反射实现。
+     */
+    internal fun getApplicationContext(): Context? {
         return try {
             val clazz = Class.forName("android.app.ActivityThread")
             val method = clazz.getMethod("currentApplication")
