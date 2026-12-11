@@ -99,8 +99,13 @@
         keyInput.value = '';
         secInput.value = '';
         keyInput.placeholder = cfg.keyConfigured
-          ? ('已配置（末四位 ' + (cfg.keySuffix || '') + '），重新输入可覆盖')
+          ? (cfg.keySuffix
+            ? ('已配置（末四位 ' + cfg.keySuffix + '），重新输入可覆盖')
+            : '已配置，重新输入可覆盖')
           : '请输入 Web 端 Key';
+        secInput.placeholder = cfg.securityConfigured
+          ? '已配置，重新输入可覆盖'
+          : '请输入安全密钥';
       } catch (_) { /* 配置读不到也允许直接填 */ }
       mask.classList.add('open');
       keyInput.focus();

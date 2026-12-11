@@ -113,6 +113,7 @@
       'Create a Web (JS API) app in the AMap console, then fill in the key and security code. Saving writes the local config and reloads the page — no rebuild needed.',
     '请输入 Web 端 Key': 'Enter the Web JS API key',
     '请输入安全密钥': 'Enter the security code',
+    '已配置，重新输入可覆盖': 'Configured — type to replace',
     '取消': 'Cancel',
     '保存并重载': 'Save & reload',
     // 底栏
@@ -162,6 +163,7 @@
     '把输入的经纬度应用到选中点': 'Apply the entered coordinates to the selected point',
     '请输入 Web 端 Key': 'Enter the Web JS API key',
     '请输入安全密钥': 'Enter the security code',
+    '已配置，重新输入可覆盖': 'Configured — type to replace',
     '重命名': 'Rename',
     '删除': 'Delete',
     '不适用': 'N/A'

@@ -147,4 +147,38 @@ class EditorApiHandlerTest {
         assertEquals(400, res.status)
         assertTrue(res.body.contains("XML 解析失败"), res.body)
     }
+
+    @Test
+    fun `amap config reports configured flags without leaking secrets`() {
+        val handler = EditorApiHandler(
+            dataDir = dataDir,
+            amapResolver = { com.ghostrun.editor.map.AmapWebConfig.resolve(dataDir, dataDir) },
+        )
+
+        val initialRes = handler.handle("GET", "amap-config", "")
+        assertEquals(200, initialRes.status)
+        val initialJson = JSONObject(initialRes.body)
+        assertFalse(initialJson.getBoolean("keyConfigured"))
+        assertFalse(initialJson.getBoolean("securityConfigured"))
+        assertEquals("", initialJson.getString("keySuffix"))
+
+        val fakeKey = "0123456789abcdef0123456789abaf99"
+        val fakeSec = "fedcba9876543210fedcba9876541234"
+        val putBody = JSONObject()
+            .put("key", fakeKey)
+            .put("securityCode", fakeSec)
+            .toString()
+        val putRes = handler.handle("PUT", "amap-config", putBody)
+        assertEquals(200, putRes.status)
+
+        val afterRes = handler.handle("GET", "amap-config", "")
+        assertEquals(200, afterRes.status)
+        val afterJson = JSONObject(afterRes.body)
+        assertTrue(afterJson.getBoolean("keyConfigured"))
+        assertTrue(afterJson.getBoolean("securityConfigured"))
+        assertEquals("af99", afterJson.getString("keySuffix"))
+        assertFalse(afterRes.body.contains(fakeKey))
+        assertFalse(afterRes.body.contains(fakeSec))
+        assertFalse(afterRes.body.contains("1234"))
+    }
 }
