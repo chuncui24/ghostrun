@@ -98,6 +98,23 @@ import kotlin.coroutines.cancellation.CancellationException
 private const val m3eDialogLeaveDelayMs = 300L
 
 /**
+ * AnimatedContent 的页面键：四个维度都要参与，否则切到不参与的那个维度时没有转场。
+ *
+ * `settings` 必须在这里（设置子页靠它触发滑动转场，内容也读这份快照而不是实时状态）；
+ * `permissionGuide` 之前漏了 —— 打开 / 退出权限引导页时 targetState 不变，
+ * 页面会直接硬切，和外层状态对不上。
+ */
+private data class M3eNavKey(
+    val page: Int,
+    val path: Int,
+    val settings: Int,
+    val permissionGuide: Boolean,
+) {
+    /** 谁更「靠里」：决定这次切换算前进还是返回。 */
+    fun rank(): Int = page * 1000 + path * 100 + settings * 10 + if (permissionGuide) 1 else 0
+}
+
+/**
  * MD3E 主壳（Material 3 表达性风格）。
  *
  * 与 Miuix 那套是**两个独立的界面套件**，只是共用业务回调：
@@ -330,20 +347,25 @@ fun MainScreen(
         val leavePage = scopeStopExitAfter
         scopeExitBusy = true
         scopeExitScope.launch {
-            if (killScope) {
-                val targets = ScopeTargets.effective(SettingsStore(scopeExitContext))
-                if (targets.isNotEmpty()) {
-                    val report = ScopeProcessController.forceStop(scopeExitContext, targets)
-                    Toast.makeText(scopeExitContext, report.summary(), Toast.LENGTH_LONG).show()
+            try {
+                if (killScope) {
+                    val targets = ScopeTargets.effective(SettingsStore(scopeExitContext))
+                    if (targets.isNotEmpty()) {
+                        val report = ScopeProcessController.forceStop(scopeExitContext, targets)
+                        Toast.makeText(scopeExitContext, report.summary(), Toast.LENGTH_LONG).show()
+                    }
                 }
-            }
-            onStop()
-            scopeExitBusy = false
-            scopeExitPrompt = false
-            if (leavePage) {
-                // 先让弹窗退场，再切页；同帧切换会和 AnimatedContent 的滑动转场叠在一起。
-                delay(m3eDialogLeaveDelayMs)
-                pathStage = 0
+                onStop()
+                scopeExitPrompt = false
+                if (leavePage) {
+                    // 先让弹窗退场，再切页；同帧切换会和 AnimatedContent 的滑动转场叠在一起。
+                    delay(m3eDialogLeaveDelayMs)
+                    pathStage = 0
+                }
+            } finally {
+                // 退场窗口期间一直占着 busy：提前放开的话，这 300ms 里再按一次返回
+                // 会重走一遍返回逻辑，可能二次切页或重弹确认框。
+                scopeExitBusy = false
             }
         }
     }
@@ -409,8 +431,9 @@ fun MainScreen(
     // COUI 底栏是真正的玻璃材质，需要一份「不含底栏自身」的页面图层做采样。
     val navBackdrop = rememberCouiBackdrop(diagnosticName = "m3e-nav")
     // RuntimeShader 创建可能失败（ROM 裁剪）：失败就退回 MD3E 药丸底栏，不崩。
-    val couiNavRenderer = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+    // 只有真的走 COUI 皮肤才建：MD3E 皮肤下无条件创建会白编译一份用不上的 AGSL 着色器。
+    val couiNavRenderer = remember(couiSkin) {
+        if (couiSkin && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             runCatching { CouiFloatingRenderer() }.getOrNull()
         } else {
             null
@@ -443,7 +466,7 @@ fun MainScreen(
                     .then(if (couiSkin) Modifier.couiBackdrop(navBackdrop) else Modifier),
             ) {
             AnimatedContent(
-                targetState = Triple(currentPage, pathStage, settingsStage),
+                targetState = M3eNavKey(currentPage, pathStage, settingsStage, showPermissionGuide),
                 // 预测性返回的几何：手势进行中容器里只有当前页，所以这层变换只作用在当前页上，
                 // 不涉及任何 alpha（§28 禁止跨页半透明）。p = 0 时是无圆角矩形 + 零阴影，等于没加。
                 modifier = Modifier.graphicsLayer {
@@ -458,8 +481,7 @@ fun MainScreen(
                 transitionSpec = {
                     // 与 Miuix 侧同一套「只有一页在动」几何：旧页原地不动，避免被裁掉标题、
                     // 也避免两页各露一半的接缝。两页都不透明，不做 alpha 交叉。
-                    fun rank(t: Triple<Int, Int, Int>) = t.first * 100 + t.second * 10 + t.third
-                    val forward = rank(targetState) >= rank(initialState)
+                    val forward = targetState.rank() >= initialState.rank()
                     val spec = tween<androidx.compose.ui.unit.IntOffset>(260)
                     if (forward) {
                         ContentTransform(
@@ -480,7 +502,7 @@ fun MainScreen(
                     }
                 },
                 label = "m3e_page",
-            ) { (page, path, stage) ->
+            ) { (page, path, stage, guide) ->
                 // 大屏限宽 + 留白：内容水平居中、最大 840dp；窄屏（< 840dp）行为完全不变。
                 // 只包一层，不改页面内部结构（与 Miuix 侧 MiuixPageFrame 同一做法）。
                 Box(
@@ -563,7 +585,7 @@ fun MainScreen(
                             onDiscardAndBack = ::exitRecording,
                         )
 
-                        showPermissionGuide -> M3ePermissionGuideScreen(
+                        guide -> M3ePermissionGuideScreen(
                             checks = environmentChecks.checks,
                             scrollState = permissionGuideScrollState,
                             onBack = { showPermissionGuide = false },
@@ -593,7 +615,12 @@ fun MainScreen(
                                 onSelectTrack(id)
                                 pathStage = 2
                             },
-                            onOpenRecord = { pathStage = 3 },
+                            onOpenRecord = {
+                                // 与 Miuix / COUI 一致：进入录制前先结束正在运行 / 暂停的模拟，
+                                // 否则模拟服务与真实 GPS 录制会同时占着会话。
+                                if (running || paused) onStop()
+                                pathStage = 3
+                            },
                             onRenameTrack = onRenameTrack,
                             onDeleteTrack = onDeleteTrack,
                             onMoveTrack = onMoveTrack,

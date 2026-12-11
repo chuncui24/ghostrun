@@ -550,20 +550,26 @@ fun MainScreen(
         val leavePage = scopeStopExitAfter
         scopeExitBusy = true
         scopeExitScope.launch {
-            if (killScope) {
-                val targets = ScopeTargets.effective(SettingsStore(scopeExitContext))
-                if (targets.isNotEmpty()) {
-                    val report = ScopeProcessController.forceStop(scopeExitContext, targets)
-                    Toast.makeText(scopeExitContext, report.summary(), Toast.LENGTH_LONG).show()
+            try {
+                if (killScope) {
+                    val targets = ScopeTargets.effective(SettingsStore(scopeExitContext))
+                    if (targets.isNotEmpty()) {
+                        val report = ScopeProcessController.forceStop(scopeExitContext, targets)
+                        Toast.makeText(scopeExitContext, report.summary(), Toast.LENGTH_LONG).show()
+                    }
                 }
-            }
-            onStop()
-            scopeExitBusy = false
-            scopeExitPrompt = false
-            if (leavePage) {
-                // 先让 GlassDialog 退场，再 pop；同帧执行会和 NavDisplay 的收起转场打架。
-                delay(dialogLeaveDelayMs)
-                nav.pop()
+                onStop()
+                scopeExitPrompt = false
+                if (leavePage) {
+                    // 先让 GlassDialog 退场，再 pop；同帧执行会和 NavDisplay 的收起转场打架。
+                    delay(dialogLeaveDelayMs)
+                    nav.pop()
+                }
+            } finally {
+                // 退场窗口（弹窗收起 + 300ms + pop）期间必须一直占着 busy：
+                // 提前放开的话，这 300ms 里再按一次返回会再走一遍 performBack，
+                // 轻则重弹确认框，重则二次 pop 把首页也弹掉。
+                scopeExitBusy = false
             }
         }
     }
@@ -661,6 +667,7 @@ fun MainScreen(
                     checks = environmentChecks.checks,
                     onRequestLocation = onRequestPermission,
                     onRequestMock = onRequestMockPermission,
+                    onRecheck = { environmentChecks.recheck() },
                     topPadding = topPadding,
                 )
             }
@@ -1087,13 +1094,16 @@ fun MainScreen(
                     }
                 }
 
-                // 两个 NavDisplay 覆盖不到的返回场景（它只在 backStack.size > 1 时接管手势）：
+                // 三个 NavDisplay 覆盖不到的返回场景（它只在 backStack.size > 1 时接管手势）：
                 // 1. 录制页有未保存轨迹时返回只弹确认框 —— 若交给 NavDisplay，提交后栈不变，
                 //    共享驱动不会重新落位，页面会卡在跟手位置；
-                // 2. 非首页 Tab 上返回回首页（历史行为）。
+                // 2. 模拟页运行 / 暂停 / 已有里程时返回同样只弹确认框，同一个卡死机制；
+                // 3. 非首页 Tab 上返回回首页（历史行为）。
                 // 组合在 NavDisplay 之后 → 后注册 → 在共享 dispatcher 的 LIFO 仲裁里优先。
                 val blockBackForRecord =
                     currentRoute == MiuixRoute.RouteRecord && hasUnsavedRecording
+                val blockBackForSimulate =
+                    currentRoute == MiuixRoute.Simulate && (running || paused || distanceMeters > 0.0)
                 val backToHomeTab =
                     backStack.size == 1 && currentRoute == MiuixRoute.Tabs && selectedTopTab != 0
                 // 录制页拦截返回：消费掉整个手势（NavDisplay 收不到 progress，页面不会跟手，
@@ -1102,6 +1112,12 @@ fun MainScreen(
                 PredictiveBackHandler(enabled = blockBackForRecord) { progress ->
                     progress.collect { }
                     recordExitPromptTick++
+                }
+                // 模拟页同理：没跑过的时候（running/paused/distance 都是 0）拦截是关的，
+                // 返回手势仍然由 NavDisplay 正常跟手滑回首页。
+                PredictiveBackHandler(enabled = blockBackForSimulate) { progress ->
+                    progress.collect { }
+                    exitSimulation()
                 }
                 BackHandler(enabled = backToHomeTab) { selectTopTab(0) }
 

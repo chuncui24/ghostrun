@@ -321,6 +321,7 @@ internal fun MiuixPermissionGuideScreen(
     checks: List<EnvCheck>,
     onRequestLocation: () -> Unit,
     onRequestMock: () -> Unit,
+    onRecheck: () -> Unit = {},
     topPadding: Dp = 0.dp,
 ) {
     val context = LocalContext.current
@@ -407,7 +408,14 @@ internal fun MiuixPermissionGuideScreen(
                 statusText = statusText(checks, EnvironmentChecker.ID_ROOT),
                 actionText = "申请授权",
                 onAction = {
-                    com.ghostrun.app.root.RootChecker.requestRoot { }
+                    com.ghostrun.app.root.RootChecker.requestRoot { ok ->
+                        Toast.makeText(
+                            context,
+                            if (ok) "已获得 Root 授权" else "未获得 Root 授权（可在 Magisk 里手动允许）",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        onRecheck()
+                    }
                 },
             )
             GuideCard(
@@ -428,7 +436,17 @@ internal fun MiuixPermissionGuideScreen(
                             android.widget.Toast.LENGTH_LONG,
                         ).show()
                     } else {
-                        com.ghostrun.app.xposed.XposedManager.requestScope(targets.toList()) { _, _ -> }
+                        com.ghostrun.app.xposed.XposedManager.requestScope(targets.toList()) { ok, message ->
+                            // 回调来自 LSPosed 的 binder 线程，Toast 与重检都要回主线程
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                Toast.makeText(
+                                    context,
+                                    if (ok) "作用域已授权，目标应用重启后生效" else (message ?: "申请失败"),
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                                onRecheck()
+                            }
+                        }
                     }
                 },
             )
@@ -580,6 +598,9 @@ private fun statusOf(checks: List<EnvCheck>, id: String): EnvStatus =
     checks.firstOrNull { it.id == id }?.status ?: EnvStatus.PENDING
 
 private fun summaryStatus(checks: List<EnvCheck>): EnvStatus = when {
+    // 环境检测还没回来时列表是空的：空列表不能让 any{} 落进 else，否则冷启动第一帧
+    // 会直接绿卡报「已就绪」，哪怕定位与模拟权限全缺（MD3E / COUI 侧都有这一条）。
+    checks.isEmpty() -> EnvStatus.PENDING
     checks.any { it.status == EnvStatus.ERROR } -> EnvStatus.ERROR
     checks.any { it.status == EnvStatus.PENDING || it.status == EnvStatus.WARN } -> EnvStatus.PENDING
     else -> EnvStatus.OK
