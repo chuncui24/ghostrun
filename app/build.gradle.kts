@@ -66,7 +66,7 @@ android {
     }
 
     // UI 主题：m3e / miuix 已合并为同一 App 内的两套可切换主题，
-    // 源码分别在 app/src/main/kotlin/com/ghostrun/app/ui/{m3e,miuix}/，不再有 productFlavors。
+    // 源码分别在 app/src/main/kotlin/com/ghostrun/app/ui/{miuix,m3e,coui}/，不再有 productFlavors。
 
     // signingConfigs 必须在 buildTypes 之前声明，否则 buildTypes 里引用不到。
     // 注意：AGP 9 已自动创建 debug 签名配置，这里用别的名字覆盖它。

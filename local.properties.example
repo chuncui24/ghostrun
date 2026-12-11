@@ -31,7 +31,9 @@ AMAP_WEB_SERVICE_KEY=
 
 ## ---------------- 签名 ----------------
 ## 签名口令默认走 keystore/ghostrun.jks（debug/release 共用），
-## 想换成自己的 keystore 时，除了替换文件还要改 app/build.gradle.kts 里的路径，
-## 然后在这里填对应口令；不填则回退到默认值 ghostrun。
+## 想换成自己的 keystore：把文件放到默认路径，或在这里用 KEYSTORE_FILE 指定路径，
+## 无需改 app/build.gradle.kts；口令不填则回退到默认值 ghostrun（仅本机开发用）。
+## 找不到 keystore 时产出 unsigned 包（能编译，不能发版）。
+KEYSTORE_FILE=
 KEYSTORE_PASSWORD=
 KEY_ALIAS=
