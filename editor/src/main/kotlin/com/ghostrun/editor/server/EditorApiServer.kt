@@ -35,6 +35,11 @@ class EditorApiServer(
 
         s.createContext("/api/") { exchange -> dispatch(exchange) }
         s.createContext("/") { exchange ->
+            if (!LoopbackHttpGuard.isAllowedHost(exchange.requestHeaders.getFirst("Host"))) {
+                respond(exchange, 403, """{"error":"host not allowed"}""")
+                exchange.close()
+                return@createContext
+            }
             // 未匹配的路径返回 404。path 必须走 jsonEscape：requestURI.path 是解码后的，
             // 含 " / \ / 换行 时直接拼进 JSON 会产出非法 JSON 甚至注入字段。
             respond(
@@ -42,6 +47,7 @@ class EditorApiServer(
                 404,
                 """{"error":"not found","path":${jsonEscape(exchange.requestURI.path)}}""",
             )
+            exchange.close()
         }
 
         s.start()
@@ -50,29 +56,15 @@ class EditorApiServer(
         return "http://$host:$actual/"
     }
 
-    /**
-     * Origin 是否允许访问本地 API。
-     *
-     * 之前回的是 `Access-Control-Allow-Origin: *` 且放行 PUT/DELETE：
-     * 用户浏览任意网页时，该网页都能跨域读走全部路线库并删除/篡改路线。
-     * 这里只放行本机回环地址（前端静态服务端口自适应）与 Tauri 的自定义协议。
-     */
-    private fun isOriginAllowed(origin: String?): Boolean {
-        if (origin == null) return true // 非浏览器请求（curl / 本地进程），无 CORS 语义
-        if (origin == "null") return false
-        val host = origin.substringAfter("://", missingDelimiterValue = "")
-        val authority = host.substringBefore('/')
-        val hostOnly = authority.substringBefore(':')
-        return hostOnly == "127.0.0.1" ||
-            hostOnly == "localhost" ||
-            hostOnly == "tauri.localhost" ||
-            hostOnly == "[::1]"
-    }
-
     private fun dispatch(exchange: HttpExchange) {
         try {
+            if (!LoopbackHttpGuard.isAllowedHost(exchange.requestHeaders.getFirst("Host"))) {
+                respond(exchange, 403, """{"error":"host not allowed"}""")
+                return
+            }
+
             val origin = exchange.requestHeaders.getFirst("Origin")
-            if (!isOriginAllowed(origin)) {
+            if (!LoopbackHttpGuard.isAllowedOrigin(origin)) {
                 respond(exchange, 403, """{"error":"origin not allowed"}""")
                 return
             }
@@ -87,6 +79,8 @@ class EditorApiServer(
             exchange.responseHeaders.add("Access-Control-Allow-Headers", "Content-Type, X-GhostRun-Token")
 
             if (exchange.requestMethod.equals("OPTIONS", ignoreCase = true)) {
+                exchange.responseHeaders.add("X-Content-Type-Options", "nosniff")
+                exchange.responseHeaders.add("Cache-Control", "no-store")
                 exchange.sendResponseHeaders(204, -1)
                 exchange.close()
                 return
@@ -95,9 +89,10 @@ class EditorApiServer(
             val path = exchange.requestURI.path.removePrefix("/api/")
             val method = exchange.requestMethod.uppercase()
 
-            // 写操作要求一次性令牌：本机任意进程（或恶意网页通过 DNS rebinding）
-            // 都不能悄悄改路线库。GET/HEAD 保持开放，导出下载走 <a download> 带不了自定义头。
-            if (token != null && method != "GET" && method != "HEAD") {
+            // 除 /api/health 外，所有 API（含 GET 读取与导出）均校验一次性令牌，
+            // 避免同源外页面、本地其它进程或跨站请求直接读取路线库/配置。
+            val isHealthProbe = method == "GET" && path == "health"
+            if (token != null && !isHealthProbe) {
                 if (exchange.requestHeaders.getFirst(TOKEN_HEADER) != token) {
                     respond(exchange, 403, """{"error":"invalid token"}""")
                     return
@@ -129,6 +124,8 @@ class EditorApiServer(
         if (!hasContentType) {
             exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
         }
+        exchange.responseHeaders.add("X-Content-Type-Options", "nosniff")
+        exchange.responseHeaders.add("Cache-Control", "no-store")
         for ((k, v) in headers) exchange.responseHeaders.add(k, v)
         exchange.sendResponseHeaders(status, bytes.size.toLong())
         exchange.responseBody.use { it.write(bytes) }

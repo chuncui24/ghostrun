@@ -123,6 +123,26 @@ object XposedManager {
         }
     }
 
+    /** 当前是否已绑定 libxposed 服务，可用 RemotePreferences 安全通道。 */
+    val hasRemotePreferences: Boolean
+        get() = xposedService != null
+
+    /**
+     * 通过 libxposed API 102 RemotePreferences 写入模拟状态（仅 LSPosed 作用域内目标进程可读）。
+     * 返回 true 表示已写入，调用方可跳过 Settings.Global 全局广播。
+     */
+    fun writeRemoteSimState(encoded: String): Boolean {
+        val service = xposedService ?: return false
+        return try {
+            val prefs = service.getRemotePreferences(com.ghostrun.core.sim.SimStateProtocol.REMOTE_PREFS_GROUP)
+            prefs.edit().putString(com.ghostrun.core.sim.SimStateProtocol.REMOTE_STATE_KEY, encoded).apply()
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "writeRemoteSimState failed: ${t.message}")
+            false
+        }
+    }
+
     /** 当前框架是否支持 API 102 的模块热重载。 */
     val supportsHotReload: Boolean
         get() = xposedService?.let { it.apiVersion >= XposedService.API_102 } == true

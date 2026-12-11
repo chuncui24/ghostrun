@@ -160,12 +160,6 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
 
           echo "sdk.dir=$SDK_ROOT" > local.properties
-          echo "AMAP_KEY=${{ secrets.AMAP_KEY }}" >> local.properties
-          echo "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" >> local.properties
-          echo "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" >> local.properties
-          echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> local.properties
-          echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> local.properties
-          echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> local.properties
 
           if ls -d "$SDK_ROOT"/platforms/android-37* >/dev/null 2>&1 \
              && [ -f "$SDK_ROOT/build-tools/36.1.0/source.properties" ]; then
@@ -183,6 +177,9 @@ jobs:
         env:
           VERSION: ${{ needs.meta.outputs.version }}
           VCODE: ${{ needs.meta.outputs.vcode }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           BUILD_TIME=$(date '+%Y-%m-%d %H:%M:%S')
           ./gradlew :app:assembleRelease \
@@ -243,35 +240,13 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Restore release keystore (required for release)
-        shell: pwsh
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:KEYSTORE_B64)) {
-            Write-Error "KEYSTORE_B64 secret is missing; refusing to build unsigned release"
-            exit 1
-          }
-          New-Item -ItemType Directory -Force -Path keystore | Out-Null
-          [IO.File]::WriteAllBytes("keystore/ghostrun.jks", [Convert]::FromBase64String($env:KEYSTORE_B64))
-
-      - name: Prepare local.properties (sdk.dir + AMap web keys from Secrets)
-        shell: pwsh
-        run: |
-          "sdk.dir=$env:ANDROID_SDK_ROOT" | Out-File -Encoding ascii local.properties
-          "AMAP_WEB_KEY=${{ secrets.AMAP_WEB_KEY }}" | Out-File -Encoding ascii -Append local.properties
-          "AMAP_WEB_SECURITY_CODE=${{ secrets.AMAP_WEB_SECURITY_CODE }}" | Out-File -Encoding ascii -Append local.properties
-          "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" | Out-File -Encoding ascii -Append local.properties
-          "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" | Out-File -Encoding ascii -Append local.properties
-          "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" | Out-File -Encoding ascii -Append local.properties
-
       - name: Package app-image + zip
         shell: pwsh
         env:
           VERSION: ${{ needs.meta.outputs.version }}
           APP_VERSION: ${{ needs.meta.outputs.core }}
         run: |
-          ./gradlew :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editor.version=$env:APP_VERSION" "-Pghostrun.jpackage.java.home=$env:JAVA_HOME" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+          ./gradlew :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editorOnly=true" "-Pghostrun.editor.version=$env:APP_VERSION" "-Pghostrun.jpackage.java.home=$env:JAVA_HOME" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
 
           $src = "editor/build/jpackage/GhostRunEditor"
           if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
@@ -284,8 +259,23 @@ jobs:
           if (Test-Path $target) { Remove-Item -Recurse -Force $target }
           Copy-Item -LiteralPath $src -Destination $target -Recurse
 
-          Compress-Archive -LiteralPath $target -DestinationPath (Join-Path $dist "$name.zip") -CompressionLevel Optimal
+          $zipPath = Join-Path $dist "$name.zip"
+          Compress-Archive -LiteralPath $target -DestinationPath $zipPath -CompressionLevel Optimal
           Remove-Item -Recurse -Force $target
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+            $bad = $zip.Entries | Where-Object {
+              $n = $_.FullName -replace '\\', '/'
+              $n -match '(^|/)(local\.properties(\.bak)?|keystore\.properties|ghostrun\.properties|amap\.properties|launcher\.properties)$|\.(jks|keystore|p12|pepk|pem|pfx|key)$|editor/(frontend|data)/config\.js$|editor/data/tracks/'
+            } | Select-Object -ExpandProperty FullName
+            if ($bad) {
+              throw ("Refusing to publish: sensitive or dev files found in zip:`n" + ($bad -join "`n"))
+            }
+          } finally {
+            $zip.Dispose()
+          }
 
           Get-ChildItem -LiteralPath $dist | Select-Object Name, Length
 
@@ -372,8 +362,23 @@ jobs:
           if (Test-Path $target) { Remove-Item -Recurse -Force $target }
           Copy-Item -LiteralPath $src -Destination $target -Recurse
 
-          Compress-Archive -LiteralPath $target -DestinationPath (Join-Path $dist "$name.zip") -CompressionLevel Optimal
+          $zipPath = Join-Path $dist "$name.zip"
+          Compress-Archive -LiteralPath $target -DestinationPath $zipPath -CompressionLevel Optimal
           Remove-Item -Recurse -Force $target
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+            $bad = $zip.Entries | Where-Object {
+              $n = $_.FullName -replace '\\', '/'
+              $n -match '(^|/)(local\.properties(\.bak)?|keystore\.properties|ghostrun\.properties|amap\.properties|launcher\.properties)$|\.(jks|keystore|p12|pepk|pem|pfx|key)$|editor/(frontend|data)/config\.js$|editor/data/tracks/'
+            } | Select-Object -ExpandProperty FullName
+            if ($bad) {
+              throw ("Refusing to publish: sensitive or dev files found in zip:`n" + ($bad -join "`n"))
+            }
+          } finally {
+            $zip.Dispose()
+          }
 
           Get-ChildItem -LiteralPath $dist | Select-Object Name, Length
 

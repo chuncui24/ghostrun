@@ -32,6 +32,9 @@ _upstream/
 
 # ---- editor 运行期生成文件（端口可能变动，不写死进仓库）----
 editor/frontend/config.js
+editor/data/config.js
+editor/data/amap.properties
+editor/data/tracks/*.json
 
 # ---- 与本项目无关的残留文件 / 编辑器备份 ----
 local - 副本.properties

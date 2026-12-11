@@ -128,7 +128,7 @@
       const id = escapeHtml(t.id);
       return '<div class="track-item' + active + '" data-id="' + id + '">' +
         '<div class="t-name">' + escapeHtml(t.name) + '</div>' +
-        '<div class="t-meta">' + t.pointCount + ' 点 · ' + fmtLen(t.lengthMeters) + '</div>' +
+        '<div class="t-meta">' + (Number(t.pointCount) || 0) + ' 点 · ' + fmtLen(t.lengthMeters) + '</div>' +
         '<div class="t-actions">' +
           '<button class="t-act" data-act="rename" data-id="' + id + '" title="重命名" aria-label="重命名">' +
             '<svg viewBox="0 0 24 24" width="14" height="14"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor"/></svg>' +
@@ -485,25 +485,47 @@
   }
 
   // ---------- 导出 GhostRun JSON ----------
-  function downloadUrl(url, fallbackName) {
+  async function downloadUrl(url, fallbackName) {
+    const headers = {};
+    if (window.__ghostrunToken) headers['X-GhostRun-Token'] = window.__ghostrunToken;
+    const res = await fetch(url, { headers });
+    if (!res.ok) {
+      let errText = 'HTTP ' + res.status;
+      try {
+        const errJson = await res.json();
+        if (errJson && errJson.error) errText = errJson.error;
+      } catch (_) { /* 忽略非 JSON 响应体 */ }
+      throw new Error(errText);
+    }
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url;
+    a.href = objUrl;
     a.download = fallbackName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(objUrl), 10000);
   }
 
-  function exportAllJson() {
-    downloadUrl(API + '/tracks/export', 'ghostrun-tracks.json');
-    msg('已导出全部路线（GhostRun JSON）');
+  async function exportAllJson() {
+    try {
+      await downloadUrl(API + '/tracks/export', 'ghostrun-tracks.json');
+      msg('已导出全部路线（GhostRun JSON）');
+    } catch (e) {
+      msg('导出全部路线失败：' + e.message, 'err');
+    }
   }
 
-  function exportOneJson() {
+  async function exportOneJson() {
     if (!state.current) { msg('没有可导出的路线', 'err'); return; }
-    downloadUrl(API + '/tracks/' + encodeURIComponent(state.current.id) + '/export',
-                'ghostrun-' + state.current.id + '.json');
-    msg('已导出当前路线（GhostRun JSON）');
+    try {
+      await downloadUrl(API + '/tracks/' + encodeURIComponent(state.current.id) + '/export',
+                        'ghostrun-' + state.current.id + '.json');
+      msg('已导出当前路线（GhostRun JSON）');
+    } catch (e) {
+      msg('导出当前路线失败：' + e.message, 'err');
+    }
   }
 
   async function fitView(silent) {
@@ -882,8 +904,8 @@
         return '<button class="ctx-item' + (it.danger ? ' danger' : '') + '"' +
           (it.disabled ? ' disabled' : '') + ' data-i="' + i + '">' +
           '<span class="ctx-ico">' + (CTX_ICONS[it.icon] || '') + '</span>' +
-          '<span class="ctx-label">' + it.label + '</span>' +
-          (it.kbd ? '<span class="ctx-kbd">' + it.kbd + '</span>' : '') +
+          '<span class="ctx-label">' + escapeHtml(it.label) + '</span>' +
+          (it.kbd ? '<span class="ctx-kbd">' + escapeHtml(it.kbd) + '</span>' : '') +
           '</button>';
       }).join('');
       menu.hidden = false;
@@ -1050,13 +1072,17 @@
       return;
     }
 
-    // 高亮前先做正则转义，避免关键词里的 . * + 等字符被当成正则元字符
+    // 先在原始文本分段后再逐段 escapeHtml，既防 XSS 又避免破坏 &amp; 等 HTML 实体
     const kwPattern = keyword ? escapeRegExp(keyword) : null;
     const items = pois.map((p, i) => {
-      let name = escapeHtml(p.name || '');
+      const rawName = String(p.name || '');
+      let name = escapeHtml(rawName);
       if (kwPattern) {
         try {
-          name = name.replace(new RegExp(kwPattern, 'gi'), m => '<mark>' + m + '</mark>');
+          const splitRe = new RegExp('(' + kwPattern + ')', 'gi');
+          name = rawName.split(splitRe).map((part, idx) =>
+            idx % 2 === 1 ? '<mark>' + escapeHtml(part) + '</mark>' : escapeHtml(part)
+          ).join('');
         } catch (_) { /* 正则构造失败就不高亮，不影响功能 */ }
       }
       return '<div class="sr-item" data-i="' + i + '">' +
@@ -1071,7 +1097,7 @@
     }).join('');
 
     box.innerHTML =
-      '<div class="sr-head"><span>' + pois.length + ' 个结果 · 点击定位</span>' +
+      '<div class="sr-head"><span>' + (Number(pois.length) || 0) + ' 个结果 · 点击定位</span>' +
       '<button id="srClear">清除标记</button></div>' + items;
     box.classList.add('show');
 

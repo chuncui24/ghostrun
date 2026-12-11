@@ -18,35 +18,47 @@ class StepProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
     /**
-     * 允许读取模拟状态的调用方：本应用自己 + LSPosed 模块所在的目标进程。
+     * 按方法名校验调用方权限：
+     * - `METHOD_GET_SIM_STATE`：仅允许本应用及当前 `ScopeTargets.effective(store)` 内的目标；
+     *   用户取消授权的预设/自定义应用一律拒绝，不再无条件放行预设包名。
+     * - `METHOD_GET_SCOPE_TARGETS`：额外允许已被取消的预设包名拿到空列表（`targets=[]`），
+     *   避免模块把拒绝误判为 Provider 不可用而回退到编译期预设。
      *
-     * 模块代码跑在目标 App 的进程里，所以 `callingPackage` 是目标包名而不是 GhostRun。
-     * 调用方为 null 时（极少数 ROM 不给 attribution）按拒绝处理，宁可模块走
-     * Settings.Global 兜底通道，也不把状态开放给未知调用方。
+     * 调用方为 null 时（极少数 ROM 不给 attribution）一律拒绝。
      */
-    private fun isCallerAllowed(): Boolean {
-        val ctx = context ?: return false
-        val caller = callingPackage ?: return false
-        if (caller == ctx.packageName) return true
-        if (caller == com.ghostrun.app.xposed.PresetTargets.TARGET_YUNZHI) return true
-        if (caller in com.ghostrun.app.xposed.PresetTargets.PRESET_TARGETS) return true
-        // #29：用户自定义补充的作用域目标也要放行，否则模块在自定义包进程里
-        // 读不到状态（表现为「名字填了但 hook 不生效」）。
-        return try {
-            val store = SettingsStore(ctx)
-            caller in store.customScopeTargets
-        } catch (_: Throwable) {
-            false
+    private fun isCallerAllowed(method: String, ctx: Context, caller: String?): Boolean {
+        val effective = ScopeTargets.effective(SettingsStore(ctx))
+        return when (method) {
+            METHOD_GET_SCOPE_TARGETS -> ScopeTargets.isCallerAllowedForScopeQuery(
+                caller = caller,
+                selfPackage = ctx.packageName,
+                effectiveTargets = effective,
+            )
+            else -> ScopeTargets.isCallerAllowedForSimState(
+                caller = caller,
+                selfPackage = ctx.packageName,
+                effectiveTargets = effective,
+            )
         }
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val bundle = Bundle()
         val ctx = context ?: return bundle
-        if (!isCallerAllowed()) {
+        val caller = callingPackage
+        val allowed = try {
+            isCallerAllowed(method, ctx, caller)
+        } catch (_: Throwable) {
+            false
+        }
+        if (!allowed) {
             // Provider 是 exported 的（目标进程里的 LSPosed 模块要跨沙箱读它），
             // 不做调用方校验就等于把「用户正在用模拟定位」广播给全机任何应用。
-            android.util.Log.w(TAG, "rejected call from ${callingPackage}")
+            if (method == METHOD_GET_SIM_STATE) {
+                // 显式标明被拒（区别于进程未起/Provider 不可用），阻止模块回退 RemotePreferences/Settings.Global。
+                bundle.putBoolean(KEY_DENIED, true)
+            }
+            android.util.Log.w(TAG, "rejected call($method) from $caller")
             return bundle
         }
         val prefs = ctx.getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
@@ -89,7 +101,14 @@ class StepProvider : ContentProvider() {
             METHOD_GET_SCOPE_TARGETS -> {
                 val store = SettingsStore(ctx)
                 val effective = ScopeTargets.effective(store)
-                bundle.putStringArrayList("targets", ArrayList(effective))
+                // 最小权限：非本应用仅返回自身是否在授权列表，避免向单一目标 App 枚举其他配置包名；
+                // 对已被取消勾选的预设包名返回空列表并置 configured，阻止模块回退预设。
+                val visibleTargets = when {
+                    caller == ctx.packageName -> ArrayList(effective)
+                    caller != null && caller in effective -> arrayListOf(caller)
+                    else -> ArrayList()
+                }
+                bundle.putStringArrayList("targets", visibleTargets)
                 // 回传「用户是否显式配置过」。注意：配置为空（一个都不选）时 targets 是空列表，
                 // 但 configured=true，模块不能把空列表当成「Provider 不可用」而回退预设。
                 bundle.putBoolean("configured", store.scopeConfigured)
@@ -111,6 +130,7 @@ class StepProvider : ContentProvider() {
 
         /** #29：查询生效作用域目标集合（返回 `targets` 列表 + `configured` 标志）。 */
         const val METHOD_GET_SCOPE_TARGETS = "get_scope_targets"
+        const val KEY_DENIED = "denied"
 
         private const val TAG = "GhostRunStepProvider"
     }

@@ -458,17 +458,34 @@ class EditorApiHandler(private val dataDir: File) : ApiHandler {
         }
     }
 
-    private fun trackFile(id: String): File = File(tracksDir, sanitizeFileName(id) + ".json")
-
-    private fun saveTrack(id: String, track: Track) = saveTrackFile(sanitizeFileName(id), track)
-
-    private fun saveTrackFile(fileName: String, track: Track) {
-        TrackJsonCodec.encodeToFile(track, File(tracksDir, "$fileName.json"))
+    private fun trackFile(id: String): File {
+        val trimmed = id.trim()
+        if (trimmed == "." || trimmed == ".." || trimmed.isEmpty()) {
+            throw IllegalArgumentException("invalid track id")
+        }
+        val file = File(tracksDir, sanitizeFileName(trimmed) + ".json")
+        val basePath = tracksDir.canonicalFile.toPath()
+        val targetPath = file.canonicalFile.toPath()
+        if (!targetPath.startsWith(basePath)) {
+            throw IllegalArgumentException("invalid track id")
+        }
+        return file
     }
 
-    /** 文件名安全化：只留字母数字横线下划线。 */
+    private fun saveTrack(id: String, track: Track) {
+        TrackJsonCodec.encodeToFile(track, trackFile(id))
+    }
+
+    private fun saveTrackFile(fileName: String, track: Track) {
+        TrackJsonCodec.encodeToFile(track, trackFile(fileName))
+    }
+
+    /** 文件名安全化：只留字母数字点横线下划线，剥离前导点并限制长度。 */
     private fun sanitizeFileName(s: String): String =
-        s.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64).ifBlank { "track" }
+        s.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .trimStart('.')
+            .take(64)
+            .ifBlank { "track" }
 
     /** 存盘用：GCJ-02 → WGS-84。 */
     private fun fromDisplay(t: Track): Track = t.copy(
