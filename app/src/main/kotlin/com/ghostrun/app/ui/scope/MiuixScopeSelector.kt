@@ -59,8 +59,8 @@ internal fun MiuixScopeSelector(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 BasicComponent(
-                    title = "预设目标",
-                    summary = "勾选要让 GhostRun 注入的运动 App；还没配置过时默认全部生效",
+                    title = "常用运动 App",
+                    summary = "勾选需要模拟步数和心率的运动 App；还没配置过时默认全部生效",
                 )
                 ScopePresets.forEach { preset ->
                     SwitchPreference(
@@ -107,7 +107,7 @@ internal fun MiuixScopeSelector(
                 }
                 BasicComponent(
                     title = "添加自定义包名",
-                    summary = "格式校验通过后会立即落盘；已安装检测受 Android 包可见性限制",
+                    summary = "输入正确包名后自动保存（部分系统会限制检测是否已安装）",
                     onClick = { showAddDialog = true },
                     endActions = {
                         Icon(
@@ -143,9 +143,9 @@ internal fun MiuixScopeSelector(
                     },
                 )
                 BasicComponent(
-                    title = "实际作用域（${activeScope.size}）",
+                    title = "已生效的应用（${activeScope.size}）",
                     summary = if (activeScope.isEmpty()) {
-                        "还没有生效作用域；点下方按钮后在通知栏点「同意」"
+                        "暂无已生效的应用；点下方按钮后请在通知栏点「同意」"
                     } else {
                         activeScope.joinToString("\n")
                     },
@@ -153,8 +153,8 @@ internal fun MiuixScopeSelector(
                 BasicComponent(
                     title = "覆盖情况",
                     summary = when {
-                        targets.isEmpty() -> "当前没有选择任何目标，注入全部关闭"
-                        covered.isEmpty() -> "目标（${targets.size}）都不在实际作用域内，需要重新申请"
+                        targets.isEmpty() -> "当前没有勾选任何应用，步频与心率模拟不会生效"
+                        covered.isEmpty() -> "所选应用（${targets.size} 个）尚未生效，需要点下方按钮重新申请"
                         uncovered.isEmpty() -> "全部 ${targets.size} 个目标已覆盖"
                         else -> "已覆盖 ${covered.size}/${targets.size}；未覆盖：${uncovered.joinToString("、")}"
                     },
@@ -164,7 +164,7 @@ internal fun MiuixScopeSelector(
 
         if (showRequestButton) {
             MiuixOs4Button(
-                text = "申请作用域",
+                text = "向 LSPosed 申请生效",
                 onClick = editor.requestScope,
                 modifier = Modifier.fillMaxWidth(),
                 enabled = connected,
@@ -172,7 +172,7 @@ internal fun MiuixScopeSelector(
         }
 
         Text(
-            text = "申请后 LSPosed 会在通知栏弹出确认；同意只写入作用域，模块本身仍需在管理器里启用。",
+            text = "点击申请后 LSPosed 会在通知栏弹出确认，点「同意」即可；同时需确保已在 LSPosed 管理器里开启了本模块。",
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             fontSize = 12.sp,
             modifier = Modifier.padding(horizontal = 4.dp),

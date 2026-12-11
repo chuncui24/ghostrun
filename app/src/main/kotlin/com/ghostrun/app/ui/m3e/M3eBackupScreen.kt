@@ -247,7 +247,7 @@ private fun M3eRestorePreviewDialog(
                 if (!backup.settings.isEmpty()) {
                     M3eBackupToggleRow(
                         title = "恢复设置",
-                        subtitle = "配速、心率、GNSS、外观与注入作用域",
+                        subtitle = "配速、心率、定位拟真、外观与目标应用设置",
                         checked = restoreSettings,
                         onCheckedChange = { restoreSettings = it },
                     )

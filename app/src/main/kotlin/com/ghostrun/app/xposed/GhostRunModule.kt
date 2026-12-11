@@ -879,9 +879,18 @@ internal object SensorHub {
                 return
             }
             if (bundle != null && bundle.containsKey("running")) {
+                // 过期判定：GhostRun 进程活着但服务被杀时，prefs 里的 running 会一直是 true，
+                // 不判过期就会一直「幽灵模拟」。0 = 旧版本没有该字段，维持旧行为。
+                val updatedAt = bundle.getLong("updated_at", 0L)
+                val ageMs = if (updatedAt > 0L) System.currentTimeMillis() - updatedAt else 0L
+                val fresh = ageMs <= STALE_STATE_MS
+                if (!fresh && System.currentTimeMillis() - lastStaleWarnAt > 10_000L) {
+                    lastStaleWarnAt = System.currentTimeMillis()
+                    Log.w(TAG, "StepProvider 状态已过期 ${ageMs}ms，按停止处理")
+                }
                 applySyncedState(
-                    running = bundle.getBoolean("running", false),
-                    paused = bundle.getBoolean("paused", false),
+                    running = bundle.getBoolean("running", false) && fresh,
+                    paused = bundle.getBoolean("paused", false) && fresh,
                     steps = bundle.getLong("steps", 0L),
                     cadence = bundle.getFloat("cadence", 172f),
                     speed = bundle.getFloat("speed", 2.8f),
@@ -896,7 +905,7 @@ internal object SensorHub {
                     signalQuality = bundle.getInt("signal_quality", 0),
                     hdop = bundle.getFloat("hdop", 0f),
                     accuracy = bundle.getFloat("accuracy", 0f),
-                    fixed = bundle.getBoolean("fixed", false),
+                    fixed = bundle.getBoolean("fixed", false) && fresh,
                     latBits = bundle.getLong("frame_lat_bits", 0L),
                     lngBits = bundle.getLong("frame_lng_bits", 0L),
                     altitude = bundle.getFloat("frame_alt", 0f),

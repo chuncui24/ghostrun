@@ -70,7 +70,7 @@ object OobeChecks {
             put(
                 OobeStepId.WRITE_SECURE,
                 if (secureGranted) {
-                    OobeCheck(EnvStatus.OK, "已授予", "步频状态可以写入 Settings.Global 跨进程通道")
+                    OobeCheck(EnvStatus.OK, "已授予", "步频数据可以稳定同步给目标运动 App")
                 } else {
                     OobeCheck(
                         EnvStatus.WARN,
@@ -85,7 +85,7 @@ object OobeChecks {
                 OobeCheck(
                     EnvStatus.OK,
                     "自动清理已启用",
-                    "启动时会检测 MockLocationService 是否存活，已退出则清理残留的 mock provider",
+                    "每次启动都会自动检测并清理上次异常退出残留的模拟定位，防止影响正常导航",
                 ),
             )
         }
@@ -107,7 +107,7 @@ object OobeChecks {
             return OobeCheck(
                 EnvStatus.WARN,
                 "未选择目标",
-                "下方「注入作用域」还没有勾选任何目标，点选后再申请；当前不会注入任何 App",
+                "下方「目标应用管理」还没有勾选任何 App，请勾选后再申请；当前不会对任何应用生效",
             )
         }
         val scope = XposedManager.refreshScope()

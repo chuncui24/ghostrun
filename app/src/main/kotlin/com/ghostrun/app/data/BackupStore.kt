@@ -155,7 +155,17 @@ class BackupStore(context: Context) {
 
     /** 「清除全部本地数据」：设置 + 路线库 + 运行态一起清空（等同于首次安装后的状态）。 */
     fun clearAllData(): Result<Unit> = runCatching {
+        // 高德凭证属于本机环境配置，与本类「不随恢复覆盖、不随重置清除」的约定一致：
+        // 清空后必须原样写回，否则用户还得重新申请 / 填写 Key。
+        val credentials = CREDENTIAL_KEYS.mapNotNull { key ->
+            prefs.getString(key, null)?.let { key to it }
+        }
         if (!prefs.edit().clear().commit()) throw IOException("本地数据清除失败")
+        if (credentials.isNotEmpty()) {
+            val editor = prefs.edit()
+            for ((key, value) in credentials) editor.putString(key, value)
+            if (!editor.commit()) throw IOException("本地数据清除失败")
+        }
     }
 
     // ---------- 内部 ----------
@@ -218,6 +228,23 @@ class BackupStore(context: Context) {
             SettingsStore.KEY_FRAME_ACCURACY,
             SettingsStore.KEY_FRAME_SIGNAL_QUALITY,
             SettingsStore.KEY_FRAME_FIXED,
+            // 运行态独立键（与用户设置键分离后新增）
+            SettingsStore.KEY_SIM_TRACK_JSON,
+            SettingsStore.KEY_LIVE_CADENCE,
+            SettingsStore.KEY_SIM_DISTANCE_IN_LOOP,
+            SettingsStore.KEY_SIM_LOOP_INDEX,
+            // 状态最后刷新时刻。漏掉它会被当成「用户设置」进备份快照，
+            // 恢复一份旧备份后 updated_at 变成历史时间戳，模块的过期判定
+            // （ageMs > STALE_STATE_MS）会立刻把模拟误判为「已停止」。
+            SettingsStore.KEY_SIM_UPDATED_AT,
+            // 迁移标记：内部状态，不是用户设置，不该进备份快照。
+            SettingsStore.KEY_RUNTIME_KEYS_MIGRATED,
+            // 下面四个是 MockLocationService 的 private 常量（模拟计时与心率惯性），
+            // 字面量必须与那边保持一致：漏掉它们会被当成「用户设置」备份/恢复。
+            "elapsed_ms",
+            "hr_core",
+            "hr_drift",
+            "hr_active_sec",
         )
 
         /** 路线库键：由 [GhostRunBackup.library] 单独承载，不混进设置快照。 */

@@ -477,28 +477,28 @@ private fun SettingsHome(
             SettingsCategoryRow(
                 icon = Icons.Filled.Favorite,
                 title = "心率",
-                subtitle = "体质预设、Health Connect 拦截策略与生理微扰",
+                subtitle = "体质预设、运动心率注入方式与自然波动",
                 modifier = categoryRowModifier(2),
                 onClick = { onOpenCategory(2) },
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.GpsFixed,
-                title = "GNSS 仿真噪声",
-                subtitle = "卫星数、横向与海拔抖动、抖动方向",
+                title = "定位信号拟真",
+                subtitle = "模拟卫星信号与轨迹轻微偏移，更接近真实户外跑步",
                 modifier = categoryRowModifier(3),
                 onClick = { onOpenCategory(3) },
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.Map,
                 title = "地图与高德 Key",
-                subtitle = "Web JS API Key、安全密钥与域名白名单说明",
+                subtitle = "配置高德地图密钥（解决地图空白不显示问题）",
                 modifier = categoryRowModifier(10),
                 onClick = { onOpenCategory(10) },
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.Wifi,
                 title = "反检测（WiFi）",
-                subtitle = "模拟运行时的 WiFi 处理策略",
+                subtitle = "防止运动 App 通过连接着 WiFi 发现异常",
                 modifier = categoryRowModifier(4),
                 onClick = { onOpenCategory(4) },
             )
@@ -518,8 +518,8 @@ private fun SettingsHome(
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.Layers,
-                title = "注入作用域",
-                subtitle = "LSPosed 预设勾选、自定义包名与生效状态",
+                title = "目标应用管理",
+                subtitle = "选择要对哪些运动 App 生效及查看生效状态",
                 // 2026-12-07：这行之前漏了 navTransitionSource，点进去是硬切，
                 // 和其余分类行的无缝（Expansion）转场对不上。补回源声明即可。
                 modifier = categoryRowModifier(7),
@@ -875,9 +875,9 @@ private fun PacingSection(
             SettingsSwitchRow(
                 title = "启用全局速度上限",
                 subtitle = if (speedLimitEnabled) {
-                    "同时约束速度、步频反推与联动推进，并作为模拟页速度滑条顶端"
+                    "开启后限制最高速度，防止跑太快触发异常检测"
                 } else {
-                    "已关闭限速（0 = 不限），模拟页速度滑条顶端扩展至 ${fmt(SimulationConfig.DEFAULT_UNCAPPED_SPEED_MPS, 1, " m/s")}"
+                    "已关闭限速，模拟页速度滑条最高可调至 ${fmt(SimulationConfig.DEFAULT_UNCAPPED_SPEED_MPS, 1, " m/s")}"
                 },
                 checked = speedLimitEnabled,
                 onCheckedChange = { enabled ->
@@ -902,7 +902,7 @@ private fun PacingSection(
             SettingsPickerRow(
                 title = "默认配速模式",
                 selectedLabel = if (config.pacingMode == PacingMode.CADENCE) "步频优先" else "速度优先",
-                subtitle = "恒等关系：速度 = 步频 / 60 × 步幅，当前推导 ${fmt(config.speedForCadence(config.baseCadenceSpm), 2, " m/s")}",
+                subtitle = "计算规则：速度 = 步频 ÷ 60 × 步幅，当前约 ${fmt(config.speedForCadence(config.baseCadenceSpm), 2, " m/s")}",
                 options = listOf(
                     "步频优先" to "按基准步频与步幅推导速度",
                     "速度优先" to "按目标速度反推所需步频",
@@ -977,7 +977,7 @@ private fun HeartRateSection(
             SettingsPickerRow(
                 title = "体质预设",
                 selectedLabel = if (config.heartRateProfile == HeartRateProfile.STANDARD) "一般体质" else "体质较差",
-                subtitle = "静息 ${hrParams.restingHrBpm.roundToInt()} · 基准稳态 ${hrParams.baseSteadyHrBpm.roundToInt()} bpm · 爬升 τ=${hrParams.tauRiseSeconds.roundToInt()}s / 恢复 τ=${hrParams.tauFallSeconds.roundToInt()}s · 漂移上限 +${hrParams.maxDriftBpm.roundToInt()} bpm",
+                subtitle = "静息心率 ${hrParams.restingHrBpm.roundToInt()} · 跑步稳态约 ${hrParams.baseSteadyHrBpm.roundToInt()} 次/分（自动模拟爬升、恢复与疲劳微升）",
                 options = listOf(
                     "一般体质" to "健康青年/大学生，中等有氧基础",
                     "体质较差" to "静息心率偏高、恢复更慢、漂移更早",
@@ -990,22 +990,22 @@ private fun HeartRateSection(
 
 
             val strategySummary = when (heartRateStrategy) {
-                HeartRateStrategy.SMART_PROTECT -> "仅当外设写入静息心率时原地替换为拟合运动心率（推荐）。"
-                HeartRateStrategy.FORCE_INJECT -> "即使无穿戴记录也构造同源拟合心率曲线返回。"
-                HeartRateStrategy.DISABLED -> "关闭 Health Connect 心率拦截，仅本地模拟计算。"
+                HeartRateStrategy.SMART_PROTECT -> "仅当手环/手表写入静止心率时，自动替换为跑步心率（推荐）。"
+                HeartRateStrategy.FORCE_INJECT -> "即使没有佩戴手表/手环，也直接提供模拟跑步心率。"
+                HeartRateStrategy.DISABLED -> "不向其他应用注入心率，仅在 GhostRun 界面内预览。"
             }
             SettingsPickerRow(
-                title = "Health Connect 拦截策略",
+                title = "运动心率注入方式",
                 selectedLabel = when (heartRateStrategy) {
-                    HeartRateStrategy.SMART_PROTECT -> "智能防护"
+                    HeartRateStrategy.SMART_PROTECT -> "智能替换"
                     HeartRateStrategy.FORCE_INJECT -> "强制注入"
                     HeartRateStrategy.DISABLED -> "关闭"
                 },
                 subtitle = strategySummary,
                 options = listOf(
-                    "智能防护" to "仅当外设写入静息心率时原地替换为拟合运动心率（推荐）",
-                    "强制注入" to "即使无穿戴记录也构造同源拟合心率曲线返回",
-                    "关闭" to "关闭 Health Connect 心率拦截，仅本地模拟计算",
+                    "智能替换" to "仅当手环/手表写入静止心率时，自动替换为跑步心率（推荐）",
+                    "强制注入" to "即使没有佩戴手表/手环，也直接提供模拟跑步心率",
+                    "关闭" to "不向其他应用注入心率，仅在 GhostRun 界面内预览",
                 ),
                 onSelect = { idx ->
                     val next = when (idx) {
@@ -1019,10 +1019,10 @@ private fun HeartRateSection(
 
 
             SettingsSliderItem(
-                label = "生理微扰强度",
+                label = "心率自然波动幅度",
                 valueText = if (config.heartRateJitterScale <= 0.01) "关闭 (0.0x)" else fmt(config.heartRateJitterScale, 2, "x"),
                 fraction = SettingsMath.heartRateJitterFraction(config.heartRateJitterScale),
-                hint = "控制 RSA 呼吸窦性波动与高斯微扰幅度（0 = 平滑输出，1.0 = 默认）",
+                hint = "让心率随呼吸自然上下起伏，避免像一条死直线（0 为平稳输出，1.0 为默认）",
                 onFractionChange = { f ->
                     onConfigChange(
                         config.copy(heartRateJitterScale = SettingsMath.heartRateJitterFromFraction(f)),
@@ -1123,7 +1123,7 @@ private fun WifiSection(
                     WifiBlockMode.SYSTEM_OFF -> "系统关闭WiFi"
                     WifiBlockMode.HOOK_TARGET -> "仅对目标App隐藏"
                 },
-                subtitle = "系统关闭最稳（需root，影响整机）；仅隐藏为目标App伪装WiFi断开（实验）",
+                subtitle = "部分运动 App 会检测是否连着 WiFi 来判断是否真在户外。系统关闭最稳（需 Root，会断整机 WiFi）；仅隐藏只对目标 App 伪装断开（实验功能）",
                 options = listOf(
                     "不处理" to "保持系统 WiFi 原样，不做任何干预",
                     "系统关闭WiFi" to "需 root，影响整机，但最稳",
@@ -1280,7 +1280,7 @@ private fun AppearanceSection(
             )
 
             SettingsSwitchRow(
-                title = "动态取色（Monet）",
+                title = "随壁纸自动换色",
                 subtitle = "跟随系统壁纸颜色；关闭且未选主题色时使用 Miuix 官方色板",
                 checked = monetEnabled,
                 onCheckedChange = onMonetChange,
@@ -1317,6 +1317,11 @@ private fun AppearanceSection(
             BasicComponent(
                 title = "AMOLED 纯黑",
                 summary = "Miuix 跟随官方 Dark 色板，不提供纯黑；需要纯黑请切到 MD3E 主题。",
+            )
+
+            BasicComponent(
+                title = "日志云端备份（规划中）",
+                summary = "后续将支持将运行日志自动备份到网盘（WebDAV）；当前版本暂未接入。",
             )
         }
     }
@@ -1582,7 +1587,7 @@ private fun paletteStyleSummary(style: com.ghostrun.app.ui.theme.GhostPaletteSty
     com.ghostrun.app.ui.theme.GhostPaletteStyle.Rainbow -> "彩虹式多彩，多种色相同时出现"
     com.ghostrun.app.ui.theme.GhostPaletteStyle.FruitSalad -> "相邻色相组合的水果沙拉"
     com.ghostrun.app.ui.theme.GhostPaletteStyle.Monochrome -> "纯黑白灰"
-    com.ghostrun.app.ui.theme.GhostPaletteStyle.Fidelity -> "把源色放进 primaryContainer"
+    com.ghostrun.app.ui.theme.GhostPaletteStyle.Fidelity -> "高亮卡片底色跟随主色"
     com.ghostrun.app.ui.theme.GhostPaletteStyle.Content -> "按内容图片取色（无图片时退回源色）"
     else -> "Material You 扩展配色"
 }

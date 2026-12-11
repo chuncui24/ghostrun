@@ -72,43 +72,65 @@ class MockLocationService : Service() {
     /** 真实跑步步频追踪（LINKED 模式，ACTIVITY_RECOGNITION + 步数传感器）。 */
     private var cadenceTracker: com.ghostrun.app.location.SensorCadenceTracker? = null
 
+    // 下面这些字段同时被主线程（onStartCommand / onDestroy）和 HandlerThread（tick）读写，
+    // 不加 @Volatile 时跨线程可见性没有保证：主线程刚停掉循环，tick 可能还在按旧值注入。
+    /** 路线模拟器（null = 没有可跑的路线）。 */
+    @Volatile
     private var simulator: TrackSimulator? = null
+
+    @Volatile
     private var config: SimulationConfig = SimulationConfig()
     /** 通知样式：实况通知 / 小米超级岛二选一（设置页「通知」）。 */
+    @Volatile
     private var notificationStyle: NotificationStyle = NotificationStyle.LIVE_UPDATE
+    @Volatile
     private var latestHeartRateBpm: Int = 0
+    @Volatile
     private var running = false
+    @Volatile
     private var paused = false
+    @Volatile
     private var startedByUser = false
     /** WiFi 反检测策略：SYSTEM_OFF 时由 WifiRootController 关闭/恢复整机 WiFi。 */
+    @Volatile
     private var wifiBlockMode = WifiBlockMode.OFF
     /** 仅在缺 WRITE_SECURE_SETTINGS 时警告一次，避免每秒刷日志。 */
     private var warnedNoSecureSettings = false
     /** 最近一次已应用的 WiFi 策略，避免每次 UPDATE_CONFIG 重复 su。 */
+    @Volatile
     private var appliedWifiMode: WifiBlockMode? = null
     /** 联动遥测日志节流。 */
+    @Volatile
     private var lastLinkTelemetryAt = 0L
     /** 上一帧的真实时间戳（elapsedRealtime），用于算真实 dt；0 表示还没跑过。 */
+    @Volatile
     private var lastTickAt = 0L
     /** Settings.Global 跨进程串的写入节流。 */
+    @Volatile
     private var lastGlobalWriteAt = 0L
     /** 记录本次进程是否曾向 Settings.Global 写入过非空模拟态，便于切换至 RemotePreferences 时清残留。 */
     private var wroteGlobalState = false
     /** Android 16+ 实况通知（Live Updates）是否可用：系统支持且用户没关。 */
     private var liveUpdateSupported = false
     /** 实况通知进度刷新节流，避免 1Hz 通知刷新把 SystemUI 打满。 */
+    @Volatile
     private var lastNotificationUpdateAt = 0L
     /** 小米超级岛（HyperOS 3）是否可用：只在开机探测一次，反射不便宜。 */
     private var islandSupported = false
     /** 岛的刷新节流：比实况通知更慢，避免岛在状态栏反复重排。 */
+    @Volatile
     private var lastIslandUpdateAt = 0L
 
     // ---- 实时帧快照（#75）----
     // Xposed 模块在目标进程里需要和注入 Location 同一帧的坐标/航向/卫星状态，
     // 才能同时伪造 GnssStatus / NMEA / 罗盘，避免「地图上在跑、罗盘朝别处」。
+    @Volatile
     private var latestPoint: GeoPoint? = null
+    @Volatile
     private var latestGnss: GnssState = GnssState.STATIONARY
+    @Volatile
     private var latestBearingDeg: Double = 0.0
+    @Volatile
     private var latestSpeedMps: Double = 0.0
 
     override fun onCreate() {
@@ -258,7 +280,10 @@ class MockLocationService : Service() {
                     latestHeartRateBpm = simulator?.currentHeartRateBpm ?: 0
                     startedByUser = true
                     prefs.edit()
-                        .putString(KEY_TRACK_JSON, trackJson)
+                        // 必须用运行态独立键：KEY_TRACK_JSON 是路线库的「当前路线」，
+                        // 模拟中用户切换路线会把这里存的续跑路线覆盖掉，
+                        // 进程被杀后就会跑在另一条路线上。
+                        .putString(SettingsStore.KEY_SIM_TRACK_JSON, trackJson)
                         .putBoolean(KEY_RUNNING, true)
                         .putBoolean(KEY_PAUSED, false)
                         .apply()
@@ -505,8 +530,9 @@ class MockLocationService : Service() {
         appliedWifiMode = wifiBlockMode
         try {
             if (wifiBlockMode == WifiBlockMode.SYSTEM_OFF) {
-                val ok = WifiRootController.disable(this)
-                android.util.Log.i(TAG, "applyWifiPolicy SYSTEM_OFF disable=" + ok)
+                // 异步执行（su 要等 root 授权弹窗），结果只写日志
+                WifiRootController.disable(this)
+                android.util.Log.i(TAG, "applyWifiPolicy SYSTEM_OFF disable requested")
             } else {
                 WifiRootController.restore(this)
                 android.util.Log.i(TAG, "applyWifiPolicy " + wifiBlockMode + " -> restore")
@@ -525,7 +551,9 @@ class MockLocationService : Service() {
         lastIslandUpdateAt = 0L
         updateNotification(runningText())
         pushIsland()
-        handler.post(tickRunnable)
+        // 递增代次：之前排队的 tick 全部作废，只留这一条链
+        tickToken++
+        postTick(tickToken, 0L)
         publishProgress()
     }
 
@@ -535,7 +563,8 @@ class MockLocationService : Service() {
         paused = true
         lastTickAt = 0L
         latestSpeedMps = 0.0
-        handler.removeCallbacks(tickRunnable)
+        tickToken++
+        handler.removeCallbacksAndMessages(null)
         lastGlobalWriteAt = 0L
         saveProgress()
         prefs.edit()
@@ -572,14 +601,17 @@ class MockLocationService : Service() {
         lastTickAt = 0L
         _currentLocation.value = null
         clearFrameState()
-        handler.removeCallbacks(tickRunnable)
+        tickToken++
+        handler.removeCallbacksAndMessages(null)
         if (resetProgress) {
             simulator = null
             _speedHistory.value = emptyList()
             prefs.edit()
                 .putFloat(KEY_DISTANCE, 0f)
                 .putLong(KEY_STEPS, 0L)
-                .putFloat(KEY_CADENCE, 0f)
+                .putFloat(SettingsStore.KEY_LIVE_CADENCE, 0f)
+                .putFloat(SettingsStore.KEY_SIM_DISTANCE_IN_LOOP, 0f)
+                .putInt(SettingsStore.KEY_SIM_LOOP_INDEX, 0)
                 .putLong(KEY_ELAPSED_MS, 0L)
                 .putInt(KEY_HEART_RATE, 0)
                 .putFloat(KEY_HR_CORE, 0f)
@@ -645,15 +677,30 @@ class MockLocationService : Service() {
         sendBroadcast(intent)
     }
 
-    private val tickRunnable = object : Runnable {
-        override fun run() {
-            if (!running) return
-            if (RouteRecordingService.isServiceActive.value) {
-                android.util.Log.w(TAG, "route recording active, stopping mock tick loop")
-                stopLoop(resetProgress = false)
-                return
-            }
-            val sim = simulator ?: return
+    /**
+     * 模拟循环的「代次」：每次 startLoop / stopLoop / pauseLoop 递增。
+     *
+     * 以前 tick 是单例 Runnable，stopLoop 只能 removeCallbacks——正在执行的那一次
+     * 拦不住，它跑完又会 postDelayed 自己；此时 startLoop 再 post 一条，
+     * 就有两条 tick 链同时跑（注入频率翻倍、速度系统性偏快）。带上代次后，
+     * 旧链的每一步都会因为代次不匹配而自行退出。
+     */
+    @Volatile
+    private var tickToken = 0
+
+    private fun postTick(token: Int, delayMs: Long) {
+        handler.postDelayed({ tickBody(token) }, delayMs)
+    }
+
+    private fun tickBody(token: Int) {
+        if (token != tickToken) return
+        if (!running) return
+        if (RouteRecordingService.isServiceActive.value) {
+            android.util.Log.w(TAG, "route recording active, stopping mock tick loop")
+            stopLoop(resetProgress = false)
+            return
+        }
+        val sim = simulator ?: return
 
             // 用真实时间差推进：postDelayed 的累计漂移会让「标称 1s 一帧」
             // 实际变成 1.0x s，注入速度就系统性低于配置值。
@@ -727,8 +774,7 @@ class MockLocationService : Service() {
             }
 
             saveProgressThrottled()
-            handler.postDelayed(this, config.tickMillis)
-        }
+            postTick(token, config.tickMillis)
     }
 
     /**
@@ -856,10 +902,12 @@ class MockLocationService : Service() {
     }
 
     private fun restoreOrLoadConfig() {
+        // 升级用户的老 prefs 里续跑路线/实时步频还在旧键上，先搬过来再读，否则会丢续跑路线。
+        settingsStore.migrateRuntimeKeysIfNeeded()
         config = settingsStore.toSimulationConfig()
 
         // 进度恢复：如果上次有未完成的模拟，恢复它
-        val trackJson = prefs.getString(KEY_TRACK_JSON, null)
+        val trackJson = prefs.getString(SettingsStore.KEY_SIM_TRACK_JSON, null)
         val distance = prefs.getFloat(KEY_DISTANCE, 0f).toDouble()
         val steps = prefs.getLong(KEY_STEPS, 0L)
         if (!trackJson.isNullOrBlank() && distance > 0) {
@@ -867,13 +915,17 @@ class MockLocationService : Service() {
                 val track = com.ghostrun.core.io.TrackJsonCodec.decode(trackJson)
                 if (track.isUsable()) {
                     simulator = TrackSimulator(track, config)
-                    // 恢复进度（含心率惯性状态）
+                    // 恢复进度（含心率惯性状态）。
+                    // distanceInLoop / loopIndex 必须一起恢复：以前漏了这两项，
+                    // 重启后 totalDistance 还在、圈内位置却归零 → 注入点瞬移回路线起点。
                     simulator?.restore(
                         com.ghostrun.core.sim.SimSnapshot(
+                            distanceInLoop = prefs.getFloat(SettingsStore.KEY_SIM_DISTANCE_IN_LOOP, 0f).toDouble(),
+                            loopIndex = prefs.getInt(SettingsStore.KEY_SIM_LOOP_INDEX, 0),
                             totalDistanceMeters = distance,
                             stepCount = steps,
                             elapsedMillis = prefs.getLong(KEY_ELAPSED_MS, 0L),
-                            cadenceSpm = prefs.getFloat(KEY_CADENCE, 0f).toDouble(),
+                            cadenceSpm = prefs.getFloat(SettingsStore.KEY_LIVE_CADENCE, 0f).toDouble(),
                             heartRateCoreBpm = prefs.getFloat(KEY_HR_CORE, 0f).toDouble(),
                             heartRateDriftBpm = prefs.getFloat(KEY_HR_DRIFT, 0f).toDouble(),
                             heartRateActiveSeconds = prefs.getFloat(KEY_HR_ACTIVE_SEC, 0f).toDouble(),
@@ -903,7 +955,13 @@ class MockLocationService : Service() {
             prefs.edit()
                 .putFloat(KEY_DISTANCE, snap.totalDistanceMeters.toFloat())
                 .putLong(KEY_STEPS, snap.stepCount)
-                .putFloat(KEY_CADENCE, snap.cadenceSpm.toFloat())
+                // 实时步频走独立键：和用户配置的基准步频（SettingsStore.KEY_CADENCE）共用
+                // 会把配置静默改写成实时值，正常停止时还会被写成 0。
+                .putFloat(SettingsStore.KEY_LIVE_CADENCE, snap.cadenceSpm.toFloat())
+                .putFloat(SettingsStore.KEY_SIM_DISTANCE_IN_LOOP, snap.distanceInLoop.toFloat())
+                .putInt(SettingsStore.KEY_SIM_LOOP_INDEX, snap.loopIndex)
+                // 模块靠这个判断状态是否还活着：服务被杀后 prefs 里的 running 会一直是 true
+                .putLong(SettingsStore.KEY_SIM_UPDATED_AT, System.currentTimeMillis())
                 .putLong(KEY_ELAPSED_MS, snap.elapsedMillis)
                 .putInt(KEY_HEART_RATE, latestHeartRateBpm)
                 .putFloat(KEY_HR_CORE, snap.heartRateCoreBpm.toFloat())
@@ -1337,10 +1395,11 @@ class MockLocationService : Service() {
         private const val KEY_SPEED = "speed"
         private const val KEY_MAX_SPEED = "max_speed"
         private const val KEY_LOOPS = "loops"
-        private const val KEY_TRACK_JSON = "track_json"
+        // 注意：续跑路线用 SettingsStore.KEY_SIM_TRACK_JSON，实时步频用
+        // SettingsStore.KEY_LIVE_CADENCE —— 都不能再写回同名的用户设置键
+        // （"track_json" / "cadence"），否则会覆盖路线库与基准步频。
         private const val KEY_DISTANCE = "distance"
         private const val KEY_STEPS = "steps"
-        private const val KEY_CADENCE = "cadence"
         private const val KEY_RUNNING = "running"
         const val KEY_PAUSED = "paused"
         private const val KEY_HEART_RATE = "heart_rate"

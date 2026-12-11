@@ -130,9 +130,22 @@ class SettingsStore(context: Context) {
             prefs.edit().putInt(KEY_LOOPS, value.coerceAtLeast(1)).apply()
         }
 
-    /** 最大速度上限，m/s；未设置时默认开启 5.0 m/s，0 = 不限。 */
+    /**
+     * 最大速度上限，m/s；未设置时默认开启 5.0 m/s，0 = 不限。
+     *
+     * 读盘必须钳制：`SimulationConfig` 对这个字段有 `require`（0 或 0.1..12），
+     * 而 `MainViewModel` 在构造时就调 [toSimulationConfig]——一份 `max_speed=0.05`
+     * 的备份（或手改过的值）会让 App 每次启动都崩，且界面出不来、无法自愈。
+     */
     var maxSpeedMps: Float
-        get() = if (prefs.contains(KEY_MAX_SPEED)) prefs.getFloat(KEY_MAX_SPEED, DEFAULT_MAX_SPEED_MPS) else DEFAULT_MAX_SPEED_MPS
+        get() {
+            val raw = if (prefs.contains(KEY_MAX_SPEED)) {
+                prefs.getFloat(KEY_MAX_SPEED, DEFAULT_MAX_SPEED_MPS)
+            } else {
+                DEFAULT_MAX_SPEED_MPS
+            }
+            return if (raw == 0f || raw in MIN_MAX_SPEED_MPS..MAX_MAX_SPEED_MPS) raw else DEFAULT_MAX_SPEED_MPS
+        }
         set(value) {
             val editor = prefs.edit().putFloat(KEY_MAX_SPEED, value)
             if (value > 0f) {
@@ -444,6 +457,49 @@ class SettingsStore(context: Context) {
         editor.apply()
     }
 
+    /**
+     * 一次性迁移：把旧版本混用键里的「运行态」复制到新的独立键。
+     *
+     * 旧版本里 `track_json` / `cadence` 同时承载用户设置与运行态（见 [KEY_SIM_TRACK_JSON] 处的说明）。
+     * 升级后新代码只读 `sim_track_json` / `live_cadence`，不迁移的话升级用户会：
+     *   - 丢续跑路线（老 prefs 里续跑路线写在 `track_json`）；
+     *   - 实时步频读到默认 0（老 prefs 里实时步频写在 `cadence`）。
+     *
+     * **只复制、绝不删除或改写旧键**：`track_json` / `cadence` 现在仍然分别是路线库的
+     * 「当前路线」与用户配置的基准步频，删掉会直接毁掉用户数据。
+     *
+     * 旧值语义有歧义（同一个键既存用户设置也存运行态，无法区分），因此只在
+     * 「上次确实有模拟在跑」时才迁移，避免把用户的当前路线误当成续跑路线、
+     * 把用户基准步频误当成实时步频。
+     *
+     * 幂等：迁移过就写 [KEY_RUNTIME_KEYS_MIGRATED]，重复调用直接返回。
+     */
+    fun migrateRuntimeKeysIfNeeded() {
+        if (prefs.getBoolean(KEY_RUNTIME_KEYS_MIGRATED, false)) return
+
+        val editor = prefs.edit()
+        // 只有上次确实在跑（running 或 paused）才迁移：否则 `track_json` 里就是用户的
+        // 当前路线、`cadence` 里就是用户基准步频，搬过去反而会制造「幽灵续跑」。
+        val simWasActive = prefs.getBoolean(KEY_RUNNING, false) || prefs.getBoolean(KEY_PAUSED, false)
+        if (simWasActive) {
+            prefs.getString(KEY_TRACK_JSON, null)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { editor.putString(KEY_SIM_TRACK_JSON, it) }
+            val liveCadence = prefs.getFloat(KEY_CADENCE, 0f)
+            if (liveCadence > 0f) editor.putFloat(KEY_LIVE_CADENCE, liveCadence)
+            // 旧版本没有这两个键，续跑时按 0 处理（回起点重新开始圈内位置）。
+            editor.putFloat(KEY_SIM_DISTANCE_IN_LOOP, 0f)
+            editor.putInt(KEY_SIM_LOOP_INDEX, 0)
+            // 旧版本没有 updated_at。写成当前时刻：迁移后服务马上会接手并持续刷新，
+            // 写 0 会让模块侧按「旧版本」处理而跳过过期判定（幽灵模拟）。
+            editor.putLong(KEY_SIM_UPDATED_AT, System.currentTimeMillis())
+        }
+        editor.putBoolean(KEY_RUNTIME_KEYS_MIGRATED, true)
+        // commit 而非 apply：调用方（Service.onCreate）紧接着就要读这些键，
+        // 异步落盘会读到还没写进去的旧值。
+        editor.commit()
+    }
+
     companion object {
         const val PREFS_NAME = "ghostrun_mock"
 
@@ -487,6 +543,29 @@ class SettingsStore(context: Context) {
         const val KEY_LINK_STATUS = "link_status"
 
         const val DEFAULT_MAX_SPEED_MPS = 5.0f
+
+        /** [maxSpeedMps] 的合法区间，与 `SimulationConfig` 的 require 对齐。 */
+        const val MIN_MAX_SPEED_MPS = 0.1f
+        const val MAX_MAX_SPEED_MPS = 12.0f
+
+        // ---- 模拟运行态（Service 写、Service / StepProvider / UI 读）----
+        // 这些键以前和用户设置共用（`track_json` / `cadence`），导致：
+        //   - 模拟中切换路线会覆盖服务的续跑路线，进程重启后跑在另一条路线上；
+        //   - 服务每 2s 把实时步频写进 `cadence`，正常停止时还写 0，
+        //     用户配置的基准步频被静默改写（下次模拟直接 1 步/分）。
+        // 现在运行态一律用独立键，用户设置键只由 UI 写。
+        /** 服务续跑用的路线 JSON（与路线库的 [KEY_TRACK_JSON] 语义不同）。 */
+        const val KEY_SIM_TRACK_JSON = "sim_track_json"
+        /** 运行期实时步频（与用户配置的基准步频 [KEY_CADENCE] 语义不同）。 */
+        const val KEY_LIVE_CADENCE = "live_cadence"
+        /** 圈内已跑距离，进程被杀后据此回到原位置而不是跳回起点。 */
+        const val KEY_SIM_DISTANCE_IN_LOOP = "sim_distance_in_loop"
+        /** 当前圈序号。 */
+        const val KEY_SIM_LOOP_INDEX = "sim_loop_index"
+        /** 模拟状态最后刷新时刻（epoch ms）：模块据此判断状态是否还活着。 */
+        const val KEY_SIM_UPDATED_AT = "sim_updated_at"
+        /** 运行态键一次性迁移标记：见 [migrateRuntimeKeysIfNeeded]。 */
+        const val KEY_RUNTIME_KEYS_MIGRATED = "runtime_keys_migrated"
 
         // 以下 key 目前只有 UI 用
         const val KEY_PACING_MODE = "pacing_mode"

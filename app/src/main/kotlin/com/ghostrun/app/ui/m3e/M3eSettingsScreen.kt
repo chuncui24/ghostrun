@@ -172,7 +172,7 @@ internal fun M3eSettingsScreen(
             )
         }
 
-        3 -> M3eSubPage(title = "GNSS 仿真噪声", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+        3 -> M3eSubPage(title = "定位信号拟真", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
             M3eGnssSection(config, actions.onConfigChange)
         }
 
@@ -205,7 +205,7 @@ internal fun M3eSettingsScreen(
             M3eAboutSection(onOpenDoc = { docId -> onStageChange(m3eLegalStage(docId)) })
         }
 
-        7 -> M3eSubPage(title = "注入作用域", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+        7 -> M3eSubPage(title = "目标应用管理", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
             M3eScopeSelector(rememberScopeEditorState())
         }
 
@@ -290,15 +290,15 @@ private fun M3eSettingsHome(
                 M3eCategoryRow(
                     icon = Icons.Filled.Favorite,
                     title = "心率",
-                    subtitle = "体质预设、Health Connect 拦截策略与生理微扰",
+                    subtitle = "体质预设、运动心率注入方式与自然波动",
                     onClick = { onOpenCategory(2) },
                 )
             }
             M3eSegment(index = 2, count = 10) {
                 M3eCategoryRow(
                     icon = Icons.Filled.GpsFixed,
-                    title = "GNSS 仿真噪声",
-                    subtitle = "卫星数、横向与海拔抖动、抖动方向",
+                    title = "定位信号拟真",
+                    subtitle = "模拟卫星信号与轨迹轻微偏移，更接近真实户外跑步",
                     onClick = { onOpenCategory(3) },
                 )
             }
@@ -306,7 +306,7 @@ private fun M3eSettingsHome(
                 M3eCategoryRow(
                     icon = Icons.Filled.Map,
                     title = "地图与高德 Key",
-                    subtitle = "Web JS API Key、安全密钥与域名白名单说明",
+                    subtitle = "配置高德地图密钥（解决地图空白不显示问题）",
                     onClick = { onOpenCategory(10) },
                 )
             }
@@ -314,7 +314,7 @@ private fun M3eSettingsHome(
                 M3eCategoryRow(
                     icon = Icons.Filled.Wifi,
                     title = "反检测（WiFi）",
-                    subtitle = "模拟运行时的 WiFi 处理策略",
+                    subtitle = "防止运动 App 通过连接着 WiFi 发现异常",
                     onClick = { onOpenCategory(4) },
                 )
             }
@@ -337,8 +337,8 @@ private fun M3eSettingsHome(
             M3eSegment(index = 7, count = 10) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Layers,
-                    title = "注入作用域",
-                    subtitle = "LSPosed 预设勾选、自定义包名与生效状态",
+                    title = "目标应用管理",
+                    subtitle = "选择要对哪些运动 App 生效及查看生效状态",
                     onClick = { onOpenCategory(7) },
                 )
             }
@@ -509,9 +509,9 @@ private fun M3ePacingSection(
         M3eSwitchRow(
             title = "启用全局速度上限",
             subtitle = if (speedLimitEnabled) {
-                "同时约束速度、步频反推与联动推进，并作为模拟页速度滑条顶端"
+                "开启后限制最高速度，防止跑太快触发异常检测"
             } else {
-                "已关闭限速（0 = 不限），速度滑条顶端扩展至 ${m3eFmt(SimulationConfig.DEFAULT_UNCAPPED_SPEED_MPS, 1, " m/s")}"
+                "已关闭限速，模拟页速度滑条最高可调至 ${m3eFmt(SimulationConfig.DEFAULT_UNCAPPED_SPEED_MPS, 1, " m/s")}"
             },
             checked = speedLimitEnabled,
             onCheckedChange = { enabled ->
@@ -539,7 +539,7 @@ private fun M3ePacingSection(
         M3ePickerRow(
             title = "默认配速模式",
             selectedLabel = if (config.pacingMode == PacingMode.CADENCE) "步频优先" else "速度优先",
-            subtitle = "恒等关系：速度 = 步频 / 60 × 步幅，当前推导 " +
+            subtitle = "计算规则：速度 = 步频 ÷ 60 × 步幅，当前约 " +
                 m3eFmt(config.speedForCadence(config.baseCadenceSpm), 2, " m/s"),
             options = listOf(
                 "步频优先" to "按基准步频与步幅推导速度",
@@ -608,18 +608,16 @@ private fun M3eHeartRateSection(
 ) {
     val hrParams = config.heartRateProfile.toParams(config.heartRateJitterScale)
     val strategySummary = when (heartRateStrategy) {
-        HeartRateStrategy.SMART_PROTECT -> "仅当外设写入静息心率时原地替换为拟合运动心率（推荐）。"
-        HeartRateStrategy.FORCE_INJECT -> "即使无穿戴记录也构造同源拟合心率曲线返回。"
-        HeartRateStrategy.DISABLED -> "关闭 Health Connect 心率拦截，仅本地模拟计算。"
+        HeartRateStrategy.SMART_PROTECT -> "仅当手环/手表写入静止心率时，自动替换为跑步心率（推荐）。"
+        HeartRateStrategy.FORCE_INJECT -> "即使没有佩戴手表/手环，也直接提供模拟跑步心率。"
+        HeartRateStrategy.DISABLED -> "不向其他应用注入心率，仅在 GhostRun 界面内预览。"
     }
 
     M3eCard {
         M3ePickerRow(
             title = "体质预设",
             selectedLabel = if (config.heartRateProfile == HeartRateProfile.STANDARD) "一般体质" else "体质较差",
-            subtitle = "静息 ${hrParams.restingHrBpm.roundToInt()} · 稳态 ${hrParams.baseSteadyHrBpm.roundToInt()} bpm · " +
-                "爬升 τ=${hrParams.tauRiseSeconds.roundToInt()}s / 恢复 τ=${hrParams.tauFallSeconds.roundToInt()}s · " +
-                "漂移上限 +${hrParams.maxDriftBpm.roundToInt()} bpm",
+            subtitle = "静息心率 ${hrParams.restingHrBpm.roundToInt()} · 跑步稳态约 ${hrParams.baseSteadyHrBpm.roundToInt()} 次/分（自动模拟爬升、恢复与疲劳微升）",
             options = listOf(
                 "一般体质" to "健康青年/大学生，中等有氧基础",
                 "体质较差" to "静息心率偏高、恢复更慢、漂移更早",
@@ -635,17 +633,17 @@ private fun M3eHeartRateSection(
 
         M3eDivider()
         M3ePickerRow(
-            title = "Health Connect 拦截策略",
+            title = "运动心率注入方式",
             selectedLabel = when (heartRateStrategy) {
-                HeartRateStrategy.SMART_PROTECT -> "智能防护"
+                HeartRateStrategy.SMART_PROTECT -> "智能替换"
                 HeartRateStrategy.FORCE_INJECT -> "强制注入"
                 HeartRateStrategy.DISABLED -> "关闭"
             },
             subtitle = strategySummary,
             options = listOf(
-                "智能防护" to "仅当外设写入静息心率时原地替换为拟合运动心率（推荐）",
-                "强制注入" to "即使无穿戴记录也构造同源拟合心率曲线返回",
-                "关闭" to "关闭 Health Connect 心率拦截，仅本地模拟计算",
+                "智能替换" to "仅当手环/手表写入静止心率时，自动替换为跑步心率（推荐）",
+                "强制注入" to "即使没有佩戴手表/手环，也直接提供模拟跑步心率",
+                "关闭" to "不向其他应用注入心率，仅在 GhostRun 界面内预览",
             ),
             onSelect = { idx ->
                 onHeartRateStrategyChange(
@@ -660,13 +658,13 @@ private fun M3eHeartRateSection(
 
         M3eDivider()
         M3eSliderRow(
-            title = "生理微扰强度",
+            title = "心率自然波动幅度",
             valueText = if (config.heartRateJitterScale <= 0.01) {
                 "关闭 (0.0x)"
             } else {
                 m3eFmt(config.heartRateJitterScale, 2, "x")
             },
-            hint = "控制 RSA 呼吸窦性波动与高斯微扰幅度（0 = 平滑输出，1.0 = 默认）",
+            hint = "让心率随呼吸自然上下起伏，避免像一条死直线（0 为平稳输出，1.0 为默认）",
             fraction = SettingsMath.heartRateJitterFraction(config.heartRateJitterScale),
             onFractionChange = { f ->
                 onConfigChange(
@@ -763,7 +761,7 @@ private fun M3eWifiSection(
                 WifiBlockMode.SYSTEM_OFF -> "系统关闭WiFi"
                 WifiBlockMode.HOOK_TARGET -> "仅对目标App隐藏"
             },
-            subtitle = "系统关闭最稳（需 root，影响整机）；仅隐藏为目标 App 伪装 WiFi 断开（实验）",
+            subtitle = "部分运动 App 会检测是否连着 WiFi 来判断是否真在户外。系统关闭最稳（需 Root，会断整机 WiFi）；仅隐藏只对目标 App 伪装断开（实验功能）",
             options = listOf(
                 "不处理" to "保持系统 WiFi 原样，不做任何干预",
                 "系统关闭WiFi" to "需 root，影响整机，但最稳",
@@ -1043,7 +1041,7 @@ private fun M3eAppearanceSection(
                             com.ghostrun.app.ui.theme.GhostPaletteStyle.Rainbow -> "彩虹式多彩，多种色相同时出现"
                             com.ghostrun.app.ui.theme.GhostPaletteStyle.FruitSalad -> "水果沙拉：相邻色相组合"
                             com.ghostrun.app.ui.theme.GhostPaletteStyle.Monochrome -> "纯黑白灰"
-                            com.ghostrun.app.ui.theme.GhostPaletteStyle.Fidelity -> "把源色放进 primaryContainer"
+                            com.ghostrun.app.ui.theme.GhostPaletteStyle.Fidelity -> "高亮卡片底色跟随主色"
                             com.ghostrun.app.ui.theme.GhostPaletteStyle.Content -> "按内容图片取色（无图片时退回源色）"
                             else -> "Material You 扩展配色"
                         }
@@ -1094,7 +1092,7 @@ private fun M3eAppearanceSection(
         }
         M3eSegment(index = 1, count = 2) {
             M3eSwitchRow(
-                title = "动态取色（Monet）",
+                title = "随壁纸自动换色",
                 subtitle = "跟随系统壁纸；关闭时使用设计绿",
                 checked = monetEnabled,
                 onCheckedChange = onMonetChange,
@@ -1137,6 +1135,15 @@ private fun M3eAppearanceSection(
                     "Miuix 在它自己的主题设置页里维护同样的选项。",
             )
         }
+    }
+
+    Spacer(modifier = Modifier.height(M3eSpace.d10))
+
+    M3eCard {
+        M3eRow(
+            title = "日志云端备份（规划中）",
+            subtitle = "后续支持将运行日志自动备份到网盘（WebDAV）；当前版本暂未接入。",
+        )
     }
 }
 
@@ -1230,8 +1237,8 @@ private fun M3eAboutSection(onOpenDoc: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(M3eSpace.d6),
     ) {
         Text(
-            text = "GhostRun 是基于 LSPosed 注入与高德地图能力的运行环境辅助工具，" +
-                "提供路径编辑、轨迹模拟、设备自检与运行环境检查。",
+            text = "GhostRun 是一款辅助工具，支持在地图上规划路线并模拟跑步定位、步频与心率，" +
+                "同时提供运行环境自检。",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = LocalTextStyle.current.merge(M3eType.bodySmallLoose),
         )

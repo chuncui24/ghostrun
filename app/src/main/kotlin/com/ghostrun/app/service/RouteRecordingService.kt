@@ -139,6 +139,14 @@ class RouteRecordingService : Service() {
                 ensureNoMockInjection()
                 _gpsProviderEnabled.value = isGpsEnabled()
                 startGpsUpdates()
+                // 已在录制 / 暂停中再收到 START：TrackRecorder.start() 会无条件清空已录点，
+                // 等于把用户刚录的轨迹直接丢掉。重复指令直接忽略。
+                val phase = recorder.snapshot().phase
+                if (phase != RecordingPhase.IDLE) {
+                    Log.w(TAG, "ACTION_START ignored: recorder is $phase")
+                    publishState()
+                    return START_NOT_STICKY
+                }
                 recorder.start()
                 lastPublishedPointCount = -1
                 publishState()
@@ -235,6 +243,10 @@ class RouteRecordingService : Service() {
         val emptyEncoded = SimStateProtocol.encode(SimStateSnapshot())
         XposedManager.writeRemoteSimState(emptyEncoded)
         try {
+            // 必须走 SimStateProtocol 编码：以前这里写死 7 字段旧串，
+            // latBits/lngBits 会变成 (0,0)、其余尾部字段全部回默认值。
+            // 与 RemotePreferences 通道共用同一个 emptyEncoded，保持两条通道一致；
+            // 复位语义是 running=false，模块据此停止合成，updatedAtMs 取 0 不影响结果。
             android.provider.Settings.Global.putString(
                 contentResolver,
                 SimStateProtocol.GLOBAL_KEY,

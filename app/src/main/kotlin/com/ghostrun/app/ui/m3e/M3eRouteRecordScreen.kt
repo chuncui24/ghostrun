@@ -282,7 +282,7 @@ internal fun M3eRouteRecordScreen(
                         !permissionGranted -> "需要精确位置权限才可采集真实 GPS 轨迹。"
                         !gpsProviderEnabled -> "请在系统设置中开启位置信息（GPS）开关。"
                         recordingState.phase == RecordingPhase.IDLE ->
-                            "录制期间已停用位置注入，仅采集真实 WGS-84 轨迹（点距 >= 4m、精度 <= 25m）。"
+                            "录制期间已自动关闭虚拟定位，仅记录真实移动轨迹（每隔 4 米且信号准确时打点）。"
                         recordingState.points.size < 2 ->
                             "保持移动以采集至少 2 个有效 GPS 航点后即可保存路线。"
                         else ->

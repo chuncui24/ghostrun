@@ -595,12 +595,12 @@ fun CouiMainScreen(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         CouiText(
-                            text = "同时结束作用域进程",
+                            text = "同时关闭目标运动 App",
                             kind = CouiTextKind.ItemTitle,
                             color = CouiTheme.colorScheme.onSurface,
                         )
                         CouiText(
-                            text = "无 root 权限时仅结束后台进程",
+                            text = "避免真实定位恢复后被检测到坐标瞬间跳回；无 Root 时仅结束后台",
                             kind = CouiTextKind.ItemSummary,
                             color = CouiTheme.colorScheme.onSurfaceVariant,
                         )

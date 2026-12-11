@@ -240,11 +240,11 @@ private val ghostRunExpansionRadius = GhostShapes.control
 // ---------------------------------------------------------------------------private fun miuixSettingsStageTitle(stage: Int): String = when (stage) {
     1 -> "配速"
     2 -> "心率"
-    3 -> "GNSS 仿真噪声"
+    3 -> "定位信号拟真"
     4 -> "反检测（WiFi）"
     5 -> "主题设置"
     6 -> "关于"
-    7 -> "注入作用域"
+    7 -> "目标应用管理"
     8 -> "隐身"
     9 -> "通知"
     10 -> "地图与高德 Key"
@@ -1149,12 +1149,12 @@ fun MainScreen(
                             )
                             Column(modifier = Modifier.padding(start = 12.dp)) {
                                 Text(
-                                    text = "同时结束作用域进程",
+                                    text = "同时关闭目标运动 App",
                                     color = MiuixTheme.colorScheme.onSurface,
                                     fontSize = MiuixTheme.textStyles.body1.fontSize,
                                 )
                                 Text(
-                                    text = "无 root 权限时仅结束后台进程",
+                                    text = "避免真实定位恢复后被检测到坐标瞬间跳回；无 Root 时仅结束后台",
                                     color = MiuixTheme.colorScheme.onSurfaceSecondary,
                                     fontSize = MiuixTheme.textStyles.body2.fontSize,
                                 )

@@ -97,6 +97,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     private var pendingConfigPersist: Runnable? = null
     private var lastConfigPersistAt = 0L
 
+    /**
+     * 路线库落盘用的单线程执行器。
+     *
+     * 单线程保证「后改的库不会被先发起的写盘任务覆盖」，daemon 保证进程退出不阻塞。
+     */
+    private val persistExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ghostrun-library-persist").apply { isDaemon = true }
+    }
+
     /** Service 的进度落在同一份 SharedPreferences 里，冷启动时先读它补齐状态。 */
     private val progressPrefs: android.content.SharedPreferences by lazy {
         application.getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
@@ -289,17 +298,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
 
     // ---------- 路线库 ----------
 
-    /** 把当前路线库整体落盘：tracks_json + active_track_id（同时刷新 track_json 兼容）。 */
+    /**
+     * 把当前路线库整体落盘：tracks_json + active_track_id（同时刷新 track_json 兼容）。
+     *
+     * 编码整份路线库是 O(全库点数)：加点/删点每次都要重编一遍，大库时在主线程上
+     * 会卡界面甚至 ANR。内存态立即更新，落盘丢给单线程执行器（保序，避免后发的
+     * 任务先完成、把旧快照写到 prefs 里）。
+     */
     private fun saveLibraryState() {
         val state = _uiState.value
         val lib = TrackLibrary(state.tracks, state.activeTrackId).normalized()
         _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
-        settings.tracksJson = TrackJsonCodec.encodeLibrary(lib)
-        settings.activeTrackId = lib.activeTrackId
-        // 归一化后的库可能是空的（用户删掉最后一条）。这里必须同时清掉兼容字段，
-        // 否则下次启动会走「空库 → 回退 track_json」的迁移分支，把已删路线复活。
-        val active = lib.activeTrack
-        settings.trackJson = active?.let { TrackJsonCodec.encode(it) }
+        persistExecutor.execute {
+            settings.tracksJson = TrackJsonCodec.encodeLibrary(lib)
+            settings.activeTrackId = lib.activeTrackId
+            // 归一化后的库可能是空的（用户删掉最后一条）。这里必须同时清掉兼容字段，
+            // 否则下次启动会走「空库 → 回退 track_json」的迁移分支，把已删路线复活。
+            val active = lib.activeTrack
+            settings.trackJson = active?.let { TrackJsonCodec.encode(it) }
+        }
     }
 
     /** 首次启动加载路线库；旧版单条 track_json 自动迁移。 */
@@ -488,7 +505,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
                 paused = !running && progressPrefs.getBoolean(SettingsStore.KEY_PAUSED, state.paused),
                 distanceMeters = progressPrefs.getFloat(SettingsStore.KEY_DISTANCE, 0f).toDouble(),
                 stepCount = progressPrefs.getLong(SettingsStore.KEY_STEPS, 0L),
-                cadenceSpm = progressPrefs.getFloat(SettingsStore.KEY_CADENCE, 0f).toDouble(),
+                cadenceSpm = progressPrefs.getFloat(SettingsStore.KEY_LIVE_CADENCE, 0f).toDouble(),
                 heartRateBpm = if (running) {
                     progressPrefs.getInt(SettingsStore.KEY_HEART_RATE, 0)
                 } else {

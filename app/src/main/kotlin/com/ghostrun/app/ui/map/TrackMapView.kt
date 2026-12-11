@@ -195,7 +195,7 @@ internal fun TrackMapView(
     }
     LaunchedEffect(keyRevision) {
         if (!AmapRuntimeConfig.isComplete()) {
-            error = "未配置有效的高德 Web Key / 安全密钥（均应为 32 位十六进制），点下方按钮导入。"
+            error = "尚未配置有效的高德地图密钥（Key 与安全密钥），请点击下方按钮填写后即可显示地图。"
         }
     }
     // 有 Key 也可能因为网络/DNS/域名白名单卡住，不能让用户继续面对无提示白底。
@@ -203,7 +203,7 @@ internal fun TrackMapView(
         if (!ready && error == null) {
             delay(15_000)
             if (!ready && error == null) {
-                error = "地图初始化超时：请检查网络、Web Key 是否有域名白名单，或安全密钥是否匹配。"
+                error = "地图加载超时：请检查手机网络、高德 Key 是否填写正确，或是否在控制台限制了域名白名单。"
             }
         }
     }
@@ -311,9 +311,9 @@ internal fun TrackMapView(
             ): Boolean {
                 ready = false
                 error = if (detail.didCrash()) {
-                    "地图渲染进程崩溃（WebGL/GPU 不兼容），正在重建地图…"
+                    "地图画面显示异常，正在自动重新加载…"
                 } else {
-                    "地图渲染进程被系统回收，正在重建地图…"
+                    "地图暂时被系统回收，正在重新加载…"
                 }
                 val didCrash = detail.didCrash()
                 // 必须等本次回调返回后再销毁/重建，不能在回调里直接 removeView。
@@ -321,9 +321,9 @@ internal fun TrackMapView(
                     rendererCrashCount += 1
                     if (rendererCrashCount >= 2) {
                         rendererFatal = if (didCrash) {
-                            "地图渲染进程连续崩溃（WebGL/GPU 不兼容），已停止重建 WebView。请更新系统 WebView 或改用其他主题后重试。"
+                            "地图画面多次加载异常，请到应用商店更新「Android System WebView」或切换其他主题后重试。"
                         } else {
-                            "地图渲染进程连续被系统回收，已停止重建 WebView。请返回重进。"
+                            "地图画面多次被系统回收，请返回上一页重新进入。"
                         }
                     } else {
                         // 死掉的 WebView 不能再复用，否则后续 evaluateJavascript 会把整个 App 带走。
@@ -578,7 +578,7 @@ private fun WebViewUnavailable(reason: String) {
                 ),
             )
             BasicText(
-                text = "地图页无法创建 WebView。请安装或更新「Android System WebView」后重试。" +
+                text = "当前设备无法创建地图画面，请先到应用商店安装或更新「Android System WebView」后再试。" +
                     if (reason.isBlank()) "" else "\n\n$reason",
                 style = TextStyle(
                     color = Color(0xFF4B5563),
@@ -598,7 +598,7 @@ private fun checkWebView(context: android.content.Context): String? = try {
     } else {
         val major = pkg.versionName?.substringBefore('.')?.toIntOrNull()
         if (major != null && major < 70) {
-            "系统 WebView 版本过低（Chromium $major，至少需要 70），请更新 Android System WebView 后重试。"
+            "手机系统自带的网页组件（Android System WebView）版本过低，请到应用商店更新后再打开地图。"
         } else {
             null
         }

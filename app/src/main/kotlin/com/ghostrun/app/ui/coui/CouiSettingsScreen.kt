@@ -158,7 +158,7 @@ internal fun CouiSettingsScreen(
             CouiHeartRateSection(state, actions)
         }
 
-        COUI_SETTINGS_STAGE_GNSS -> CouiSettingsSubPage("GNSS 仿真噪声", onBack = { onStageChange(0) }) {
+        COUI_SETTINGS_STAGE_GNSS -> CouiSettingsSubPage("定位信号拟真", onBack = { onStageChange(0) }) {
             CouiGnssSection(state, actions)
         }
 
@@ -178,7 +178,7 @@ internal fun CouiSettingsScreen(
             CouiAboutSection(onOpenDoc = { docId -> onStageChange(couiLegalStage(docId)) })
         }
 
-        COUI_SETTINGS_STAGE_SCOPE -> CouiSettingsSubPage("注入作用域", onBack = { onStageChange(0) }) {
+        COUI_SETTINGS_STAGE_SCOPE -> CouiSettingsSubPage("目标应用管理", onBack = { onStageChange(0) }) {
             CouiScopeSection()
         }
 
@@ -240,11 +240,11 @@ private fun CouiSettingsHome(
                     onStageChange(COUI_SETTINGS_STAGE_PACING)
                 }
                 Divider()
-                CouiCategoryRow("心率", "体质预设、Health Connect 拦截策略与生理微扰", Icons.Filled.Favorite) {
+                CouiCategoryRow("心率", "体质预设、运动心率注入方式与自然波动", Icons.Filled.Favorite) {
                     onStageChange(COUI_SETTINGS_STAGE_HEART_RATE)
                 }
                 Divider()
-                CouiCategoryRow("GNSS 仿真噪声", "卫星数、横向与海拔抖动、抖动方向", Icons.Filled.GpsFixed) {
+                CouiCategoryRow("定位信号拟真", "模拟卫星信号与轨迹轻微偏移，更接近真实户外跑步", Icons.Filled.GpsFixed) {
                     onStageChange(COUI_SETTINGS_STAGE_GNSS)
                 }
                 Divider()
@@ -264,7 +264,7 @@ private fun CouiSettingsHome(
                     onStageChange(COUI_SETTINGS_STAGE_STEALTH)
                 }
                 Divider()
-                CouiCategoryRow("注入作用域", "LSPosed 预设勾选、自定义包名与生效状态", Icons.Filled.Layers) {
+                CouiCategoryRow("目标应用管理", "选择要对哪些运动 App 生效及查看生效状态", Icons.Filled.Layers) {
                     onStageChange(COUI_SETTINGS_STAGE_SCOPE)
                 }
                 Divider()
@@ -577,7 +577,7 @@ private fun CouiPacingSection(state: SettingsState, actions: SettingsActions) {
     Group(footer = "速度 = 步频 / 60 × 步幅；限速同时约束滑条顶端与联动推进。") {
         CouiSwitchRow(
             title = "启用全局速度上限",
-            summary = if (speedLimitEnabled) "关闭后按 10 m/s 封顶推导，不再限制速度/步频/圈速联动。" else "当前不限速，滑条顶端扩展到 10 m/s。",
+            summary = if (speedLimitEnabled) "开启后限制最高速度，防止跑太快被判异常。" else "当前不限速，最高可调至 10 m/s。",
             checked = speedLimitEnabled,
             onCheckedChange = { enabled ->
                 actions.onConfigChange(
@@ -668,7 +668,7 @@ private fun CouiHeartRateSection(state: SettingsState, actions: SettingsActions)
         CouiPickerRow(
             title = "体质预设",
             selectedLabel = if (config.heartRateProfile == HeartRateProfile.STANDARD) "一般体质" else "体质较差",
-            summary = "静息 ${hrParams.restingHrBpm.roundToInt()} · 稳态 ${hrParams.baseSteadyHrBpm.roundToInt()} bpm",
+            summary = "静息心率 ${hrParams.restingHrBpm.roundToInt()} · 跑步稳态约 ${hrParams.baseSteadyHrBpm.roundToInt()} 次/分（自动模拟爬升、恢复与疲劳波动）",
             options = listOf(
                 "一般体质" to "健康青年/大学生，中等有氧基础",
                 "体质较差" to "静息心率偏高、恢复更慢、漂移更早",
@@ -683,21 +683,21 @@ private fun CouiHeartRateSection(state: SettingsState, actions: SettingsActions)
         )
         Divider()
         CouiPickerRow(
-            title = "Health Connect 拦截策略",
+            title = "运动心率注入方式",
             selectedLabel = when (state.heartRateStrategy) {
-                HeartRateStrategy.SMART_PROTECT -> "智能防护"
+                HeartRateStrategy.SMART_PROTECT -> "智能替换"
                 HeartRateStrategy.FORCE_INJECT -> "强制注入"
                 HeartRateStrategy.DISABLED -> "关闭"
             },
             summary = when (state.heartRateStrategy) {
-                HeartRateStrategy.SMART_PROTECT -> "仅当外设写入静息心率时原地替换为拟合运动心率"
-                HeartRateStrategy.FORCE_INJECT -> "即使无穿戴记录也构造同源拟合心率曲线返回"
-                HeartRateStrategy.DISABLED -> "关闭 Health Connect 心率拦截，仅本地模拟"
+                HeartRateStrategy.SMART_PROTECT -> "仅当手环/手表写入静止心率时，自动替换为跑步心率（推荐）"
+                HeartRateStrategy.FORCE_INJECT -> "即使没有佩戴手表/手环，也直接提供模拟跑步心率"
+                HeartRateStrategy.DISABLED -> "不向其他应用注入心率，仅在 GhostRun 界面内预览"
             },
             options = listOf(
-                "智能防护" to "推荐；只替换静息心率写入",
-                "强制注入" to "无记录也返回拟合曲线",
-                "关闭" to "仅本地模拟，不拦截",
+                "智能替换" to "推荐；仅替换静息心率记录",
+                "强制注入" to "无穿戴记录也提供跑步心率",
+                "关闭" to "仅本地预览，不注入",
             ),
             onSelect = { idx ->
                 actions.onHeartRateStrategyChange(
@@ -711,9 +711,9 @@ private fun CouiHeartRateSection(state: SettingsState, actions: SettingsActions)
         )
         Divider()
         CouiSliderRow(
-            title = "生理微扰强度",
+            title = "心率自然波动幅度",
             valueText = if (config.heartRateJitterScale <= 0.01) "关闭" else fmt(config.heartRateJitterScale, 2, "x"),
-            summary = "控制 RSA 呼吸窦性波动与高斯微扰幅度（0 = 平滑，1.0 = 默认）",
+            summary = "让心率随呼吸自然上下起伏，避免像一条死直线（0 为平稳，1.0 为默认）",
             fraction = SettingsMath.heartRateJitterFraction(config.heartRateJitterScale),
             onFractionChange = { f ->
                 actions.onConfigChange(
@@ -792,7 +792,7 @@ private fun CouiGnssSection(state: SettingsState, actions: SettingsActions) {
 
 @Composable
 private fun CouiWifiSection(state: SettingsState, actions: SettingsActions) {
-    Group(footer = "系统关闭最稳（需 root，影响整机）；仅隐藏为目标 App 伪装 WiFi 断开（实验）。") {
+    Group(footer = "部分运动 App 会检测手机是否连着 WiFi 来判断是否真在户外。系统关闭最稳（需 Root，会断整机 WiFi）；仅隐藏只对目标 App 伪装已断开（实验功能）。") {
         CouiPickerRow(
             title = "模拟时 WiFi",
             selectedLabel = when (state.wifiBlockMode) {
@@ -916,7 +916,7 @@ private fun CouiAppearanceSection(state: SettingsState, actions: SettingsActions
         )
         Divider()
         CouiSwitchRow(
-            title = "动态取色（Monet）",
+            title = "随壁纸自动换色",
             summary = "COUI 固定使用 ColorOS 强调色，不参与壁纸取色（切回 Miuix / MD3E 时仍保留原开关）",
             checked = false,
             onCheckedChange = {},
@@ -928,6 +928,17 @@ private fun CouiAppearanceSection(state: SettingsState, actions: SettingsActions
             summary = {
                 CouiText(
                     text = "COUI 固定使用 ColorOS 强调色，不参与 Material You 取色；这三个选项只在 MD3E 与 Miuix 生效。",
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+        )
+        Divider()
+        Item(
+            title = { CouiText(text = "日志云端备份（规划中）", kind = CouiTextKind.ItemTitle) },
+            summary = {
+                CouiText(
+                    text = "后续支持将运行日志自动备份到网盘（WebDAV）；当前版本暂未接入。",
                     kind = CouiTextKind.ItemSummary,
                     color = CouiTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1285,7 +1296,7 @@ private fun CouiScopeSection() {
     val covered = effective.filter { it in activeScope }
     val missing = effective - covered.toSet()
 
-    Group(title = "预设目标", footer = "预设由后端统一维护；勾选即写入生效集合。") {
+    Group(title = "常用运动 App", footer = "勾选需要模拟步数和心率的运动 App，保存即生效。") {
         ScopePresets.forEachIndexed { index, preset ->
             if (index > 0) Divider()
             CouiSwitchRow(
@@ -1324,7 +1335,7 @@ private fun CouiScopeSection() {
     Group(title = "生效状态") {
         Item(
             title = { CouiText(text = "LSPosed 连接", kind = CouiTextKind.ItemTitle) },
-            summary = { CouiText(text = "模块与框架之间的 Binder 链路", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
+            summary = { CouiText(text = "检测模块与 LSPosed 框架是否正常连通", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
             trailing = {
                 CouiItemValue(
                     text = if (connected) "已连接" else "未连接",
@@ -1334,10 +1345,10 @@ private fun CouiScopeSection() {
         )
         Divider()
         Item(
-            title = { CouiText(text = "实际作用域", kind = CouiTextKind.ItemTitle) },
+            title = { CouiText(text = "已生效的应用", kind = CouiTextKind.ItemTitle) },
             summary = {
                 CouiText(
-                    text = if (activeScope.isEmpty()) "框架侧还没有任何目标"
+                    text = if (activeScope.isEmpty()) "暂无已生效的应用"
                     else activeScope.joinToString("、"),
                     kind = CouiTextKind.ItemSummary,
                     color = CouiTheme.colorScheme.onSurfaceVariant,
@@ -1351,7 +1362,7 @@ private fun CouiScopeSection() {
             summary = {
                 CouiText(
                     text = when {
-                        effective.isEmpty() -> "生效集合为空：一个目标都不注入"
+                        effective.isEmpty() -> "未勾选任何应用，步频与心率模拟不会生效"
                         missing.isEmpty() -> "全部目标都已覆盖"
                         else -> "未覆盖：" + missing.joinToString("、")
                     },
@@ -1369,7 +1380,7 @@ private fun CouiScopeSection() {
     }
 
     CouiPrimaryButton(
-        text = if (connected) "申请作用域" else "先在 LSPosed 里启用模块",
+        text = if (connected) "向 LSPosed 申请生效" else "先在 LSPosed 里启用模块",
         onClick = { editor.requestScope() },
         enabled = connected && effective.isNotEmpty(),
         modifier = Modifier

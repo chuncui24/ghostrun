@@ -685,12 +685,12 @@ fun MainScreen(
                                 verticalArrangement = Arrangement.spacedBy(M3eSpace.d2),
                             ) {
                                 Text(
-                                    text = "同时结束作用域进程",
+                                    text = "同时关闭目标运动 App",
                                     color = MaterialTheme.colorScheme.onSurface,
                                     style = LocalTextStyle.current.merge(M3eType.body),
                                 )
                                 Text(
-                                    text = "无 root 权限时仅结束后台进程",
+                                    text = "避免真实定位恢复后被检测到坐标瞬间跳回；无 Root 时仅结束后台",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = LocalTextStyle.current.merge(M3eType.bodySmall),
                                 )
