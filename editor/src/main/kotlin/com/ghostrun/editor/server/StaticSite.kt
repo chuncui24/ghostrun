@@ -20,6 +20,10 @@ object StaticSite {
      * [cfgProvider] 每个请求实时调用：网页端「保存并重载」写入新 Key 后，
      * 刷新页面必须立刻拿到新值。传静态 cfg 的话刷新永远还是启动时的旧值。
      */
+    fun serve(exchange: HttpExchange, dir: File, cfg: AmapWebConfig, runtimeConfig: File? = null) {
+        serve(exchange, dir, { cfg }, runtimeConfig)
+    }
+
     fun serve(
         exchange: HttpExchange,
         dir: File,
@@ -33,7 +37,7 @@ object StaticSite {
 
         exchange.responseHeaders.add("X-Content-Type-Options", "nosniff")
         exchange.responseHeaders.add("X-Frame-Options", "DENY")
-        exchange.responseHeaders.add("Referrer-Policy", "no-referrer")
+        exchange.responseHeaders.add("Referrer-Policy", "strict-origin-when-cross-origin")
 
         var path = exchange.requestURI.path ?: "/"
         if (path == "/" || path.isEmpty()) path = "/index.html"

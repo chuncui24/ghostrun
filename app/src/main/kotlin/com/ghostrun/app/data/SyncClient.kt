@@ -252,6 +252,31 @@ object SyncClient {
             RemoteTrackLibrary(schema = json.optInt("schema"), tracks = list)
         }
 
+    /** 上传手机端运行日志到电脑编辑器，返回电脑端保存的日志行数。 */
+    fun uploadLogs(
+        host: String,
+        port: Int,
+        token: String,
+        appVersion: String,
+        content: String,
+        capturedAt: Long = System.currentTimeMillis(),
+    ): SyncResult<Int> {
+        val body = JSONObject()
+            .put("appVersion", appVersion)
+            .put("capturedAt", capturedAt)
+            .put("content", content)
+            .toString()
+        return request(
+            host = host,
+            port = port,
+            method = "POST",
+            path = "/api/sync/logs",
+            body = body,
+            token = token,
+            readTimeoutMs = UPLOAD_TIMEOUT_MS,
+        ).map { json -> json.optInt("lineCount", content.lines().size) }
+    }
+
     fun track(host: String, port: Int, token: String, id: String): SyncResult<RemoteTrack> {
         val path = "/api/sync/tracks/" + URLEncoder.encode(id, Charsets.UTF_8.name())
         return request(host, port, "GET", path, null, token).map { json ->
@@ -385,7 +410,8 @@ object SyncClient {
         "sync_not_ready" -> "电脑端还没准备好路线同步，请更新电脑端"
         "track_not_found" -> "电脑上已经没有这条路线"
         "invalid_track" -> "电脑认为这条路线不合法：${json.optString("message").ifBlank { "格式错误" }}"
-        "body_too_large" -> "路线太大，电脑端拒收"
+        "body_too_large", "payload_too_large" -> "内容太大，电脑端拒收"
+        "empty_log" -> "没有可上传的日志内容"
         else -> "电脑返回错误（HTTP $code）"
     }
 

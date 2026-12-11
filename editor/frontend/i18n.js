@@ -46,6 +46,17 @@
     '绘制': 'Draw',
     '移动': 'Move',
     '删除': 'Delete',
+    '日志': 'Logs',
+    // 日志弹窗
+    '运行日志': 'Runtime logs',
+    '桌面端日志': 'Desktop log',
+    '手机端日志': 'Phone logs',
+    '刷新': 'Refresh',
+    '请求手机上传': 'Request phone log',
+    '清空手机日志': 'Clear phone logs',
+    '复制': 'Copy',
+    '导出 .log': 'Export .log',
+    '关闭': 'Close',
     // 左侧列表
     '路线': 'Routes',
     '加载中…': 'Loading…',

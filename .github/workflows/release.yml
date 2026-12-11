@@ -157,7 +157,7 @@ jobs:
             exit 1
           fi
           mkdir -p keystore
-          echo "$KEYSTORE_B64" | base64 -d > keystore/ghostrun.jks
+          printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > keystore/ghostrun.jks
 
       - name: Prepare Android SDK + local.properties
         run: |

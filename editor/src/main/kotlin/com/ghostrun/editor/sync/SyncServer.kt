@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import com.ghostrun.core.io.TrackJsonCodec
 import com.ghostrun.core.sync.TrackFingerprint
+import com.ghostrun.editor.server.EditorLogStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -44,6 +45,7 @@ class SyncServer(
     private val deviceName: String,
     private val version: String,
     private val tracks: SyncTrackStore? = null,
+    private val logs: EditorLogStore? = null,
     private val stateProvider: () -> JSONObject = { JSONObject() },
     private val onPaired: (SyncPairing.Device) -> Unit = {},
     private val onCommandResult: (id: String, summary: String) -> Unit = { _, _ -> },
@@ -156,6 +158,7 @@ class SyncServer(
                 method == "POST" && path == "/api/pair" -> handlePair(exchange)
                 method == "GET" && path == "/api/sync/state" -> handleState(exchange)
                 method == "GET" && path == "/api/sync/tracks" -> handleTracks(exchange)
+                method == "POST" && path == "/api/sync/logs" -> handleUploadLogs(exchange)
                 method == "GET" && path == "/api/sync/commands" -> handleCommands(exchange)
                 method == "POST" && path.startsWith(COMMANDS_PREFIX) &&
                     path.endsWith("/result") ->
@@ -476,6 +479,50 @@ class SyncServer(
         return out.toString(StandardCharsets.UTF_8.name())
     }
 
+    private fun handleUploadLogs(exchange: HttpExchange) {
+        val device = pairing.verify(exchange.requestHeaders.getFirst(TOKEN_HEADER))
+        if (device == null) {
+            respondJson(exchange, 401, error("unauthorized"))
+            return
+        }
+        val logStore = logs ?: run {
+            respondJson(exchange, 404, error("sync_not_ready"))
+            return
+        }
+        val body = readBody(exchange, MAX_LOG_BODY) ?: run {
+            respondJson(exchange, 413, error("payload_too_large"))
+            return
+        }
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: run {
+            respondJson(exchange, 400, error("invalid_json"))
+            return
+        }
+        val content = json.optString("content", "")
+        if (content.isBlank()) {
+            respondJson(exchange, 400, error("empty_log"))
+            return
+        }
+        val appVersion = json.optString("appVersion", "")
+        val capturedAt = json.optLong("capturedAt", 0L)
+        val meta = logStore.savePhoneLog(
+            deviceId = device.id,
+            deviceName = device.name,
+            appVersion = appVersion,
+            capturedAt = capturedAt,
+            content = content,
+        )
+        log("收到手机日志：${meta.deviceName}（${meta.lineCount} 行）")
+        respondJson(
+            exchange,
+            200,
+            JSONObject()
+                .put("ok", true)
+                .put("id", meta.id)
+                .put("savedAt", meta.savedAt)
+                .put("lineCount", meta.lineCount),
+        )
+    }
+
     private fun respondJson(exchange: HttpExchange, status: Int, body: JSONObject) {
         val bytes = body.toString().toByteArray(StandardCharsets.UTF_8)
         exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
@@ -504,6 +551,7 @@ class SyncServer(
 
         /** 上行一条路线可能几十万点，8KB 不够；4MB 对正常录制的路线绰绰有余。 */
         private const val MAX_TRACK_BODY = 4 * 1024 * 1024
+        private const val MAX_LOG_BODY = 2 * 1024 * 1024
         private const val MAX_TRACK_ID = 128
         private const val TRACKS_PREFIX = "/api/sync/tracks/"
         private const val COMMANDS_PREFIX = "/api/sync/commands/"

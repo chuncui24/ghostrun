@@ -8,6 +8,7 @@ import com.ghostrun.core.io.TrackJsonCodec
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackLibrary
 import com.ghostrun.core.route.TrackPoint
+import com.ghostrun.editor.launcher.LauncherCrashLog
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -39,10 +40,14 @@ import java.io.File
  * [amapResolver] 由调用方注入：必须与 StaticSite 用同一个解析器，
  * 否则 `/api/config` 说「地图已就绪」而页面里注入的却是空 Key（反之亦然）。
  * 不传时退回只读运行时文件 + local.properties（单测用）。
+ *
+ * [desktopLogProvider] / [onRequestPhoneLogs] 供 /api/logs 端点使用（#117）。
  */
 class EditorApiHandler(
     private val dataDir: File,
     private val amapResolver: (() -> com.ghostrun.editor.map.AmapWebConfig)? = null,
+    private val desktopLogProvider: () -> File? = { LauncherCrashLog.currentLogFile() },
+    private val onRequestPhoneLogs: (() -> Boolean)? = null,
 ) : ApiHandler {
 
     private val tracksDir = File(dataDir, "tracks")
@@ -65,6 +70,9 @@ class EditorApiHandler(
 
     private fun <T> withTrackLock(id: String, block: () -> T): T =
         synchronized(trackLocks.getOrPut(id) { Any() }) { block() }
+
+    /** 桌面/手机日志读取（#117）。 */
+    private val logStore = EditorLogStore(dataDir)
 
     override fun handle(method: String, path: String, body: String): ApiResponse {
         if (!tracksDirReady && path.startsWith("tracks")) {
@@ -115,6 +123,8 @@ class EditorApiHandler(
                     handleSmooth(segs[1], body)
 
                 segs.size >= 2 && segs[0] == "tracks" -> handleTrackById(method, segs, body)
+
+                segs.isNotEmpty() && segs[0] == "logs" -> handleLogs(method, segs)
 
                 else -> ApiResponse.notFound("no route for $method /$path")
             }
@@ -642,5 +652,107 @@ class EditorApiHandler(
         }
         if (meta != null) root.put("_meta", meta)
         return root.toString()
+    }
+
+    // ---------- 日志查看与导出 ----------
+
+    private fun handleLogs(method: String, segs: List<String>): ApiResponse {
+        return when {
+            method == "GET" && segs.size == 1 -> {
+                val desktop = logStore.readDesktopTail(desktopLogProvider())
+                val phoneLogs = logStore.listPhoneLogs()
+                val desktopJson = JSONObject()
+                    .put("available", desktop.available)
+                    .put("fileName", desktop.fileName)
+                    .put("path", desktop.path)
+                    .put("sizeBytes", desktop.sizeBytes)
+                    .put("updatedAt", desktop.updatedAt)
+                    .put("totalLines", desktop.totalLines)
+                    .put("truncated", desktop.truncated)
+                    .put("lines", JSONArray(desktop.lines))
+                val phoneArr = JSONArray()
+                for (m in phoneLogs) {
+                    phoneArr.put(
+                        JSONObject()
+                            .put("id", m.id)
+                            .put("deviceId", m.deviceId)
+                            .put("deviceName", m.deviceName)
+                            .put("appVersion", m.appVersion)
+                            .put("capturedAt", m.capturedAt)
+                            .put("savedAt", m.savedAt)
+                            .put("lineCount", m.lineCount)
+                            .put("sizeBytes", m.sizeBytes),
+                    )
+                }
+                ApiResponse.ok(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("desktop", desktopJson)
+                        .put("phoneLogs", phoneArr)
+                        .put("canRequestPhoneLogs", onRequestPhoneLogs != null)
+                        .toString(),
+                )
+            }
+
+            method == "GET" && segs.size == 3 && segs[1] == "desktop" && segs[2] == "export" -> {
+                val file = desktopLogProvider()
+                val text = logStore.readDesktopFull(file)
+                    ?: return ApiResponse.notFound("desktop log not found")
+                val name = file?.name?.takeIf { it.isNotBlank() } ?: "ghostrun-desktop.log"
+                ApiResponse.download(text, name, "text/plain; charset=utf-8")
+            }
+
+            method == "POST" && segs.size == 3 && segs[1] == "phone" && segs[2] == "pull" -> {
+                val triggered = onRequestPhoneLogs?.invoke() ?: false
+                ApiResponse.ok(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("triggered", triggered)
+                        .toString(),
+                )
+            }
+
+            method == "DELETE" && segs.size == 2 && segs[1] == "phone" -> {
+                val removed = logStore.clearPhoneLogs()
+                ApiResponse.ok(JSONObject().put("ok", true).put("removed", removed).toString())
+            }
+
+            method == "GET" && segs.size == 3 && segs[1] == "phone" -> {
+                val entry = logStore.getPhoneLog(segs[2])
+                    ?: return ApiResponse.notFound("phone log not found")
+                ApiResponse.ok(
+                    JSONObject()
+                        .put("ok", true)
+                        .put("id", entry.meta.id)
+                        .put("deviceId", entry.meta.deviceId)
+                        .put("deviceName", entry.meta.deviceName)
+                        .put("appVersion", entry.meta.appVersion)
+                        .put("capturedAt", entry.meta.capturedAt)
+                        .put("savedAt", entry.meta.savedAt)
+                        .put("lineCount", entry.meta.lineCount)
+                        .put("sizeBytes", entry.meta.sizeBytes)
+                        .put("content", entry.content)
+                        .toString(),
+                )
+            }
+
+            method == "GET" && segs.size == 4 && segs[1] == "phone" && segs[3] == "export" -> {
+                val entry = logStore.getPhoneLog(segs[2])
+                    ?: return ApiResponse.notFound("phone log not found")
+                ApiResponse.download(
+                    entry.content,
+                    "ghostrun-phone-${entry.meta.id}.log",
+                    "text/plain; charset=utf-8",
+                )
+            }
+
+            method == "DELETE" && segs.size == 3 && segs[1] == "phone" -> {
+                val deleted = logStore.deletePhoneLog(segs[2])
+                if (!deleted) ApiResponse.notFound("phone log not found")
+                else ApiResponse.ok(JSONObject().put("ok", true).put("id", segs[2]).toString())
+            }
+
+            else -> ApiResponse.notFound("no route for $method /${segs.joinToString("/")}")
+        }
     }
 }

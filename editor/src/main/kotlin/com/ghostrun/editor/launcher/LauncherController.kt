@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.ghostrun.core.io.GhostRunBackup
 import com.ghostrun.editor.backup.EditorBackupStore
+import com.ghostrun.editor.server.EditorLogStore
 import com.ghostrun.editor.sync.LanAddress
 import com.ghostrun.editor.sync.SyncPairing
 import com.ghostrun.editor.sync.SyncServer
@@ -226,7 +227,11 @@ class LauncherController {
     private fun startInternal() {
         val snapshot = settings
         try {
-            val s = LauncherBackend.start({ log(it) }, snapshot)
+            val s = LauncherBackend.start(
+                log = { log(it) },
+                settings = snapshot,
+                onRequestPhoneLogs = { requestPhoneLogsFromWeb() },
+            )
             services = s
             // 启动成功：把启动日志从系统临时目录切回编辑器自己的 logs 目录。
             runCatching { LauncherCrashLog.promoteToLogDir(LauncherBackend.resolveHome()) }
@@ -337,12 +342,14 @@ class LauncherController {
         val port = settings.syncPort
         thread(isDaemon = true, name = "ghostrun-sync-start") {
             runCatching {
+                val dataDir = EditorData.resolve(LauncherBackend.resolveHome(), ::log)
                 val server = SyncServer(
                     preferredPort = port,
                     pairing = syncPairing,
                     deviceName = launcherHostName(),
                     version = LAUNCHER_VERSION,
-                    tracks = SyncTrackStore(EditorData.resolve(LauncherBackend.resolveHome(), ::log)),
+                    tracks = SyncTrackStore(dataDir),
+                    logs = EditorLogStore(dataDir),
                     stateProvider = ::syncStateSnapshot,
                     onPaired = { device ->
                         onEdt {
@@ -497,6 +504,12 @@ class LauncherController {
                 "Requested — waiting for the phone to push its tracks…",
             )
 
+            "upload_logs" -> tr(
+                lang,
+                "已请求：等手机上传运行日志…",
+                "Requested — waiting for the phone to upload logs…",
+            )
+
             else -> tr(
                 lang,
                 "已请求双向同步：等手机响应…",
@@ -532,6 +545,23 @@ class LauncherController {
         syncError = null
         syncWarning = null
         syncDevices = emptyList()
+    }
+
+    /** 供网页编辑器调用：向已配对手机下发一次日志上传指令。 */
+    private fun requestPhoneLogsFromWeb(): Boolean {
+        val server = syncServer ?: return false
+        if (syncPairing.devices().isEmpty()) return false
+        val id = server.requestSync("upload_logs")
+        onEdt {
+            syncCommandId = id
+            syncCommandRunning = true
+            syncCommandStatus = tr(
+                lang,
+                "已从网页端请求手机上传日志，等待手机响应…",
+                "Requested phone log upload from web editor…",
+            )
+        }
+        return true
     }
 
     /** 手机拉状态时返回的计数：C1 只回路线条数，路线/参数下发在 C2。 */

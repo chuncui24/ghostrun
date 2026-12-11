@@ -196,14 +196,17 @@ internal fun TrackMapView(
     LaunchedEffect(keyRevision) {
         if (!AmapRuntimeConfig.isComplete()) {
             error = "尚未配置有效的高德地图密钥（Key 与安全密钥），请点击下方按钮填写后即可显示地图。"
+        } else if (error?.contains("高德地图密钥") == true) {
+            // 有完整 Key 时清掉旧的缺失提示，交由后续加载结果决定。
+            error = null
         }
     }
     // 有 Key 也可能因为网络/DNS/域名白名单卡住，不能让用户继续面对无提示白底。
-    LaunchedEffect(ready, error) {
-        if (!ready && error == null) {
+    LaunchedEffect(ready, error, showKeyDialog, keyRevision) {
+        if (AmapRuntimeConfig.isComplete() && !ready && error == null && !showKeyDialog) {
             delay(15_000)
-            if (!ready && error == null) {
-                error = "地图加载超时：请检查手机网络、高德 Key 是否填写正确，或是否在控制台限制了域名白名单。"
+            if (AmapRuntimeConfig.isComplete() && !ready && error == null && !showKeyDialog) {
+                error = "地图初始化超时：请检查网络、Web Key 是否有域名白名单，或安全密钥是否匹配。"
             }
         }
     }
@@ -485,7 +488,7 @@ internal fun TrackMapView(
             }
         }
 
-        if (error != null) {
+        if (error != null && !showKeyDialog) {
             when (uiTheme) {
                 AppUiTheme.MIUIX -> MiuixMapErrorSheet(
                     error = error ?: "地图加载失败",

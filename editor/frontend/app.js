@@ -117,6 +117,206 @@
     });
   }
 
+  // ---------- 日志查看与导出 ----------
+  function setupLogs() {
+    const mask = $('logMask');
+    const tabDesktop = $('btnLogTabDesktop');
+    const tabPhone = $('btnLogTabPhone');
+    const phoneSelect = $('logPhoneSelect');
+    const filterInput = $('logFilterInput');
+    const metaEl = $('logMeta');
+    const contentEl = $('logContent');
+    const btnPullPhone = $('btnLogPullPhone');
+    const btnClearPhone = $('btnLogClearPhone');
+    const btnExport = $('btnLogExport');
+
+    const logState = {
+      tab: 'desktop',
+      desktop: null,
+      phoneLogs: [],
+      selectedPhoneId: '',
+      phoneContent: '',
+      canRequestPhoneLogs: false,
+    };
+
+    const formatBytes = (n) => {
+      if (!n || n < 1024) return (n || 0) + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+      return (n / (1024 * 1024)).toFixed(2) + ' MB';
+    };
+
+    const renderView = () => {
+      const isDesktop = logState.tab === 'desktop';
+      tabDesktop.classList.toggle('on', isDesktop);
+      tabPhone.classList.toggle('on', !isDesktop);
+      phoneSelect.style.display = isDesktop ? 'none' : '';
+      btnPullPhone.style.display = !isDesktop && logState.canRequestPhoneLogs ? '' : 'none';
+      btnClearPhone.style.display = !isDesktop && logState.phoneLogs.length ? '' : 'none';
+
+      const q = filterInput.value.trim().toLowerCase();
+      let rawLines = [];
+      if (isDesktop) {
+        const d = logState.desktop;
+        if (!d || !d.available) {
+          metaEl.textContent = '桌面端暂无日志文件（仅启动器模式落盘）';
+          contentEl.textContent = '';
+          btnExport.disabled = true;
+          return;
+        }
+        const truncNote = d.truncated ? `（仅显示最后 ${d.lines.length} / ${d.totalLines} 行，导出为完整日志）` : `（共 ${d.totalLines} 行）`;
+        metaEl.textContent = `${d.fileName} · ${formatBytes(d.sizeBytes)} ${truncNote}`;
+        rawLines = d.lines || [];
+        btnExport.disabled = false;
+      } else {
+        if (!logState.phoneLogs.length) {
+          metaEl.textContent = logState.canRequestPhoneLogs
+            ? '暂无手机端日志，可点击「请求手机上传」或在手机端设置页发送日志'
+            : '暂无手机端日志（请先打开手机连接并从手机端发送日志）';
+          contentEl.textContent = '';
+          btnExport.disabled = true;
+          return;
+        }
+        const cur = logState.phoneLogs.find((x) => x.id === logState.selectedPhoneId) || logState.phoneLogs[0];
+        const ts = cur.capturedAt ? new Date(cur.capturedAt).toLocaleString() : '';
+        metaEl.textContent = `${cur.deviceName} (v${cur.appVersion}) · ${ts} · ${cur.lineCount} 行 · ${formatBytes(cur.sizeBytes)}`;
+        rawLines = logState.phoneContent ? logState.phoneContent.split(/\r?\n/) : [];
+        btnExport.disabled = false;
+      }
+
+      const shown = q ? rawLines.filter((line) => line.toLowerCase().includes(q)) : rawLines;
+      contentEl.textContent = shown.join('\n');
+      contentEl.scrollTop = contentEl.scrollHeight;
+    };
+
+    const loadPhoneDetail = async (id) => {
+      if (!id) { logState.phoneContent = ''; renderView(); return; }
+      try {
+        const data = await api('GET', '/logs/phone/' + encodeURIComponent(id));
+        logState.phoneContent = data.content || '';
+      } catch (e) {
+        logState.phoneContent = '读取手机日志失败：' + e.message;
+      }
+      renderView();
+    };
+
+    const refresh = async () => {
+      metaEl.textContent = '加载中…';
+      try {
+        const data = await api('GET', '/logs');
+        logState.desktop = data.desktop || null;
+        logState.phoneLogs = data.phoneLogs || [];
+        logState.canRequestPhoneLogs = !!data.canRequestPhoneLogs;
+        tabPhone.textContent = logState.phoneLogs.length
+          ? `手机端日志 (${logState.phoneLogs.length})`
+          : '手机端日志';
+        phoneSelect.innerHTML = '';
+        logState.phoneLogs.forEach((m) => {
+          const opt = document.createElement('option');
+          opt.value = m.id;
+          const timeStr = m.capturedAt ? new Date(m.capturedAt).toLocaleTimeString() : m.id;
+          opt.textContent = `${m.deviceName} · ${timeStr} (${m.lineCount}行)`;
+          phoneSelect.appendChild(opt);
+        });
+        if (logState.phoneLogs.length) {
+          const exists = logState.phoneLogs.some((m) => m.id === logState.selectedPhoneId);
+          if (!exists) logState.selectedPhoneId = logState.phoneLogs[0].id;
+          phoneSelect.value = logState.selectedPhoneId;
+          if (logState.tab === 'phone') {
+            await loadPhoneDetail(logState.selectedPhoneId);
+            return;
+          }
+        } else {
+          logState.selectedPhoneId = '';
+          logState.phoneContent = '';
+        }
+        renderView();
+      } catch (e) {
+        metaEl.textContent = '加载日志失败：' + e.message;
+      }
+    };
+
+    $('btnLogs').addEventListener('click', () => {
+      mask.classList.add('open');
+      refresh();
+    });
+    $('btnLogClose').addEventListener('click', () => mask.classList.remove('open'));
+    mask.addEventListener('click', (e) => { if (e.target === mask) mask.classList.remove('open'); });
+    tabDesktop.addEventListener('click', () => {
+      logState.tab = 'desktop';
+      renderView();
+    });
+    tabPhone.addEventListener('click', async () => {
+      logState.tab = 'phone';
+      if (logState.selectedPhoneId && !logState.phoneContent) {
+        await loadPhoneDetail(logState.selectedPhoneId);
+      } else {
+        renderView();
+      }
+    });
+    phoneSelect.addEventListener('change', () => {
+      logState.selectedPhoneId = phoneSelect.value;
+      loadPhoneDetail(logState.selectedPhoneId);
+    });
+    filterInput.addEventListener('input', renderView);
+    $('btnLogRefresh').addEventListener('click', refresh);
+
+    btnPullPhone.addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/logs/phone/pull');
+        if (res.triggered) {
+          msg('已向手机发送日志上传请求，请稍后点刷新');
+          setTimeout(() => { if (mask.classList.contains('open')) refresh(); }, 2500);
+        } else {
+          msg('当前没有已配对的手机在线', 'err');
+        }
+      } catch (e) {
+        msg('请求手机日志失败：' + e.message, 'err');
+      }
+    });
+
+    btnClearPhone.addEventListener('click', async () => {
+      try {
+        await api('DELETE', '/logs/phone');
+        logState.phoneLogs = [];
+        logState.selectedPhoneId = '';
+        logState.phoneContent = '';
+        await refresh();
+        msg('已清空手机端日志归档');
+      } catch (e) {
+        msg('清空失败：' + e.message, 'err');
+      }
+    });
+
+    $('btnLogCopy').addEventListener('click', async () => {
+      const text = contentEl.textContent || '';
+      if (!text) { msg('当前没有可复制的日志', 'err'); return; }
+      try {
+        await navigator.clipboard.writeText(text);
+        msg('已复制当前日志内容');
+      } catch (_) {
+        msg('复制失败，请手动选中文本复制', 'err');
+      }
+    });
+
+    btnExport.addEventListener('click', async () => {
+      try {
+        if (logState.tab === 'desktop') {
+          const name = (logState.desktop && logState.desktop.fileName) || 'ghostrun-desktop.log';
+          await downloadUrl(API + '/logs/desktop/export', name);
+          msg('已导出桌面端日志');
+        } else if (logState.selectedPhoneId) {
+          await downloadUrl(
+            API + '/logs/phone/' + encodeURIComponent(logState.selectedPhoneId) + '/export',
+            'ghostrun-phone-' + logState.selectedPhoneId + '.log',
+          );
+          msg('已导出手机端日志');
+        }
+      } catch (e) {
+        msg('导出日志失败：' + e.message, 'err');
+      }
+    });
+  }
+
   // ---------- 路线列表 ----------
   async function refreshTracks() {
     try {
@@ -732,7 +932,16 @@
       });
     }).catch(err => {
       setDot('dotMap', false, '初始化失败');
-      msg('地图初始化失败：' + (err && err.message ? err.message : err), 'err');
+      let detail = '';
+      if (err && typeof err === 'object') {
+        detail = err.message || err.info || err.type || '';
+        if (!detail) {
+          try { detail = JSON.stringify(err); } catch (_) { detail = String(err); }
+        }
+      } else {
+        detail = String(err || 'unknown');
+      }
+      msg('地图初始化失败：' + detail, 'err');
     });
   }
 
@@ -1360,6 +1569,7 @@
 
     initMap();
     setupAmapKey();
+    setupLogs();
     await refreshTracks();
 
     // 默认载入第一条，或示例

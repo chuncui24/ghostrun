@@ -569,6 +569,7 @@ val manualTest by tasks.registering(JavaExec::class) {
     args(
         "com.ghostrun.editor.map.WebMercatorTest",
         "com.ghostrun.editor.server.EditorApiHandlerTest",
+        "com.ghostrun.editor.server.EditorLogApiTest",
         "com.ghostrun.editor.server.EditorSecurityTest",
         "com.ghostrun.editor.backup.EditorBackupStoreTest",
         "com.ghostrun.editor.sync.SyncPairingTest",

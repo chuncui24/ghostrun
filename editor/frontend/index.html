@@ -103,9 +103,12 @@
   input:focus, select:focus { outline: none; border-color: var(--accent); }
   input[type=range] { accent-color: var(--accent); }
 
-  /* 顶栏主题切换：纯图标圆钮 */
+  /* 顶栏右侧操作组 + 主题切换 */
+  .header-right {
+    margin-left: auto; display: flex; align-items: center; gap: 8px;
+  }
   #btnTheme {
-    margin-left: auto; width: 34px; height: 34px; padding: 0;
+    width: 34px; height: 34px; padding: 0;
     display: flex; align-items: center; justify-content: center;
     background: var(--hover); color: var(--text-2); border-radius: 999px;
   }
@@ -405,6 +408,54 @@
   #amapKeyDialog label { display: block; margin: 10px 0 5px; font-size: 12px; color: var(--muted); }
   #amapKeyDialog input { width: 100%; box-sizing: border-box; }
   #amapKeyDialog .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+
+  /* 日志查看与导出弹窗 */
+  #logMask {
+    position: fixed; inset: 0; background: rgba(0,0,0,.55);
+    display: none; align-items: center; justify-content: center; z-index: 50;
+  }
+  #logMask.open { display: flex; }
+  #logDialog {
+    width: min(860px, calc(100vw - 36px)); max-height: calc(100vh - 48px);
+    display: flex; flex-direction: column;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 14px; padding: 18px;
+    box-shadow: 0 24px 80px rgba(0,0,0,.55);
+  }
+  #logDialog .log-head {
+    display: flex; align-items: center; gap: 10px; margin-bottom: 10px;
+  }
+  #logDialog .log-head h3 { margin: 0; font-size: 16px; }
+  #logDialog .log-tabs {
+    display: flex; gap: 6px; margin-left: auto;
+  }
+  #logDialog .log-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px;
+  }
+  #logDialog .log-toolbar input {
+    flex: 1 1 180px; min-width: 140px;
+  }
+  #logDialog .log-toolbar select {
+    max-width: 240px;
+  }
+  #logMeta {
+    font-size: 12px; color: var(--muted); margin-bottom: 8px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #logContent {
+    flex: 1 1 auto; min-height: 240px; max-height: 55vh;
+    margin: 0; padding: 12px; overflow: auto;
+    border-radius: 10px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all;
+    user-select: text; -webkit-user-select: text;
+  }
+  #logDialog .actions {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 8px; margin-top: 12px;
+  }
+  #logDialog .actions-group { display: flex; flex-wrap: wrap; gap: 8px; }
 </style>
 </head>
 <body>
@@ -432,7 +483,10 @@
   <button data-mode="draw" class="on">绘制</button>
   <button data-mode="move">移动</button>
   <button data-mode="erase">删除</button>
-  <button id="btnTheme" title="切换深色 / 浅色主题" aria-label="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 9.79 9.79z"/></svg></button>
+  <div class="header-right">
+    <button id="btnLogs" title="查看并导出桌面端 / 手机端运行日志">日志</button>
+    <button id="btnTheme" title="切换深色 / 浅色主题" aria-label="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 9.79 9.79z"/></svg></button>
+  </div>
 </header>
 
 <main>
@@ -576,6 +630,36 @@
     <div class="actions">
       <button id="btnAmapCancel">取消</button>
       <button id="btnAmapSave" class="primary">保存并重载</button>
+    </div>
+  </div>
+</div>
+
+<div id="logMask">
+  <div id="logDialog">
+    <div class="log-head">
+      <h3>运行日志</h3>
+      <div class="log-tabs">
+        <button id="btnLogTabDesktop" class="on">桌面端日志</button>
+        <button id="btnLogTabPhone">手机端日志</button>
+      </div>
+    </div>
+    <div class="log-toolbar">
+      <select id="logPhoneSelect" style="display:none"></select>
+      <input type="text" id="logFilterInput" autocomplete="off" spellcheck="false" placeholder="按关键词筛选日志行…">
+      <button id="btnLogRefresh">刷新</button>
+      <button id="btnLogPullPhone" style="display:none">请求手机上传</button>
+    </div>
+    <div id="logMeta">加载中…</div>
+    <pre id="logContent"></pre>
+    <div class="actions">
+      <div class="actions-group">
+        <button id="btnLogClearPhone" style="display:none">清空手机日志</button>
+      </div>
+      <div class="actions-group">
+        <button id="btnLogCopy">复制</button>
+        <button id="btnLogExport" class="primary">导出 .log</button>
+        <button id="btnLogClose">关闭</button>
+      </div>
     </div>
   </div>
 </div>

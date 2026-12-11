@@ -55,7 +55,11 @@ object LauncherBackend {
     const val DEFAULT_WEB_PORT = 8788
 
     /** 起服务；失败抛异常，调用方负责展示。 */
-    fun start(log: (String) -> Unit, settings: LauncherSettings = LauncherSettings()): LauncherServices {
+    fun start(
+        log: (String) -> Unit,
+        settings: LauncherSettings = LauncherSettings(),
+        onRequestPhoneLogs: (() -> Boolean)? = null,
+    ): LauncherServices {
         val home = resolveHome()
         val frontendDir = File(home, "editor/frontend")
 
@@ -91,7 +95,11 @@ object LauncherBackend {
         val token = LocalToken.random()
         val apiServer = EditorApiServer(
             port = apiPort,
-            handler = EditorApiHandler(dataDir, resolveAmap),
+            handler = EditorApiHandler(
+                dataDir = dataDir,
+                amapResolver = resolveAmap,
+                onRequestPhoneLogs = onRequestPhoneLogs,
+            ),
             token = token,
         )
         var webServer: HttpServer? = null
