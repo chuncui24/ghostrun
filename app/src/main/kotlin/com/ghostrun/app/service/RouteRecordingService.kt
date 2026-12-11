@@ -29,10 +29,13 @@ import com.ghostrun.app.R
 import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.location.TestProviderManager
+import com.ghostrun.app.xposed.XposedManager
 import com.ghostrun.core.route.RecordedLocationSample
 import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.TrackRecorder
 import com.ghostrun.core.route.TrackRecorderState
+import com.ghostrun.core.sim.SimStateProtocol
+import com.ghostrun.core.sim.SimStateSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
@@ -229,11 +232,13 @@ class RouteRecordingService : Service() {
                 .apply()
         } catch (_: Throwable) {
         }
+        val emptyEncoded = SimStateProtocol.encode(SimStateSnapshot())
+        XposedManager.writeRemoteSimState(emptyEncoded)
         try {
             android.provider.Settings.Global.putString(
                 contentResolver,
-                "ghostrun_sim_state",
-                "0,0,0,0,0,SMART_PROTECT,STANDARD",
+                SimStateProtocol.GLOBAL_KEY,
+                emptyEncoded,
             )
         } catch (_: Throwable) {
         }

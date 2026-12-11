@@ -71,8 +71,11 @@ android {
     // signingConfigs 必须在 buildTypes 之前声明，否则 buildTypes 里引用不到。
     // 注意：AGP 9 已自动创建 debug 签名配置，这里用别的名字覆盖它。
     // 签名：keystore 不再入库（2026-12-10 开源准备）。凭证来源优先级（前者覆盖后者）：
-    //   1. local.properties 的 KEYSTORE_FILE / KEYSTORE_PASSWORD / KEY_ALIAS（本机开发，永不入库）
-    //   2. 默认自用值（仅本机历史遗留，最后兜底）
+    //   1. 环境变量 KEYSTORE_FILE / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD（CI 优先）
+    //   2. Gradle 属性（-P）
+    //   3. local.properties（本机开发，永不入库）
+    //   4. keystore/ghostrun.properties（本机可选，不再入库）
+    //   5. 默认自用值（仅本机历史遗留，最后兜底）
     // 找不到 keystore 时不配置签名 → 该变体产出 unsigned 包，便于 fork / CI 无凭证也能编译。
     val signingKeystore = rootProject.file(
         propOr("KEYSTORE_FILE", "keystore/ghostrun.jks"),
@@ -84,7 +87,7 @@ android {
                 storeFile = signingKeystore
                 storePassword = propOr("KEYSTORE_PASSWORD", "ghostrun")
                 keyAlias = propOr("KEY_ALIAS", "ghostrun")
-                keyPassword = propOr("KEYSTORE_PASSWORD", "ghostrun")
+                keyPassword = propOr("KEY_PASSWORD", propOr("KEYSTORE_PASSWORD", "ghostrun"))
                 // 只把「口令还是默认弱口令 ghostrun」当风险；alias 叫 ghostrun 是正常命名，不告警。
                 if (storePassword == "ghostrun") {
                     logger.warn(
@@ -206,12 +209,16 @@ dependencies {
 
 /**
  * 按优先级读一个构建属性：
- *   1. local.properties（推荐：fork / 本机都用自己的）
- *   2. keystore/ghostrun.properties（本机可选，不再入库；存在才读）
- *   3. fallback
+ *   1. 环境变量（CI 优先，避免把密钥写进 local.properties）
+ *   2. Gradle 属性（-P）
+ *   3. local.properties（本机开发推荐）
+ *   4. keystore/ghostrun.properties（本机可选，不再入库；存在才读）
+ *   5. fallback
  */
 fun propOr(key: String, fallback: String): String =
-    localProperty(key).ifEmpty { keystoreProperty(key) }.ifEmpty { fallback }
+    providers.environmentVariable(key).orNull?.takeIf { it.isNotEmpty() }
+        ?: providers.gradleProperty(key).orNull?.takeIf { it.isNotEmpty() }
+        ?: localProperty(key).ifEmpty { keystoreProperty(key) }.ifEmpty { fallback }
 
 /** 从 keystore/ghostrun.properties 读一个键，读不到返回空串。 */
 fun keystoreProperty(key: String): String {

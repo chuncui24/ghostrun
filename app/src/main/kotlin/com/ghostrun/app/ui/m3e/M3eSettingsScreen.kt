@@ -1193,16 +1193,6 @@ private fun M3eAboutSection(onOpenDoc: (String) -> Unit) {
         )
         M3eDivider()
         M3eRow(
-            title = "MiSans 字体",
-            subtitle = "界面字体由小米 MiSans 提供（免费商用授权）",
-            icon = Icons.Filled.TextFields,
-            onClick = {
-                uriHandler.openUri("https://hyperos.mi.com/font-download/MiSans%E5%AD%97%E4%BD%93%E7%9F%A5%E8%AF%86%E4%BA%A7%E6%9D%83%E8%AE%B8%E5%8F%AF%E5%8D%8F%E8%AE%AE.pdf")
-            },
-            trailing = { M3eRowEndText("小米") },
-        )
-        M3eDivider()
-        M3eRow(
             title = "LSPosed 框架",
             subtitle = "运行环境注入所依赖的开源框架",
             icon = Icons.Filled.Extension,

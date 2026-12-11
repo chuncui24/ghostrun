@@ -17,25 +17,52 @@ import java.nio.charset.StandardCharsets
 object StaticSite {
 
     fun serve(exchange: HttpExchange, dir: File, cfg: AmapWebConfig, runtimeConfig: File? = null) {
-        var path = exchange.requestURI.path
-        if (path == "/" || path.isEmpty()) path = "/index.html"
-        if (path.contains("..")) {
-            exchange.sendResponseHeaders(400, -1)
-            exchange.close()
+        if (!LoopbackHttpGuard.isAllowedHost(exchange.requestHeaders.getFirst("Host"))) {
+            sendText(exchange, 403, "403 Forbidden")
             return
         }
 
-        val f = if (path == "/config.js" && runtimeConfig != null && runtimeConfig.isFile) {
+        exchange.responseHeaders.add("X-Content-Type-Options", "nosniff")
+        exchange.responseHeaders.add("X-Frame-Options", "DENY")
+        exchange.responseHeaders.add("Referrer-Policy", "no-referrer")
+
+        var path = exchange.requestURI.path ?: "/"
+        if (path == "/" || path.isEmpty()) path = "/index.html"
+        if (path.contains("..") || path.contains('\\')) {
+            sendText(exchange, 400, "400 Bad Request")
+            return
+        }
+
+        val isRuntimeConfig = path == "/config.js"
+        if (isRuntimeConfig) {
+            val fetchSite = exchange.requestHeaders.getFirst("Sec-Fetch-Site")?.trim()
+            if (fetchSite != null && !fetchSite.equals("same-origin", ignoreCase = true)) {
+                sendText(exchange, 403, "403 Forbidden")
+                return
+            }
+            val referer = exchange.requestHeaders.getFirst("Referer")?.trim()
+            if (!LoopbackHttpGuard.isSameOriginOrLoopbackReferer(referer)) {
+                sendText(exchange, 403, "403 Forbidden")
+                return
+            }
+            exchange.responseHeaders.add("Cache-Control", "no-store")
+            exchange.responseHeaders.add("Cross-Origin-Resource-Policy", "same-origin")
+        }
+
+        val f = if (isRuntimeConfig && runtimeConfig != null && runtimeConfig.isFile) {
             runtimeConfig
         } else {
-            File(dir, path.trimStart('/'))
+            val candidate = File(dir, path.trimStart('/'))
+            val canonicalRoot = dir.canonicalFile.toPath()
+            val canonicalFile = runCatching { candidate.canonicalFile.toPath() }.getOrNull()
+            if (canonicalFile == null || !canonicalFile.startsWith(canonicalRoot)) {
+                sendText(exchange, 403, "403 Forbidden")
+                return
+            }
+            candidate
         }
         if (!f.exists() || !f.isFile) {
-            val body = "404 Not Found: $path".toByteArray()
-            exchange.responseHeaders.add("Content-Type", "text/plain; charset=utf-8")
-            exchange.sendResponseHeaders(404, body.size.toLong())
-            exchange.responseBody.use { it.write(body) }
-            exchange.close()
+            sendText(exchange, 404, "404 Not Found")
             return
         }
 
@@ -51,6 +78,14 @@ object StaticSite {
         exchange.responseHeaders.add("Content-Type", contentType(f.name))
         exchange.sendResponseHeaders(200, bytes.size.toLong())
         exchange.responseBody.use { it.write(bytes) }
+        exchange.close()
+    }
+
+    private fun sendText(exchange: HttpExchange, status: Int, text: String) {
+        val body = text.toByteArray(StandardCharsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "text/plain; charset=utf-8")
+        exchange.sendResponseHeaders(status, body.size.toLong())
+        exchange.responseBody.use { it.write(body) }
         exchange.close()
     }
 

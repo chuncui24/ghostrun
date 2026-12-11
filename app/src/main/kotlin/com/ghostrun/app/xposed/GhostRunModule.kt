@@ -53,6 +53,9 @@ class GhostRunModule : XposedModule() {
         if (packageName in effectiveTargets) {
             hookTargetPackage = packageName
             Log.i(TAG, "Target package ready, installing sensor, wifi & Health Connect hooks: $packageName")
+            SensorHub.attachRemotePreferences(
+                runCatching { getRemotePreferences(SimStateProtocol.REMOTE_PREFS_GROUP) }.getOrNull(),
+            )
             installAllHooks()
             // 立即唤醒 SensorHub 工作线程以尽早打通跨进程 IPC 链路
             SensorHub.startWorkerIfNeeded()
@@ -102,6 +105,9 @@ class GhostRunModule : XposedModule() {
         val packageName = SensorHub.packageFromSavedState(param.savedInstanceState)
         if (packageName != null) {
             hookTargetPackage = packageName
+            SensorHub.attachRemotePreferences(
+                runCatching { getRemotePreferences(SimStateProtocol.REMOTE_PREFS_GROUP) }.getOrNull(),
+            )
             installAllHooks()
         }
         SensorHub.restoreAfterHotReload(param.savedInstanceState, startWorker = true)
@@ -530,7 +536,12 @@ internal object SensorHub {
     @Volatile private var workerStarted = false
     @Volatile private var workerStopRequested = false
     @Volatile private var workerThread: Thread? = null
+    @Volatile private var remotePrefs: android.content.SharedPreferences? = null
     private var lastSyncTime = 0L
+
+    fun attachRemotePreferences(prefs: android.content.SharedPreferences?) {
+        if (prefs != null) remotePrefs = prefs
+    }
     /** 状态串多久没更新就认为 GhostRun 已经不在了（15s 容忍一次写入抖动）。 */
     private const val STALE_STATE_MS = 15_000L
     private var lastStaleWarnAt = 0L
@@ -848,10 +859,25 @@ internal object SensorHub {
         val context = getApplicationContext() ?: return
 
         // 1. 首选通道：StepProvider ContentProvider —— 直接读 GhostRun 的 prefs，实时且
-        //    不依赖 WRITE_SECURE_SETTINGS。即使全局串因缺权限而冻结，也能拿到正确步频。
+        //    不依赖 WRITE_SECURE_SETTINGS。
         try {
             val uri = Uri.parse("content://com.ghostrun.app.step_provider")
             val bundle = context.contentResolver.call(uri, "get_sim_state", null, null)
+            if (bundle != null && bundle.getBoolean(com.ghostrun.app.provider.StepProvider.KEY_DENIED, false)) {
+                // 用户已在作用域中显式取消授权：立即归零停止合成，禁止回退 RemotePreferences / Settings.Global。
+                applySyncedState(
+                    running = false,
+                    paused = false,
+                    steps = 0L,
+                    cadence = 172f,
+                    speed = 0f,
+                    heartRate = 0,
+                    hrStrategy = "SMART_PROTECT",
+                    hrProfile = "STANDARD",
+                    sourceLabel = "StepProvider(denied)",
+                )
+                return
+            }
             if (bundle != null && bundle.containsKey("running")) {
                 applySyncedState(
                     running = bundle.getBoolean("running", false),
@@ -878,10 +904,22 @@ internal object SensorHub {
                 return
             }
         } catch (_: Throwable) {
-            // GhostRun 进程被杀 / Provider 不可用，回退到 Settings.Global
+            // GhostRun 进程被杀 / Provider 不可用，继续尝试 RemotePreferences
         }
 
-        // 2. 备选通道：Settings.Global（需要 App 持有 WRITE_SECURE_SETTINGS；权限缺失时可能陈旧）
+        // 2. 次选通道：libxposed API 102 RemotePreferences（仅作用域内目标进程可读，不经过系统全局设置）
+        try {
+            val remoteStr = remotePrefs?.getString(SimStateProtocol.REMOTE_STATE_KEY, null)
+            val state = SimStateProtocol.decode(remoteStr)
+            if (state != null) {
+                applyDecodedState(state, sourceLabel = "RemotePreferences")
+                return
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "syncWithGhostRun RemotePreferences failed: " + t.message)
+        }
+
+        // 3. 过渡期兜底通道：Settings.Global（无 XposedService 绑定且 Provider 不可用时启用）
         try {
             val stateStr = android.provider.Settings.Global.getString(
                 context.contentResolver,
@@ -889,41 +927,48 @@ internal object SensorHub {
             )
             val state = SimStateProtocol.decode(stateStr)
             if (state != null) {
-                // 过期判定：GhostRun 被杀后 Settings.Global 里的串会冻结在最后一帧，
-                // 不做这个判定就会一直「幽灵模拟」。0 = 旧版无时间戳，维持旧行为。
-                val ageMs = if (state.updatedAtMs > 0L) {
-                    System.currentTimeMillis() - state.updatedAtMs
-                } else 0L
-                val fresh = ageMs <= STALE_STATE_MS
-                if (!fresh && System.currentTimeMillis() - lastStaleWarnAt > 10_000L) {
-                    lastStaleWarnAt = System.currentTimeMillis()
-                    Log.w(TAG, "ghostrun_sim_state 已过期 ${ageMs}ms，按停止处理")
-                }
-                applySyncedState(
-                    running = state.running && fresh,
-                    paused = state.paused && fresh,
-                    steps = state.steps,
-                    cadence = state.cadenceSpm.toFloat(),
-                    speed = state.speedMps.toFloat(),
-                    heartRate = state.heartRateBpm,
-                    hrStrategy = state.heartRateStrategy,
-                    hrProfile = state.heartRateProfile,
-                    sourceLabel = "Settings.Global",
-                    wifiBlock = null,
-                    bearing = state.bearingDeg.toFloat(),
-                    satellites = state.satellites,
-                    signalQuality = state.signalQuality,
-                    hdop = state.hdop.toFloat(),
-                    accuracy = state.accuracyMeters.toFloat(),
-                    fixed = state.fixed && fresh,
-                    latBits = state.latBits,
-                    lngBits = state.lngBits,
-                    altitude = state.altitudeMeters.toFloat(),
-                )
+                applyDecodedState(state, sourceLabel = "Settings.Global")
             }
         } catch (t: Throwable) {
             Log.w(TAG, "syncWithGhostRun fallback Settings.Global failed: " + t.message)
         }
+    }
+
+    private fun applyDecodedState(
+        state: com.ghostrun.core.sim.SimStateSnapshot,
+        sourceLabel: String,
+    ) {
+        // 过期判定：GhostRun 被杀后持久化通道里的串会冻结在最后一帧，
+        // 不做这个判定就会一直「幽灵模拟」。0 = 旧版无时间戳，维持旧行为。
+        val ageMs = if (state.updatedAtMs > 0L) {
+            System.currentTimeMillis() - state.updatedAtMs
+        } else 0L
+        val fresh = ageMs <= STALE_STATE_MS
+        if (!fresh && System.currentTimeMillis() - lastStaleWarnAt > 10_000L) {
+            lastStaleWarnAt = System.currentTimeMillis()
+            Log.w(TAG, "$sourceLabel sim_state 已过期 ${ageMs}ms，按停止处理")
+        }
+        applySyncedState(
+            running = state.running && fresh,
+            paused = state.paused && fresh,
+            steps = state.steps,
+            cadence = state.cadenceSpm.toFloat(),
+            speed = state.speedMps.toFloat(),
+            heartRate = state.heartRateBpm,
+            hrStrategy = state.heartRateStrategy,
+            hrProfile = state.heartRateProfile,
+            sourceLabel = sourceLabel,
+            wifiBlock = null,
+            bearing = state.bearingDeg.toFloat(),
+            satellites = state.satellites,
+            signalQuality = state.signalQuality,
+            hdop = state.hdop.toFloat(),
+            accuracy = state.accuracyMeters.toFloat(),
+            fixed = state.fixed && fresh,
+            latBits = state.latBits,
+            lngBits = state.lngBits,
+            altitude = state.altitudeMeters.toFloat(),
+        )
     }
 
     private fun applySyncedState(

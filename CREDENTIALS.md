@@ -16,10 +16,11 @@
 | `KEYSTORE_FILE` | 否 | 签名 keystore 路径 | 相对仓库根或绝对路径；不填用 `keystore/ghostrun.jks` |
 | `KEYSTORE_PASSWORD` | 否 | 签名 keystore 口令 | 不填时回退到默认自用值（见 `local.properties.example`） |
 | `KEY_ALIAS` | 否 | 签名 key 别名 | 同上 |
+| `KEY_PASSWORD` | 否 | 签名 key 口令 | 留空时回退到 `KEYSTORE_PASSWORD` |
 
 API Key 留空时项目照样能编译、单测照样能跑，只是地图相关功能不可用。
 
-桌面端的高德 Key 读取顺序：启动器设置 → `local.properties`。设置文件在 Windows `%APPDATA%\GhostRun\launcher.properties`、
+桌面端的高德 Key 读取顺序：启动器设置 → `local.properties`（仅本机开发）。正式发布的桌面端包**不再打包 `local.properties` 与开发测试轨迹**，用户可在首次启动引导或启动器设置中自行填入高德 Key。设置文件在 Windows `%APPDATA%\GhostRun\launcher.properties`、
 Linux `$XDG_CONFIG_HOME/GhostRun/launcher.properties`（缺省 `~/.config/GhostRun`）。
 
 ## 2. 申请高德 Key（WebView / JS API）
@@ -56,7 +57,7 @@ keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
 
 ## 3.5 CI 发版签名（GitHub Secrets）
 
-正式签名的 keystore 不再入库，由仓库维护者在 Settings → Secrets 配置 4 项：
+正式签名的 keystore 不再入库，由仓库维护者在 Settings → Secrets 配置 4 项（CI 通过环境变量直接传给 Gradle，不再写入 `local.properties`）：
 
 | Secret | 值 |
 |---|---|

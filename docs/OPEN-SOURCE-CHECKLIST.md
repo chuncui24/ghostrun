@@ -37,7 +37,7 @@ keytool -genkeypair -v -keystore keystore/ghostrun.jks -alias ghostrun \
 
 ### 5. 转 public 后核对主分支保护
 
-- ruleset 生效（Require PR）；**勿勾 status checks**（PR/push 自动触发目前已暂停；恢复后纯文档 PR 会永远 pending）
+- ruleset 生效（Require PR）；若设置 required status checks，需注意 `android-build.yml` / `desktop-build.yml` 使用路径过滤（纯文档 PR 不会触发构建 check）
 - `README` / `AGENTS.md` §1 已恢复「keystore 绝不入库」措辞
 
 ---
@@ -73,9 +73,10 @@ keytool -genkeypair -v -keystore keystore/ghostrun.jks -alias ghostrun \
 ## 终检
 
 - [x] 工作树无 `keystore/` 跟踪文件；`.gitignore` 红线已恢复
-- [x] 新签名 key 已生成（口令不入库）—— 已配 GitHub Secrets（`KEYSTORE_B64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`）；CI 自动触发 2026-12 暂停中，2027-01 恢复后才生效
-- [ ] 高德 Web Key / securityJsCode 已轮换
+- [x] 新签名 key 已生成（口令不入库）—— 已配 GitHub Secrets（`KEYSTORE_B64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`），通过环境变量传入（不再写入 `local.properties`）
+- [x] 打包与发布安全门禁：桌面端与 CI 已拦截 `local.properties`、`*.jks`、开发轨迹与 `config.js`
+- [ ] 高德 Web Key / securityJsCode 已轮换（高德控制台重建并更新仓库 Secrets）
 - [x] README 已加「官方包唯一来源 + 早期签名已停用」声明
 - [ ] 转 public 后主分支保护已核对
 - [ ] （可选）历史重写：**本次不执行**，理由如上
-- [ ] 2027-01 恢复 `android-build.yml` / `desktop-build.yml` 的 PR/push 自动触发（否则新签名 key 闲置）
+- [x] `android-build.yml` / `desktop-build.yml` 的 PR/push 自动触发与单测门禁已恢复

@@ -27,6 +27,7 @@ import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.util.WifiRootController
+import com.ghostrun.app.xposed.XposedManager
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import androidx.core.content.ContextCompat
@@ -91,6 +92,8 @@ class MockLocationService : Service() {
     private var lastTickAt = 0L
     /** Settings.Global 跨进程串的写入节流。 */
     private var lastGlobalWriteAt = 0L
+    /** 记录本次进程是否曾向 Settings.Global 写入过非空模拟态，便于切换至 RemotePreferences 时清残留。 */
+    private var wroteGlobalState = false
     /** Android 16+ 实况通知（Live Updates）是否可用：系统支持且用户没关。 */
     private var liveUpdateSupported = false
     /** 实况通知进度刷新节流，避免 1Hz 通知刷新把 SystemUI 打满。 */
@@ -585,14 +588,8 @@ class MockLocationService : Service() {
                 .putBoolean(KEY_RUNNING, false)
                 .putBoolean(KEY_PAUSED, false)
                 .apply()
-            try {
-                android.provider.Settings.Global.putString(
-                    contentResolver,
-                    SimStateProtocol.GLOBAL_KEY,
-                    SimStateProtocol.encode(SimStateSnapshot()),
-                )
-            } catch (_: Throwable) {
-            }
+            publishCrossProcessState(SimStateSnapshot(), force = true)
+            clearLegacyGlobalState()
         } else {
             lastGlobalWriteAt = 0L
             saveProgress()
@@ -920,13 +917,29 @@ class MockLocationService : Service() {
                 .apply()
         }
 
-        // 发布跨进程状态串供 LSPosed 模块读取。需要 WRITE_SECURE_SETTINGS；
-        // 无权限时跳过并只警告一次（模块另有 StepProvider 通道兜底，不会因此失效）。
-        //
-        // 这是走 ContentResolver → system_server 的系统级写，1Hz 太密；
-        // 步数/心率对目标 App 来说 2s 一次足够（SensorHub 另有 500ms 的 StepProvider 通道）。
+        publishCrossProcessState(currentSimState(), force = (lastGlobalWriteAt == 0L))
+    }
+
+    /**
+     * 向目标进程同步模拟状态：
+     * 1. 优先写入 libxposed API 102 RemotePreferences（仅授权作用域可见，不暴露给系统其它应用）；
+     * 2. 若本次通过 RemotePreferences 写成功且此前曾写过 Settings.Global，立即清除全局串残留；
+     * 3. 仅当 XposedService 尚未绑定时，才按节流与 WRITE_SECURE_SETTINGS 回退写 Settings.Global（过渡期兜底）。
+     */
+    private fun publishCrossProcessState(snapshot: SimStateSnapshot, force: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastGlobalWriteAt < GLOBAL_WRITE_INTERVAL_MS) return
+        if (!force && lastGlobalWriteAt != 0L && now - lastGlobalWriteAt < REMOTE_WRITE_INTERVAL_MS) return
+
+        val encoded = SimStateProtocol.encode(snapshot)
+        if (XposedManager.writeRemoteSimState(encoded)) {
+            lastGlobalWriteAt = now
+            if (wroteGlobalState) {
+                clearLegacyGlobalState()
+            }
+            return
+        }
+
+        if (!force && lastGlobalWriteAt != 0L && now - lastGlobalWriteAt < GLOBAL_WRITE_INTERVAL_MS) return
         if (checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
@@ -935,14 +948,32 @@ class MockLocationService : Service() {
                 android.provider.Settings.Global.putString(
                     contentResolver,
                     SimStateProtocol.GLOBAL_KEY,
-                    SimStateProtocol.encode(currentSimState()),
+                    encoded,
                 )
+                wroteGlobalState = snapshot.running || snapshot.paused || snapshot.latBits != 0L || snapshot.lngBits != 0L
             } catch (t: Throwable) {
                 android.util.Log.w(TAG, "write ghostrun_sim_state failed", t)
             }
         } else if (!warnedNoSecureSettings) {
             warnedNoSecureSettings = true
             android.util.Log.w(TAG, "skip ghostrun_sim_state: WRITE_SECURE_SETTINGS not granted")
+        }
+    }
+
+    private fun clearLegacyGlobalState() {
+        wroteGlobalState = false
+        if (checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            android.provider.Settings.Global.putString(
+                contentResolver,
+                SimStateProtocol.GLOBAL_KEY,
+                SimStateProtocol.encode(SimStateSnapshot()),
+            )
+        } catch (_: Throwable) {
         }
     }
 
@@ -1272,6 +1303,8 @@ class MockLocationService : Service() {
 
         /** 进度落盘间隔：2s 足够，1Hz 只会白白增加磁盘写。 */
         private const val SAVE_INTERVAL_MS = 2_000L
+        /** RemotePreferences 跨进程写入间隔。 */
+        private const val REMOTE_WRITE_INTERVAL_MS = 500L
         /** Settings.Global 跨进程串的写入间隔（system_server IPC）。 */
         private const val GLOBAL_WRITE_INTERVAL_MS = 2_000L
         /** 真实 dt 的夹取范围：防止息屏/卡顿后一帧跑出几十秒。 */

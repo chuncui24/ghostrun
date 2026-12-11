@@ -272,7 +272,7 @@ Linux 上的命令都要加 `-Dorg.gradle.java.home="$JAVA_HOME"`（原因见「
 
 ### 已知限制：jpackage 不能在非 ASCII 路径下打包
 
-本工作区路径含中文「折腾」。jpackage 在非 ASCII 路径下会报「目标目录不可写」。`packageEditor` / `packageEditorLinux` 都会**提前检测并给出明确报错**。
+若工作区路径含非 ASCII 字符（如中文目录名），jpackage 会报「目标目录不可写」。`packageEditor` / `packageEditorLinux` 都会**提前检测并给出明确报错**。
 解决办法：在纯 ASCII 路径的检出或 CI runner 上打包，或用 `-Dghostrun.jpackage.dest=<ASCII 目录>` 指定输出目录，例如：
 
 ```bat
@@ -285,8 +285,9 @@ build.cmd :editor:packageEditor -Dghostrun.jpackage.dest=D:\build\ghostrun-edito
 
 Linux 的 jpackage 不能跨平台打包，必须在 Linux 上执行；运行依赖 `libgl1`、`libx11-6`、`libxext6`、`libxrender1`、`fontconfig` 与 `xdg-utils`。
 
-> 打包时会把 `editor/frontend`、`editor/data`、`local.properties`（若存在）一并打进 app-image 的 `app` 目录，
+> 打包时仅把干净的 `editor/frontend`（排除运行期 `config.js`）打进 app-image 的 `app` 目录，
 > 并通过 `--java-options -Dghostrun.home=$APPDIR` 让启动器在打包后仍能定位资源。
+> `local.properties`、签名文件与开发者测试轨迹不会进入发布包，用户可在首次启动引导或设置页填入高德 Key。
 
 ### 编辑器：导出 JSON 与逐点编辑（PR #14）
 
@@ -328,3 +329,14 @@ tar -czf GhostRunEditor-linux-x64.tar.gz -C editor/build/jpackage GhostRunEditor
 开发态可以不起 GUI，直接 `./gradlew :editor:runHttp -Dorg.gradle.java.home="$JAVA_HOME"`（浏览器访问 127.0.0.1:8788）。
 
 jpackage 不能跨平台打包：Linux 包只能在 Linux 上打，Windows 包只能在 Windows 上打。Android 端打包不限平台（`./gradlew :app:assembleRelease`）。
+
+### Windows 下 `.gradle` 为目录联接（Junction）导致 `Unresolved reference 'plugins'`
+
+若在本机将 `%USERPROFILE%\.gradle` 设为 NTFS 目录联接（Junction，例如指向 `D:\DevCache\gradle`），Gradle 9.3.1 内置 Kotlin 脚本编译器可能无法索引经过 Junction 解析后的 classpath 与 Version Catalog 访问器，进而在首次编译 `build.gradle.kts` 时报 `Unresolved reference 'plugins'` / `'libs'`。
+
+解决办法：执行 Gradle 前显式将 `GRADLE_USER_HOME` 设为目标**真实路径**（不要经过 Junction）：
+
+```bat
+set GRADLE_USER_HOME=D:\DevCache\gradle
+gradlew.bat check --console=plain
+```

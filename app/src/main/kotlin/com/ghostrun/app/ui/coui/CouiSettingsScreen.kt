@@ -1131,22 +1131,6 @@ private fun CouiAboutSection(onOpenDoc: (String) -> Unit) {
             summary = { CouiText(text = "GPL-3.0", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
             trailing = { CouiChevron() },
         )
-        Divider(startIndent = CouiPageDefaults.iconSize + CouiPageDefaults.rowPadding + CouiPageDefaults.iconSpacing)
-        Item(
-            icon = { CouiIcon(Icons.Filled.TextFields) },
-            onClick = {
-                uriHandler.openUri("https://hyperos.mi.com/font-download/MiSans%E5%AD%97%E4%BD%93%E7%9F%A5%E8%AF%86%E4%BA%A7%E6%9D%83%E8%AE%B8%E5%8F%AF%E5%8D%8F%E8%AE%AE.pdf")
-            },
-            title = { CouiText(text = "MiSans 字体", kind = CouiTextKind.ItemTitle) },
-            summary = {
-                CouiText(
-                    text = "界面字体由小米 MiSans 提供（免费商用授权）",
-                    kind = CouiTextKind.ItemSummary,
-                    color = CouiTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            trailing = { CouiChevron() },
-        )
     }
 
     Group(title = "法律信息") {

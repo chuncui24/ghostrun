@@ -123,7 +123,7 @@ configurations.named("runtimeClasspath") {
 // 默认 app-image：editor/build/jpackage/GhostRunEditor/（内含 GhostRunEditor.exe，绿色免安装）。
 // 传 -Pghostrun.jpackage.type=exe 出安装包（需要 WiX 3 的 candle/light 在 PATH 里，
 //   可用 -Pghostrun.jpackage.wix=<WiX bin 目录> 指定）。
-// 已知限制：jpackage 在非 ASCII 路径（本工作区含「折腾」）下报「目标目录不可写」，
+// 已知限制：jpackage 在非 ASCII 路径（如含中文目录名）下报「目标目录不可写」，
 //   此类环境请设 -Dghostrun.jpackage.dest=<ASCII 目录>，或在纯 ASCII 路径的检出/CI 上打包。
 // ---- jpackage 用哪份 JDK（issue #107） ----
 // jpackage 用它自己那份 JDK 生成 runtime：直接取 System.getProperty("java.home") 时，
@@ -258,19 +258,78 @@ val jlinkEditorRuntime by tasks.registering(Exec::class) {
 
 
 /**
- * 把 local.properties 拷进 app-image 之前先摘掉签名项。
- *
- * 以前是原样 `copyTo`，产物 `app/local.properties` 里带着 KEYSTORE_PASSWORD：
- * 把绿色包发给别人就等于交出签名口令。这里只滤掉签名相关键，
- * 高德 Key、sdk.dir 等编译/运行要用的配置保留。
+ * 准备桌面端打包的干净输入目录：
+ * 只拷贝 `editor/frontend`（排除运行期生成的 `config.js`），并清理残留 `editor/` 与 `local.properties`。
+ * 严禁把 `local.properties`、签名文件或开发者测试轨迹（`editor/data`）打进发布包；
+ * 高德 Web Key 由用户在首次启动引导或设置页填入。
  */
-fun copySafeLocalProperties(src: File, dst: File) {
-    val secretKeys = setOf("KEYSTORE_FILE", "KEYSTORE_PASSWORD", "KEY_PASSWORD", "KEY_ALIAS")
-    dst.parentFile?.mkdirs()
-    val safe = src.readLines(Charsets.UTF_8)
-        .filterNot { line -> line.substringBefore('=', "").trim() in secretKeys }
-        .joinToString("\n")
-    dst.writeText(safe, Charsets.UTF_8)
+fun prepareCleanEditorAssets(projectRoot: File, libDir: File) {
+    val editorLibDir = File(libDir, "editor")
+    editorLibDir.deleteRecursively()
+    File(libDir, "local.properties").delete()
+
+    val frontendSrc = File(projectRoot, "editor/frontend")
+    val frontendDst = File(editorLibDir, "frontend")
+    if (frontendSrc.isDirectory) {
+        frontendSrc.walkTopDown().forEach { srcFile ->
+            val rel = srcFile.relativeTo(frontendSrc).path.replace('\\', '/')
+            if (rel == "config.js") return@forEach
+            val dstFile = File(frontendDst, rel)
+            if (srcFile.isDirectory) {
+                dstFile.mkdirs()
+            } else {
+                dstFile.parentFile?.mkdirs()
+                srcFile.copyTo(dstFile, overwrite = true)
+            }
+        }
+    }
+}
+
+/**
+ * 打包产物敏感文件门禁：在 `--input` 准备后及 app-image 产出后校验，
+ * 一旦发现 local.properties、keystore、amap/launcher.properties、
+ * 运行期 config.js、开发者测试轨迹或明文凭证赋值，立即阻断打包。
+ */
+fun verifyNoSensitiveFiles(dir: File) {
+    if (!dir.exists()) return
+    val forbiddenNames = setOf(
+        "local.properties",
+        "local.properties.bak",
+        "keystore.properties",
+        "ghostrun.properties",
+        "amap.properties",
+        "launcher.properties",
+    )
+    val forbiddenExts = setOf("jks", "keystore", "p12", "pepk", "pem", "pfx", "key")
+    val credentialPattern = Regex(
+        "(?m)^\\s*(KEYSTORE_PASSWORD|KEY_PASSWORD|AMAP_WEB_KEY|AMAP_WEB_SECURITY_CODE)\\s*=\\s*\\S+",
+    )
+    val violations = mutableListOf<String>()
+
+    dir.walkTopDown().filter { it.isFile }.forEach { f ->
+        val rel = f.relativeTo(dir).path.replace('\\', '/')
+        val nameLower = f.name.lowercase()
+        val extLower = f.extension.lowercase()
+        when {
+            nameLower in forbiddenNames -> violations += "forbidden file: $rel"
+            extLower in forbiddenExts -> violations += "forbidden keystore/cert: $rel"
+            rel.endsWith("editor/frontend/config.js") -> violations += "forbidden runtime config: $rel"
+            rel.endsWith("editor/data/config.js") -> violations += "forbidden runtime config: $rel"
+            rel.contains("editor/data/tracks/") -> violations += "forbidden dev track data: $rel"
+            extLower in setOf("properties", "js", "json", "txt") && f.length() <= 1024 * 1024 -> {
+                val text = runCatching { f.readText(Charsets.UTF_8) }.getOrNull()
+                if (text != null && credentialPattern.containsMatchIn(text)) {
+                    violations += "forbidden credential assignment in: $rel"
+                }
+            }
+        }
+    }
+
+    if (violations.isNotEmpty()) {
+        throw GradleException(
+            "打包产物包含禁止分发的敏感文件或测试数据：\n" + violations.joinToString("\n") { "  - $it" },
+        )
+    }
 }
 
 val packageEditor by tasks.registering(Exec::class) {
@@ -315,15 +374,9 @@ val packageEditor by tasks.registering(Exec::class) {
         if (!iconFile.isFile) {
             throw GradleException("缺少应用图标：" + iconFile.absolutePath)
         }
-        // 准备 --input 目录：把前端/数据/本地配置拷进 installDist 的 lib（jpackage 会整包收进 app 目录）
-        fun copyDir(src: File, dst: File) {
-            if (!src.exists()) return
-            src.copyRecursively(dst, overwrite = true)
-        }
-        copyDir(File(rootProject.projectDir, "editor/frontend"), File(libDir, "editor/frontend"))
-        copyDir(File(rootProject.projectDir, "editor/data"), File(libDir, "editor/data"))
-        val lp = File(rootProject.projectDir, "local.properties")
-        if (lp.exists()) copySafeLocalProperties(lp, File(libDir, "local.properties"))
+        // 准备 --input 目录：只拷贝干净的前端资源（排除运行期 config.js），并检查输入门禁
+        prepareCleanEditorAssets(rootProject.projectDir, libDir)
+        verifyNoSensitiveFiles(libDir)
         // 生成安装器资源目录（仅安装包需要）
         if (installer && wixResourceSrc.isDirectory) {
             wixResourceOut.deleteRecursively()
@@ -395,6 +448,7 @@ val packageEditor by tasks.registering(Exec::class) {
             }
         } else {
             verifyPackagedRuntime(File(destRoot, appName), jpackageHome)
+            verifyNoSensitiveFiles(File(destRoot, appName))
         }
         artifacts.forEach { println("产物: " + it.absolutePath) }
     }
@@ -433,14 +487,8 @@ val packageEditorLinux by tasks.registering(Exec::class) {
         if (!iconFile.isFile) {
             throw GradleException("缺少 Linux 应用图标：${iconFile.absolutePath}（Linux jpackage 只接受 PNG）")
         }
-        fun copyDir(src: File, dst: File) {
-            if (!src.exists()) return
-            src.copyRecursively(dst, overwrite = true)
-        }
-        copyDir(File(rootProject.projectDir, "editor/frontend"), File(libDir, "editor/frontend"))
-        copyDir(File(rootProject.projectDir, "editor/data"), File(libDir, "editor/data"))
-        val lp = File(rootProject.projectDir, "local.properties")
-        if (lp.exists()) copySafeLocalProperties(lp, File(libDir, "local.properties"))
+        prepareCleanEditorAssets(rootProject.projectDir, libDir)
+        verifyNoSensitiveFiles(libDir)
         // jpackage 要求 --dest 不存在或为空
         destRoot.deleteRecursively()
         destRoot.mkdirs()
@@ -466,6 +514,7 @@ val packageEditorLinux by tasks.registering(Exec::class) {
         val launcher = File(destRoot, "$appName/bin/$appName")
         if (!launcher.isFile) throw GradleException("Linux app-image 未生成启动器：${launcher.absolutePath}")
         verifyPackagedRuntime(File(destRoot, appName), jpackageHome)
+        verifyNoSensitiveFiles(File(destRoot, appName))
         println("产物: ${destRoot.absolutePath}")
         println("启动器: ${launcher.absolutePath}")
     }
@@ -489,6 +538,7 @@ val manualTest by tasks.registering(JavaExec::class) {
     args(
         "com.ghostrun.editor.map.WebMercatorTest",
         "com.ghostrun.editor.server.EditorApiHandlerTest",
+        "com.ghostrun.editor.server.EditorSecurityTest",
         "com.ghostrun.editor.backup.EditorBackupStoreTest",
         "com.ghostrun.editor.sync.SyncPairingTest",
         "com.ghostrun.editor.sync.SyncServerTest",

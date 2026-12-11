@@ -9,6 +9,9 @@ package com.ghostrun.core.sim
  *
  * 兼容性：前 7 个字段与旧版（steps,cadence,speed,running,hr,strategy,profile）保持一致，
  * 新字段只能追加在尾部；旧串解码时缺失字段全部回默认值，不会崩。
+ *
+ * 传输优先级：主通道为 `StepProvider` + `libxposed` API 102 `XposedService.getRemotePreferences()` /
+ * `XposedInterface.getRemotePreferences()`；`Settings.Global` 仅在无 `XposedService` 绑定时作过渡期降级兜底。
  */
 data class SimStateSnapshot(
     val steps: Long = 0L,
@@ -48,8 +51,12 @@ data class SimStateSnapshot(
 
 object SimStateProtocol {
 
-    /** Settings.Global 里的键名；Service 写、LSPosed 模块读，改一处必须同步。 */
+    /** Settings.Global 里的键名；仅作无 XposedService 绑定时的过渡期降级兜底。 */
     const val GLOBAL_KEY = "ghostrun_sim_state"
+
+    /** libxposed API 102 RemotePreferences 分组与键名（仅作用域内目标进程可读）。 */
+    const val REMOTE_PREFS_GROUP = "sim_state"
+    const val REMOTE_STATE_KEY = "snapshot"
 
     /** 旧版字段数（steps..hrProfile）。 */
     const val LEGACY_FIELD_COUNT = 7
@@ -85,8 +92,8 @@ object SimStateProtocol {
         if (parts.size < LEGACY_FIELD_COUNT) return null
 
         val steps = parts.getOrNull(0)?.toLongOrNull() ?: return null
-        val cadence = parts.getOrNull(1)?.toDoubleOrNull() ?: return null
-        val speed = parts.getOrNull(2)?.toDoubleOrNull() ?: return null
+        val cadence = parts.getOrNull(1)?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        val speed = parts.getOrNull(2)?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
         val running = parts.getOrNull(3) == "1"
         val heartRate = parts.getOrNull(4)?.toIntOrNull() ?: 0
 
@@ -103,10 +110,10 @@ object SimStateProtocol {
             signalQuality = parts.getOrNull(9)?.toIntOrNull() ?: 0,
             latBits = parts.getOrNull(10)?.toLongOrNull() ?: 0L,
             lngBits = parts.getOrNull(11)?.toLongOrNull() ?: 0L,
-            altitudeMeters = parts.getOrNull(12)?.toDoubleOrNull() ?: 0.0,
-            bearingDeg = parts.getOrNull(13)?.toDoubleOrNull() ?: 0.0,
-            hdop = parts.getOrNull(14)?.toDoubleOrNull() ?: 0.0,
-            accuracyMeters = parts.getOrNull(15)?.toDoubleOrNull() ?: 0.0,
+            altitudeMeters = parts.getOrNull(12)?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0,
+            bearingDeg = parts.getOrNull(13)?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0,
+            hdop = parts.getOrNull(14)?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0,
+            accuracyMeters = parts.getOrNull(15)?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0,
             fixed = parts.getOrNull(16) == "1",
             updatedAtMs = parts.getOrNull(17)?.toLongOrNull() ?: 0L,
         )

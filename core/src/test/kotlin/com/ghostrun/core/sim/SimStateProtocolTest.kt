@@ -64,4 +64,19 @@ class SimStateProtocolTest {
         assertEquals("1", parts[3])
         assertEquals(18, parts.size, "旧版 7 字段前缀 + 扩展字段（含 updatedAtMs）")
     }
+
+    @Test
+    fun `non-finite floating fields are rejected or sanitized`() {
+        assertNull(SimStateProtocol.decode("10,NaN,2.5,1,150,SMART_PROTECT,STANDARD"))
+        assertNull(SimStateProtocol.decode("10,170.0,Infinity,1,150,SMART_PROTECT,STANDARD"))
+
+        val badOptional = "10,170.0,2.5,1,150,SMART_PROTECT,STANDARD,0,8,2,0,0,NaN,Infinity,-Infinity,NaN,1,100"
+        val decoded = SimStateProtocol.decode(badOptional)!!
+        assertEquals(0.0, decoded.altitudeMeters, 1e-9)
+        assertEquals(0.0, decoded.bearingDeg, 1e-9)
+        assertEquals(0.0, decoded.hdop, 1e-9)
+        assertEquals(0.0, decoded.accuracyMeters, 1e-9)
+        assertTrue(SimStateProtocol.REMOTE_PREFS_GROUP.isNotBlank())
+        assertTrue(SimStateProtocol.REMOTE_STATE_KEY.isNotBlank())
+    }
 }

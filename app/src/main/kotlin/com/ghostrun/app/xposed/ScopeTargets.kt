@@ -35,6 +35,37 @@ object ScopeTargets {
     }
 
     /**
+     * 校验调用方是否有权读取实时模拟状态（`METHOD_GET_SIM_STATE`）。
+     *
+     * 仅允许本应用自身及当前已授权生效的 `effectiveTargets`；
+     * 不再无条件放行未授权的预设包名。
+     */
+    fun isCallerAllowedForSimState(
+        caller: String?,
+        selfPackage: String,
+        effectiveTargets: Set<String>,
+    ): Boolean {
+        if (caller.isNullOrBlank()) return false
+        return caller == selfPackage || caller in effectiveTargets
+    }
+
+    /**
+     * 校验调用方是否有权查询作用域列表（`METHOD_GET_SCOPE_TARGETS`）。
+     *
+     * 对已取消勾选的预设包名，仅允许其收到空列表（以区分「已显式关闭」与「Provider 不可用」），
+     * 不向其返回其它生效包名。
+     */
+    fun isCallerAllowedForScopeQuery(
+        caller: String?,
+        selfPackage: String,
+        effectiveTargets: Set<String>,
+        presetTargets: Set<String> = PresetTargets.PRESET_TARGETS.toSet(),
+    ): Boolean {
+        if (caller.isNullOrBlank()) return false
+        return caller == selfPackage || caller in effectiveTargets || caller in presetTargets
+    }
+
+    /**
      * 包名格式是否合法（`a.b.c` 形式，至少两段）。
      *
      * 按 Android 的包名规则校验：每段必须以字母开头，后续只能是字母 / 数字 / 下划线；
