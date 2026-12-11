@@ -18,7 +18,7 @@ Windows（PowerShell）：
 ```powershell
 cd <仓库根目录>
 
-.\build.cmd check          # 编译 + 全部测试（core 22 个测试类 + editor 14 个单测）
+.\build.cmd check          # 编译 + 全部测试（数量以源码为准，见「模块结构」）
 .\build.cmd runHttp        # 启动编辑器（本地 HTTP 服务，浏览器访问 127.0.0.1:8788）
 \build.cmd :editor:runLauncher   # 启动通用启动器（起服务 + 自动打开系统浏览器）
 \build.cmd :editor:packageEditor # 用 jpackage 打包 Windows app-image（见下方「编辑器启动器与打包」）
@@ -157,14 +157,14 @@ Android 地图已迁移为 WebView + JS API，**不再使用 Android 平台 Key*
 
 | 模块 | 类型 | 职责 | 测试 |
 |---|---|---|---|
-| `core` | 纯 JVM Kotlin | 几何、坐标转换、路线（`Track` / `TrackLibrary` / 录制 / 校验）、模拟引擎（含 LINKED 真实步频联动）、心率模型、JSON 编解码、GPX / TCX 导入 | **22 个测试类** |
-| `editor` | JVM | 路线编辑器 HTTP 后端 + Compose Desktop 启动器（API + 静态前端，用系统浏览器访问） | 14（2 个测试类） |
+| `core` | 纯 JVM Kotlin | 几何、坐标转换、路线（`Track` / `TrackLibrary` / 录制 / 校验）、模拟引擎（含 LINKED 真实步频联动）、心率模型、JSON 编解码、GPX / TCX 导入 | 以源码为准 |
+| `editor` | JVM | 路线编辑器 HTTP 后端 + Compose Desktop 启动器（API + 静态前端，用系统浏览器访问） | 以源码为准 |
 | `app` | Android | Miuix + MD3E + COUI 三套主题（`app/src/main/.../ui/{miuix,m3e,coui}`）+ Compose + WebView 高德 JS API + 模拟定位 / 录制前台服务 + LSPosed 模块 | 0（依赖真机） |
 
 `core` 是各端共享的：Android 和 Windows / Linux 桌面用同一套轨迹/坐标/模拟逻辑，避免格式漂移。
 
-> 测试数量以源码为准：`core/src/test` 当前 **22 个测试类**、`editor/src/test` 当前 **2 个测试类（14 个用例）**；
-> 历史交接文档里出现过的 112 / 121 / 143 / 170 / 186 / 191 / 218 / 256 / 9 都是各轮次当时的数字，已过时。
+> 测试数量唯一真源是源码，不要抄历史数字。核对命令：`grep -rc "@Test" core/src/test editor/src/test | awk -F: '{s+=$2} END {print s}'`。
+> 新测试类须手动登记到 `core/build.gradle.kts` / `editor/build.gradle.kts` 的 `manualTest args(...)`，否则不跑也不报错。历史交接文档里的 112 / 121 / 143 / 170 / 186 / 191 / 218 / 256 / 9 / 22 / 14 均为各轮次当时的数字，已过时。
 
 ## UI 主题与构建变体（2026-12-06 起）
 

@@ -18,20 +18,20 @@ Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本
 | Workflow | 触发路径 | 跑什么 |
 |---|---|---|
 | `build-all.yml` | 手动 `Run workflow`（一键三端） | 并行调用下面两个 workflow；产物保留 1 天，仅用于验证 |
-| `android-build.yml` | `app/**`、`keystore/**`、Android 相关 Gradle 配置；也可手动 | `:core:manualTest` + `:app:assembleRelease` |
-| `desktop-build.yml` | `editor/**`、桌面相关 Gradle 配置；也可手动 | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor`（Windows x64 / ARM64，ARM64 加 `-Pghostrun.editorOnly=true`） |
-| 两者都触发 | `core/**`、`gradle/**`、根 `build.gradle.kts` / `settings.gradle.kts` / `gradle.properties` | 因为各端共用这些 |
+| `android-build.yml` | **仅手动 / `build-all` 调用**（PR/push 自动触发已暂停，原路径规则见 git 历史） | `:core:manualTest` + `:app:assembleRelease` |
+| `desktop-build.yml` | **仅手动 / `build-all` 调用**（同上） | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor`（Windows x64 / ARM64，ARM64 加 `-Pghostrun.editorOnly=true`） |
+| 原路径过滤（暂停中） | `core/**`、`gradle/**`、根 `build.gradle.kts` / `settings.gradle.kts` / `gradle.properties` | 恢复自动触发后各端都跑，因为共用这些 |
 
-只改 Android 不会跑桌面端打包，只改桌面端不会跑 APK；改 `core` 时各端都跑，这是正确的——共享代码本来就会同时影响各端。
+**自动触发恢复后**：只改 Android 不会跑桌面端打包，只改桌面端不会跑 APK；改 `core` 时各端都跑——共享代码本来就会同时影响各端。目前自动触发暂停（计划 2027-01 恢复），两者都只由手动 / `build-all` 调用。
 
-想一次性拿齐 APK + Windows 桌面（x64 / ARM64），不用分别点两个 workflow：Actions → `Build All (三端)` → `Run workflow`，选分支后只点一次；`android` 与 `desktop` 两个 job 并行，`desktop` 里再并行 Windows x64 / Windows ARM64 两个 job；同一次 run 的 Artifacts 里同时有 APK、Windows x64 zip、Windows ARM64 zip。Linux 桌面包本地 `make editor-linux` 构建，不进 CI（省配额）。它只在手动触发时运行，PR 仍是按路径过滤，不会额外烧 CI 额度。构建工作流只在手动 / 被 `build-all` 调用时上传 artifact，PR 检查不上传。
+想一次性拿齐 APK + Windows 桌面（x64 / ARM64），不用分别点两个 workflow：Actions → `Build All (三端)` → `Run workflow`，选分支后只点一次；`android` 与 `desktop` 两个 job 并行，`desktop` 里再并行 Windows x64 / Windows ARM64 两个 job；同一次 run 的 Artifacts 里同时有 APK、Windows x64 zip、Windows ARM64 zip。Linux 桌面包本地 `make editor-linux` 构建，不进 CI（省配额）。它只在手动触发时运行；目前 PR 不触发任何编译 workflow（自动触发暂停），自然不会额外烧 CI 额度，也不存在 PR artifact 上传。
 
-> 如果仓库以后开了 required status checks：路径过滤会把没跑的那个 check 留在 “Expected”，PR 会卡住。个人项目建议别设 required；要设就加一个永远成功的 gate job 作为唯一 required check。
+> 目前 PR 不触发编译，开 required status checks 会让 PR 永远 pending；个人项目建议别设。若将来恢复自动触发并要设 required：路径过滤会把没跑的那个 check 留在 “Expected”，需加一个永远成功的 gate job 作为唯一 required check。
 
 ## 二、发版前的一次性配置
 
 1. 仓库 Settings → Actions → General：确认 Actions 允许运行；Workflow permissions 选 **Read and write**（`auto-release` 要推 tag、dispatch release workflow；`release` 要建 Release，并把 README 版本号回写推到 `main`）。
-2. Secrets 里配好三个高德 Key：`AMAP_KEY`、`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`。不配也能构建，只是地图不可用。
+2. Secrets 里配好两个高德 Web Key：`AMAP_WEB_KEY`、`AMAP_WEB_SECURITY_CODE`。`AMAP_KEY` 为历史遗留（原生 SDK 已移除，代码不读），留空即可。不配也能构建，只是地图不可用。
 3. Android 签名（2026-12-10 起 keystore 不再入库）：正式签名由 4 个 Secret 提供，仅 `release.yml`（tag 发版）使用：
    - `KEYSTORE_B64`：`base64 -w0 keystore/ghostrun.jks` 的结果
    - `KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`

@@ -21,6 +21,7 @@ captures/
 .gradle-home/
 .agents/
 .ssh443-kit/
+.ghcache/
 .tmp/
 
 # ---- 本机私有：Obsidian vault 位置（docs/tools/find-vault.mjs 读取，见 AGENTS.md §7）----

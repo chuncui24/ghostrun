@@ -24,10 +24,10 @@ git pull --rebase             # 开工前同步，减少冲突
 
 | 规则 | 说明 |
 |---|---|
-| **`local.properties` 绝不提交** | 里面有 `sdk.dir` 和高德三个 Key（`AMAP_KEY` / `AMAP_WEB_KEY` / `AMAP_WEB_SECURITY_CODE`）。已在 `.gitignore` 里，**不要**用 `git add -f` 加回来 |
+| **`local.properties` 绝不提交** | 里面有 `sdk.dir` 和高德 Web Key（`AMAP_WEB_KEY` / `AMAP_WEB_SECURITY_CODE` 等）；历史遗留的 `AMAP_KEY` 代码已不读。已在 `.gitignore` 里，**不要**用 `git add -f` 加回来 |
 | **`keystore/`、`*.jks` 绝不提交** | 签名私钥 + 口令。口令从 `local.properties` 的 `KEYSTORE_PASSWORD` / `KEY_ALIAS` 读，**不要**把口令写回 `app/build.gradle.kts`。私有阶段的临时例外已于 2026-12-10 撤销（原 `keystore/ghostrun.jks` 已从工作树移除），详见 [docs/OPEN-SOURCE-CHECKLIST.md](./docs/OPEN-SOURCE-CHECKLIST.md)。**fork 者自备 keystore**，用本机 `local.properties` 指向即可。 |
 | **不要把 Key 写进代码/资源/文档** | 正确做法是运行时从 `local.properties` 读（`AmapWebConfig`、`app/build.gradle.kts` 的 `localProperty()` 是现成例子）。`local.properties.example` 只能有**空值**和申请步骤 |
-| **新协作人用自己的 Key** | 高德 Key 绑包名 `com.ghostrun.app` + SHA1，别人的 Key 在你机器上不生效。申请步骤见 `CREDENTIALS.md` |
+| **新协作人用自己的 Key** | 地图走 WebView JS API，Key 绑控制台域名白名单 + 配额，不绑包名 + SHA1；每人用自己的 Key。申请步骤见 `CREDENTIALS.md` |
 | **`_upstream/`、`build/`、`_asar-header.json`、`_mcp-readme.md` 不入库** | 上游参考克隆（45MB）和构建产物。需要上游源码时按 `README.md` 致谢里的地址自行 clone |
 | **不要用 GitHub API 手工推文件** | 那样会绕过 `.gitignore`。只允许 `git push`（详见 §4） |
 
@@ -195,11 +195,11 @@ build.cmd runHttp       :: 启动编辑器（本地 HTTP，浏览器访问 127.0
 > 等价于 `build.cmd check` 的单测（`:core:manualTest :editor:manualTest`）+ `:app:assembleRelease`。
 > CI **不经过 `build.cmd`**，直接用 `./gradlew`，且必须用 `-Dorg.gradle.java.home="$JAVA_HOME"`
 > 覆盖 `gradle.properties` 里钉死的 Windows JDK 路径。CI 出的是 arm64-v8a Release APK
-> （R8 + 资源收缩，与正式发版同一条链路）且 `AMAP_KEY` 为空，
-> 地图不可用（只为验证编译/签名/可安装）。桌面端另由 `.github/workflows/desktop-build.yml`
+> （R8 + 资源收缩，与正式发版同一条链路）；高德 Web Key 从 Secrets 注入，
+> 未配置时地图不可用（只为验证编译/签名/可安装）。桌面端另由 `.github/workflows/desktop-build.yml`
 > 在 `windows-latest` / `windows-11-arm` 上分别出 Windows x64、Windows ARM64 编辑器包（Linux 桌面版本地 `make editor-linux`，CI 不再出）。
 > 想一次拿齐 APK + Windows 桌面（x64/ARM64）：Actions → `Build All (三端)` → `Run workflow`，它用 `workflow_call` 调上面两个
-> workflow，三个 job 并行，产物保留 1 天；PR 仍按路径过滤，不会额外跑。
+> workflow，三个 job 并行，产物保留 1 天；**2026-12 起 PR / push 自动触发已暂停（额度用尽），目前只手动 / `Build All` 调用，原路径过滤规则见 git 历史；计划 2027-01 恢复（新签名 key 已配 Secrets）。**
 
 ### 4.2 构建失败排查顺序（别乱试）
 

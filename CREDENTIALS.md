@@ -13,6 +13,7 @@
 | `AMAP_WEB_KEY_ANDROID` | 否 | Android WebView 专用（优先） | 不想和桌面共用配额时单独申请 |
 | `AMAP_WEB_SECURITY_CODE_ANDROID` | 否 | Android 专用安全密钥 | 与 `AMAP_WEB_KEY_ANDROID` 配套 |
 | `AMAP_WEB_SERVICE_KEY` | 否 | 无地图页时的 REST 地理编码 | 「Web服务」类型 Key，和 JS API Key 不同 |
+| `KEYSTORE_FILE` | 否 | 签名 keystore 路径 | 相对仓库根或绝对路径；不填用 `keystore/ghostrun.jks` |
 | `KEYSTORE_PASSWORD` | 否 | 签名 keystore 口令 | 不填时回退到默认自用值（见 `local.properties.example`） |
 | `KEY_ALIAS` | 否 | 签名 key 别名 | 同上 |
 
@@ -33,23 +34,25 @@ Android 地图已不再使用「Android 平台 Key」，不需要绑定包名 + 
 
 ## 3. 签名与 SHA1
 
-默认签名文件路径 `keystore/ghostrun.jks`（debug 与 release 共用），由 `app/build.gradle.kts` 里名为 `ghost` 的 `signingConfig` 引用。
+签名 keystore **不随仓库分发**，fork 者必须自备。默认路径 `keystore/ghostrun.jks`（debug 与 release 共用），
+由 `app/build.gradle.kts` 里名为 `ghost` 的 `signingConfig` 引用；找不到 keystore 时该变体产出 **unsigned 包**
+（能编译、不能用于发版），不会回退到任何仓库内置签名。
 
-> ⚠️ **私有阶段临时约定**：本仓库目前为私有库，`keystore/ghostrun.jks` 与 `keystore/ghostrun.properties`
-> **已随仓库带**（见 `.gitignore` 白名单），所以 clone 后**无需自己生成**就能构建。开源前必须删除并重写历史，
-> 见 [docs/OPEN-SOURCE-CHECKLIST.md](./docs/OPEN-SOURCE-CHECKLIST.md)。
+> [!IMPORTANT]
+> 早期开发阶段的 `ghostrun.jks` 曾进过 git 历史，已视为失效并停用；转公开后请用**新生成的 key** 发版。
+> 详见 [docs/OPEN-SOURCE-CHECKLIST.md](./docs/OPEN-SOURCE-CHECKLIST.md)（本次不重写历史，理由是包只从本仓库 Release 分发）。
 
-若不是用仓库自带的 keystore，自己生成一个放回 `keystore/ghostrun.jks`：
+自己生成一把：
 
 ```bash
 keytool -genkeypair -v -keystore keystore/ghostrun.jks -alias ghostrun \
-  -keyalg RSA -keysize 2048 -validity 10000
+  -keyalg RSA -keysize 4096 -validity 10000
 keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
 ```
 
-把输出的 SHA1 填到仍需要 Android 平台 Key 的服务里；只跑 WebView 地图不需要这一步。
-同时把 `KEYSTORE_PASSWORD` / `KEY_ALIAS` 写进 `local.properties`。
-想用别的文件/别名，改 `app/build.gradle.kts` 中 `storeFile` / `keyAlias` 的默认值即可。
+本项目地图走 WebView JS API，**不需要绑包名 + SHA1 的 Android 平台 Key**；上面输出的 SHA1 只在其他仍要求 SHA1 的服务里用。
+把 `KEYSTORE_PASSWORD` / `KEY_ALIAS`（可选 `KEYSTORE_FILE` 指定别的路径）写进 `local.properties`；口令留空时回退默认值 `ghostrun`，
+仅本机开发用，发版务必自备强口令。注意：找不到 keystore 时不会“回退默认签名”，而是 unsigned。
 
 ## 3.5 CI 发版签名（GitHub Secrets）
 
@@ -62,7 +65,7 @@ keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
 | `KEY_ALIAS` | key 别名 |
 | `KEY_PASSWORD` | key 口令 |
 
-- 只有 `release.yml`（tag 发版）需要它们；PR / main push 的 CI 没有 Secret 时产出 unsigned 包，属正常。
+- 只有 `release.yml`（tag 发版）需要它们，且缺 `KEYSTORE_B64` 直接 fail；其他 workflow 手动跑且没有 Secret 时产出 unsigned 包，属正常（目前 PR / push 不触发 CI）。
 - **Secret 不在 git 里**：git 中只有 `${{ secrets.KEYSTORE_B64 }}` 这样的引用，密文存 GitHub 服务器侧，无法读回明文，fork 也不会带过去。
 
 ## 4. 给协作的人
@@ -70,7 +73,7 @@ keytool -list -v -keystore keystore/ghostrun.jks -alias ghostrun | grep SHA1
 - 私有仓库：在 GitHub 仓库 Settings → Collaborators 邀请对方，对方用 `gh auth login` 或 PAT clone。
 - 每个人的 `local.properties` 各自填写，**不要**提交任何人的 Key。
 - 桌面端的配置 / 数据目录：Windows `%APPDATA%\GhostRun` + `%LOCALAPPDATA%\GhostRun\data`；Linux `$XDG_CONFIG_HOME/GhostRun` + `$XDG_DATA_HOME/GhostRun/data`。
-- 如果需要免 Key 直接跑的安装包，另外单独发 APK（不要放进仓库：APK 里会烧进构建者的 Web Key / securityJsCode）。
+- Key 由用户在 App 内导入（运行时存本地），不烧进 APK；不要把本地构建产物或含 Key 的 `local.properties` 放进仓库。桌面 app-image 发布前也要剔除自带的 `local.properties`。
 
 ## 5. 如果 Key / keystore 泄漏了
 

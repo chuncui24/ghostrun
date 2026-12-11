@@ -17,7 +17,8 @@
 #   3) Release APK 只打 arm64-v8a（-Pghostrun.abi=arm64-v8a）。
 #   4) 不走 build.cmd（Windows 入口，内含本机 JDK / SDK 路径），直接用 ./gradlew，
 #      并用 -Dorg.gradle.java.home 覆盖 gradle.properties 里钉死的 Windows JDK。
-#   5) 签名 keystore 随仓库带，CI 无需 secret；AMAP_KEY 来自 Secrets。
+#   5) 签名 keystore 不入库；正式签名由 release.yml 从 Secrets(KEYSTORE_B64 等) 还原，
+#      手动构建无 Secret 时产出 unsigned 包。高德 Web Key 来自 Secrets，AMAP_KEY 为历史遗留。
 name: Android Build
 
 on:
