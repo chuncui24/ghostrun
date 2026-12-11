@@ -351,14 +351,16 @@ private fun CouiPairingSection(onLibraryChanged: () -> Unit) {
         if (state.paired) {
             Group {
                 Item(
-                    title = { CouiText(text = "已配对", kind = CouiTextKind.ItemTitle) },
+                    onClick = { gate.test() },
+                    title = { CouiText(text = state.pairedStatusTitle, kind = CouiTextKind.ItemTitle) },
                     summary = {
                         CouiText(
-                            text = state.pairedSummary,
+                            text = state.pairedStatusSummary,
                             kind = CouiTextKind.ItemSummary,
                             color = CouiTheme.colorScheme.onSurfaceVariant,
                         )
                     },
+                    trailing = { CouiChevron() },
                 )
                 Divider()
                 Item(

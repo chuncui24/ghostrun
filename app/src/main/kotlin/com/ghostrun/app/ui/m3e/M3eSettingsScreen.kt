@@ -880,7 +880,11 @@ private fun M3ePairingSection(onLibraryChanged: () -> Unit) {
         if (state.paired) {
             M3eSegmentedGroup {
                 M3eSegment(index = 0, count = 5) {
-                    M3eRow(title = "已配对", subtitle = state.pairedSummary)
+                    M3eRow(
+                        title = state.pairedStatusTitle,
+                        subtitle = state.pairedStatusSummary,
+                        onClick = { gate.test() },
+                    )
                 }
                 M3eSegment(index = 1, count = 5) {
                     M3eRow(
