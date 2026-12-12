@@ -184,4 +184,11 @@ test('site integrity: public assets, dist build, zero CDNs, and pages workflow',
   const workflow = fs.readFileSync(workflowPath, 'utf8');
   assert.ok(workflow.includes('actions/deploy-pages@'), 'pages.yml missing deploy-pages');
   assert.ok(workflow.includes('path: site/dist'), 'pages.yml must upload site/dist');
+
+  // Version display checks
+  assert.equal(FALLBACK_RELEASE.version, '0.7.0');
+  const navbarSrc = fs.readFileSync(path.join(SITE_DIR, 'src', 'components', 'Navbar.tsx'), 'utf8');
+  assert.ok(!navbarSrc.includes('versionTag'), 'Navbar must not display versionTag');
+  const downloadHubSrc = fs.readFileSync(path.join(SITE_DIR, 'src', 'components', 'DownloadHub.tsx'), 'utf8');
+  assert.ok(!downloadHubSrc.includes('{release.tag}'), 'DownloadHub must not display release.tag badge');
 });

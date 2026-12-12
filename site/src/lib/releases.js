@@ -6,11 +6,11 @@ export const REPO_OWNER = 'chuncui24';
 export const REPO_NAME = 'ghostrun';
 export const RELEASES_API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
 export const RELEASES_PAGE_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
-const CACHE_KEY = 'ghostrun-release-cache-v1';
+const CACHE_KEY = 'ghostrun-release-cache-v2';
 
 export const FALLBACK_RELEASE = Object.freeze({
-  tag: 'v0.6.16',
-  version: '0.6.16',
+  tag: 'v0.7.0',
+  version: '0.7.0',
   publishedAt: null,
   htmlUrl: RELEASES_PAGE_URL,
   assets: Object.freeze({

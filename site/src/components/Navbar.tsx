@@ -1,18 +1,16 @@
 import { useState } from 'react';
 import { ArrowUpRight, Menu, Moon, Sun, X } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { t } from '@/lib/i18n.js';
 
 interface NavbarProps {
   lang: 'zh' | 'en';
   isDark: boolean;
-  versionTag: string;
   onToggleLang: () => void;
   onToggleTheme: () => void;
 }
 
-export function Navbar({ lang, isDark, versionTag, onToggleLang, onToggleTheme }: NavbarProps) {
+export function Navbar({ lang, isDark, onToggleLang, onToggleTheme }: NavbarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
 
   const navItems = [
@@ -37,9 +35,6 @@ export function Navbar({ lang, isDark, versionTag, onToggleLang, onToggleTheme }
             className="rounded-md border border-border"
           />
           <span className="text-sm font-bold tracking-tight">GhostRun</span>
-          <Badge variant="outline" className="tabular hidden font-mono text-[11px] sm:inline-flex">
-            {versionTag}
-          </Badge>
         </a>
 
         <nav className="hidden items-center gap-1 lg:flex" aria-label={t(lang, 'navAria')}>

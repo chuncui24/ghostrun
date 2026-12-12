@@ -36,8 +36,6 @@ export function App() {
     return typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
 
-  const [versionTag, setVersionTag] = useState('v0.6.16');
-
   useEffect(() => {
     document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
     document.title = t(lang, 'pageTitle');
@@ -81,7 +79,6 @@ export function App() {
       <Navbar
         lang={lang}
         isDark={isDark}
-        versionTag={versionTag}
         onToggleLang={() => setLang((prev) => (prev === 'zh' ? 'en' : 'zh'))}
         onToggleTheme={toggleTheme}
       />
@@ -91,7 +88,7 @@ export function App() {
         <PhysiologyWorkbench lang={lang} />
         <CapabilitiesGrid lang={lang} />
         <SkinsAndPipeline lang={lang} />
-        <DownloadHub lang={lang} onVersionResolved={setVersionTag} />
+        <DownloadHub lang={lang} />
         <SetupAndFaq lang={lang} />
       </main>
 
