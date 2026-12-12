@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <script>
+    try {
+      const saved = localStorage.getItem('ghostrun-theme');
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const isDark = saved === 'dark' || (saved !== 'light' && prefersDark);
+      if (saved === 'light' || saved === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+        document.documentElement.dataset.theme = saved;
+      }
+      document.documentElement.classList.toggle('dark', isDark);
+    } catch {}
+  </script>
+  <title>GhostRun — 可编排的 Android 路线模拟工具 · 跨平台桌面路线编辑器</title>
+  <meta name="description" content="在高德底图上画好路线或导入 GPX / TCX，一键局域网同步到手机，按真实生理节律输出模拟定位、步频、心率与卫星信号。GPL-3.0 开源。" />
+  <meta property="og:title" content="GhostRun — 可编排的 Android 路线模拟工具" />
+  <meta property="og:description" content="高德路线编辑器 + Android 12+ 生理动力学模拟（步频 / 心率 / GNSS / 三套原生皮肤）。" />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+  <link rel="apple-touch-icon" href="./assets/ghostrun-icon.png" />
+</head>
+<body class="bg-background text-foreground antialiased selection:bg-accent/20">
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>
