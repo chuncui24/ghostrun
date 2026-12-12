@@ -2222,3 +2222,25 @@ issue #33：模拟页退出时弹窗选择是否杀掉 LSPosed 作用域进程�
 - 同一 Wi-Fi：电脑进入「手机连接」→ 手机填地址 + 码 → 「配对成功」，点「测试连接」返回电脑上的路线条数。
 - 输错 3 次：电脑端配对码自动失效，手机提示刷新配对码。
 - 离开电脑页面：端口关闭；再次进入生成新码，已配对设备的令牌仍有效（C2 会用到）。
+
+
+## 74. 开屏开场动画（移植自 SukiSU Nova，2026-12-12）
+
+- **两段式结构**：
+  1. **Android 12+ 系统 SplashScreen**（原生 `android:windowSplashScreen*` 属性 + `ic_launcher_splash` AVD，`600ms`）：图标主体按 Emphasized Decelerate 曲线（`M 0.0,0.0 C 0.05,0.7 0.1,1.0 1.0,1.0`）在 `480ms` 内从 `scale 0.78 → 1.0` 伴随轻微上浮（`translateY 1.125 → 0.0`）入场；浅色底 `#FFF7F7F7`，暗色底 `#FF000000`（分别在 `values/themes.xml` 与 `values-night/themes.xml`）。
+  2. **Compose 全屏开场覆盖层 `GhostSplashOverlay`**：
+     - 居中 `88dp` 圆角卡片（圆角 `24dp`、阴影 `12dp`、底色 `iconContainerColor`）内嵌 `76dp` 应用图标（圆角 `20dp`）；入场：`alpha 0 → 1`（`320ms` `FastOutSlowInEasing`）+ `scale 0.72 → 1.0`（`spring(dampingRatio = 0.75f, stiffness = 200f)`）。
+     - 主标题 `GhostRun`（`22sp` `SemiBold`，`letterSpacing = -0.3sp`）+ 副标题「虚拟定位与步频模拟」（`12sp` `Normal`，`55%` 透明度），`delay 180ms` 后 `400ms` 淡入。
+     - 底部标语「把跑步变成一段可编排的轨迹」（`11sp` `Normal`，`35%` 透明度），`delay 260ms` 后 `450ms` 淡入。
+     - 停留 `850ms` 后退场：`fadeOut(360ms)` + `scaleOut(targetScale = 1.05f, 360ms)`，结束后从组合树移除。
+- **三套皮肤配色对齐**：
+  - **Miuix**：`MiuixTheme.colorScheme.surface` / `surfaceContainer` / `onSurface`（随 `ThemeController` 响应浅/深/Monet/种子色）。
+  - **MD3E**：`MaterialTheme.colorScheme.background` / `surfaceContainer` / `onBackground`（随 `M3eTheme` 响应浅/深/AMOLED/Monet/种子色）。
+  - **COUI**：`CouiTheme.colorScheme.background` / `surface` / `onSurface`（随 `CouiTheme` 响应浅/深色）。
+- **§28 / §59 兼容性**：底层 OOBE / 主壳始终保持 100% 不透明，仅顶层 `GhostSplashOverlay` 单层退场，不会透出窗口黑底。
+- **触发与跳过规则**：
+  - 每次冷启动 / Activity 新建播放（含首次安装进入 OOBE 前）；
+  - 从实况/常驻通知点击直达模拟页（`EXTRA_OPEN_SIMULATE` 且非 OOBE）时自动跳过；播放中途收到通知意图也会立即收起；
+  - 屏幕旋转、配置变更、深浅色/皮肤切换、后台切回前台不重播（`rememberSaveable`）；不额外增加设置开关。
+- **涉及文件**：`res/interpolator/interpolator_splash_main.xml`、`res/animator/anim_splash_main.xml`、`res/drawable/ic_launcher_splash_vector.xml`、`res/drawable/ic_launcher_splash.xml`、`res/values/themes.xml`、`res/values-night/themes.xml`、`res/values/strings.xml`、`ui/splash/GhostSplashOverlay.kt`、`MainActivity.kt`、`ui/GhostRunRoot.kt`、`GhostSplashPolicyTest.kt`。
+- **验收口径**：`build.cmd check` 全绿；`build.cmd release-v8a` 构建成功且 `ic_launcher_splash` 未被 `shrinkResources` 误裁。

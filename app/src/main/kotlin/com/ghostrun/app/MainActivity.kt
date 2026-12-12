@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ghostrun.app.ui.GhostRunRoot
+import com.ghostrun.app.ui.splash.SplashLaunchPolicy
 
 /**
  * 主界面宿主 Activity。
@@ -57,7 +58,11 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // 冷启动就由通知点进来：把「打开模拟页」事件交给 ViewModel，交给主壳消费。
+        // 冷启动就由通知点进来：先判断是否跳过开屏动画（handleIntent 会清掉 extra，必须在之前读取）。
+        val skipSplashOnLaunch = SplashLaunchPolicy.shouldSkipOnCreate(
+            launchToSimulate = intent?.getBooleanExtra(EXTRA_OPEN_SIMULATE, false) == true,
+            showOobe = viewModel.uiState.value.showOobe,
+        )
         viewModel.handleIntent(intent)
 
         setContent {
@@ -81,6 +86,7 @@ class MainActivity : ComponentActivity() {
                 actions = viewModel,
                 onRequestPermission = ::requestPermissions,
                 onRequestMockPermission = ::openMockSettings,
+                skipSplashOnLaunch = skipSplashOnLaunch,
             )
         }
     }

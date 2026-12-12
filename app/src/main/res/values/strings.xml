@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">GhostRun</string>
+    <string name="splash_subtitle">虚拟定位与步频模拟</string>
+    <string name="splash_motto">把跑步变成一段可编排的轨迹</string>
 </resources>

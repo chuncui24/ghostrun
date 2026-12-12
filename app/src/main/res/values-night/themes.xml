@@ -6,7 +6,12 @@
       若暗色模式沿用它，Activity 重建 / 冷启动时会先画一帧浅色窗口再被 Compose 覆盖，
       表现为暗色模式下「闪一下白」。这里换成深色系的 NoActionBar 即可。
       注意：App 内的真实配色完全由 Compose 的 M3eTheme / MiuixTheme 决定，
-      这里不要加任何颜色覆盖项，否则会和 Compose 层的配色打架。
+      这里不要加任何颜色覆盖项，否则会和 Compose 层的配色打架；
+      windowSplashScreen* 只作用于 Compose 首帧前的系统启动窗。
     -->
-    <style name="Theme.GhostRun" parent="android:Theme.Material.NoActionBar" />
+    <style name="Theme.GhostRun" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowSplashScreenBackground">#FF000000</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_splash</item>
+        <item name="android:windowSplashScreenAnimationDuration">600</item>
+    </style>
 </resources>
