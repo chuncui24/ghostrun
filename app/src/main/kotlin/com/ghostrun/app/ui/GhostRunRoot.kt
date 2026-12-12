@@ -10,8 +10,16 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.ghostrun.app.MainUiActions
@@ -22,6 +30,7 @@ import com.ghostrun.app.ui.coui.CouiMainScreen as CouiMainScreen
 import com.ghostrun.app.ui.m3e.MainScreen as M3eMainScreen
 import com.ghostrun.app.ui.miuix.MainScreen as MiuixMainScreen
 import com.ghostrun.app.ui.oobe.OobeScreen
+import com.ghostrun.app.ui.splash.GhostSplashOverlay
 import com.ghostrun.app.ui.theme.GhostRunTheme
 
 /**
@@ -36,17 +45,27 @@ fun GhostRunRoot(
     actions: MainUiActions,
     onRequestPermission: () -> Unit,
     onRequestMockPermission: () -> Unit,
+    skipSplashOnLaunch: Boolean = false,
 ) {
     GhostRunTheme {
         // 状态栏/导航栏图标反色：App 一直是 edge-to-edge、系统栏透明，
         // 图标颜色只能由我们按主题显式指定；不指定时在浅色页面上会保持白色（实机反馈「状态栏反色有问题」）。
         // 用 themeMode 而不是 isSystemInDarkTheme 单独判断，是为了让「外观里强选浅色/深色」也立刻生效。
         SyncSystemBarIcons(themeMode = state.themeMode)
-        // OOBE 与主壳之间用「淡入 + 旧屏保持不透明」的转场：
-        // 两页都是不透明整屏，旧屏不能跟着 fadeOut——两页同时半透明时窗口黑底会透上来，
-        // 整屏先变暗再亮回来，实机观感就是「OOBE 背景会闪烁」。
-        // 旧屏只做 1px 位移（0px 会被 Compose 当成已完成提前移除，§37.9），新屏淡入压在上面。
-        AnimatedContent(
+
+        var splashDismissed by rememberSaveable { mutableStateOf(skipSplashOnLaunch) }
+        LaunchedEffect(state.openSimulateTick) {
+            if (state.openSimulateTick > 0) {
+                splashDismissed = true
+            }
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            // OOBE 与主壳之间用「淡入 + 旧屏保持不透明」的转场：
+            // 两页都是不透明整屏，旧屏不能跟着 fadeOut——两页同时半透明时窗口黑底会透上来，
+            // 整屏先变暗再亮回来，实机观感就是「OOBE 背景会闪烁」。
+            // 旧屏只做 1px 位移（0px 会被 Compose 当成已完成提前移除，§37.9），新屏淡入压在上面。
+            AnimatedContent(
             targetState = state.showOobe,
             transitionSpec = {
                 ContentTransform(
@@ -296,6 +315,20 @@ fun GhostRunRoot(
             )
                     }
                 }
+            }
+        }
+
+            if (!splashDismissed) {
+                GhostSplashOverlay(
+                    uiTheme = state.uiTheme,
+                    themeMode = state.themeMode,
+                    monetEnabled = state.monetEnabled,
+                    themeKeyColor = state.themeKeyColor,
+                    themePaletteStyle = state.themePaletteStyle,
+                    themeColorSpec = state.themeColorSpec,
+                    isReady = true,
+                    onFinished = { splashDismissed = true },
+                )
             }
         }
     }
