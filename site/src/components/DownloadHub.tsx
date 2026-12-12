@@ -29,10 +29,9 @@ interface ReleaseInfo {
 
 interface DownloadHubProps {
   lang: 'zh' | 'en';
-  onVersionResolved?: (tag: string) => void;
 }
 
-export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
+export function DownloadHub({ lang }: DownloadHubProps) {
   const [release, setRelease] = useState<ReleaseInfo>(FALLBACK_RELEASE as ReleaseInfo);
   const [platform, setPlatform] = useState('unknown');
   const [copied, setCopied] = useState(false);
@@ -57,12 +56,11 @@ export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
       if (!active) return;
       const typedLatest = latest as ReleaseInfo;
       setRelease(typedLatest);
-      onVersionResolved?.(typedLatest.tag);
     })();
     return () => {
       active = false;
     };
-  }, [onVersionResolved]);
+  }, []);
 
   const cards = [
     {
@@ -104,8 +102,7 @@ export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
 
         <Card className="mb-4 flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="font-mono text-xs text-muted-foreground">{t(lang, 'dlLatestLabel')}</span>
-            <Badge variant="telemetry" className="tabular font-mono">{release.tag}</Badge>
+            <span className="font-mono text-xs font-medium text-foreground">{t(lang, 'dlLatestLabel')}</span>
             {release.publishedAt && (
               <span className="tabular font-mono text-xs text-muted-foreground">
                 {release.publishedAt.slice(0, 10)}
@@ -149,7 +146,7 @@ export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
                   <a href={c.asset?.url ?? release.htmlUrl} target="_blank" rel="noopener noreferrer">
                     <span className="inline-flex items-center gap-1.5">
                       <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{c.btn}</span>
+                      <span>{c.asset ? c.btn : t(lang, 'dlAssetFallbackBtn')}</span>
                     </span>
                     {c.asset?.sizeText && <span className="tabular font-mono text-xs opacity-80">{c.asset.sizeText}</span>}
                   </a>
