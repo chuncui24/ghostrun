@@ -21,6 +21,6 @@ Provide an official, fast-loading product website hosted on GitHub Pages (`https
 
 ## Tech Stack & Design System
 
-- **Stack:** Vite 6 + React 19 + TypeScript + Tailwind CSS v4 + **shadcn/ui** (Radix UI primitives + CVA + Lucide Icons), strictly isolated inside `site/`.
+- **Stack:** Vite 6 + React 19 + TypeScript + Tailwind CSS v4 + **shadcn/ui** (Radix UI primitives + CVA + Lucide Icons) + **MiSans** (`misans` subsetted WOFF2 webfont bundled at build time, zero font binaries committed to Git), strictly isolated inside `site/`.
 - **Design System:** Developer-geek monochrome OKLCH Zinc/Obsidian theme with 1px hairline grids, monospace section indices (`01 //` – `07 //`), and surgical telemetry accents (`--telemetry`, `--signal`, `--caution`).
 - **Verification & CI:** `npm run typecheck`, `npm run build` (`base: './'` -> `site/dist/`), `node --test scripts/test-site.mjs`, and `.github/workflows/pages.yml` deploying `site/dist` via GitHub Actions Pages without triggering Android/Desktop CI.

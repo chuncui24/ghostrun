@@ -72,8 +72,8 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  --font-sans: "MiSans", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  --font-sans: "MiSans VF", "MiSans", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-mono: "MiSans VF", "MiSans", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
 }
 
 @layer base {
@@ -85,10 +85,15 @@
     overflow-x: clip;
     font-family: var(--font-sans);
   }
+  body, button, input, code, pre, kbd, samp {
+    font-family: var(--font-sans);
+  }
+  code, pre, kbd {
+    font-variant-numeric: tabular-nums;
+  }
   body {
     @apply bg-background text-foreground antialiased;
     overflow-x: clip;
-    font-family: var(--font-sans);
   }
 }
 

@@ -166,7 +166,7 @@ export const TRANSLATIONS = Object.freeze({
       'GhostRun 仅供合法合规的软件开发、调试、学习与研究使用。严禁用于任何作弊、绕过平台规则或其他违法违规用途；使用本软件产生的一切后果由使用者自行承担。',
     footerLicense: '基于 GPL-3.0 开源协议发布 · 重写自 Acooldog/fuckschoolrun → ZCShou/GoGoGo。',
     footerThirdParty:
-      '第三方组件保留各自许可：Miuix、COUI-Kit (MPL-2.0)、LSPosed、libxposed、高德地图 JS API。HyperOS、ColorOS、Material 3 与高德分别为各自权利人所有，本项目与之无隶属或背书关系。',
+      '第三方组件保留各自许可：Miuix、COUI-Kit (MPL-2.0)、LSPosed、libxposed、高德地图 JS API、MiSans 字体（小米）。HyperOS、ColorOS、Material 3 与高德分别为各自权利人所有，本项目与之无隶属或背书关系。',
     heroStatMinSdk: 'Android 12+ (API 31)',
     heroStatFormula: 'v = 步频/60 × 步幅',
     heroStatSkins: 'Miuix / MD3E / COUI',
@@ -370,7 +370,7 @@ export const TRANSLATIONS = Object.freeze({
       'GhostRun is provided strictly for lawful software development, debugging, learning, and research. Do not use it for cheating, bypassing platform rules, or any unlawful purpose; users assume all responsibility.',
     footerLicense: 'Licensed under GPL-3.0 · Rewritten from Acooldog/fuckschoolrun → ZCShou/GoGoGo.',
     footerThirdParty:
-      'Third-party components retain their respective licenses: Miuix, COUI-Kit (MPL-2.0), LSPosed, libxposed, and AMap JS API. HyperOS, ColorOS, Material 3, and AMap belong to their respective owners with no affiliation or endorsement.',
+      'Third-party components retain their respective licenses: Miuix, COUI-Kit (MPL-2.0), LSPosed, libxposed, AMap JS API, and MiSans font (Xiaomi). HyperOS, ColorOS, Material 3, and AMap belong to their respective owners with no affiliation or endorsement.',
     heroStatMinSdk: 'Android 12+ (API 31)',
     heroStatFormula: 'v = cadence/60 × stride',
     heroStatSkins: 'Miuix / MD3E / COUI',
