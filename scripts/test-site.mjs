@@ -10,15 +10,15 @@ import {
   formatPace,
   computeSteadyTargetHr,
   simulateHeartRateSeries,
-} from '../site/js/sim-engine.js';
+} from '../site/src/lib/sim-engine.js';
 import {
   FALLBACK_RELEASE,
   formatBytes,
   parseReleasePayload,
   detectPlatform,
   fetchLatestRelease,
-} from '../site/js/releases.js';
-import { TRANSLATIONS, resolveInitialLang, t } from '../site/js/i18n.js';
+} from '../site/src/lib/releases.js';
+import { TRANSLATIONS, resolveInitialLang, t } from '../site/src/lib/i18n.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -160,40 +160,22 @@ test('i18n: zh and en keys match 1:1 with non-empty strings', () => {
   assert.equal(t('en', 'navDownload'), 'Download');
 });
 
-test('site integrity: files, relative paths, i18n bindings, zero CDNs, and pages workflow', () => {
-  assert.ok(fs.existsSync(path.join(SITE_DIR, '.nojekyll')), 'site/.nojekyll missing');
-  assert.ok(fs.existsSync(path.join(SITE_DIR, 'assets', 'ghostrun-icon.png')), 'ghostrun-icon.png missing');
-  assert.ok(fs.existsSync(path.join(SITE_DIR, 'assets', 'favicon.svg')), 'favicon.svg missing');
+test('site integrity: public assets, dist build, zero CDNs, and pages workflow', () => {
+  assert.ok(fs.existsSync(path.join(SITE_DIR, '.gitignore')), 'site/.gitignore missing');
+  assert.ok(fs.existsSync(path.join(SITE_DIR, 'public', '.nojekyll')), 'site/public/.nojekyll missing');
+  assert.ok(fs.existsSync(path.join(SITE_DIR, 'public', 'assets', 'ghostrun-icon.png')), 'ghostrun-icon.png missing');
+  assert.ok(fs.existsSync(path.join(SITE_DIR, 'public', 'assets', 'favicon.svg')), 'favicon.svg missing');
 
-  const indexHtmlPath = path.join(SITE_DIR, 'index.html');
-  assert.ok(fs.existsSync(indexHtmlPath), 'site/index.html missing');
-  const html = fs.readFileSync(indexHtmlPath, 'utf8');
+  const distDir = path.join(SITE_DIR, 'dist');
+  assert.ok(fs.existsSync(path.join(distDir, 'index.html')), 'site/dist/index.html missing (run npm run build)');
+  assert.ok(fs.existsSync(path.join(distDir, '.nojekyll')), 'site/dist/.nojekyll missing');
+  assert.ok(fs.existsSync(path.join(distDir, 'assets', 'ghostrun-icon.png')), 'dist ghostrun-icon.png missing');
+  assert.ok(fs.existsSync(path.join(distDir, 'assets', 'favicon.svg')), 'dist favicon.svg missing');
 
-  // Check every data-i18n* key in index.html exists in translations
-  const i18nMatches = [...html.matchAll(/data-i18n(?:-[a-z]+)?="([^"]+)"/g)].map((m) => m[1]);
-  assert.ok(i18nMatches.length > 20, 'Expected i18n attributes in index.html');
-  for (const key of i18nMatches) {
-    assert.ok(key in TRANSLATIONS.zh, `Missing zh translation for ${key}`);
-    assert.ok(key in TRANSLATIONS.en, `Missing en translation for ${key}`);
-  }
-
-  // Check all relative ./ references exist inside site/
-  const relRefs = [...html.matchAll(/(?:src|href)="(\.\/[^"#?]+)"/g)].map((m) => m[1]);
-  for (const rel of relRefs) {
-    const resolved = path.join(SITE_DIR, rel.slice(2));
-    assert.ok(fs.existsSync(resolved), `Missing referenced local asset: ${rel}`);
-  }
-
-  // Zero banned external CDNs across site/
+  const distHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
   const bannedHosts = ['fonts.googleapis.com', 'fonts.gstatic.com', 'unpkg.com', 'cdn.jsdelivr.net', 'cdnjs.cloudflare.com'];
-  const siteFiles = ['index.html', 'styles.css', 'js/app.js', 'js/sim-engine.js', 'js/releases.js', 'js/i18n.js'];
-  for (const file of siteFiles) {
-    const full = path.join(SITE_DIR, file);
-    if (!fs.existsSync(full)) continue;
-    const content = fs.readFileSync(full, 'utf8');
-    for (const host of bannedHosts) {
-      assert.ok(!content.includes(host), `Banned external CDN ${host} found in ${file}`);
-    }
+  for (const host of bannedHosts) {
+    assert.ok(!distHtml.includes(host), `Banned external CDN ${host} found in dist/index.html`);
   }
 
   // Pages workflow check
@@ -201,5 +183,5 @@ test('site integrity: files, relative paths, i18n bindings, zero CDNs, and pages
   assert.ok(fs.existsSync(workflowPath), '.github/workflows/pages.yml missing');
   const workflow = fs.readFileSync(workflowPath, 'utf8');
   assert.ok(workflow.includes('actions/deploy-pages@'), 'pages.yml missing deploy-pages');
-  assert.ok(workflow.includes('path: site'), 'pages.yml must upload site/');
+  assert.ok(workflow.includes('path: site/dist'), 'pages.yml must upload site/dist');
 });

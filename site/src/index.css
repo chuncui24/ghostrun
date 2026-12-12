@@ -1,0 +1,116 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+
+:root {
+  --font-sans: "MiSans", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  --accent: #1967d2;
+  --accent-foreground: #ffffff;
+  --focus: #277af7;
+}
+
+.dark {
+  --accent: #4c95ff;
+  --accent-foreground: #09111e;
+  --focus: #73adff;
+}
+
+html {
+  scroll-behavior: smooth;
+  overflow-x: clip;
+  font-family: var(--font-sans);
+}
+
+body {
+  overflow-x: clip;
+  font-family: var(--font-sans);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-glow {
+  background:
+    radial-gradient(ellipse 65% 50% at 20% 0%, rgba(39, 122, 247, 0.14), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 85% 15%, rgba(52, 199, 89, 0.08), transparent 60%);
+}
+
+.dark .hero-glow {
+  background:
+    radial-gradient(ellipse 65% 50% at 20% 0%, rgba(76, 149, 255, 0.16), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 85% 15%, rgba(48, 209, 88, 0.10), transparent 60%);
+}
+
+/* 3-Skin Phone Preview Tokens */
+.phone-stage[data-skin="miuix"] {
+  background: #f4f4f4;
+  color: #191919;
+}
+.phone-stage[data-skin="miuix"] .phone-card {
+  background: #ffffff;
+  border-radius: 20px;
+}
+.phone-stage[data-skin="miuix"] .phone-status-pill {
+  background: rgba(39, 122, 247, 0.12);
+  color: #1967d2;
+}
+.phone-stage[data-skin="miuix"] .phone-progress-fill,
+.phone-stage[data-skin="miuix"] .phone-btn {
+  background: #277af7;
+  border-radius: 16px;
+}
+
+.phone-stage[data-skin="md3e"] {
+  background: #f3f0f8;
+  color: #1c1b1f;
+}
+.phone-stage[data-skin="md3e"][data-amoled="true"] {
+  background: #000000;
+  color: #f2f2f7;
+  border-color: #2c2c2e;
+}
+.phone-stage[data-skin="md3e"] .phone-card {
+  background: #e8e0f5;
+  border-radius: 24px;
+}
+.phone-stage[data-skin="md3e"][data-amoled="true"] .phone-card {
+  background: #141218;
+}
+.phone-stage[data-skin="md3e"] .phone-status-pill {
+  background: rgba(103, 80, 164, 0.16);
+  color: #5b3fa0;
+}
+.phone-stage[data-skin="md3e"][data-amoled="true"] .phone-status-pill {
+  color: #d0bcff;
+}
+.phone-stage[data-skin="md3e"] .phone-progress-fill,
+.phone-stage[data-skin="md3e"] .phone-btn {
+  background: #6750a4;
+  border-radius: 999px;
+}
+
+.phone-stage[data-skin="coui"] {
+  background: #f5f7fa;
+  color: #15171c;
+}
+.phone-stage[data-skin="coui"] .phone-card {
+  background: #ffffff;
+  border-radius: 18px;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+.phone-stage[data-skin="coui"] .phone-status-pill {
+  background: rgba(46, 158, 91, 0.14);
+  color: #1f7a44;
+}
+.phone-stage[data-skin="coui"] .phone-progress-fill,
+.phone-stage[data-skin="coui"] .phone-btn {
+  background: #0d7a5f;
+  border-radius: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
