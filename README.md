@@ -14,8 +14,9 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?logo=kotlin&logoColor=white)
 ![UI](https://img.shields.io/badge/UI-Miuix%20%7C%20MD3E%20%7C%20COUI-8957E5)
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue)
+[![Website](https://img.shields.io/badge/Website-chuncui24.github.io%2Fghostrun-277AF7?logo=githubpages&logoColor=white)](https://chuncui24.github.io/ghostrun/)
 
-[核心能力](#核心能力) · [双端协作](#双端协作) · [下载与上手](#下载与上手) · [常见问题与限制](#常见问题与限制) · [自行构建与开发](#自行构建与开发) · [许可与声明](#许可与声明)
+[官网](https://chuncui24.github.io/ghostrun/) · [核心能力](#核心能力) · [双端协作](#双端协作) · [下载与上手](#下载与上手) · [常见问题与限制](#常见问题与限制) · [自行构建与开发](#自行构建与开发) · [许可与声明](#许可与声明)
 
 </div>
 
