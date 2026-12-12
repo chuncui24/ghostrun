@@ -13,21 +13,14 @@ Provide an official, fast-loading product website hosted on GitHub Pages (`https
   - Support Simplified Chinese (default) and English (`中 / EN`), plus Light/Dark theme following system preference with manual override.
 - **Non-Goals:**
   - No multi-page documentation site or full-text search (deep docs remain in `README.md`, `CREDENTIALS.md`, `SECURITY.md`, `AGENTS.md`).
-  - No npm/Node build pipeline or external CDNs.
+  - No external CDNs (system CJK grotesque + monospace font stack, inline/bundled Lucide icons).
 - **Anti-Goals:**
   - Never break or show empty links when GitHub API is rate-limited/offline.
   - Never trigger `android-build.yml` or `desktop-build.yml` on website-only changes.
   - Never downplay the legal/compliance disclaimer or "official Releases only" security notice.
 
-## Approaches Considered & Chosen
+## Tech Stack & Design System
 
-- **Approach 1 (Chosen): Zero-build static HTML/CSS/ES Modules in `site/`** — zero `node_modules`, instant GitHub Pages deployment, full visual control, and pure JS logic modules testable with `node --test`.
-- **Approach 2: VitePress** — rejected because it adds Node/Vue build tooling for a single-page product showcase.
-- **Approach 3: Astro** — rejected as unnecessary build overhead for current scope.
-
-## Structure & Technical Decisions
-
-- `site/` self-contained with relative `./` paths, `.nojekyll`, `assets/ghostrun-icon.png`, `assets/favicon.svg`.
-- `.github/workflows/pages.yml` deploys `site/` only on `site/**`, `scripts/test-site.mjs`, or `pages.yml` changes.
-- WCAG AA contrast (`#1967D2` for filled white-text CTAs; `#277AF7` for accents/borders).
-- Native `<details>` FAQ accordion, `popover="auto"` responsive navbar, and `color-scheme` + `<meta name="color-scheme">` dark mode toggle.
+- **Stack:** Vite 6 + React 19 + TypeScript + Tailwind CSS v4 + **shadcn/ui** (Radix UI primitives + CVA + Lucide Icons), strictly isolated inside `site/`.
+- **Design System:** Developer-geek monochrome OKLCH Zinc/Obsidian theme with 1px hairline grids, monospace section indices (`01 //` – `07 //`), and surgical telemetry accents (`--telemetry`, `--signal`, `--caution`).
+- **Verification & CI:** `npm run typecheck`, `npm run build` (`base: './'` -> `site/dist/`), `node --test scripts/test-site.mjs`, and `.github/workflows/pages.yml` deploying `site/dist` via GitHub Actions Pages without triggering Android/Desktop CI.
