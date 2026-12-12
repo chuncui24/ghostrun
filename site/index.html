@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem('ghostrun-theme');
+      if (saved === 'light' || saved === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+        document.documentElement.dataset.theme = saved;
+      }
+    } catch {}
+  </script>
+  <title>GhostRun — 可编排的 Android 路线模拟工具 · 跨平台桌面路线编辑器</title>
+  <meta name="description" content="在高德底图上画好路线或导入 GPX / TCX，一键局域网同步到手机，按真实生理节律输出模拟定位、步频、心率与卫星信号。GPL-3.0 开源。">
+  <meta property="og:title" content="GhostRun — 可编排的 Android 路线模拟工具">
+  <meta property="og:description" content="高德路线编辑器 + Android 12+ 生理动力学模拟（步频 / 心率 / GNSS / 三套原生皮肤）。">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="apple-touch-icon" href="./assets/ghostrun-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content" data-i18n="skipLink">跳到正文</a>
+
+  <header class="site-header" id="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#hero">
+        <img src="./assets/ghostrun-icon.png" width="28" height="28" alt="" aria-hidden="true">
+        <span class="brand-name">GhostRun</span>
+        <span class="version-pill" id="nav-version-badge">v0.6.16</span>
+      </a>
+
+      <nav class="site-nav" aria-label="主导航" data-i18n-aria="navAria">
+        <button
+          class="menu-button"
+          id="menu-button"
+          type="button"
+          popovertarget="site-menu"
+          popovertargetaction="toggle"
+          aria-controls="site-menu"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7"/>
+            <line x1="4" y1="12" x2="20" y2="12"/>
+            <line x1="4" y1="17" x2="20" y2="17"/>
+          </svg>
+          <span data-i18n="menuOpen">菜单</span>
+        </button>
+
+        <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="#features" data-i18n="navFeatures">核心能力</a></li>
+          <li><a href="#lab" data-i18n="navLab">仿真实验室</a></li>
+          <li><a href="#architecture" data-i18n="navArch">双端协作</a></li>
+          <li><a href="#download" data-i18n="navDownload">下载与获取</a></li>
+          <li><a href="#quickstart" data-i18n="navQuickstart">五步上手</a></li>
+          <li><a href="#faq" data-i18n="navFaq">常见问题</a></li>
+        </ul>
+      </nav>
+
+      <div class="header-actions">
+        <button
+          class="icon-btn lang-btn"
+          id="lang-toggle"
+          type="button"
+          aria-pressed="false"
+          aria-label="切换语言为英文"
+          data-i18n-aria="langToggleAria"
+        >
+          <span id="lang-label">中 / EN</span>
+        </button>
+
+        <button
+          class="icon-btn theme-btn"
+          id="theme-toggle"
+          type="button"
+        >
+          <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+          </svg>
+          <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z"/>
+          </svg>
+          <span class="sr-only label-to-dark" data-i18n="themeToDark">切换到深色模式</span>
+          <span class="sr-only label-to-light" data-i18n="themeToLight">切换到浅色模式</span>
+        </button>
+
+        <a
+          class="github-pill"
+          href="https://github.com/chuncui24/ghostrun"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/>
+          </svg>
+          <span data-i18n="githubLabel">GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- Hero Section -->
+    <section class="hero section" id="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow-pill" data-i18n="heroBadge">开源免费 · GPL-3.0 · Android 12+ &amp; Windows / Linux</div>
+          <h1 class="hero-title" data-i18n="heroTitle">把跑步，变成一段可编排的轨迹</h1>
+          <p class="hero-subtitle" data-i18n="heroSubtitle">
+            在高德底图上画好路线或导入 GPX / TCX，通过局域网 6 位 PIN 一键同步到手机，按真实生理节律输出模拟定位、步频、心率与卫星信号。
+          </p>
+
+          <div class="hero-ctas">
+            <a class="btn btn-primary" id="hero-primary-cta" href="#download">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+              </svg>
+              <span id="hero-cta-label" data-i18n="heroCtaPrimary">下载最新版本</span>
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/chuncui24/ghostrun" target="_blank" rel="noopener noreferrer" data-i18n="heroCtaGithub">
+              GitHub 源码
+            </a>
+            <a class="btn btn-ghost" href="#quickstart" data-i18n="heroCtaQuickstart">五步上手</a>
+          </div>
+
+          <p class="compliance-note" role="note">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 9v4m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/>
+            </svg>
+            <span data-i18n="heroDisclaimer">仅供合法合规的开发、调试、学习与研究使用，请勿用于作弊或违法违规用途。</span>
+          </p>
+        </div>
+
+        <div class="hero-stage card">
+          <div class="stage-topbar">
+            <div class="island-pill">
+              <span class="live-dot" aria-hidden="true"></span>
+              <span data-i18n="stageIslandText">GhostRun 运行中 · WGS-84 ↔ GCJ-02</span>
+            </div>
+            <button
+              class="stage-motion-btn"
+              id="hero-motion-toggle"
+              type="button"
+              aria-pressed="false"
+              data-i18n="stagePauseMotion"
+            >暂停动画</button>
+          </div>
+
+          <div class="stage-canvas-wrap">
+            <canvas id="hero-track-canvas" width="560" height="300" aria-label="闭环轨迹与 GNSS 抖动实时仿真视图"></canvas>
+          </div>
+
+          <div class="stage-metrics">
+            <div class="metric-cell">
+              <span class="metric-label" data-i18n="stageMetricPace">实时配速</span>
+              <span class="metric-value tabular" id="hero-metric-pace">6'49"/km</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label" data-i18n="stageMetricCadence">步频注入</span>
+              <span class="metric-value tabular" id="hero-metric-cadence">172 spm</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label" data-i18n="stageMetricHr">生理心率</span>
+              <span class="metric-value tabular" id="hero-metric-hr">144 bpm</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label" data-i18n="stageMetricGnss">GNSS 卫星</span>
+              <span class="metric-value tabular" id="hero-metric-gnss">14 sats</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Capabilities Bento Grid -->
+    <section class="section" id="features">
+      <div class="container">
+        <header class="section-head">
+          <p class="section-eyebrow" data-i18n="featuresEyebrow">核心能力</p>
+          <h2 class="section-title" data-i18n="featuresTitle">从坐标纠偏到生理动力学，每一层都经得起推敲</h2>
+          <p class="section-desc" data-i18n="featuresDesc">core / editor / app 三模块协作，不依赖假传感器，不写死兜底坐标，默认数据纯本地存储。</p>
+        </header>
+
+        <div class="bento-grid">
+          <article class="card bento-card bento-wide">
+            <div class="bento-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M13 4v6l4 2M4 12a8 8 0 1 0 16 0 8 8 0 0 0-16 0"/>
+              </svg>
+            </div>
+            <h3 data-i18n="feat1Title">步频第一性变量 &amp; 真实跑步联动</h3>
+            <p data-i18n="feat1Body">严格遵循速度 = 步频 / 60 × 步幅，通过 LSPosed 模块以 40 Hz 向已授权目标应用分发合成步数与加速度；支持真实跑步联动，按实际步频推进虚拟路线。</p>
+          </article>
+
+          <article class="card bento-card bento-wide">
+            <div class="bento-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12h4l3-7 4 14 3-7h4"/>
+              </svg>
+            </div>
+            <h3 data-i18n="feat2Title">四阶段生理心率动力学模型</h3>
+            <p data-i18n="feat2Body">针对 Health Connect 的心率拦截采用「静息 → 起步爬升 → 稳态与心血管漂移 → 跑后恢复」曲线模型，叠加呼吸性窦性心律不齐与高斯微扰，告别死板直线。</p>
+          </article>
+
+          <article class="card bento-card">
+            <div class="bento-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/>
+              </svg>
+            </div>
+            <h3 data-i18n="feat3Title">GNSS 卫星、罗盘与反闪回保活</h3>
+            <p data-i18n="feat3Body">仿真卫星数量与横向/海拔微幅抖动，同步 NMEA 与行进朝向；前台保活加异常恢复不断线，无有效路线时拒绝注入，彻底杜绝默认坐标跳回。</p>
+          </article>
+
+          <article class="card bento-card">
+            <div class="bento-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6z"/><path d="M9 3v15M15 6v15"/>
+              </svg>
+            </div>
+            <h3 data-i18n="feat4Title">高德地图编辑器 &amp; GPX / TCX</h3>
+            <p data-i18n="feat4Body">浏览器高德底图支持拖点画线、途经点编辑、一键闭环与圆角平滑，自动完成 WGS-84（存储/注入）与 GCJ-02（展示）双坐标系转换。</p>
+          </article>
+
+          <article class="card bento-card">
+            <div class="bento-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 20h10M12 16v4"/>
+              </svg>
+            </div>
+            <h3 data-i18n="feat5Title">局域网 6 位 PIN 双向同步</h3>
+            <p data-i18n="feat5Body">电脑端与手机端通过 6 位 PIN 码一次配对长期复用，局域网内一键推送或拉取路线；除加载地图与地点搜索外不联网，无需注册账号。</p>
+          </article>
+
+          <article class="card bento-card">
+            <div class="bento-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="6" y="2" width="12" height="20" rx="3"/><line x1="10" y1="5" x2="14" y2="5"/>
+              </svg>
+            </div>
+            <h3 data-i18n="feat6Title">HyperOS 4 深度适配 &amp; 三套皮肤</h3>
+            <p data-i18n="feat6Body">支持小米实况通知与超级岛二选一、最近任务隐身即时生效，以及 Miuix、MD3E（含动态配色与 AMOLED）、COUI 三套原生界面风格。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Lab & 3-Skin Showcase -->
+    <section class="section" id="lab">
+      <div class="container">
+        <header class="section-head">
+          <p class="section-eyebrow" data-i18n="labEyebrow">交互实验室</p>
+          <h2 class="section-title" data-i18n="labTitle">亲手调节参数，实时观察生理曲线与三套原生皮肤</h2>
+          <p class="section-desc" data-i18n="labDesc">左侧曲线直接复刻 core/sim/HeartRateModel.kt 真实动力学参数；右侧展示三套可切换原生主题。</p>
+        </header>
+
+        <div class="lab-grid">
+          <!-- Panel A: Simulation Engine -->
+          <div class="card lab-panel" id="sim-lab">
+            <h3 class="panel-title" data-i18n="simTitle">生理心率 &amp; 配速仿真器</h3>
+
+            <div class="lab-controls">
+              <div class="control-row">
+                <label for="lab-cadence" data-i18n="simCadenceLabel">基准步频</label>
+                <span class="control-val tabular" id="lab-cadence-val">172 spm</span>
+                <input type="range" id="lab-cadence" min="140" max="200" step="1" value="172">
+              </div>
+
+              <div class="control-row">
+                <label for="lab-stride" data-i18n="simStrideLabel">步幅</label>
+                <span class="control-val tabular" id="lab-stride-val">0.85 m</span>
+                <input type="range" id="lab-stride" min="0.65" max="1.15" step="0.01" value="0.85">
+              </div>
+
+              <div class="control-row">
+                <span class="control-label" data-i18n="simProfileLabel">体质预设</span>
+                <div class="segmented" role="group" aria-label="体质预设">
+                  <button type="button" class="seg-btn is-active" data-profile="STANDARD" aria-pressed="true" data-i18n="simProfileStandard">一般体质 (STANDARD)</button>
+                  <button type="button" class="seg-btn" data-profile="LOW_FITNESS" aria-pressed="false" data-i18n="simProfileLow">体质较弱 (LOW_FITNESS)</button>
+                </div>
+              </div>
+
+              <label class="checkbox-label" for="lab-jitter">
+                <input type="checkbox" id="lab-jitter" checked>
+                <span data-i18n="simJitterLabel">启用 RSA 呼吸波动与生理微扰</span>
+              </label>
+            </div>
+
+            <div class="kpi-strip">
+              <div class="kpi-item">
+                <span class="kpi-label" data-i18n="simKpiSpeed">计算速度</span>
+                <span class="kpi-val tabular" id="kpi-speed">2.44 m/s</span>
+              </div>
+              <div class="kpi-item">
+                <span class="kpi-label" data-i18n="simKpiPace">目标配速</span>
+                <span class="kpi-val tabular" id="kpi-pace">6'50"/km</span>
+              </div>
+              <div class="kpi-item">
+                <span class="kpi-label" data-i18n="simKpiSteady">稳态心率</span>
+                <span class="kpi-val tabular" id="kpi-steady">143 bpm</span>
+              </div>
+              <div class="kpi-item">
+                <span class="kpi-label" data-i18n="simKpiDrift">漂移增量</span>
+                <span class="kpi-val tabular" id="kpi-drift">+0.7 bpm</span>
+              </div>
+              <div class="kpi-item">
+                <span class="kpi-label" data-i18n="simKpiRecovery">恢复终点</span>
+                <span class="kpi-val tabular" id="kpi-recovery">72 bpm</span>
+              </div>
+            </div>
+
+            <div class="chart-wrap">
+              <svg id="lab-hr-chart" viewBox="0 0 640 240" role="img" aria-label="15分钟心率动力学仿真曲线"></svg>
+              <div class="chart-readout tabular" id="lab-chart-readout" aria-live="polite"></div>
+            </div>
+            <p class="panel-caption" data-i18n="simChartCaption">15 分钟完整仿真（1 分钟静息 → 11 分钟跑步 → 3 分钟恢复），鼠标悬停或点击曲线可查看任意时刻数值。</p>
+          </div>
+
+          <!-- Panel B: 3-Skin Showcase -->
+          <div class="card lab-panel" id="skin-showcase">
+            <h3 class="panel-title" data-i18n="skinTitle">三套内置原生皮肤预览</h3>
+
+            <div class="skin-tabs" role="tablist" aria-label="界面皮肤">
+              <button class="skin-tab is-active" type="button" role="tab" id="tab-miuix" aria-selected="true" data-skin="miuix" data-i18n="skinMiuix">Miuix · HyperOS 4</button>
+              <button class="skin-tab" type="button" role="tab" id="tab-md3e" aria-selected="false" data-skin="md3e" data-i18n="skinMd3e">MD3E · Material 3</button>
+              <button class="skin-tab" type="button" role="tab" id="tab-coui" aria-selected="false" data-skin="coui" data-i18n="skinCoui">COUI · ColorOS 17</button>
+            </div>
+
+            <label class="checkbox-label amoled-row" id="amoled-row" for="skin-amoled" hidden>
+              <input type="checkbox" id="skin-amoled">
+              <span data-i18n="skinAmoledLabel">AMOLED 纯黑背景</span>
+            </label>
+
+            <!-- SCREENSHOT_SLOT: replace .phone-stage with real screenshot <img> when ready -->
+            <div class="phone-stage" id="phone-stage" data-skin="miuix" data-amoled="false">
+              <div class="phone-notch">
+                <span class="phone-island" data-i18n="skinMockIsland">超级岛实时进度 · 第 1/2 圈</span>
+              </div>
+              <div class="phone-screen">
+                <div class="phone-header">
+                  <span class="phone-app-title">GhostRun</span>
+                  <span class="phone-status-pill" data-i18n="skinMockStatus">模拟运行中 · 14 颗卫星</span>
+                </div>
+                <div class="phone-card">
+                  <div class="phone-card-title" data-i18n="skinMockTitle">校园环线 · 闭环模拟</div>
+                  <div class="phone-metrics">
+                    <div><span class="pm-num tabular">6'50"</span><span class="pm-lbl">min/km</span></div>
+                    <div><span class="pm-num tabular">172</span><span class="pm-lbl">spm</span></div>
+                    <div><span class="pm-num tabular">148</span><span class="pm-lbl">bpm</span></div>
+                  </div>
+                  <div class="phone-progress"><span style="width: 64%"></span></div>
+                </div>
+                <div class="phone-actions">
+                  <span class="phone-btn" data-i18n="skinMockBtn">暂停模拟</span>
+                </div>
+              </div>
+              <div class="phone-bottom-bar" aria-hidden="true">
+                <span class="active-dot"></span><span></span><span></span>
+              </div>
+            </div>
+
+            <p class="panel-caption" data-i18n="skinPreviewCaption">基于仓库真实设计 Token 渲染的交互预览（可在设置 → 外观中随时切换）。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Dual-Device Architecture -->
+    <section class="section" id="architecture">
+      <div class="container">
+        <header class="section-head">
+          <p class="section-eyebrow" data-i18n="archEyebrow">双端协作</p>
+          <h2 class="section-title" data-i18n="archTitle">桌面画线，手机模拟，局域网无缝衔接</h2>
+          <p class="section-desc" data-i18n="archDesc">电脑端负责高德底图编排与路线库管理，Android 端通过前台服务与 LSPosed 作用域向目标应用精准输出。</p>
+        </header>
+
+        <figure class="card arch-card">
+          <svg class="arch-svg" viewBox="0 0 920 280" role="img" aria-label="GhostRun 双端协作架构图">
+            <!-- PC Group -->
+            <rect x="24" y="28" width="248" height="224" rx="16" class="arch-box"/>
+            <text x="44" y="58" class="arch-heading">PC · Windows / Linux</text>
+            <rect x="44" y="78" width="208" height="62" rx="10" class="arch-node"/>
+            <text x="148" y="106" text-anchor="middle" class="arch-title">Compose 桌面启动器</text>
+            <text x="148" y="126" text-anchor="middle" class="arch-sub">托盘驻留 · OOBE · 端口避让</text>
+            <rect x="44" y="160" width="208" height="68" rx="10" class="arch-node-accent"/>
+            <text x="148" y="190" text-anchor="middle" class="arch-title">高德地图编辑器</text>
+            <text x="148" y="210" text-anchor="middle" class="arch-sub">127.0.0.1 · GCJ-02 ↔ WGS-84</text>
+
+            <!-- Sync Arrow -->
+            <line x1="272" y1="140" x2="388" y2="140" class="arch-line" stroke-dasharray="6 4"/>
+            <polygon points="388,134 398,140 388,146" class="arch-arrow"/>
+            <polygon points="282,134 272,140 282,146" class="arch-arrow"/>
+            <text x="335" y="122" text-anchor="middle" class="arch-edge">局域网 6 位 PIN</text>
+            <text x="335" y="162" text-anchor="middle" class="arch-sub">双向同步 / GPX &amp; TCX</text>
+
+            <!-- Phone Group -->
+            <rect x="398" y="28" width="290" height="224" rx="16" class="arch-box"/>
+            <text x="418" y="58" class="arch-heading">Android 12+ (API 31)</text>
+            <rect x="418" y="76" width="250" height="48" rx="10" class="arch-node"/>
+            <text x="543" y="105" text-anchor="middle" class="arch-title">GhostRun App · 三套皮肤</text>
+            <rect x="418" y="136" width="250" height="48" rx="10" class="arch-node"/>
+            <text x="543" y="165" text-anchor="middle" class="arch-title">模拟服务 · MockLocation / 超级岛</text>
+            <rect x="418" y="196" width="250" height="44" rx="10" class="arch-node-accent"/>
+            <text x="543" y="223" text-anchor="middle" class="arch-title">LSPosed · 步频 / 心率 / GNSS</text>
+
+            <!-- Output Arrow -->
+            <line x1="688" y1="160" x2="746" y2="160" class="arch-line"/>
+            <polygon points="746,154 756,160 746,166" class="arch-arrow"/>
+            <rect x="756" y="104" width="140" height="112" rx="14" class="arch-node-good"/>
+            <text x="826" y="152" text-anchor="middle" class="arch-title">已授权目标应用</text>
+            <text x="826" y="176" text-anchor="middle" class="arch-sub">作用域内实时注入</text>
+          </svg>
+          <figcaption class="panel-caption" data-i18n="archCaption">
+            GhostRun 双端协作架构：PC 高德地图编辑器通过局域网 6 位 PIN 同步或 GPX/TCX 传给 Android 端，再经模拟服务与 LSPosed 模块输出。
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Smart Download Hub -->
+    <section class="section" id="download">
+      <div class="container">
+        <header class="section-head">
+          <p class="section-eyebrow" data-i18n="dlEyebrow">下载与获取</p>
+          <h2 class="section-title" data-i18n="dlTitle">选择你的平台安装包</h2>
+          <p class="section-desc" data-i18n="dlDesc">自动同步 GitHub Releases 最新版本；所有正式包均附带 SHA256SUMS.txt 校验文件。</p>
+        </header>
+
+        <div class="release-bar card">
+          <div class="release-meta">
+            <span class="meta-label" data-i18n="dlLatestLabel">最新版本</span>
+            <strong class="tabular" id="release-version-text">v0.6.16</strong>
+            <span class="meta-date tabular" id="release-date-text"></span>
+          </div>
+          <div class="release-links">
+            <a id="release-checksums-link" href="https://github.com/chuncui24/ghostrun/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="dlChecksums">下载 SHA256SUMS.txt</a>
+            <a id="release-notes-link" href="https://github.com/chuncui24/ghostrun/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="dlReleaseNotes">查看 Release 更新日志</a>
+          </div>
+        </div>
+
+        <div class="download-grid">
+          <article class="card dl-card" data-platform-card="android">
+            <div class="dl-head">
+              <h3 data-i18n="dlAndroidTitle">Android 12+ (API 31)</h3>
+              <span class="rec-badge" hidden data-i18n="dlRecommendedBadge">推荐你的设备</span>
+            </div>
+            <p data-i18n="dlAndroidDesc">arm64-v8a Release 安装包（含三套皮肤与 LSPosed 模块）。</p>
+            <div class="dl-foot">
+              <a class="btn btn-primary btn-full" id="dl-android-link" href="https://github.com/chuncui24/ghostrun/releases/latest" target="_blank" rel="noopener noreferrer">
+                <span data-i18n="dlAndroidBtn">下载 APK</span>
+                <span class="dl-size tabular" id="dl-android-size"></span>
+              </a>
+            </div>
+          </article>
+
+          <article class="card dl-card" data-platform-card="win-x64">
+            <div class="dl-head">
+              <h3 data-i18n="dlWinX64Title">Windows x64</h3>
+              <span class="rec-badge" hidden data-i18n="dlRecommendedBadge">推荐你的设备</span>
+            </div>
+            <p data-i18n="dlWinX64Desc">解压即用的绿色桌面启动器与高德路线编辑器（含裁剪 JRE）。</p>
+            <div class="dl-foot">
+              <a class="btn btn-primary btn-full" id="dl-winx64-link" href="https://github.com/chuncui24/ghostrun/releases/latest" target="_blank" rel="noopener noreferrer">
+                <span data-i18n="dlWinX64Btn">下载 win-x64.zip</span>
+                <span class="dl-size tabular" id="dl-winx64-size"></span>
+              </a>
+            </div>
+          </article>
+
+          <article class="card dl-card" data-platform-card="win-arm64">
+            <div class="dl-head">
+              <h3 data-i18n="dlWinArmTitle">Windows ARM64</h3>
+              <span class="rec-badge" hidden data-i18n="dlRecommendedBadge">推荐你的设备</span>
+            </div>
+            <p data-i18n="dlWinArmDesc">Snapdragon X / Win11 26H1 ARM64 设备专用包（避免误下 x64 报错 #96）。</p>
+            <div class="dl-foot">
+              <a class="btn btn-primary btn-full" id="dl-winarm-link" href="https://github.com/chuncui24/ghostrun/releases/latest" target="_blank" rel="noopener noreferrer">
+                <span data-i18n="dlWinArmBtn">下载 win-arm64.zip</span>
+                <span class="dl-size tabular" id="dl-winarm-size"></span>
+              </a>
+            </div>
+          </article>
+
+          <article class="card dl-card" data-platform-card="linux">
+            <div class="dl-head">
+              <h3 data-i18n="dlLinuxTitle">Linux x64 (本地构建)</h3>
+              <span class="rec-badge" hidden data-i18n="dlRecommendedBadge">推荐你的设备</span>
+            </div>
+            <p data-i18n="dlLinuxDesc">Linux 桌面版不在 Release 中提供，请在本地运行 make editor-linux 打包。</p>
+            <div class="dl-foot">
+              <div class="cmd-box">
+                <code>make editor-linux</code>
+                <button type="button" class="copy-btn" id="copy-linux-cmd" data-i18n="dlLinuxCopy">复制命令</button>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <p class="security-banner" role="note" data-i18n="dlSecurityBanner">
+          官方包唯一来源：github.com/chuncui24/ghostrun/releases。本项目不上架任何应用商店，请勿安装其他来源的同名包；自行构建请使用自己的签名 keystore。
+        </p>
+      </div>
+    </section>
+
+    <!-- 5-Step Quickstart -->
+    <section class="section" id="quickstart">
+      <div class="container">
+        <header class="section-head">
+          <p class="section-eyebrow" data-i18n="qsEyebrow">五步上手</p>
+          <h2 class="section-title" data-i18n="qsTitle">从安装到首次模拟，五分钟走完</h2>
+          <p class="section-desc" data-i18n="qsDesc">更详细的构建参数、密钥申请与安全边界说明请查阅仓库文档。</p>
+        </header>
+
+        <ol class="steps-grid">
+          <li class="card step-card">
+            <h3 data-i18n="qsStep1Title">1. 安装与首次引导</h3>
+            <p data-i18n="qsStep1Desc">安装 APK 后按引导授予位置、通知与后台保活权限，并在开发者选项中将 GhostRun 设为「选择模拟位置信息应用」。</p>
+          </li>
+          <li class="card step-card">
+            <h3 data-i18n="qsStep2Title">2. 填入高德 Web Key</h3>
+            <p data-i18n="qsStep2Desc">前往高德开放平台申请 Web 端（JS API）Key 与安全密钥 securityJsCode（不绑包名与 SHA1），分别填入手机与电脑端设置。</p>
+          </li>
+          <li class="card step-card">
+            <h3 data-i18n="qsStep3Title">3. 启用 LSPosed 作用域</h3>
+            <p data-i18n="qsStep3Desc">在 LSPosed 中激活 GhostRun 模块并勾选目标应用，回到 App「设置 → 注入作用域」核对状态后重启目标应用。</p>
+          </li>
+          <li class="card step-card">
+            <h3 data-i18n="qsStep4Title">4. 画线或局域网同步</h3>
+            <p data-i18n="qsStep4Desc">在手机直接画线/录制/导入 GPX/TCX，或打开桌面编辑器画线后通过 6 位 PIN 码在局域网内一键推送到手机。</p>
+          </li>
+          <li class="card step-card">
+            <h3 data-i18n="qsStep5Title">5. 启动模拟与实时微调</h3>
+            <p data-i18n="qsStep5Desc">选择路线并设定步频、步幅与心率预设后开始模拟，可通过通知栏、HyperOS 实况通知或超级岛随时暂停与停止。</p>
+          </li>
+        </ol>
+
+        <div class="doc-links">
+          <a class="doc-chip" href="https://github.com/chuncui24/ghostrun/blob/main/CREDENTIALS.md" target="_blank" rel="noopener noreferrer" data-i18n="qsDocCredentials">高德 Key 与签名说明 (CREDENTIALS.md)</a>
+          <a class="doc-chip" href="https://github.com/chuncui24/ghostrun/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer" data-i18n="qsDocSecurity">安全边界与隐私说明 (SECURITY.md)</a>
+          <a class="doc-chip" href="https://github.com/chuncui24/ghostrun/blob/main/AGENTS.md" target="_blank" rel="noopener noreferrer" data-i18n="qsDocAgents">开发与协作规范 (AGENTS.md)</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="section" id="faq">
+      <div class="container">
+        <div class="faq-head">
+          <header class="section-head">
+            <p class="section-eyebrow" data-i18n="faqEyebrow">常见问题与限制</p>
+            <h2 class="section-title" id="faq-heading" data-i18n="faqTitle">动手前先看这几条，少踩 90% 的坑</h2>
+          </header>
+          <button type="button" class="btn btn-secondary" id="faq-toggle-all" aria-expanded="false" data-i18n="faqToggleExpand">展开全部</button>
+        </div>
+
+        <section class="faq-accordion" id="faq-accordion" aria-labelledby="faq-heading">
+          <details>
+            <summary data-i18n="faqQ1">Android 端需要什么系统版本和 Root 环境？</summary>
+            <p data-i18n="faqA1">仅支持 Android 12+（minSdk 31）。基础模拟定位依赖系统模拟位置权限；步频、Health Connect 心率、GNSS 与罗盘注入依赖 Root + LSPosed 模块作用域；真实跑步联动需要授予 ACTIVITY_RECOGNITION 权限。</p>
+          </details>
+          <details>
+            <summary data-i18n="faqQ2">Windows on ARM64 设备打开编辑器报 "Failed to launch JVM" 怎么办？</summary>
+            <p data-i18n="faqA2">这是误用了 x64 安装包导致的已知问题（issue #96）。Snapdragon X 系列或 Windows 11 26H1 ARM64 设备必须下载 GhostRunEditor-*-win-arm64.zip。</p>
+          </details>
+          <details>
+            <summary data-i18n="faqQ3">为什么高德地图显示白屏或无法搜索地点？</summary>
+            <p data-i18n="faqA3">地图走 WebView JS API v2.0，必须同时填写「Web 端 Key」和「安全密钥 securityJsCode」（历史遗留的 AMAP_KEY 已不再使用）。由于不绑包名和 SHA1，换签名或自行编译无需重新申请 Key。</p>
+          </details>
+          <details>
+            <summary data-i18n="faqQ4">局域网同步安全吗？数据会上传到云端吗？</summary>
+            <p data-i18n="faqA4">GhostRun 无需注册账号，路线、设置与日志全部仅保存在本地。局域网同步使用 8790 端口明文 HTTP + 6 位 PIN 码与同步令牌校验，请仅在可信的个人局域网内使用（详见 SECURITY.md）。</p>
+          </details>
+          <details>
+            <summary data-i18n="faqQ5">如何自行编译或构建 Linux 桌面编辑器？</summary>
+            <p data-i18n="faqA5">请使用 JDK 21（不要用 JDK 25，Gradle 9.3.1 会报版本解析错误）。Windows 运行 build.cmd，Linux/macOS 运行 make check。Linux 桌面编辑器在本地执行 make editor-linux（需 libgl1、libx11-6、libxext6、libxrender1、fontconfig、xdg-utils）。</p>
+          </details>
+          <details>
+            <summary data-i18n="faqQ6">为什么 Release 里没有 32 位 Android (armeabi-v7a) 安装包？</summary>
+            <p data-i18n="faqA6">为控制发版体积，官方 Release 仅提供 arm64-v8a 包。如确需 32 位支持，可在本地运行 build.cmd release（Windows）或 ./gradlew :app:assembleRelease 自行打包。</p>
+          </details>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-disclaimer">
+        <strong data-i18n="footerDisclaimerTitle">合法合规与免责声明</strong>
+        <p data-i18n="footerDisclaimerBody">GhostRun 仅供合法合规的软件开发、调试、学习与研究使用。严禁用于任何作弊、绕过平台规则或其他违法违规用途；使用本软件产生的一切后果由使用者自行承担。</p>
+      </div>
+
+      <div class="footer-bottom">
+        <div class="footer-credits">
+          <p data-i18n="footerLicense">基于 GPL-3.0 开源协议发布 · 重写自 Acooldog/fuckschoolrun → ZCShou/GoGoGo。</p>
+          <p data-i18n="footerThirdParty">第三方组件保留各自许可：Miuix、COUI-Kit (MPL-2.0)、LSPosed、libxposed、高德地图 JS API。HyperOS、ColorOS、Material 3 与高德分别为各自权利人所有，本项目与之无隶属或背书关系。</p>
+        </div>
+        <nav class="footer-links" aria-label="Footer links">
+          <a href="https://github.com/chuncui24/ghostrun" target="_blank" rel="noopener noreferrer" data-i18n="footerRepo">GitHub 仓库</a>
+          <a href="https://github.com/chuncui24/ghostrun/releases" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">Releases 下载</a>
+          <a href="https://github.com/chuncui24/ghostrun/issues" target="_blank" rel="noopener noreferrer" data-i18n="footerIssues">反馈 Issue</a>
+          <a href="https://github.com/chuncui24/ghostrun/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer" data-i18n="footerSecurity">安全上报</a>
+          <a href="https://github.com/chuncui24/ghostrun/blob/main/CONTRIBUTORS.md" target="_blank" rel="noopener noreferrer" data-i18n="footerContributors">贡献者名单</a>
+        </nav>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
