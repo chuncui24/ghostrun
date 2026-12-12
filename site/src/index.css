@@ -1,45 +1,48 @@
 @import "tailwindcss";
 @import "@heroui/styles";
 
-:root {
-  --font-sans: "MiSans", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
-  --accent: #1967d2;
-  --accent-foreground: #ffffff;
-  --focus: #277af7;
-}
+@layer base {
+  :root {
+    --font-sans: "MiSans", "HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    --accent: oklch(0.57 0.21 256);
+    --accent-foreground: var(--snow);
+    --focus: var(--accent);
+  }
 
-.dark {
-  --accent: #4c95ff;
-  --accent-foreground: #09111e;
-  --focus: #73adff;
-}
+  html {
+    scroll-behavior: smooth;
+    overflow-x: clip;
+    font-family: var(--font-sans);
+  }
 
-html {
-  scroll-behavior: smooth;
-  overflow-x: clip;
-  font-family: var(--font-sans);
-}
-
-body {
-  overflow-x: clip;
-  font-family: var(--font-sans);
+  body {
+    overflow-x: clip;
+    font-family: var(--font-sans);
+  }
 }
 
 .tabular {
   font-variant-numeric: tabular-nums;
 }
 
-.hero-glow {
+.hero-ambient {
   background:
-    radial-gradient(ellipse 65% 50% at 20% 0%, rgba(39, 122, 247, 0.14), transparent 65%),
-    radial-gradient(ellipse 55% 45% at 85% 15%, rgba(52, 199, 89, 0.08), transparent 60%);
+    radial-gradient(ellipse 70% 45% at 50% 0%, color-mix(in oklch, var(--accent) 14%, transparent), transparent 68%),
+    radial-gradient(ellipse 45% 35% at 80% 12%, color-mix(in oklch, var(--success) 8%, transparent), transparent 60%);
 }
 
-.dark .hero-glow {
+.dark .hero-ambient {
   background:
-    radial-gradient(ellipse 65% 50% at 20% 0%, rgba(76, 149, 255, 0.16), transparent 65%),
-    radial-gradient(ellipse 55% 45% at 85% 15%, rgba(48, 209, 88, 0.10), transparent 60%);
+    radial-gradient(ellipse 70% 45% at 50% 0%, color-mix(in oklch, var(--accent) 18%, transparent), transparent 68%),
+    radial-gradient(ellipse 45% 35% at 80% 12%, color-mix(in oklch, var(--success) 10%, transparent), transparent 60%);
+}
+
+.track-grid-bg {
+  background-image:
+    linear-gradient(to right, color-mix(in oklch, var(--foreground) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklch, var(--foreground) 5%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px;
 }
 
 /* 3-Skin Phone Preview Tokens */
@@ -68,7 +71,6 @@ body {
 .phone-stage[data-skin="md3e"][data-amoled="true"] {
   background: #000000;
   color: #f2f2f7;
-  border-color: #2c2c2e;
 }
 .phone-stage[data-skin="md3e"] .phone-card {
   background: #e8e0f5;
@@ -97,7 +99,7 @@ body {
 .phone-stage[data-skin="coui"] .phone-card {
   background: #ffffff;
   border-radius: 18px;
-  border: 1px solid rgba(0, 0, 0, 0.06);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 .phone-stage[data-skin="coui"] .phone-status-pill {
   background: rgba(46, 158, 91, 0.14);

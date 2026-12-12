@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Navbar } from './components/Navbar';
-import { HeroSection } from './components/HeroSection';
+import { HeroCockpit } from './components/HeroCockpit';
 import { FeaturesBento } from './components/FeaturesBento';
-import { SimLab } from './components/SimLab';
-import { SkinShowcase } from './components/SkinShowcase';
-import { ArchitectureSection } from './components/ArchitectureSection';
+import { SkinsAndArchitecture } from './components/SkinsAndArchitecture';
 import { DownloadHub } from './components/DownloadHub';
 import { QuickstartAndFaq } from './components/QuickstartAndFaq';
 import { Footer } from './components/Footer';
@@ -76,7 +74,7 @@ export function App() {
     <div className="min-h-screen bg-background text-foreground">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[200] focus:rounded-lg focus:bg-accent focus:px-3.5 focus:py-2 focus:text-sm focus:font-semibold focus:text-accent-foreground"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[200] focus:rounded-full focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-accent-foreground"
       >
         {t(lang, 'skipLink')}
       </a>
@@ -90,29 +88,9 @@ export function App() {
       />
 
       <main id="main-content">
-        <HeroSection lang={lang} isDark={isDark} />
+        <HeroCockpit lang={lang} isDark={isDark} />
         <FeaturesBento lang={lang} />
-
-        <section id="lab" className="py-14 sm:py-18">
-          <div className="mx-auto max-w-6xl px-4 sm:px-6">
-            <header className="mb-8 max-w-2xl">
-              <p className="mb-1.5 text-xs font-bold tracking-wider text-accent uppercase">
-                {t(lang, 'labEyebrow')}
-              </p>
-              <h2 className="mb-2 text-2xl font-bold tracking-tight sm:text-3xl">
-                {t(lang, 'labTitle')}
-              </h2>
-              <p className="text-sm text-muted sm:text-base">{t(lang, 'labDesc')}</p>
-            </header>
-
-            <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[1.25fr_0.75fr]">
-              <SimLab lang={lang} />
-              <SkinShowcase lang={lang} />
-            </div>
-          </div>
-        </section>
-
-        <ArchitectureSection lang={lang} />
+        <SkinsAndArchitecture lang={lang} />
         <DownloadHub lang={lang} onVersionResolved={setVersionTag} />
         <QuickstartAndFaq lang={lang} />
       </main>

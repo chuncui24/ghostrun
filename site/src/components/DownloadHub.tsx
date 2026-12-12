@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, Chip } from '@heroui/react';
+import { Alert, Button, Card, Chip, buttonVariants } from '@heroui/react';
 import { Check, Copy, DownloadSimple, ShieldCheck } from '@phosphor-icons/react';
 import { FALLBACK_RELEASE, detectPlatform, fetchLatestRelease } from '../lib/releases.js';
 import { t } from '../lib/i18n.js';
@@ -70,6 +70,7 @@ export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
       desc: t(lang, 'dlAndroidDesc'),
       btn: t(lang, 'dlAndroidBtn'),
       asset: release.assets.androidApk,
+      warnChip: null,
     },
     {
       key: 'win-x64',
@@ -77,6 +78,7 @@ export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
       desc: t(lang, 'dlWinX64Desc'),
       btn: t(lang, 'dlWinX64Btn'),
       asset: release.assets.winX64,
+      warnChip: null,
     },
     {
       key: 'win-arm64',
@@ -84,21 +86,22 @@ export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
       desc: t(lang, 'dlWinArmDesc'),
       btn: t(lang, 'dlWinArmBtn'),
       asset: release.assets.winArm64,
+      warnChip: 'Snapdragon X · #96',
     },
   ];
 
   return (
-    <section id="download" className="py-14 sm:py-18">
+    <section id="download" className="py-14 sm:py-20">
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <header className="mb-8 max-w-2xl">
-          <p className="mb-1.5 text-xs font-bold tracking-wider text-accent uppercase">
+          <p className="mb-2 text-xs font-bold tracking-wider text-accent uppercase">
             {t(lang, 'dlEyebrow')}
           </p>
-          <h2 className="mb-2 text-2xl font-bold tracking-tight sm:text-3xl">{t(lang, 'dlTitle')}</h2>
+          <h2 className="mb-3 text-2xl font-bold tracking-tight sm:text-3xl">{t(lang, 'dlTitle')}</h2>
           <p className="text-sm text-muted sm:text-base">{t(lang, 'dlDesc')}</p>
         </header>
 
-        <Card className="mb-4 flex flex-col justify-between gap-3 border border-border/80 bg-surface p-4 sm:flex-row sm:items-center">
+        <Card className="mb-5 flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center sm:px-6">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="text-xs font-medium text-muted">{t(lang, 'dlLatestLabel')}</span>
             <Chip size="sm" variant="soft" color="accent" className="tabular font-bold">
@@ -108,12 +111,12 @@ export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
               <span className="tabular text-xs text-muted">{release.publishedAt.slice(0, 10)}</span>
             )}
           </div>
-          <div className="flex flex-wrap gap-4 text-xs font-semibold sm:text-sm">
+          <div className="flex flex-wrap gap-2">
             <a
               href={release.assets.checksums?.url ?? release.htmlUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-accent hover:underline"
+              className={buttonVariants({ variant: 'tertiary', size: 'sm' })}
             >
               {t(lang, 'dlChecksums')}
             </a>
@@ -121,32 +124,35 @@ export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
               href={release.htmlUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-accent hover:underline"
+              className={buttonVariants({ variant: 'tertiary', size: 'sm' })}
             >
               {t(lang, 'dlReleaseNotes')}
             </a>
           </div>
         </Card>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {cards.map((c) => {
             const isRec = platform === c.key;
             return (
               <Card
                 key={c.key}
-                className={`flex flex-col justify-between gap-4 border p-5 ${
-                  isRec ? 'border-accent ring-1 ring-accent' : 'border-border/80'
-                } bg-surface`}
+                className={`justify-between gap-4 p-5 ${isRec ? 'ring-2 ring-accent' : ''}`}
               >
                 <div>
                   <div className="mb-2 flex items-start justify-between gap-2">
                     <h3 className="text-base font-bold">{c.title}</h3>
                     {isRec && (
-                      <Chip size="sm" variant="soft" color="accent">
+                      <Chip size="sm" variant="primary" color="accent">
                         {t(lang, 'dlRecommendedBadge')}
                       </Chip>
                     )}
                   </div>
+                  {c.warnChip && (
+                    <Chip size="sm" variant="soft" color="warning" className="mb-2">
+                      {c.warnChip}
+                    </Chip>
+                  )}
                   <p className="text-xs leading-relaxed text-muted sm:text-sm">{c.desc}</p>
                 </div>
 
@@ -154,28 +160,24 @@ export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
                   href={c.asset?.url ?? release.htmlUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-10 w-full items-center justify-between rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-foreground transition-opacity hover:opacity-90"
+                  className={buttonVariants({ variant: isRec ? 'primary' : 'secondary', fullWidth: true })}
                 >
-                  <span className="inline-flex items-center gap-1.5">
-                    <DownloadSimple size={16} weight="bold" aria-hidden="true" />
-                    <span>{c.btn}</span>
-                  </span>
-                  {c.asset?.sizeText && <span className="tabular opacity-90">{c.asset.sizeText}</span>}
+                  <DownloadSimple size={16} weight="bold" aria-hidden="true" />
+                  <span>{c.btn}</span>
+                  {c.asset?.sizeText && <span className="tabular ml-auto opacity-85">{c.asset.sizeText}</span>}
                 </a>
               </Card>
             );
           })}
 
           <Card
-            className={`flex flex-col justify-between gap-4 border p-5 ${
-              platform === 'linux' ? 'border-accent ring-1 ring-accent' : 'border-border/80'
-            } bg-surface`}
+            className={`justify-between gap-4 p-5 ${platform === 'linux' ? 'ring-2 ring-accent' : ''}`}
           >
             <div>
               <div className="mb-2 flex items-start justify-between gap-2">
                 <h3 className="text-base font-bold">{t(lang, 'dlLinuxTitle')}</h3>
                 {platform === 'linux' && (
-                  <Chip size="sm" variant="soft" color="accent">
+                  <Chip size="sm" variant="primary" color="accent">
                     {t(lang, 'dlRecommendedBadge')}
                   </Chip>
                 )}
@@ -183,11 +185,11 @@ export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
               <p className="text-xs leading-relaxed text-muted sm:text-sm">{t(lang, 'dlLinuxDesc')}</p>
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-default/50 px-3 py-2">
-              <code className="font-mono text-xs">make editor-linux</code>
+            <div className="flex items-center justify-between gap-2 rounded-2xl bg-fill px-3 py-2">
+              <code className="font-mono text-xs font-semibold">make editor-linux</code>
               <Button
                 size="sm"
-                variant="outline"
+                variant="tertiary"
                 onPress={async () => {
                   try {
                     await navigator.clipboard.writeText('make editor-linux');
@@ -197,7 +199,6 @@ export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
                     // Ignore
                   }
                 }}
-                className="h-7 rounded-lg px-2 text-xs"
               >
                 {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
                 <span>{t(lang, copied ? 'dlLinuxCopied' : 'dlLinuxCopy')}</span>
@@ -206,7 +207,7 @@ export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
           </Card>
         </div>
 
-        <Alert status="accent" className="mt-4">
+        <Alert status="accent" className="mt-5">
           <Alert.Indicator>
             <ShieldCheck size={18} weight="duotone" aria-hidden="true" />
           </Alert.Indicator>
