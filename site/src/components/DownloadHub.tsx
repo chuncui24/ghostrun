@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, Chip, buttonVariants } from '@heroui/react';
-import { Check, Copy, DownloadSimple, ShieldCheck } from '@phosphor-icons/react';
-import { FALLBACK_RELEASE, detectPlatform, fetchLatestRelease } from '../lib/releases.js';
-import { t } from '../lib/i18n.js';
+import { Check, Copy, Download, ShieldCheck } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { FALLBACK_RELEASE, detectPlatform, fetchLatestRelease } from '@/lib/releases.js';
+import { t } from '@/lib/i18n.js';
 
 interface ReleaseAssetInfo {
   name: string;
@@ -46,9 +49,7 @@ export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
           const hints = await nav.userAgentData.getHighEntropyValues(['architecture']);
           arch = hints.architecture || '';
         }
-      } catch {
-        // Ignore
-      }
+      } catch {}
       if (!active) return;
       setPlatform(detectPlatform({ userAgent: navigator.userAgent, platform: navigator.platform, architecture: arch }));
 
@@ -91,131 +92,105 @@ export function DownloadHub({ lang, onVersionResolved }: DownloadHubProps) {
   ];
 
   return (
-    <section id="download" className="py-14 sm:py-20">
+    <section id="releases" className="py-14 sm:py-18">
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <header className="mb-8 max-w-2xl">
-          <p className="mb-2 text-xs font-bold tracking-wider text-accent uppercase">
-            {t(lang, 'dlEyebrow')}
+          <p className="mb-1.5 font-mono text-xs font-semibold tracking-wider text-telemetry uppercase">
+            05 // RELEASES
           </p>
-          <h2 className="mb-3 text-2xl font-bold tracking-tight sm:text-3xl">{t(lang, 'dlTitle')}</h2>
-          <p className="text-sm text-muted sm:text-base">{t(lang, 'dlDesc')}</p>
+          <h2 className="mb-2 text-2xl font-bold tracking-tight sm:text-3xl">{t(lang, 'dlTitle')}</h2>
+          <p className="text-sm text-muted-foreground">{t(lang, 'dlDesc')}</p>
         </header>
 
-        <Card className="mb-5 flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center sm:px-6">
+        <Card className="mb-4 flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="text-xs font-medium text-muted">{t(lang, 'dlLatestLabel')}</span>
-            <Chip size="sm" variant="soft" color="accent" className="tabular font-bold">
-              {release.tag}
-            </Chip>
+            <span className="font-mono text-xs text-muted-foreground">{t(lang, 'dlLatestLabel')}</span>
+            <Badge variant="telemetry" className="tabular font-mono">{release.tag}</Badge>
             {release.publishedAt && (
-              <span className="tabular text-xs text-muted">{release.publishedAt.slice(0, 10)}</span>
+              <span className="tabular font-mono text-xs text-muted-foreground">
+                {release.publishedAt.slice(0, 10)}
+              </span>
             )}
           </div>
           <div className="flex flex-wrap gap-2">
-            <a
-              href={release.assets.checksums?.url ?? release.htmlUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={buttonVariants({ variant: 'tertiary', size: 'sm' })}
-            >
-              {t(lang, 'dlChecksums')}
-            </a>
-            <a
-              href={release.htmlUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={buttonVariants({ variant: 'tertiary', size: 'sm' })}
-            >
-              {t(lang, 'dlReleaseNotes')}
-            </a>
+            <Button variant="outline" size="sm" asChild>
+              <a href={release.assets.checksums?.url ?? release.htmlUrl} target="_blank" rel="noopener noreferrer">
+                {t(lang, 'dlChecksums')}
+              </a>
+            </Button>
+            <Button variant="outline" size="sm" asChild>
+              <a href={release.htmlUrl} target="_blank" rel="noopener noreferrer">
+                {t(lang, 'dlReleaseNotes')}
+              </a>
+            </Button>
           </div>
         </Card>
 
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {cards.map((c) => {
             const isRec = platform === c.key;
             return (
               <Card
                 key={c.key}
-                className={`justify-between gap-4 p-5 ${isRec ? 'ring-2 ring-accent' : ''}`}
+                className={`flex flex-col justify-between gap-4 p-5 ${isRec ? 'border-foreground ring-1 ring-foreground' : ''}`}
               >
                 <div>
                   <div className="mb-2 flex items-start justify-between gap-2">
-                    <h3 className="text-base font-bold">{c.title}</h3>
-                    {isRec && (
-                      <Chip size="sm" variant="primary" color="accent">
-                        {t(lang, 'dlRecommendedBadge')}
-                      </Chip>
-                    )}
+                    <h3 className="text-sm font-bold">{c.title}</h3>
+                    {isRec && <Badge>{t(lang, 'dlRecommendedBadge')}</Badge>}
                   </div>
                   {c.warnChip && (
-                    <Chip size="sm" variant="soft" color="warning" className="mb-2">
-                      {c.warnChip}
-                    </Chip>
+                    <Badge variant="caution" className="mb-2 font-mono text-[11px]">{c.warnChip}</Badge>
                   )}
-                  <p className="text-xs leading-relaxed text-muted sm:text-sm">{c.desc}</p>
+                  <p className="text-xs leading-relaxed text-muted-foreground">{c.desc}</p>
                 </div>
 
-                <a
-                  href={c.asset?.url ?? release.htmlUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={buttonVariants({ variant: isRec ? 'primary' : 'secondary', fullWidth: true })}
-                >
-                  <DownloadSimple size={16} weight="bold" aria-hidden="true" />
-                  <span>{c.btn}</span>
-                  {c.asset?.sizeText && <span className="tabular ml-auto opacity-85">{c.asset.sizeText}</span>}
-                </a>
+                <Button variant={isRec ? 'default' : 'outline'} className="w-full justify-between" asChild>
+                  <a href={c.asset?.url ?? release.htmlUrl} target="_blank" rel="noopener noreferrer">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{c.btn}</span>
+                    </span>
+                    {c.asset?.sizeText && <span className="tabular font-mono text-xs opacity-80">{c.asset.sizeText}</span>}
+                  </a>
+                </Button>
               </Card>
             );
           })}
 
-          <Card
-            className={`justify-between gap-4 p-5 ${platform === 'linux' ? 'ring-2 ring-accent' : ''}`}
-          >
+          <Card className={`flex flex-col justify-between gap-4 p-5 ${platform === 'linux' ? 'border-foreground ring-1 ring-foreground' : ''}`}>
             <div>
               <div className="mb-2 flex items-start justify-between gap-2">
-                <h3 className="text-base font-bold">{t(lang, 'dlLinuxTitle')}</h3>
-                {platform === 'linux' && (
-                  <Chip size="sm" variant="primary" color="accent">
-                    {t(lang, 'dlRecommendedBadge')}
-                  </Chip>
-                )}
+                <h3 className="text-sm font-bold">{t(lang, 'dlLinuxTitle')}</h3>
+                {platform === 'linux' && <Badge>{t(lang, 'dlRecommendedBadge')}</Badge>}
               </div>
-              <p className="text-xs leading-relaxed text-muted sm:text-sm">{t(lang, 'dlLinuxDesc')}</p>
+              <p className="text-xs leading-relaxed text-muted-foreground">{t(lang, 'dlLinuxDesc')}</p>
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-2xl bg-fill px-3 py-2">
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/50 px-3 py-1.5">
               <code className="font-mono text-xs font-semibold">make editor-linux</code>
               <Button
                 size="sm"
-                variant="tertiary"
-                onPress={async () => {
+                variant="ghost"
+                className="h-7 px-2 text-xs"
+                onClick={async () => {
                   try {
                     await navigator.clipboard.writeText('make editor-linux');
                     setCopied(true);
                     setTimeout(() => setCopied(false), 1800);
-                  } catch {
-                    // Ignore
-                  }
+                  } catch {}
                 }}
               >
-                {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                {copied ? <Check className="h-3.5 w-3.5 text-signal" /> : <Copy className="h-3.5 w-3.5" />}
                 <span>{t(lang, copied ? 'dlLinuxCopied' : 'dlLinuxCopy')}</span>
               </Button>
             </div>
           </Card>
         </div>
 
-        <Alert status="accent" className="mt-5">
-          <Alert.Indicator>
-            <ShieldCheck size={18} weight="duotone" aria-hidden="true" />
-          </Alert.Indicator>
-          <Alert.Content>
-            <Alert.Description className="text-xs leading-relaxed sm:text-sm">
-              {t(lang, 'dlSecurityBanner')}
-            </Alert.Description>
-          </Alert.Content>
+        <Alert variant="telemetry" className="mt-4">
+          <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+          <AlertDescription>{t(lang, 'dlSecurityBanner')}</AlertDescription>
         </Alert>
       </div>
     </section>

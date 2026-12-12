@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Navbar } from './components/Navbar';
-import { HeroCockpit } from './components/HeroCockpit';
-import { FeaturesBento } from './components/FeaturesBento';
-import { SkinsAndArchitecture } from './components/SkinsAndArchitecture';
-import { DownloadHub } from './components/DownloadHub';
-import { QuickstartAndFaq } from './components/QuickstartAndFaq';
-import { Footer } from './components/Footer';
-import { resolveInitialLang, t } from './lib/i18n.js';
+import { Navbar } from '@/components/Navbar';
+import { HeroSection } from '@/components/HeroSection';
+import { PhysiologyWorkbench } from '@/components/PhysiologyWorkbench';
+import { CapabilitiesGrid } from '@/components/CapabilitiesGrid';
+import { SkinsAndPipeline } from '@/components/SkinsAndPipeline';
+import { DownloadHub } from '@/components/DownloadHub';
+import { SetupAndFaq } from '@/components/SetupAndFaq';
+import { Footer } from '@/components/Footer';
+import { resolveInitialLang, t } from '@/lib/i18n.js';
 
 const THEME_KEY = 'ghostrun-theme';
 const LANG_KEY = 'ghostrun-lang';
@@ -42,9 +43,7 @@ export function App() {
     document.title = t(lang, 'pageTitle');
     try {
       localStorage.setItem(LANG_KEY, lang);
-    } catch {
-      // Ignore
-    }
+    } catch {}
   }, [lang]);
 
   const toggleTheme = () => {
@@ -74,7 +73,7 @@ export function App() {
     <div className="min-h-screen bg-background text-foreground">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[200] focus:rounded-full focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-accent-foreground"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[200] focus:rounded-md focus:bg-primary focus:px-3.5 focus:py-2 focus:text-xs focus:font-semibold focus:text-primary-foreground"
       >
         {t(lang, 'skipLink')}
       </a>
@@ -88,11 +87,12 @@ export function App() {
       />
 
       <main id="main-content">
-        <HeroCockpit lang={lang} isDark={isDark} />
-        <FeaturesBento lang={lang} />
-        <SkinsAndArchitecture lang={lang} />
+        <HeroSection lang={lang} isDark={isDark} />
+        <PhysiologyWorkbench lang={lang} />
+        <CapabilitiesGrid lang={lang} />
+        <SkinsAndPipeline lang={lang} />
         <DownloadHub lang={lang} onVersionResolved={setVersionTag} />
-        <QuickstartAndFaq lang={lang} />
+        <SetupAndFaq lang={lang} />
       </main>
 
       <Footer lang={lang} />
