@@ -148,6 +148,26 @@ git tag -d v0.6.5                    # 删本地 tag
 - 仓库已转为公开，动态徽章可以直接读取 Release；如果以后改回私有，需要换回静态徽章 + 发版后回写的旧方式。
 - App 内更新检查：统一 tag 后 `GET /releases/latest` 就是整个项目的最近正式 Release，可以直接用；要包含预发布就拉 `/releases?per_page=20`，按 `tag_name` 前缀 `v` 过滤并看 `prerelease` 字段。
 
+### App 更新弹窗与 update.json
+
+`update.json` 是 App 更新检查的**备用源**：GitHub API 被限流 / 被墙时，客户端按 jsDelivr（cdn → fastly → gcore）→ raw.githubusercontent 的顺序读它，只取 `version` / `url` / `notes` 三个字段。
+
+它的 `notes` 会**原样显示在「发现新版本」弹窗**里，所以必须是给用户看的更新日志，不能写维护说明。0.7.4 及之前的用户看到的「发版时请把 version 改成新 tag…」就是这么漏出去的：文件从 0.7.0 起 `notes` 一直是开发注释，每次发版只改了 `version`。
+
+发版后的固定动作（等 Release 正文定稿再跑，正文里的 Android 段就是弹窗内容）：
+
+```bash
+python scripts/sync-update-json.py --tag v0.7.5
+# API 被限流（403）时：把 Release 正文另存成 body.md，加 --notes-file
+python scripts/sync-update-json.py --tag v0.7.5 --notes-file body.md
+# 只校验是否已对齐，不改文件；不一致时退出码 1
+python scripts/sync-update-json.py --tag v0.7.5 --check
+```
+
+脚本只取「Android」那一节，把 Markdown 降级成纯文本（去 `**` / 反引号 / 行内链接，列表项换「· 」），规则和 app 侧 `UpdateCheck.plainReleaseNotes` 保持一致；桌面端编辑器暂时没有 App 内更新检查，所以不写桌面端日志。正文为空时脚本直接报错退出，不会把空日志写进备用源。
+
+`version` / `url` 也由脚本一起回写（`url` 固定指 `/releases/latest`），发版时不要只改 `version`、忘了 `notes`。
+
 ## 六、本地构建不变
 
 - Android：`build.cmd release-v8a`
