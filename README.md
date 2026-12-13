@@ -33,6 +33,9 @@
 - **物理自洽的步频注入** — 以步频为第一性变量（`速度 = 步频 / 60 × 步幅`），通过 LSPosed 模块以 40 Hz 向已授权目标应用分发合成步数与运动加速度，不依赖假传感器；支持**真实跑步联动**（按真实步频推进虚拟路线）。
 - **生理心率曲线** — 针对 Health Connect 的心率拦截采用「静息 → 起步爬升 → 稳态跑步 → 跑后恢复」曲线模型，支持体质预设与自然微扰，告别死板直线。
 - **GNSS 卫星与罗盘仿真** — 模拟卫星数量、横向与海拔微幅抖动、NMEA 与行进朝向，解决模拟定位下卫星信号为空或罗盘不跟随的问题；内置模拟期 WiFi 反检测策略。
+- **隐蔽性与反检测** — LSPosed 侧新增 `StealthHooks` / `LocationInjectionHook` / `VendorSdkHooks`，覆盖系统定位与厂商 SDK 探测；`LocationLeakGuard`、`EnvSnapshotStore`、`ExitIpChecker` 对基站 / WiFi / 出口 IP 等环境快照做一致性校验；支持应用图标伪装与最近任务隐身。
+- **海拔与轨迹形状** — 接入 Open-Meteo 在线海拔与离线 DEM 网格，按路线输出海拔剖面；内置 400m 跑道等轨迹预设，支持道路吸附与形状化轨迹生成。
+- **性能与自动化** — 提供性能模式与悬浮球快捷控制；支持外部广播控制模拟、Xposed 模块热重载。
 - **路线库与备份** — 支持手机端地图画线、实地轨迹录制、**GPX / TCX** 导入导出、路线排序，以及设置与路线库的一键备份恢复。
 
 ### 电脑端：高德地图编辑器与局域网同步
@@ -44,8 +47,9 @@
 ### 界面风格、系统适配与隐私
 
 - **三套皮肤即时切换** — 内置 **Miuix**（小米 HyperOS 4 风格，默认）、**MD3E**（Material 3 Expressive，支持 Material You 动态配色与 AMOLED）、**COUI**（OPPO ColorOS 17，基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)），设置里随时切换并保存。
+- **三端统一设置分组** — 设置一级页统一为「模拟 / 隐蔽性 / 应用与数据 / 其他」四组，反检测、应用隐身、注入与自动化、性能与悬浮球各自独立成页，不再是 13 项平铺。
 - **HyperOS 4 深度适配** — 支持实况通知 / 小米超级岛二选一（直接查看进度、暂停 / 停止）、省电策略 / 自启动 / 后台弹出界面一键跳转引导，以及最近任务隐身（`excludeFromRecents`，即时生效）。
-- **纯本地、无账号** — 路线、配置与日志均只存于本机；除高德地图加载与地点搜索外不联网，无需注册账号。
+- **纯本地、无账号** — 路线、配置与日志均只存于本机，无需注册账号；联网仅限地图底图 / 地点搜索、海拔查询与更新检查。
 
 ## 双端协作
 
@@ -85,8 +89,8 @@
 ## 常见问题与限制
 
 - **系统与环境**：仅支持 **Android 12+**（`minSdk 31`）；步频、心率、GNSS 与罗盘注入依赖 **Root / LSPosed**；真实跑步联动（`PacingMode.LINKED`）需要授予 `ACTIVITY_RECOGNITION` 权限。
-- **Windows on ARM64**：Snapdragon X 系列、Windows 11 26H1 ARM64 设备**必须下载 `win-arm64.zip`**；误用 x64 包会在启动器阶段报 `Failed to launch JVM`（issue #96）。
-- **地图白屏 / 不可用**：需同时填写高德 Web JS API Key 与 `securityJsCode`（历史遗留的 `AMAP_KEY` 已不再使用）；换签名无需重新申请。
+- **Windows on ARM64**：Release 目前只提供 x64 安装器；Snapdragon X 系列、Windows 11 26H1 ARM64 设备需在本地自行构建，误用 x64 包会在启动器阶段报 `Failed to launch JVM`（issue #96）。
+- **地图白屏 / 不可用**：高德底图需同时填写 Web JS API Key 与 `securityJsCode`（历史遗留的 `AMAP_KEY` 已不再使用）；未配置或加载失败时会自动回退到 Leaflet 免 Key 底图，仍可画线与导入路线。换签名无需重新申请。
 - **局域网同步安全边界**：配对与同步使用局域网 8790 端口明文 HTTP + 6 位 PIN 与令牌校验，请仅在可信局域网内使用（详见 [SECURITY.md](./SECURITY.md)）。
 - **桌面端打包与 Linux 限制**：`jpackage` 不支持跨平台打包；Linux 包依赖 X11 / XWayland 与 `libGL`，在没有传统托盘的 GNOME 环境下「关窗收进托盘」会置灰（属预期降级）。
 - **Android 32 位架构**：Release 仅提供 `arm64-v8a`；如需 `armeabi-v7a`，可在本地运行 `build.cmd release`（Windows）或 `make release`（Linux / macOS）。
@@ -117,7 +121,7 @@ Copy-Item local.properties.example local.properties   # Linux / macOS 用 cp
 | 编译 + 全量单测 | `build.cmd` | `make check`（需先 `export JAVA_HOME=<JDK 21>`） |
 | 出 Release APK (`arm64-v8a`) | `build.cmd release-v8a` | `make release-v8a` |
 | 本地启动编辑器网页 | `build.cmd runHttp` | `make editor`（访问 `127.0.0.1:8788`） |
-| 打包桌面 app-image | `build.cmd :editor:packageEditor` | `make editor-linux`（仅 Linux 本机） |
+| 打包桌面安装器（exe） | `build.cmd :editor:packageEditor '-Pghostrun.jpackage.type=exe'` | `make editor-linux`（仅 Linux 本机） |
 
 > [!TIP]
 > 不要在 Android Studio 的终端直接跑 `gradlew.bat` —— 它默认的 JBR 是 25，会报 `25.0.4.1`。`build.cmd` 会把 `JAVA_HOME` 指到 JDK 21（可用 `JDK` / `ANDROID_SDK` 环境变量覆盖）。
@@ -165,7 +169,7 @@ Copy-Item local.properties.example local.properties   # Linux / macOS 用 cp
 | `android-build.yml` | PR / push (`main`) + 手动 / `Build All` | `:core:manualTest` + `:app:testDebugUnitTest` + `:app:assembleRelease` | `ghostrun-release-arm64`（仅手动运行上传） |
 | `desktop-build.yml` | PR / push (`main`) + 手动 / `Build All` | `:core:manualTest` + `:editor:manualTest` + `:editor:packageEditor`（Win x64 / ARM64，含敏感文件拦截） | `ghostrun-editor-windows` / `ghostrun-editor-windows-arm64`（仅手动运行上传） |
 | `auto-release.yml` | 手动 dispatch（`patch` / `minor` / `major`） | 推 `vX.Y.Z` tag 并 dispatch `release.yml` | — |
-| `release.yml` | `v*` tag 或手动 dispatch | 构建 APK + Win x64/ARM64 编辑器，合成单一 Release 并回写 README 版本号 | GitHub Release |
+| `release.yml` | `v*` tag 或手动 dispatch | 构建 APK + Win x64/ARM64 编辑器，合成单一 Release（README 使用动态版本徽章，无需回写） | GitHub Release |
 
 - **Fork / 新仓库首次启用**：如果 Actions 页提示 workflows 被禁用，先点击 `I understand my workflows, go ahead and enable them`。
 - `android-build.yml` 与 `desktop-build.yml` 按改动路径触发（`core/**` 与根 Gradle 配置改动时各端都会跑），PR / push 不上传 artifact；正式发版由 `Auto Release` 手动触发，详情见 [docs/release.md](./docs/release.md)。
@@ -187,7 +191,7 @@ Copy-Item local.properties.example local.properties   # Linux / macOS 用 cp
 | 文档 | 说明 |
 |---|---|
 | [docs/build-and-config.md](./docs/build-and-config.md) | 工具链、签名、坐标系约定与踩坑记录 |
-| [docs/release.md](./docs/release.md) | 统一发版流程、tag 规则与 README 版本回写 |
+| [docs/release.md](./docs/release.md) | 统一发版流程、tag 规则与动态版本徽章 |
 | [docs/layout/UX-FINAL.md](./docs/layout/UX-FINAL.md) | UI / 交互的唯一真源 |
 | [docs/layout/ready-vs-todo.md](./docs/layout/ready-vs-todo.md) | 已完成 vs 待办 |
 | [docs/OPEN-SOURCE-CHECKLIST.md](./docs/OPEN-SOURCE-CHECKLIST.md) | 转公开前的密钥与历史清理清单 |
