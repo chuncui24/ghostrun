@@ -50,7 +50,7 @@ Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本
 2. 按选择的版本位算出下一个 `X.Y.Z`；
 3. 创建并推送 `vX.Y.Z` tag；
 4. 显式 dispatch `release.yml`；
-5. `release.yml` 的 android / windows / windows-arm64 三个 job 分别构建，publish job 生成 **Android / 桌面端分开的更新日志**，合成**一个** GitHub Release（APK + 编辑器 x64/ARM64 zip + `SHA256SUMS.txt`），成功后把 README 的版本徽章和「当前版本」行回写成该版本。
+5. `release.yml` 的 android / windows / windows-arm64 三个 job 分别构建，publish job 生成 **Android / 桌面端分开的更新日志**，合成**一个** GitHub Release（APK + 编辑器 x64/ARM64 zip + `SHA256SUMS.txt`）；README 顶部是动态版本徽章，会自动跟随最新 Release，无需回写。
 
 版本位由人决定，不再按改动路径自动判断；纯文档、纯 CI 的 PR 不会产生 Release。连续手动触发时 `auto-release` 排队执行，后一个 run 能读到前一个刚推的 tag，不会撞版本。
 
@@ -142,9 +142,10 @@ git tag -d v0.6.5                    # 删本地 tag
 
 ## 五、版本号与 README
 
-- README 的版本号不用手改：`release.yml` 发版成功后会把徽章和「当前版本 `X.Y.Z`（versionCode N）」回写成最新 Release。只有「当前最新」的正式 tag 才会回写，重跑旧版本不会把版本号改回去；回写 commit 由 `GITHUB_TOKEN` 推送，不会再触发 workflow，不会循环发版。
-- 本机也可以手动跑：`python scripts/update-readme-version.py 0.6.5`。两处都按固定格式匹配，找不到就报错退出，避免 README 改版后静默漏更新。
-- 仓库目前是私有的，shields.io 的动态徽章读不到私有 Release，所以用「静态徽章 + 发版后回写」的方式；转公开后可以换成 `img.shields.io/github/v/release/...` 动态徽章。
+- README 顶部使用 GitHub 动态版本徽章 `img.shields.io/github/v/release/chuncui24/ghostrun`，自动跟随最新 Release；正文写「当前版本以 Releases 为准」，不再硬编码版本号，发版时无需回写 README。
+- `release.yml` 发版后仍会调用 `scripts/update-readme-version.py`：检测到动态徽章时直接跳过（退出 0）；只有 README 退回旧的静态格式（静态徽章 + 「当前版本 `X.Y.Z`（versionCode N）」）时才会回写，且两处都按固定格式匹配，找不到就报错退出，避免静默漏更新。
+- 本机也可以手动跑：`python scripts/update-readme-version.py 0.6.5`。
+- 仓库已转为公开，动态徽章可以直接读取 Release；如果以后改回私有，需要换回静态徽章 + 发版后回写的旧方式。
 - App 内更新检查：统一 tag 后 `GET /releases/latest` 就是整个项目的最近正式 Release，可以直接用；要包含预发布就拉 `/releases?per_page=20`，按 `tag_name` 前缀 `v` 过滤并看 `prerelease` 字段。
 
 ## 六、本地构建不变

@@ -8,7 +8,7 @@
 
 在高德底图上画好路线或导入 GPX / TCX，一键局域网同步到手机，按真实生理节律输出模拟定位、步频、心率与卫星信号。
 
-![version](https://img.shields.io/badge/version-0.7.0-blue)
+![version](https://img.shields.io/github/v/release/chuncui24/ghostrun?label=version&color=blue)
 ![Android](https://img.shields.io/badge/Android-12%2B%20(API%2031)-3DDC84?logo=android&logoColor=white)
 ![Desktop](https://img.shields.io/badge/Desktop-Windows%20%7C%20Linux-2ea44f)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?logo=kotlin&logoColor=white)
@@ -20,7 +20,7 @@
 
 </div>
 
-当前版本 `0.7.0`（versionCode 700）· `core` / `editor` / `app` 三模块 · GPL-3.0 开源（重写自 [Acooldog/fuckschoolrun](https://github.com/Acooldog/fuckschoolrun) → [ZCShou/GoGoGo](https://github.com/ZCShou/GoGoGo)）。
+当前版本以 [Releases](https://github.com/chuncui24/ghostrun/releases) 为准 · `core` / `editor` / `app` 三模块 · GPL-3.0 开源（重写自 [Acooldog/fuckschoolrun](https://github.com/Acooldog/fuckschoolrun) → [ZCShou/GoGoGo](https://github.com/ZCShou/GoGoGo)）。
 
 > [!CAUTION]
 > 仅供合法合规的开发、调试、学习与研究使用。请勿用于作弊、绕过平台规则或其他违法违规用途；使用者自行承担全部后果。
@@ -66,8 +66,7 @@
 | 平台 | 产物 / 获取方式 | 说明 |
 |---|---|---|
 | **Android (12+)** | `GhostRun-<版本>-arm64-v8a.apk` | 仅发 arm64-v8a Release 包 |
-| **Windows x64** | `GhostRunEditor-<版本>-win-x64.zip` | 解压即用（含 `GhostRunEditor.exe` 与裁剪 JRE） |
-| **Windows ARM64** | `GhostRunEditor-<版本>-win-arm64.zip` | Snapdragon X / Win11 26H1 ARM64 设备专用 |
+| **Windows x64** | `GhostRunEditor-<版本>.exe` | jpackage 安装器（每用户安装，含裁剪 JRE，带开始菜单 / 桌面快捷方式） |
 | **Linux x64** | 本地运行 `make editor-linux` | 不进 Release，请在 Linux 上本地打包 |
 
 > [!IMPORTANT]
