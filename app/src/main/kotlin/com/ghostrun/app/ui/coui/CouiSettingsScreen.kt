@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
@@ -90,6 +91,10 @@ import com.ghostrun.app.ui.common.GhostRunLegal
 import com.ghostrun.app.ui.common.LegalBlock
 import com.ghostrun.app.ui.common.LegalDocument
 import com.ghostrun.app.ui.common.ghostRunDevelopers
+import com.ghostrun.app.ui.common.UpdateCheckPhase
+import com.ghostrun.app.ui.common.UpdateCheckState
+import com.ghostrun.app.ui.common.rememberUpdateCheckState
+import com.ghostrun.app.ui.common.updateCheckCopy
 import com.ghostrun.app.ui.import.CouiAmapKeyDialog
 import com.ghostrun.app.ui.import.amapKeyStatus
 import com.ghostrun.app.ui.import.amapSecurityStatus
@@ -1083,6 +1088,8 @@ private fun CouiAboutSection(onOpenDoc: (String) -> Unit) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
+    val updateState = rememberUpdateCheckState()
+
     CouiAboutHero()
 
     Group(
@@ -1136,6 +1143,20 @@ private fun CouiAboutSection(onOpenDoc: (String) -> Unit) {
         )
         Divider(startIndent = CouiPageDefaults.iconSize + CouiPageDefaults.rowPadding + CouiPageDefaults.iconSpacing)
         Item(
+            icon = { CouiIcon(Icons.Filled.SystemUpdate) },
+            onClick = { updateState.check() },
+            title = { CouiText(text = "检查更新", kind = CouiTextKind.ItemTitle) },
+            summary = {
+                CouiText(
+                    text = if (updateState.isChecking) "正在查询 GitHub Releases…" else "向 GitHub Releases 查询最新版本",
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            trailing = { CouiChevron() },
+        )
+        Divider(startIndent = CouiPageDefaults.iconSize + CouiPageDefaults.rowPadding + CouiPageDefaults.iconSpacing)
+        Item(
             icon = { CouiIcon(Icons.Filled.Description) },
             onClick = { uriHandler.openUri("https://www.gnu.org/licenses/gpl-3.0.html") },
             title = { CouiText(text = "开源许可", kind = CouiTextKind.ItemTitle) },
@@ -1180,6 +1201,21 @@ private fun CouiAboutSection(onOpenDoc: (String) -> Unit) {
             trailing = { CouiChevron() },
         )
     }
+
+    val updateCopy = updateState.result?.let(::updateCheckCopy)
+    CouiContentDialog(
+        visible = updateState.phase == UpdateCheckPhase.FINISHED && updateCopy != null,
+        title = updateCopy?.title.orEmpty(),
+        message = updateCopy?.message.orEmpty(),
+        confirmLabel = updateCopy?.confirmLabel ?: "知道了",
+        dismissLabel = if (updateCopy?.releaseUrl != null) "取消" else null,
+        onConfirm = {
+            val url = updateCopy?.releaseUrl
+            updateState.dismiss()
+            if (url != null) uriHandler.openUri(url)
+        },
+        onDismiss = updateState::dismiss,
+    )
 }
 
 // ---------------------------------------------------------------- 法律文档

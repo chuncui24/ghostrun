@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
@@ -62,6 +63,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +101,10 @@ import com.ghostrun.app.ui.common.GhostRunLegal
 import com.ghostrun.app.ui.common.LegalBlock
 import com.ghostrun.app.ui.common.LegalDocument
 import com.ghostrun.app.ui.common.ghostRunDevelopers
+import com.ghostrun.app.ui.common.UpdateCheckPhase
+import com.ghostrun.app.ui.common.UpdateCheckState
+import com.ghostrun.app.ui.common.rememberUpdateCheckState
+import com.ghostrun.app.ui.common.updateCheckCopy
 import com.ghostrun.app.ui.import.M3eAmapKeyDialog
 import com.ghostrun.app.ui.import.amapKeyStatus
 import com.ghostrun.app.ui.import.amapSecurityStatus
@@ -1156,6 +1162,8 @@ private fun M3eAboutSection(onOpenDoc: (String) -> Unit) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
+    val updateState = rememberUpdateCheckState()
+
     fun openAppInfo() {
         context.startActivity(
             Intent(
@@ -1189,6 +1197,16 @@ private fun M3eAboutSection(onOpenDoc: (String) -> Unit) {
             icon = Icons.Filled.Settings,
             onClick = { openAppInfo() },
             trailing = { M3eRowChevron() },
+        )
+        M3eDivider()
+        M3eRow(
+            title = "检查更新",
+            subtitle = "向 GitHub Releases 查询最新版本",
+            icon = Icons.Filled.SystemUpdate,
+            onClick = { updateState.check() },
+            trailing = {
+                if (updateState.isChecking) M3eRowEndText("检查中…") else M3eRowChevron()
+            },
         )
         M3eDivider()
         M3eRow(
@@ -1248,6 +1266,60 @@ private fun M3eAboutSection(onOpenDoc: (String) -> Unit) {
             style = LocalTextStyle.current.merge(M3eType.caption),
         )
     }
+
+    M3eUpdateResultDialog(
+        state = updateState,
+        onOpenRelease = { uriHandler.openUri(it) },
+    )
+}
+
+/**
+ * 「检查更新」结果弹窗（MD3E）：与 M3eConfirmDialog 同一套 AlertDialog 版式，
+ * 只是「已是最新 / 失败」时不画取消按钮。
+ */
+@Composable
+private fun M3eUpdateResultDialog(
+    state: UpdateCheckState,
+    onOpenRelease: (String) -> Unit,
+) {
+    if (state.phase != UpdateCheckPhase.FINISHED) return
+    val result = state.result ?: return
+    val copy = updateCheckCopy(result)
+    AlertDialog(
+        onDismissRequest = state::dismiss,
+        shape = RoundedCornerShape(M3eRadius.hero),
+        title = { Text(text = copy.title, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = copy.message,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = LocalTextStyle.current.merge(M3eType.body),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val url = copy.releaseUrl
+                    state.dismiss()
+                    if (url != null) onOpenRelease(url)
+                },
+            ) {
+                Text(copy.confirmLabel)
+            }
+        },
+        dismissButton = {
+            if (copy.releaseUrl != null) {
+                TextButton(onClick = state::dismiss) { Text("取消") }
+            }
+        },
+    )
 }
 
 /**

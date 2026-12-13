@@ -662,12 +662,12 @@ internal fun MiuixRouteEditorScreen(
                             },
                         )
                         MiuixOs4Pill(
-                            text = "示例",
+                            text = "400m 跑道",
                             onClick = {
                                 rememberCurrent()
                                 pendingProcess = -1
                                 onTrackLoadSample(currentEditorCenter(track))
-                                notice = EditorNotice("已载入示例跑道", undoable = true)
+                                notice = EditorNotice("已载入 400m 标准跑道", undoable = true)
                             },
                             active = false,
                             minWidth = 68.dp,

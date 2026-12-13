@@ -330,7 +330,7 @@ fun RouteEditorScreen(
                     modifier = Modifier.weight(1f),
                 )
                 M3ePillButton(
-                    text = "示例",
+                    text = "400m 跑道",
                     onClick = {
                         rememberCurrent()
                         onTrackLoadSample(currentEditorCenter(track))

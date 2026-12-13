@@ -264,11 +264,11 @@ internal fun CouiRouteEditorScreen(
                     modifier = Modifier.weight(1f),
                 )
                 CouiSecondaryButton(
-                    text = "示例",
+                    text = "400m 跑道",
                     onClick = {
                         rememberCurrent()
                         selectedProcess = -1
-                        processingNote = "已载入示例路线"
+                        processingNote = "已载入 400m 标准跑道"
                         onTrackLoadSample(currentEditorCenter(track))
                     },
                     modifier = Modifier.weight(1f),
