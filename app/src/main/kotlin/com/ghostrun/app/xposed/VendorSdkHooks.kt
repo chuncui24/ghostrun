@@ -65,7 +65,7 @@ internal object VendorSdkHooks {
                 hookFn(method, "vendor.gms.${method.name}", object : XposedInterface.Hooker {
                     override fun intercept(chain: XposedInterface.Chain): Any? {
                         val res = chain.proceed() ?: return null
-                        if (!LocationInjectionHook.directInjectionEnabled || !SensorHub.isRunning) return res
+                        if (!LocationInjectionHook.directInjectionEnabled || !SensorHub.isSpoofActive) return res
                         when (res) {
                             is Location -> LocationInjectionHook.rewriteLocation(res)
                             is List<*> -> res.filterIsInstance<Location>().forEach {
@@ -96,7 +96,7 @@ internal object VendorSdkHooks {
             runCatching {
                 hookFn(method, "$prefix.${method.name}", object : XposedInterface.Hooker {
                     override fun intercept(chain: XposedInterface.Chain): Any? {
-                        if (!LocationInjectionHook.directInjectionEnabled || !SensorHub.isRunning) {
+                        if (!LocationInjectionHook.directInjectionEnabled || !SensorHub.isSpoofActive) {
                             return chain.proceed()
                         }
                         val coords = LocationInjectionHook.currentWgs84() ?: return chain.proceed()

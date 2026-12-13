@@ -35,7 +35,8 @@ import java.util.concurrent.ConcurrentHashMap
  *    真实 DEX 与地图 SDK 在 `attachBaseContext` 之后才动态解壳，只在 `onPackageReady`
  *    装一次会漏勾。这里在 1.5s / 5s / 15s / 45s 分段重装（hook id 稳定，框架原子替换）。
  *
- * **明确不做**：不 Hook `Class.forName`（国内加固 App 会启动即崩）；不做调用栈清洗。
+ * **明确不做**：不 Hook `Class.forName`（国内加固 App 会启动即崩）；调用栈清洗只覆盖
+ * `Throwable` / `Thread.getStackTrace`（见 [installStackCleanerHooks]），不动 ClassLoader。
  */
 internal object StealthHooks {
 
@@ -52,9 +53,11 @@ internal object StealthHooks {
     private val swallowedMeasurements = ConcurrentHashMap.newKeySet<Any>()
     private val swallowedNavMessages = ConcurrentHashMap.newKeySet<Any>()
 
-    private fun simulating(): Boolean = SensorHub.isRunning
+    // 暂停也算「伪装仍在生效」：只用 isRunning 判定会在用户点暂停的瞬间
+    // 把 Wi-Fi 扫描、基站、Mock 标记全部透给目标 App（见 SensorHub.isSpoofActive）。
+    private fun simulating(): Boolean = SensorHub.isSpoofActive
 
-    private fun sourceLockActive(): Boolean = sourceLockEnabled && SensorHub.isRunning
+    private fun sourceLockActive(): Boolean = sourceLockEnabled && SensorHub.isSpoofActive
 
     private fun idFor(prefix: String, method: Method): String =
         prefix + "#" + method.name + "(" + method.parameterTypes.joinToString(",") { it.name } + ")"
@@ -63,6 +66,23 @@ internal object StealthHooks {
         object : XposedInterface.Hooker {
             override fun intercept(chain: XposedInterface.Chain): Any? = block(chain)
         }
+
+    /**
+     * 原始类型返回值不能喂 `null`：框架会把 hook 结果直接交给调用方拆箱，
+     * `boolean` / `int` 方法返回 null 会抛 NullPointerException。
+     * 按方法真实的返回类型给一个「无害默认值」，不要按方法名逐个赌签名。
+     */
+    private fun Method.primitiveDefault(): Any? = when (returnType) {
+        java.lang.Boolean.TYPE -> true
+        java.lang.Integer.TYPE -> 0
+        java.lang.Long.TYPE -> 0L
+        java.lang.Float.TYPE -> 0f
+        java.lang.Double.TYPE -> 0.0
+        java.lang.Character.TYPE -> '\u0000'
+        java.lang.Byte.TYPE -> 0.toByte()
+        java.lang.Short.TYPE -> 0.toShort()
+        else -> null
+    }
 
     fun install(hookFn: (Method, String, XposedInterface.Hooker) -> Unit) {
         installWifiScanHooks(hookFn)
@@ -265,7 +285,8 @@ internal object StealthHooks {
                         idFor("stealth.ble", method),
                         hooker { chain ->
                             if (!sourceLockActive()) return@hooker chain.proceed()
-                            null
+                            // 部分 ROM 的 startScan 重载返回 int 状态码，返回 null 会拆箱崩溃。
+                            method.primitiveDefault()
                         },
                     )
                     count++
@@ -304,7 +325,9 @@ internal object StealthHooks {
                             val callback = chain.args.lastOrNull()
                             if (registering) {
                                 if (callback != null) swallowed.add(callback)
-                                return@hooker null
+                                // registerGnssMeasurementsCallback 的 boolean / Criteria 重载
+                                // 分别返回 boolean / int，返回 null 会拆箱崩溃。
+                                return@hooker method.primitiveDefault()
                             }
                             if (callback != null && swallowed.remove(callback)) return@hooker null
                             chain.proceed()

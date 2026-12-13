@@ -149,8 +149,8 @@ internal object GnssStatusHook {
                 hookFn(method, stableHookId(method), object : XposedInterface.Hooker {
                     override fun intercept(chain: XposedInterface.Chain): Any? {
                         // 模拟期间只要还在注入，就不能让 App 看到 mock 标记；
-                        // 不用卫星数做前置条件，避免首批帧（卫星数还是 0）把标记漏出去。
-                        if (SensorHub.isRunning) return false
+                        // 暂停同样属于「伪装还在生效」，不能把真实标记漏出去。
+                        if (SensorHub.isSpoofActive) return false
                         return chain.proceed()
                     }
                 })
@@ -301,7 +301,7 @@ internal object GnssHub {
     @Volatile private var builderRetryAfter = 0L
     private var lastBuilderWarnAt = 0L
 
-    fun shouldSpoof(): Boolean = SensorHub.isRunning && SensorHub.currentSatellites > 0 && SensorHub.currentFixed
+    fun shouldSpoof(): Boolean = SensorHub.isSpoofActive && SensorHub.currentSatellites > 0 && SensorHub.currentFixed
 
     fun registerCallback(
         original: GnssStatus.Callback,

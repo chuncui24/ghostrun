@@ -20,6 +20,9 @@ internal object LocationRestore {
         val origBearing: Float,
         val origSpeed: Float,
         val origAccuracy: Float,
+        val origVerticalAccuracy: Float,
+        val origSpeedAccuracy: Float,
+        val origBearingAccuracy: Float,
         val spoofedLat: Double,
         val spoofedLng: Double,
     )
@@ -44,6 +47,9 @@ internal object LocationRestore {
                     origBearing = loc.bearing,
                     origSpeed = loc.speed,
                     origAccuracy = loc.accuracy,
+                    origVerticalAccuracy = loc.verticalAccuracyMeters,
+                    origSpeedAccuracy = loc.speedAccuracyMetersPerSecond,
+                    origBearingAccuracy = loc.bearingAccuracyDegrees,
                     spoofedLat = lat,
                     spoofedLng = lng,
                 )
@@ -80,6 +86,9 @@ internal object LocationRestore {
                     loc.bearing = snap.origBearing
                     loc.speed = snap.origSpeed
                     loc.accuracy = snap.origAccuracy
+                    loc.verticalAccuracyMeters = snap.origVerticalAccuracy
+                    loc.speedAccuracyMetersPerSecond = snap.origSpeedAccuracy
+                    loc.bearingAccuracyDegrees = snap.origBearingAccuracy
                 }
                 it.remove()
             }
