@@ -53,6 +53,13 @@
     satellite: false,
     clickEnabled: false,
     programmaticCamera: false,
+    programmaticTimer: null,
+    // 最近一次程序化相机目标（GCJ-02 中心 + 缩放，缩放为 null 表示只平移）。
+    lastCameraTarget: null,
+    // 本轮移动是否由程序触发（movestart / zoomstart 时判定，moveend / zoomend 时使用）。
+    lastMoveProgrammatic: false,
+    lastZoomProgrammatic: false,
+    resizeTimer: null,
     settleTimer: null
   };
 
@@ -468,27 +475,59 @@
 
   // ---------- 相机 / 图层 ----------
 
-  function setProgrammaticCamera() {
+  // 程序化相机保护窗口：必须覆盖「下发 → 引擎真正动完」的全过程。
+  // 旧实现固定 80ms，比 refreshMapSize() 的延迟还短，moveend / zoomend 早就落在窗口外，
+  // 程序化移动会被当成用户交互（issue #133）。
+  var PROGRAMMATIC_GUARD_MIN_MS = 200;
+  var PROGRAMMATIC_GUARD_EXTRA_MS = 120;
+
+  function setProgrammaticCamera(durationMs) {
+    var guard = Math.max(
+      PROGRAMMATIC_GUARD_MIN_MS,
+      Number(durationMs || 0) + PROGRAMMATIC_GUARD_EXTRA_MS
+    );
     state.programmaticCamera = true;
-    window.setTimeout(function () {
+    if (state.programmaticTimer) window.clearTimeout(state.programmaticTimer);
+    state.programmaticTimer = window.setTimeout(function () {
+      state.programmaticTimer = null;
       state.programmaticCamera = false;
-    }, 80);
+    }, guard);
   }
 
   function isProgrammatic(event) {
     return state.programmaticCamera || !!(event && event.programmatic === true);
   }
 
+  /**
+   * moveend / zoomend 是否属于程序化移动。
+   * 优先用引擎在事件里给的标记（高德 / Leaflet 都会给）；引擎没给时退回保护窗口与本轮起点判定。
+   */
+  function moveWasProgrammatic(event, lastFlag) {
+    if (event && typeof event.programmatic === 'boolean') return event.programmatic;
+    return state.programmaticCamera || !!lastFlag;
+  }
+
+  /** 用户手势 / 其它相机命令之后，作废「上一次程序化目标」备忘。 */
+  function invalidateCameraTarget() {
+    state.lastCameraTarget = null;
+  }
+
   function moveCamera(payload) {
     if (!state.engine) return;
     var center = normalizePoint(payload.center);
     if (!center) return;
-    setProgrammaticCamera();
     var zoom = Number(payload.zoom);
     var hasZoom = payload.zoom !== undefined && payload.zoom !== null && isFinite(zoom);
+    var wantedZoom = hasZoom ? zoom : null;
+    // 目标没变（跟随心跳每 ≥1s 会重发同一个点）就不重复下发，
+    // 否则每次都会多一轮 movestart / moveend 白白搅动视口与瓦片层。
+    var memo = state.lastCameraTarget;
+    if (memo && samePoint(memo.center, center) && memo.zoom === wantedZoom) return;
+    state.lastCameraTarget = { center: center, zoom: wantedZoom };
+    setProgrammaticCamera(Number(payload.duration || 300));
     state.engine.moveCamera({
       center: center,
-      zoom: hasZoom ? zoom : null,
+      zoom: wantedZoom,
       animate: payload.animate === true,
       duration: Number(payload.duration || 300)
     });
@@ -497,7 +536,8 @@
   function fitCamera(payload) {
     if (!state.engine) return;
     if (state.track.points.length === 0) return;
-    setProgrammaticCamera();
+    invalidateCameraTarget();
+    setProgrammaticCamera(400);
     state.engine.fitCamera({
       // handles：引擎自己的叠加物句柄（高德用 setFitView）；points：兜底视野点。
       handles: [state.overlays.line, state.overlays.start, state.overlays.end].filter(Boolean),
@@ -560,28 +600,44 @@
   function refreshMapSize() {
     // HyperOS WebView 上拖动后瓦片层偶尔只画出一部分，触发一次 resize 让
     // 引擎重新按当前容器尺寸计算瓦片覆盖范围。
-    setTimeout(function () {
-      if (state.engine) state.engine.resize();
+    //
+    // 只在「用户手势结束」后补这一次：程序化跟随（camera.move）之后不再 resize，
+    // 否则模拟运行中每次 setCenter 都会在 120ms 后重算视口，表现为缩放 / 视口抖动
+    // （issue #133）。容器尺寸真的变了走 window resize 事件，不依赖这里。
+    if (state.resizeTimer) clearTimeout(state.resizeTimer);
+    state.resizeTimer = setTimeout(function () {
+      state.resizeTimer = null;
+      // 延迟期间如果又来了程序化相机，就别再 resize 打断它。
+      if (!state.engine || state.programmaticCamera) return;
+      state.engine.resize();
     }, 120);
   }
 
   function attachEngine(engine) {
     state.engine = engine;
     state.engineId = engine.id;
+    invalidateCameraTarget();
 
     engine.on('movestart', function (event) {
-      if (!isProgrammatic(event)) markMapBusy(true);
+      state.lastMoveProgrammatic = isProgrammatic(event);
+      if (state.lastMoveProgrammatic) return;
+      // 用户开始拖动：之前的程序化目标作废，之后的跟随要重新下发才能拉回来。
+      invalidateCameraTarget();
+      markMapBusy(true);
     });
     engine.on('zoomstart', function (event) {
-      if (!isProgrammatic(event)) markMapBusy(true);
+      state.lastZoomProgrammatic = isProgrammatic(event);
+      if (state.lastZoomProgrammatic) return;
+      invalidateCameraTarget();
+      markMapBusy(true);
     });
-    engine.on('moveend', function () {
+    engine.on('moveend', function (event) {
       scheduleSettle();
-      refreshMapSize();
+      if (!moveWasProgrammatic(event, state.lastMoveProgrammatic)) refreshMapSize();
     });
-    engine.on('zoomend', function () {
+    engine.on('zoomend', function (event) {
       scheduleSettle();
-      refreshMapSize();
+      if (!moveWasProgrammatic(event, state.lastZoomProgrammatic)) refreshMapSize();
     });
     engine.on('tilesloaded', function () {
       markMapBusy(false);
@@ -658,6 +714,18 @@
     var placeSearch = null;
     var satelliteLayer = null;
     var listeners = {};
+    // 引擎自己知道「这次移动是我发起的」：比在 map-core 里掐表可靠（与 Leaflet 引擎同一套）。
+    var programmaticUntil = 0;
+    var lastMoveProgrammatic = false;
+    var lastZoomProgrammatic = false;
+
+    function markProgrammatic(ms) {
+      programmaticUntil = Date.now() + ms;
+    }
+
+    function isProgrammaticNow() {
+      return Date.now() < programmaticUntil;
+    }
 
     function emit(name, payload) {
       var list = listeners[name] || [];
@@ -708,10 +776,16 @@
             placeSearch = null;
           }
 
-          map.on('movestart', function () { emit('movestart', { programmatic: false }); });
-          map.on('zoomstart', function () { emit('zoomstart', { programmatic: false }); });
-          map.on('moveend', function () { emit('moveend'); });
-          map.on('zoomend', function () { emit('zoomend'); });
+          map.on('movestart', function () {
+            lastMoveProgrammatic = isProgrammaticNow();
+            emit('movestart', { programmatic: lastMoveProgrammatic });
+          });
+          map.on('zoomstart', function () {
+            lastZoomProgrammatic = isProgrammaticNow();
+            emit('zoomstart', { programmatic: lastZoomProgrammatic });
+          });
+          map.on('moveend', function () { emit('moveend', { programmatic: lastMoveProgrammatic }); });
+          map.on('zoomend', function () { emit('zoomend', { programmatic: lastZoomProgrammatic }); });
           map.on('click', function (e) {
             if (!e || !e.lnglat) return;
             emit('click', { lat: e.lnglat.getLat(), lng: e.lnglat.getLng() });
@@ -791,6 +865,7 @@
 
       moveCamera: function (options) {
         var lngLat = toLngLat(options.center);
+        markProgrammatic(Math.max(150, Number(options.duration || 0) + 150));
         if (options.zoom !== null && options.zoom !== undefined && isFinite(options.zoom)) {
           map.setZoomAndCenter(options.zoom, lngLat, !options.animate, options.duration);
           return;
@@ -811,6 +886,7 @@
           map.add(tempOverlays);
         }
         if (overlays.length === 0) return;
+        markProgrammatic(400);
         map.setFitView(overlays, false, options.padding, 18);
         if (tempOverlays.length > 0) {
           map.remove(tempOverlays);
@@ -818,6 +894,7 @@
       },
 
       zoomBy: function (delta) {
+        markProgrammatic(300);
         map.setZoom(map.getZoom() + delta, false, 200);
       },
 
@@ -1022,7 +1099,8 @@
         break;
       case 'camera.zoom':
         if (state.engine) {
-          setProgrammaticCamera();
+          invalidateCameraTarget();
+          setProgrammaticCamera(300);
           state.engine.zoomBy(Number(payload.delta || 0));
         }
         break;
