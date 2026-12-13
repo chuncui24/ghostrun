@@ -191,4 +191,14 @@ test('site integrity: public assets, dist build, zero CDNs, and pages workflow',
   assert.ok(!navbarSrc.includes('versionTag'), 'Navbar must not display versionTag');
   const downloadHubSrc = fs.readFileSync(path.join(SITE_DIR, 'src', 'components', 'DownloadHub.tsx'), 'utf8');
   assert.ok(!downloadHubSrc.includes('{release.tag}'), 'DownloadHub must not display release.tag badge');
+
+  // PR #127 feature coverage checks
+  const capSrc = fs.readFileSync(path.join(SITE_DIR, 'src', 'components', 'CapabilitiesGrid.tsx'), 'utf8');
+  for (const key of ['feat7Title', 'feat8Title', 'feat9Title']) {
+    assert.ok(capSrc.includes(key), `CapabilitiesGrid.tsx missing ${key}`);
+  }
+  const setupSrc = fs.readFileSync(path.join(SITE_DIR, 'src', 'components', 'SetupAndFaq.tsx'), 'utf8');
+  assert.ok(setupSrc.includes("'7'") && setupSrc.includes("'8'"), 'SetupAndFaq.tsx must include FAQ 7 and 8');
+  const skinsSrc = fs.readFileSync(path.join(SITE_DIR, 'src', 'components', 'SkinsAndPipeline.tsx'), 'utf8');
+  assert.ok(skinsSrc.includes('skinMockFluidCloud') && skinsSrc.includes('skinMockLiveUpdate'), 'SkinsAndPipeline.tsx missing dynamic skin pill keys');
 });
