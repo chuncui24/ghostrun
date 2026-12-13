@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -128,14 +129,19 @@ internal fun MiuixAboutScreen(
             .fillMaxSize()
             .background(surface),
     ) {
-        // 背景和列表放进同一层玻璃采样：顶栏的 progressive blur 才能同时糊到渐变与内容。
+        // 全屏流动渐变必须画在玻璃采样层「之外」。
+        // 它每帧都在重绘，一旦被 layerBackdrop 录进离屏纹理，退场（expansion）动画把页面缩回
+        // 源元素大小时只会更新可视区的脏区，未被覆盖的屏幕右侧会留着上一帧的彩色光斑
+        // （实机反馈：从关于页返回后右边还挂着一块青色光效）。
+        // 顺带把顶栏区域也让出来：玻璃栏只采样列表内容，不再把整幅渐变糊进标题栏。
+        AboutGradientBackground(modifier = Modifier.fillMaxSize())
+
+        // 列表单独一层玻璃采样：顶栏的 progressive blur 只糊滚动内容。
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
         ) {
-            AboutGradientBackground(modifier = Modifier.fillMaxSize())
-
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -439,7 +445,10 @@ private fun AboutGradientBackground(modifier: Modifier = Modifier) {
         label = "aboutBackgroundPhase",
     )
 
-    Canvas(modifier = modifier) {
+    // clipToBounds：光团半径按「宽度」算（0.44–0.58w），圆心又贴着屏幕边缘，画出来的圆会大幅
+    // 超出节点边界（右侧青色团最远到 1.4w）。DrawScope 默认不裁剪，越界绘制既会盖到父层，
+    // 也会在转场缩放 / 离屏采样时留下清不掉的脏区——实机表现就是「返回完成后右边还挂着光效」。
+    Canvas(modifier = modifier.clipToBounds()) {
         val w = size.width
         val h = size.height
         drawRect(
