@@ -201,20 +201,26 @@ internal fun MiuixMapTopScrim(
             .fillMaxWidth()
             .height(height)
             .then(
-                // 低性能模式：不画渐变 shader，直接一块接近不透明的纯色遮罩，
-                // 地图拖动时少一层逐帧重绘的渐变。
-                if (com.ghostrun.app.ui.PerformanceMode.enabled) {
-                    Modifier.background(surface.copy(alpha = 0.96f))
-                } else {
-                    Modifier.background(
+                // 低性能模式只该关掉实时模糊，压盖仍然要「向下渐隐」。
+                // 早先这里退化成 0.96 alpha 的整块纯色：实机上就是 180dp 的均匀色块，
+                // 下边界是一条硬切边，把地图顶部整段吃掉（反馈「开低性能模式后顶部糊成一块」）。
+                // 现在低性能分支走两段式渐变——和四段一样是一次带 shader 的矩形填充，
+                // 成本差异可以忽略，省掉的应该是实时模糊采样，而不是渐隐本身。
+                Modifier.background(
+                    if (com.ghostrun.app.ui.PerformanceMode.enabled) {
+                        Brush.verticalGradient(
+                            0f to surface.copy(alpha = topAlpha),
+                            1f to Color.Transparent,
+                        )
+                    } else {
                         Brush.verticalGradient(
                             0f to surface.copy(alpha = topAlpha),
                             0.40f to surface.copy(alpha = topAlpha * 0.52f),
                             0.72f to surface.copy(alpha = topAlpha * 0.18f),
                             1f to Color.Transparent,
-                        ),
-                    )
-                },
+                        )
+                    },
+                ),
             ),
     )
 }
