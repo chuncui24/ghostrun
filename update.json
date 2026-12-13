@@ -1,5 +1,5 @@
 {
-  "version": "0.7.0",
+  "version": "0.7.5",
   "url": "https://github.com/chuncui24/ghostrun/releases/latest",
   "notes": "备用更新源：GitHub API 被限流或不可用时，客户端会读取本文件。发版时请把 version 改成新 tag（不带 v 前缀），并把 url 指到对应 Releases 页面。"
 }
