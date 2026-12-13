@@ -95,7 +95,7 @@ git push origin v0.6.6
 
 手动 tag 推上去后，`release.yml` 会由 tag push 事件直接触发；它会把各端都构建一遍，和 `Auto Release` dispatch 走同一套逻辑。
 
-发版不需要改 `app/build.gradle.kts` 或 `editor/build.gradle.kts` 的版本号：workflow 会把 tag 解析成 `-Pghostrun.versionName` / `-Pghostrun.versionCode` / `-Pghostrun.editor.version` 注入。本机构建仍用文件里的默认值，tag 才是发版版本的唯一来源。
+发版不需要改 `app/build.gradle.kts` 或 `editor/build.gradle.kts` 的版本号：workflow 会把 tag 解析成 `-Pghostrun.versionName` / `-Pghostrun.versionCode` / `-Pghostrun.editor.version` 注入。本机构建的默认值由 `gradle/version.gradle.kts` 自动取「当前提交可达的最新 `v*` tag」，`git pull` 到新 Release 后直接编译就会跟着新版本号，不用手改；没有 `.git` / tag（源码 zip、浅克隆）时回退到脚本里的 `ghostrunFallbackVersion`。tag 仍是发版版本的唯一来源。
 
 ### tag 规则
 
@@ -155,6 +155,8 @@ git tag -d v0.6.5                    # 删本地 tag
 - Windows ARM64（在 ARM64 Windows 上）：`./gradlew :editor:packageEditor -Pghostrun.editorOnly=true -Dorg.gradle.java.home="$env:JAVA_HOME"`
 - Linux（CI 不再出，本地构建）：`make editor-linux` 或 `./gradlew :editor:packageEditorLinux`
 - 全量检查：`build.cmd`
+
+本地默认版本号 = 当前提交可达的最新 `v*` tag（`gradle/version.gradle.kts`），App 与桌面端共用；没有 `.git` / tag 时回退到该文件的 `ghostrunFallbackVersion`。build.cmd 每次都会带新的 `-Pghostrun.buildStamp`，配置缓存随之失效并重新读取 tag。
 
 > Windows ARM64 必须用原生 ARM64 JDK 打包；用 x64 JDK 打出来的包在 ARM64 系统上仍会报 `Failed to launch JVM`。`editorOnly=true` 用于跳过 `:app`（ARM64 runner 通常没装 Android SDK）。
 

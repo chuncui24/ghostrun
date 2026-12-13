@@ -5,11 +5,17 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// 版本号：本机默认 0.6.0 / versionCode 6。
-// 发版由 CI 从统一的 v* tag 注入（-Pghostrun.versionName / -Pghostrun.versionCode），
-// Android 与 Windows 共用同一个版本号；本机直接构建仍走下面的默认值。
-val appVersionName = providers.gradleProperty("ghostrun.versionName").orNull ?: "0.6.0"
-val appVersionCode = providers.gradleProperty("ghostrun.versionCode").orNull?.toIntOrNull() ?: 6
+// 版本号：沿用统一发版线，优先级从高到低：
+//   1. CI / 发版脚本显式注入 -Pghostrun.versionName / -Pghostrun.versionCode；
+//   2. 本机默认值 = 当前提交可达的最新 v* tag（gradle/version.gradle.kts）；
+//   3. 没有 .git / tag 时回退脚本里的 ghostrunFallbackVersion。
+// 这样 git pull 到新 Release 后直接编译就跟着最新版本号，不用再手改这个文件。
+apply(from = rootProject.file("gradle/version.gradle.kts"))
+val localVersionName = extra["ghostrunLocalVersionName"] as String
+val localVersionCode = extra["ghostrunLocalVersionCode"] as Int
+
+val appVersionName = providers.gradleProperty("ghostrun.versionName").orNull ?: localVersionName
+val appVersionCode = providers.gradleProperty("ghostrun.versionCode").orNull?.toIntOrNull() ?: localVersionCode
 
 // 编译时间戳：写入 versionName 后缀与 BuildConfig，方便在 APK / 应用信息里辨认构建产物。
 //
