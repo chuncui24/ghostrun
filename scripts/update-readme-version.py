@@ -5,12 +5,16 @@ release.yml 的 publish job 在发版成功后调用；本机也可以手动跑�
 
     python scripts/update-readme-version.py 0.6.5
 
-改两处固定格式：
+README 顶部徽章现在使用动态徽章
+`![version](https://img.shields.io/github/v/release/chuncui24/ghostrun?...)`，
+正文写「当前版本以 Releases 为准」，因此日常发版无需回写。检测到动态徽章时
+本脚本直接跳过并退出 0；只有 README 仍是旧静态格式时才执行回写：
+
   1. 顶部版本徽章  ![version](https://img.shields.io/badge/version-X.Y.Z-blue)
   2. 「当前版本 `X.Y.Z`（versionCode N）」一行
 
-两处都必须恰好命中一次；找不到或命中多次直接报错退出，避免 README 改版后
-静默漏更新。有改动时退出码 0 并打印新版本，无改动也退出 0。
+静态格式下两处都必须恰好命中一次；找不到或命中多次直接报错退出，避免
+README 改版后静默漏更新。有改动时退出码 0 并打印新版本，无改动也退出 0。
 """
 
 from __future__ import annotations
@@ -26,6 +30,9 @@ BADGE_RE = re.compile(
     r"(?P<prefix>!\[version\]\(https://img\.shields\.io/badge/version-)"
     r"(?P<version>\d+\.\d+\.\d+)"
     r"(?P<suffix>-blue\))"
+)
+DYNAMIC_BADGE_RE = re.compile(
+    r"!\[version\]\(https://img\.shields\.io/github/v/release/[^)\s]+\)"
 )
 CURRENT_RE = re.compile(
     r"(?P<prefix>当前版本 `)"
@@ -58,6 +65,10 @@ def main() -> int:
 
     readme = Path(args.readme)
     old_text = readme.read_text(encoding="utf-8")
+
+    if DYNAMIC_BADGE_RE.search(old_text):
+        print(f"README 使用动态版本徽章（github/v/release），无需回写 {core}")
+        return 0
 
     text, badge_count = BADGE_RE.subn(
         lambda m: f"{m.group('prefix')}{core}{m.group('suffix')}", old_text
