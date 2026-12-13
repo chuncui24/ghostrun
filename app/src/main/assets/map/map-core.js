@@ -25,7 +25,9 @@
     start: { html: '<div class="gr-badge gr-start">起</div>', size: 10, zIndex: 100 },
     end: { html: '<div class="gr-badge gr-end">终</div>', size: 10, zIndex: 100 },
     waypoint: { html: '<div class="gr-waypoint"></div>', size: 6, zIndex: 80 },
-    current: { html: '<div class="gr-current"></div>', size: 14, zIndex: 200 },
+    // size 必须与 .gr-current 的 CSS 尺寸（24x24px）一致，否则偏移算错、蓝点不居中。
+    // zIndex 高于路线（20）与起终点（100）：蓝点压在 8px 宽的路线上也要看得见。
+    current: { html: '<div class="gr-current"></div>', size: 24, zIndex: 200 },
     // 跑道参数化用的场地中心手柄：可拖拽，拖动结束回传 GCJ-02 坐标（见 markerdragend）。
     center: {
       html: '<div class="gr-center-handle"></div>',
@@ -42,6 +44,9 @@
     initStarted: false,
     queue: [],
     track: { id: null, points: [], loop: true },
+    // 当前位置蓝点的坐标真源（GCJ-02 [lat, lng]）。与 overlays.current 分开存：
+    // 路线重绘会重建叠加物，蓝点要能按这里记下的坐标随时补画（见 ensureCurrentMarker）。
+    currentPoint: null,
     overlays: {
       line: null,
       start: null,
@@ -269,12 +274,15 @@
     if (!state.engine) return;
     clearTrackOverlays();
     var points = state.track.points;
-    if (points.length === 0) return;
-
-    addStartMarker();
-    if (points.length >= 2) createLine();
-    rebuildWaypoints();
-    updateEndMarker();
+    if (points.length > 0) {
+      addStartMarker();
+      if (points.length >= 2) createLine();
+      rebuildWaypoints();
+      updateEndMarker();
+    }
+    // 蓝点不属于路线叠加物，但必须跟着每次重绘补画一次：Kotlin 侧只在位置变化时
+    // 才重发 position.update，位置没变时这里不补，蓝点就再也回不来（issue #134）。
+    ensureCurrentMarker();
   }
 
   function appendTrackPoint(point, loop) {
@@ -451,19 +459,27 @@
     setupFreehandInput();
   }
 
+  /** 按 state.currentPoint 补画 / 移动蓝点；没有坐标时什么都不做。 */
+  function ensureCurrentMarker() {
+    if (!state.engine || !state.currentPoint) return;
+    if (!state.overlays.current) {
+      state.overlays.current = state.engine.createMarker('current', state.currentPoint, MARKER_SPECS.current);
+    } else {
+      state.engine.setMarkerPosition(state.overlays.current, state.currentPoint);
+    }
+  }
+
   function updateCurrentPosition(point) {
-    if (!state.engine) return;
+    // 先记坐标再画：引擎还没就绪时也不能把这次位置丢掉，之后 renderTrack / 就绪重放都能补上。
     var p = normalizePoint(point);
+    state.currentPoint = p;
+    if (!state.engine) return;
     if (!p) {
       clearOverlay(state.overlays.current);
       state.overlays.current = null;
       return;
     }
-    if (!state.overlays.current) {
-      state.overlays.current = state.engine.createMarker('current', p, MARKER_SPECS.current);
-    } else {
-      state.engine.setMarkerPosition(state.overlays.current, p);
-    }
+    ensureCurrentMarker();
   }
 
   // ---------- 相机 / 图层 ----------
