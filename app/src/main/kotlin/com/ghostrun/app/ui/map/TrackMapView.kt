@@ -72,6 +72,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -143,12 +144,28 @@ internal fun TrackMapView(
     darkMap: Boolean? = null,
     onUserInteract: (() -> Unit)? = null,
     onMapClick: ((GeoPoint) -> Unit)? = null,
+    /** 场地中心手柄（WGS-84）：非 null 时在地图上显示一个可拖拽的橙色十字。 */
+    centerHandle: GeoPoint? = null,
+    /** 拖动中心手柄结束后的回调（已转回 WGS-84）。 */
+    onCenterHandleMoved: ((GeoPoint) -> Unit)? = null,
+    /** 手绘模式：按住地图拖动即采样一条笔画（期间地图不平移、点击不加点）。 */
+    freehand: Boolean = false,
+    /** 手绘结束回调：WGS-84 点序列（已按约 4m 抽稀）。 */
+    onFreehandComplete: ((List<GeoPoint>) -> Unit)? = null,
+    /**
+     * 地图页底部面板占用的高度（含外边距，由页面用 onSizeChanged 实测后传入）。
+     * 提示条会显示在它上方：既不会像固定 340dp 那样悬在屏幕中央挡住轨迹，
+     * 也不会被更高的模拟参数面板盖住。0 表示页面没有底部面板。
+     */
+    bottomPanelHeight: Dp = 0.dp,
 ) {
     val context = LocalContext.current
     val uiTheme = remember(context) { SettingsStore(context).uiTheme }
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnMapClick = rememberUpdatedState(onMapClick)
     val latestOnUserInteract = rememberUpdatedState(onUserInteract)
+    val latestOnCenterHandleMoved = rememberUpdatedState(onCenterHandleMoved)
+    val latestOnFreehandComplete = rememberUpdatedState(onFreehandComplete)
     val settings = remember(context) { SettingsStore(context) }
     val systemDark = isSystemInDarkTheme()
     val appDark = when (settings.themeMode) {
@@ -194,23 +211,32 @@ internal fun TrackMapView(
         return
     }
     LaunchedEffect(keyRevision) {
-        if (!AmapRuntimeConfig.isComplete()) {
-            error = "尚未配置有效的高德地图密钥（Key 与安全密钥），请点击下方按钮填写后即可显示地图。"
-        } else if (error?.contains("高德地图密钥") == true) {
+        // 未配置高德 Key 时不再直接报错：地图页会自动降级到免 Key 的
+        // Leaflet + OpenStreetMap 兜底引擎，桥协议与交互完全一致。
+        // 只有兜底也起不来（CDN 不可达 / 瓦片全挂）时，JS 侧才通过 onError 给出可读提示。
+        if (AmapRuntimeConfig.isComplete() && error?.contains("高德地图密钥") == true) {
             // 有完整 Key 时清掉旧的缺失提示，交由后续加载结果决定。
             error = null
         }
     }
     // 有 Key 也可能因为网络/DNS/域名白名单卡住，不能让用户继续面对无提示白底。
     LaunchedEffect(ready, error, showKeyDialog, keyRevision) {
-        if (AmapRuntimeConfig.isComplete() && !ready && error == null && !showKeyDialog) {
-            delay(15_000)
-            if (AmapRuntimeConfig.isComplete() && !ready && error == null && !showKeyDialog) {
-                error = "地图初始化超时：请检查网络、Web Key 是否有域名白名单，或安全密钥是否匹配。"
+        if (!ready && error == null && !showKeyDialog) {
+            // 兜底引擎要串行试两个 CDN（各 8s 超时），预算比纯高德链路给得宽。
+            val hasKey = AmapRuntimeConfig.isComplete()
+            delay(if (hasKey) 15_000L else 30_000L)
+            if (!ready && error == null && !showKeyDialog) {
+                error = if (hasKey) {
+                    "地图初始化超时：请检查网络、Web Key 是否有域名白名单，或安全密钥是否匹配。"
+                } else {
+                    "地图初始化超时：未配置高德 Key，正在使用免 Key 兜底地图，" +
+                        "请检查网络能否访问 OpenStreetMap，或填写高德 Key 后重试。"
+                }
             }
         }
     }
     val renderState = remember(webView) { RenderState() }
+    var keyCheckMessage by remember { mutableStateOf<String?>(null) }
     val bridge = remember(webView) {
         MapBridge(
             webView = webView,
@@ -229,16 +255,30 @@ internal fun TrackMapView(
             onErrorCallback = { code, message ->
                 if (code != "UNKNOWN_COMMAND") error = message.ifBlank { "地图加载失败（$code）" }
             },
+            onKeyCheckedCallback = { ok, message ->
+                keyCheckMessage = if (ok) message.ifBlank { "高德 Key 验证通过" } else message
+            },
+            onCenterMoved = { wgs -> latestOnCenterHandleMoved.value?.invoke(wgs) },
+            onFreehandComplete = { points -> latestOnFreehandComplete.value?.invoke(points) },
         )
     }
 
     LaunchedEffect(bridge, ready, mapDark) {
         if (ready) bridge.setDark(mapDark)
     }
+    LaunchedEffect(bridge, ready, centerHandle) {
+        // 地图就绪 / WebView 重载后重放；centerHandle 变 null 时清除手柄。
+        if (ready) bridge.setCenterHandle(centerHandle)
+    }
+    LaunchedEffect(bridge, ready, freehand) {
+        if (ready) bridge.setFreehandMode(freehand)
+    }
     val scope = rememberCoroutineScope()
     val m3Snackbar = remember { M3SnackbarHostState() }
     var miuixNotice by remember { mutableStateOf<String?>(null) }
     var couiNotice by remember { mutableStateOf<String?>(null) }
+    // 提示条贴在底部面板上方 8dp，面板高度由页面实测传入，不再用固定的 340/360dp 猜。
+    val noticeBottomPadding = bottomPanelHeight + 8.dp
     fun showLocateNotice(text: String) {
         when (uiTheme) {
             AppUiTheme.MIUIX -> {
@@ -257,6 +297,11 @@ internal fun TrackMapView(
                 }
             }
         }
+    }
+    LaunchedEffect(keyCheckMessage) {
+        val msg = keyCheckMessage ?: return@LaunchedEffect
+        showLocateNotice(msg)
+        keyCheckMessage = null
     }
     fun locateHere() {
         val point = currentLocation ?: lastKnownLocation(context)
@@ -467,7 +512,7 @@ internal fun TrackMapView(
                     text = message,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 360.dp, start = 32.dp, end = 32.dp),
+                        .padding(bottom = noticeBottomPadding, start = 32.dp, end = 32.dp),
                 )
             }
 
@@ -475,7 +520,7 @@ internal fun TrackMapView(
                 hostState = m3Snackbar,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 360.dp, start = 24.dp, end = 24.dp),
+                    .padding(bottom = noticeBottomPadding, start = 24.dp, end = 24.dp),
             )
 
             AppUiTheme.COUI -> couiNotice?.let { message ->
@@ -483,7 +528,7 @@ internal fun TrackMapView(
                     text = message,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 340.dp, start = 24.dp, end = 24.dp),
+                        .padding(bottom = noticeBottomPadding, start = 24.dp, end = 24.dp),
                 )
             }
         }
@@ -1272,6 +1317,9 @@ private class MapBridge(
     private val onUserInteract: () -> Unit,
     private val onMapBusyCallback: (Boolean) -> Unit,
     private val onErrorCallback: (String, String) -> Unit,
+    private val onKeyCheckedCallback: (Boolean, String) -> Unit,
+    private val onCenterMoved: (GeoPoint) -> Unit,
+    private val onFreehandComplete: (List<GeoPoint>) -> Unit,
     initialDark: Boolean = false,
 ) : MapSearchHandle {
     private var dark: Boolean = initialDark
@@ -1364,6 +1412,23 @@ private class MapBridge(
         dispatch("interaction.set", JSONObject().put("click", enabled))
     }
 
+    /** 显示 / 移动 / 清除场地中心手柄；坐标在出口处转 GCJ-02（与路线一致）。 */
+    fun setCenterHandle(point: GeoPoint?) {
+        val payload = JSONObject()
+        if (point == null) {
+            payload.put("point", JSONObject.NULL)
+        } else {
+            val display = CoordTransform.wgs84ToGcj02(point)
+            payload.put("point", JSONArray().put(display.lat).put(display.lng))
+        }
+        dispatch("track.centerHandle", payload)
+    }
+
+    /** 开 / 关手绘模式；关闭时 JS 会把最后一条未完成的笔画直接提交。 */
+    fun setFreehandMode(enabled: Boolean) {
+        dispatch("draw.mode", JSONObject().put("enabled", enabled))
+    }
+
     fun moveCamera(center: GeoPoint, zoom: Float?, animate: Boolean) {
         val display = CoordTransform.wgs84ToGcj02(center)
         val payload = JSONObject()
@@ -1448,6 +1513,35 @@ private class MapBridge(
         }
     }
 
+    /** 中心手柄拖动结束（GCJ-02）→ 转回 WGS-84 交给上层。 */
+    @JavascriptInterface
+    fun onTrackCenterMoved(lat: Double, lng: Double) {
+        mainHandler.post {
+            if (!disposed) onCenterMoved(CoordTransform.gcj02ToWgs84(GeoPoint(lat, lng)))
+        }
+    }
+
+    /** 手绘结束：JS 回传整条笔画（GCJ-02 `[lat,lng]` 数组），逐点转回 WGS-84。 */
+    @JavascriptInterface
+    fun onFreehandPath(pathJson: String) {
+        val points = runCatching {
+            val array = JSONArray(pathJson)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val pair = array.optJSONArray(i) ?: continue
+                    val lat = pair.optDouble(0, Double.NaN)
+                    val lng = pair.optDouble(1, Double.NaN)
+                    if (!lat.isFinite() || !lng.isFinite()) continue
+                    add(CoordTransform.gcj02ToWgs84(GeoPoint(lat, lng)))
+                }
+            }
+        }.getOrElse { emptyList() }
+        if (points.size < 2) return
+        mainHandler.post {
+            if (!disposed) onFreehandComplete(points)
+        }
+    }
+
     @JavascriptInterface
     fun onUserInteract() {
         mainHandler.post { if (!disposed) onUserInteract() }
@@ -1461,6 +1555,12 @@ private class MapBridge(
     @JavascriptInterface
     fun onError(code: String, message: String) {
         mainHandler.post { if (!disposed) onErrorCallback(code, message) }
+    }
+
+    /** 高德 Key 真实校验结果：JS 侧用一次地理编码请求探测后回调。 */
+    @JavascriptInterface
+    fun onKeyChecked(ok: Boolean, message: String) {
+        mainHandler.post { if (!disposed) onKeyCheckedCallback(ok, message) }
     }
 
     @JavascriptInterface
@@ -1554,6 +1654,5 @@ internal object MapSearchBus {
         return handle.searchPlaces(query, onResult)
     }
 }
-
 
 

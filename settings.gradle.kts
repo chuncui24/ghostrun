@@ -65,6 +65,7 @@ rootProject.name = "GhostRun"
 val editorOnly = providers.gradleProperty("ghostrun.editorOnly").orNull?.toBoolean() ?: false
 if (!editorOnly) {
     include(":app")
+    include(":probe")
 }
 include(":core")
 include(":editor")

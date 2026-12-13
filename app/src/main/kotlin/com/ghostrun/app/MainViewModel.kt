@@ -33,6 +33,7 @@ import com.ghostrun.core.io.TrackJsonCodec
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackLibrary
 import com.ghostrun.core.route.TrackPoint
+import com.ghostrun.core.route.TrackPresets
 import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.SimulationConfig
 import kotlinx.coroutines.Dispatchers
@@ -468,13 +469,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         updateActiveTrack { it.copy(points = track.points, loop = track.loop) }
     }
 
-    override fun onTrackLoadSample(center: GeoPoint) {
-        val sample = Track.loopAround(
-            name = "示例跑道",
-            center = center,
-            radiusMeters = 200.0,
-            vertices = 64,
-        )
+    override fun onTrackLoadSample(center: GeoPoint, laps: Int) {
+        // 示例路线：标准 400m 田径场（单圈）/ 800m（同场地跑两圈）。
+        // 几何在 core 的 TrackPresets 里，生成结果仍是普通 Track，走既有闭环真源，
+        // 坐标一律 WGS-84（AGENTS.md §3.1 / §3.4）。
+        val sample = if (laps > 1) {
+            TrackPresets.standardTrack800m(center)
+        } else {
+            TrackPresets.standardTrack(center)
+        }
         updateActiveTrack { it.copy(points = sample.points, loop = sample.loop, name = sample.name) }
     }
 

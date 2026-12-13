@@ -59,6 +59,11 @@ class GnssNoise(
     val smoothing: Double = 0.30,
     val minSatellites: Int = GnssState.MIN_SATELLITES,
     val maxSatellites: Int = GnssState.MAX_SATELLITES,
+    /**
+     * 可选的几何 DOP 提供者：入参是当前卫星数，返回真实几何反算的 DOP。
+     * null 或返回 null 时回退「卫星数 → HDOP」的统计模型。
+     */
+    private val dopProvider: ((Int) -> DopValues?)? = null,
 ) {
     init {
         require(satelliteJitterRatio in 0.0..1.0) { "satelliteJitterRatio must be 0..1" }
@@ -107,7 +112,10 @@ class GnssNoise(
         currentSatellites = currentSatellites.coerceIn(minSatellites.toDouble(), maxSatellites.toDouble())
 
         val satellites = currentSatellites.toInt()
-        val hdop = hdopForSatellites(satellites) + (random.nextDouble() - 0.5) * 0.12
+        // 优先用合成卫星几何反算 DOP；几何奇异/星数不足时回退统计模型。
+        val geometric = dopProvider?.invoke(satellites)
+        val hdop = (geometric?.hdop ?: hdopForSatellites(satellites)) +
+            (random.nextDouble() - 0.5) * 0.12
         val clampedHdop = hdop.coerceIn(GnssState.MIN_HDOP, GnssState.MAX_HDOP)
 
         val accuracy = accuracyFor(satellites, clampedHdop) * (0.9 + random.nextDouble() * 0.2)

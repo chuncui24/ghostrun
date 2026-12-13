@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.ghostrun.app.root.RootChecker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -211,7 +212,7 @@ object ScopeProcessController {
     private fun runRoot(script: String): RootResult {
         var process: Process? = null
         return try {
-            val proc = ProcessBuilder("su", "-c", script)
+            val proc = ProcessBuilder(RootChecker.suBinary(), "-c", script)
                 .redirectErrorStream(true)
                 .start()
             process = proc

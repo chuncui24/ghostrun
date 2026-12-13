@@ -4,6 +4,7 @@ import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackPoint
+import com.ghostrun.core.route.TrackPresets
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -601,5 +602,122 @@ class TrackSimulatorTest {
         val expected = closed.simulationPoints().last().toGeo()
         assertEquals(expected.lat, frame.point.lat, 1e-9)
         assertEquals(expected.lng, frame.point.lng, 1e-9)
+    }
+
+    // ---------- 速度剖面：弯道减速 + 起停加减速 ----------
+
+    private val speedCenter = GeoPoint(36.667662, 117.027707, 50.0)
+
+    /** 东西向直线，总长 [length] 米，10 m 一个点。 */
+    private fun straightOpenTrack(length: Double = 200.0, loop: Boolean = false): Track {
+        val points = ArrayList<TrackPoint>()
+        var d = 0.0
+        while (d <= length) {
+            points += TrackPoint.of(Geo.offset(speedCenter, d, 90.0))
+            d += 10.0
+        }
+        return Track("straight", "直线", points, loop = loop)
+    }
+
+    @Test
+    fun `start ramp only applies at the very beginning of the run`() {
+        val profile = SpeedProfile.forTrack(straightOpenTrack())
+        val first = profile.factorAt(distanceInLoop = 0.0, travelledMeters = 0.0, loopIndex = 0)
+        val cruising = profile.factorAt(distanceInLoop = 60.0, travelledMeters = 60.0, loopIndex = 0)
+        assertTrue(first < 0.6, "起步系数应明显低于 1，实际 $first")
+        assertEquals(1.0, cruising, 0.02)
+    }
+
+    @Test
+    fun `closed loop does not slow down again at the lap seam`() {
+        val profile = SpeedProfile.forTrack(straightOpenTrack(loop = true))
+        val atSeam = profile.factorAt(distanceInLoop = 0.0, travelledMeters = 500.0, loopIndex = 1)
+        assertEquals(1.0, atSeam, 0.02)
+    }
+
+    @Test
+    fun `corner is slower than straight on the standard track`() {
+        val standard = TrackPresets.standardTrack(speedCenter)
+        val profile = SpeedProfile.forTrack(standard)
+        val straight = profile.factorAt(distanceInLoop = 40.0, travelledMeters = 40.0, loopIndex = 0)
+        // 第一个弯道从 84.39 m 开始，取弯道中段
+        val corner = profile.factorAt(distanceInLoop = 84.39 + 57.8, travelledMeters = 142.2, loopIndex = 0)
+        assertEquals(1.0, straight, 0.05)
+        assertTrue(corner < 0.8, "弯道应减速，实际 $corner")
+        assertTrue(corner >= SpeedProfile.MIN_FACTOR)
+    }
+
+    @Test
+    fun `end ramp slows down the last meters of an open track`() {
+        val profile = SpeedProfile.forTrack(straightOpenTrack())
+        val nearEnd = profile.factorAt(distanceInLoop = 199.0, travelledMeters = 199.0, loopIndex = 0)
+        assertTrue(nearEnd < 0.6, "终点前应减速，实际 $nearEnd")
+    }
+
+    @Test
+    fun `last lap of a multi loop run decelerates at the finish`() {
+        val standard = TrackPresets.standardTrack(speedCenter)
+        val profile = SpeedProfile.forTrack(standard, loopCount = 2)
+        val lastLap = profile.factorAt(
+            distanceInLoop = standard.lengthMeters() - 2.0,
+            travelledMeters = standard.lengthMeters() * 2 - 2.0,
+            loopIndex = 1,
+        )
+        val firstLap = profile.factorAt(
+            distanceInLoop = standard.lengthMeters() - 2.0,
+            travelledMeters = standard.lengthMeters() - 2.0,
+            loopIndex = 0,
+        )
+        assertTrue(lastLap < 0.6, "最后一圈终点前应减速，实际 $lastLap")
+        assertTrue(firstLap > lastLap, "非最后一圈不应按终点减速")
+    }
+
+    @Test
+    fun `speed factor always stays inside the allowed range`() {
+        val profile = SpeedProfile.forTrack(TrackPresets.standardTrack(speedCenter), loopCount = 3)
+        var d = 0.0
+        while (d <= 400.0) {
+            val f = profile.factorAt(d, d, 0)
+            assertTrue(f in SpeedProfile.MIN_FACTOR..1.0, "factor=$f at $d")
+            d += 0.5
+        }
+    }
+
+    @Test
+    fun `simulator applies the speed profile to distance and cadence together`() {
+        val cfg = SimulationConfig(
+            pacingMode = PacingMode.CADENCE,
+            baseCadenceSpm = 180.0,
+            strideMeters = 1.0,
+            tickMillis = 1000,
+            cadenceJitterRatio = 0.0,
+            pathJitterMeters = 0.0,
+            altitudeJitterMeters = 0.0,
+        )
+        val straight = straightOpenTrack(length = 200.0)
+        val plain = TrackSimulator(straight, cfg)
+        val paced = TrackSimulator(straight, cfg)
+        paced.setSpeedProfile(SpeedProfile.forTrack(straight, cfg.loopCount))
+
+        var plainDistance = 0.0
+        var pacedDistance = 0.0
+        var pacedCadenceAtStart = 0.0
+        repeat(5) {
+            plainDistance = plain.advance().totalDistanceMeters
+            val frame = paced.advance()
+            pacedDistance = frame.totalDistanceMeters
+            if (it == 0) pacedCadenceAtStart = frame.cadenceSpm
+        }
+        assertTrue(pacedDistance < plainDistance, "带起步坡道的前 5 秒应该跑得更少")
+        assertTrue(pacedCadenceAtStart < cfg.baseCadenceSpm, "起步阶段步频必须同步下降")
+        val frame = paced.advance()
+        assertEquals(frame.speedMps, frame.cadenceSpm / 60.0 * cfg.strideMeters, 0.15)
+    }
+
+    @Test
+    fun `angle helper normalizes across the zero boundary`() {
+        assertEquals(10.0, SpeedProfile.angleDeltaDegrees(355.0, 5.0), 1e-9)
+        assertEquals(90.0, SpeedProfile.angleDeltaDegrees(0.0, 90.0), 1e-9)
+        assertEquals(180.0, SpeedProfile.angleDeltaDegrees(0.0, 180.0), 1e-9)
     }
 }

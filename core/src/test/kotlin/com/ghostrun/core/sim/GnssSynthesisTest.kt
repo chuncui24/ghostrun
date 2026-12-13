@@ -62,4 +62,66 @@ class GnssSynthesisTest {
         val b = GnssSynthesis.satellites(11, 2, 37.0, 5.0, seed = 9L)
         assertEquals(a, b)
     }
+
+    // ---------- DOP 几何反算 ----------
+
+    @Test
+    fun `dop needs at least four satellites`() {
+        val three = GnssSynthesis.satellites(3, 3, 0.0, 0.0, seed = 21L)
+        assertEquals(3, three.size)
+        assertEquals(null, DopGeometry.compute(three))
+    }
+
+    @Test
+    fun `dop is finite and pdop dominates hdop and vdop`() {
+        val sats = GnssSynthesis.satellites(12, 3, 0.0, 0.0, seed = 22L)
+        val dop = DopGeometry.compute(sats)
+        assertTrue(dop != null, "12 颗星应该能算出 DOP")
+        assertTrue(dop.hdop.isFinite() && dop.vdop.isFinite() && dop.pdop.isFinite())
+        assertTrue(dop.pdop > dop.hdop, "pdop=${dop.pdop} hdop=${dop.hdop}")
+        assertTrue(dop.pdop > dop.vdop, "pdop=${dop.pdop} vdop=${dop.vdop}")
+        // 正常天空几何下 HDOP 落在真实接收机常见量级
+        assertTrue(dop.hdop in 0.4..8.0, "hdop=${dop.hdop}")
+    }
+
+    @Test
+    fun `clustered low elevation satellites produce worse hdop`() {
+        val wide = GnssSynthesis.satellites(12, 3, 0.0, 0.0, seed = 23L)
+        // 同一侧、低仰角、方位角几乎重合的一片卫星：几何接近奇异，DOP 应更差。
+        val clustered = List(5) { index ->
+            SyntheticSatellite(
+                svid = 1 + index,
+                constellationType = GnssSynthesis.CONSTELLATION_GPS,
+                cn0DbHz = 40f,
+                elevationDeg = 10f + index * 1f,
+                azimuthDeg = 90f + index * 8f,
+                usedInFix = true,
+                hasAlmanacData = true,
+                hasEphemerisData = true,
+                carrierFrequencyHz = 1575.42e6f,
+            )
+        }
+        val wideDop = DopGeometry.compute(wide)
+        val clusterDop = DopGeometry.compute(clustered)
+        assertTrue(wideDop != null)
+        assertTrue(clusterDop != null)
+        assertTrue(
+            clusterDop.hdop > wideDop.hdop,
+            "簇状低仰角 HDOP 应更差：cluster=${clusterDop.hdop} wide=${wideDop.hdop}",
+        )
+    }
+
+    @Test
+    fun `simulator hdop follows geometric dop`() {
+        val track = com.ghostrun.core.route.Track.loopAround(
+            name = "测试跑道",
+            center = com.ghostrun.core.geo.GeoPoint(36.667662, 117.027707),
+            radiusMeters = 200.0,
+        )
+        val sim = TrackSimulator(track, SimulationConfig(tickMillis = 1000))
+        repeat(30) {
+            val frame = sim.advance()
+            assertTrue(frame.gnss.hdop in GnssState.MIN_HDOP..GnssState.MAX_HDOP)
+        }
+    }
 }

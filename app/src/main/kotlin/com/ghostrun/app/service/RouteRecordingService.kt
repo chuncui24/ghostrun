@@ -1,7 +1,6 @@
 package com.ghostrun.app.service
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,7 +9,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.drawable.Icon
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -24,6 +22,7 @@ import android.os.Process
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.ghostrun.app.MainActivity
 import com.ghostrun.app.R
 import com.ghostrun.app.data.NotificationStyle
@@ -416,15 +415,42 @@ class RouteRecordingService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "路径录制",
                 NotificationManager.IMPORTANCE_LOW,
-            )
-            channel.description = "真实路径录制状态（Android 16+ 以实况通知展示）"
-            val nm = getSystemService(NotificationManager::class.java)
+            ).apply {
+                description = "真实路径录制状态"
+            }
             nm.createNotificationChannel(channel)
+
+            val liveChannel = NotificationChannel(
+                LIVE_CHANNEL_ID,
+                "路径录制 · 实况与流体云",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Android 16+ 实况通知与 ColorOS 16+ 流体云实时状态（静音）"
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(liveChannel)
         }
+    }
+
+    private fun activeChannelId(): String =
+        if (LiveUpdate.isApiSupported() && notificationStyle == NotificationStyle.LIVE_UPDATE) {
+            LIVE_CHANNEL_ID
+        } else {
+            CHANNEL_ID
+        }
+
+    private fun recordingShortCriticalText(phase: RecordingPhase): String {
+        if (phase == RecordingPhase.PAUSED) return "已暂停"
+        val meters = _state.value.totalDistanceMeters
+        return if (meters >= 1.0) formatDistance(meters) else "录制中"
     }
 
     private fun contentsIntent(): PendingIntent {
@@ -446,90 +472,66 @@ class RouteRecordingService : Service() {
         )
 
     /**
-     * 前台通知。录制中用实况通知展示「录制中」的持续活动，
+     * 前台通知。录制中用实况通知（ColorOS 16+ 自动渲染为流体云）展示「录制中」的持续活动，
      * 并给出暂停/继续、停止两个操作；其他阶段退回普通常驻通知。
-     *
-     * `setRequestPromotedOngoing` 是 API 36.1 才有的方法，调用前由
-     * [LiveUpdate.isSupported] 同时校验 SDK_INT_FULL，这里抑制 lint 的 36.0 误报。
      */
-    @SuppressLint("NewApi")
     private fun buildNotification(text: String, promote: Boolean = false): Notification {
         val phase = _state.value.phase
+        val activePhase = phase == RecordingPhase.RECORDING || phase == RecordingPhase.PAUSED
         val live = promote && liveUpdateSupported &&
             notificationStyle == NotificationStyle.LIVE_UPDATE &&
-            (phase == RecordingPhase.RECORDING || phase == RecordingPhase.PAUSED)
+            LiveUpdate.isApiSupported() &&
+            activePhase
 
-        // setRequestPromotedOngoing 是 API 36.1 才有的方法：36.0 只有普通进度样式。
-        if (live && Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
-            val style = Notification.ProgressStyle()
-                .setProgressIndeterminate(true)
-                .setProgressTrackerIcon(Icon.createWithResource(this, R.drawable.ic_stat_record))
-            val builder = Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("GhostRun 路径录制")
-                .setContentText(text)
-                .setSmallIcon(R.drawable.ic_stat_record)
-                .setContentIntent(contentsIntent())
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setStyle(style)
-                .setRequestPromotedOngoing(true)
-                .setShortCriticalText("录制中")
-            addRecordingActions(builder)
-            return builder.build()
-        }
-
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, activeChannelId())
             .setContentTitle("GhostRun 路径录制")
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_stat_record)
             .setContentIntent(contentsIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-        if (promote && (phase == RecordingPhase.RECORDING || phase == RecordingPhase.PAUSED)) {
+            .setShowWhen(false)
+
+        if (live) {
+            val style = NotificationCompat.ProgressStyle()
+                .setStyledByProgress(false)
+                .setProgressIndeterminate(true)
+                .setProgressTrackerIcon(IconCompat.createWithResource(this, R.drawable.ic_stat_record))
+            builder
+                .setStyle(style)
+                .setRequestPromotedOngoing(true)
+                .setShortCriticalText(LiveUpdate.shortText(recordingShortCriticalText(phase)))
+        }
+
+        if (promote && activePhase) {
+            val isPaused = phase == RecordingPhase.PAUSED
             builder.addAction(
-                NotificationCompat.Action(
-                    if (phase == RecordingPhase.PAUSED) R.drawable.ic_stat_play else R.drawable.ic_stat_pause,
-                    if (phase == RecordingPhase.PAUSED) "继续" else "暂停",
+                NotificationCompat.Action.Builder(
+                    IconCompat.createWithResource(
+                        this,
+                        if (isPaused) R.drawable.ic_stat_play else R.drawable.ic_stat_pause,
+                    ),
+                    if (isPaused) "继续" else "暂停",
                     serviceAction(
-                        if (phase == RecordingPhase.PAUSED) ACTION_RESUME else ACTION_PAUSE,
+                        if (isPaused) ACTION_RESUME else ACTION_PAUSE,
                         REQ_TOGGLE,
                     ),
-                ),
+                ).build(),
             )
             builder.addAction(
-                NotificationCompat.Action(
-                    R.drawable.ic_stat_stop,
+                NotificationCompat.Action.Builder(
+                    IconCompat.createWithResource(this, R.drawable.ic_stat_stop),
                     "停止",
                     serviceAction(ACTION_STOP, REQ_STOP),
-                ),
+                ).build(),
             )
         }
         return builder.build()
     }
 
-    private fun addRecordingActions(builder: Notification.Builder) {
-        val paused = _state.value.phase == RecordingPhase.PAUSED
-        builder.addAction(
-            Notification.Action.Builder(
-                Icon.createWithResource(
-                    this,
-                    if (paused) R.drawable.ic_stat_play else R.drawable.ic_stat_pause,
-                ),
-                if (paused) "继续" else "暂停",
-                serviceAction(if (paused) ACTION_RESUME else ACTION_PAUSE, REQ_TOGGLE),
-            ).build(),
-        )
-        builder.addAction(
-            Notification.Action.Builder(
-                Icon.createWithResource(this, R.drawable.ic_stat_stop),
-                "停止",
-                serviceAction(ACTION_STOP, REQ_STOP),
-            ).build(),
-        )
-    }
-
     private fun updateNotification(text: String) {
         notificationStyle = settingsStore.notificationStyle
+        liveUpdateSupported = LiveUpdate.isSupported(this)
         val nm = getSystemService(NotificationManager::class.java)
         val phase = _state.value.phase
         nm.notify(
@@ -628,6 +630,7 @@ class RouteRecordingService : Service() {
 
         private const val TAG = "GhostRunRecord"
         private const val CHANNEL_ID = "ghostrun_record"
+        private const val LIVE_CHANNEL_ID = "ghostrun_record_live"
         private const val NOTIFICATION_ID = 2
 
         /** Android 16（API 36）起支持进度型实况通知。 */

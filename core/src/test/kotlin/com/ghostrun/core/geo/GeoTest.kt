@@ -145,4 +145,71 @@ class GeoTest {
             assertTrue(d in 95.0..105.0, "spacing at $i = $d")
         }
     }
+
+    // ---------- 剪贴板坐标 / 地图链接解析 ----------
+
+    @Test
+    fun `plain lat lng pair is parsed`() {
+        val parsed = CoordinateTextParser.parse("36.667662, 117.027707")
+        assertTrue(parsed != null)
+        assertEquals(36.667662, parsed!!.point.lat, 1e-9)
+        assertEquals(117.027707, parsed.point.lng, 1e-9)
+    }
+
+    @Test
+    fun `lng first pair is detected when the first value exceeds 90 degrees`() {
+        val parsed = CoordinateTextParser.parse("117.027707,36.667662")
+        assertTrue(parsed != null)
+        assertEquals(36.667662, parsed!!.point.lat, 1e-6)
+        assertEquals(117.027707, parsed.point.lng, 1e-6)
+        assertTrue(parsed.note.contains("经度在前"))
+    }
+
+    @Test
+    fun `geo scheme is wgs84 and lat first`() {
+        val parsed = CoordinateTextParser.parse("geo:36.667662,117.027707?z=16")
+        assertTrue(parsed != null)
+        assertEquals(36.667662, parsed!!.point.lat, 1e-9)
+        assertEquals(117.027707, parsed.point.lng, 1e-9)
+    }
+
+    @Test
+    fun `amap link converts gcj02 to wgs84`() {
+        val gcj = GeoPoint(36.672000, 117.033000)
+        val parsed = CoordinateTextParser.parse(
+            "amapuri://route/plan?lat=36.672000&lon=117.033000",
+        )
+        assertTrue(parsed != null)
+        val expected = CoordTransform.gcj02ToWgs84(gcj)
+        assertEquals(expected.lat, parsed!!.point.lat, 1e-9)
+        assertEquals(expected.lng, parsed.point.lng, 1e-9)
+    }
+
+    @Test
+    fun `baidu link converts bd09 to wgs84`() {
+        val bd = GeoPoint(36.672000, 117.033000)
+        val parsed = CoordinateTextParser.parse(
+            "baidumap://map/marker?location=36.672000,117.033000&title=test",
+        )
+        assertTrue(parsed != null)
+        val expected = CoordTransform.bd09ToWgs84(bd)
+        assertEquals(expected.lat, parsed!!.point.lat, 1e-9)
+        assertEquals(expected.lng, parsed.point.lng, 1e-9)
+    }
+
+    @Test
+    fun `query params with lat and lng keys win over plain pairs`() {
+        val parsed = CoordinateTextParser.parse(
+            "https://example.com/pick?lat=36.667662&lng=117.027707&zoom=16",
+        )
+        assertTrue(parsed != null)
+        assertEquals(36.667662, parsed!!.point.lat, 1e-9)
+        assertEquals(117.027707, parsed.point.lng, 1e-9)
+    }
+
+    @Test
+    fun `invalid text returns null`() {
+        assertEquals(null, CoordinateTextParser.parse("这不是坐标，也不是地图链接"))
+        assertEquals(null, CoordinateTextParser.parse("geo:95.0,200.0"))
+    }
 }

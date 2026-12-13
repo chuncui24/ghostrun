@@ -52,7 +52,27 @@ object AppLogCollector {
         return if (lines.isEmpty()) {
             header + "(logcat unavailable or empty on this device)"
         } else {
-            header + lines.joinToString("\n")
+            header + sanitize(lines.joinToString("\n"))
         }
+    }
+
+    /**
+     * 导出前脱敏：高德 Key / securityJsCode / 配对 Token 不能随诊断日志离开设备。
+     *
+     * 只匹配「键名 = 值」这种明确上下文，不做全量十六进制抹除，
+     * 避免把堆栈里的地址、类名也一起打码导致日志不可读。
+     */
+    private fun sanitize(text: String): String {
+        var out = text
+        out = out.replace(Regex("(?i)(key\\s*[=:]\\s*)[A-Za-z0-9]{6,}"), "$1***")
+        out = out.replace(
+            Regex("(?i)(securityJsCode[\"']?\\s*[=:]\\s*[\"']?)[A-Za-z0-9]{4,}"),
+            "$1***",
+        )
+        out = out.replace(
+            Regex("(?i)((?:pair(?:ing)?_?)?token[\"']?\\s*[=:]\\s*[\"']?)[A-Za-z0-9._-]{12,}"),
+            "$1***",
+        )
+        return out
     }
 }

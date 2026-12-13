@@ -163,7 +163,7 @@ fun MainScreen(
     onTrackPointAdd: (GeoPoint) -> Unit,
     onTrackClear: () -> Unit,
     onTrackToggleLoop: (Boolean) -> Unit,
-    onTrackLoadSample: (GeoPoint) -> Unit,
+    onTrackLoadSample: (GeoPoint, Int) -> Unit,
     onTrackReplace: (Track) -> Unit,
     onTrackPointDelete: (Int) -> Unit,
     onSelectTrack: (String) -> Unit = {},

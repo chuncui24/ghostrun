@@ -55,6 +55,14 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 /**
+ * 是否允许实时毛玻璃效果：系统支持 + 用户没开低性能模式。
+ *
+ * 低性能模式只关渲染效果，不影响功能。
+ */
+internal fun glassEffectsEnabled(): Boolean =
+    !com.ghostrun.app.ui.PerformanceMode.enabled && isRuntimeShaderSupported()
+
+/**
  * 当前页面内容的 OS4 玻璃采样源，只给页面外的 `GlassNavigationBar` 使用。
  *
  * 页面内部的 GlassDialog / GlassIconButton / GlassDropdownPreference **不能**复用这份 backdrop：
@@ -192,13 +200,21 @@ internal fun MiuixMapTopScrim(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .background(
-                Brush.verticalGradient(
-                    0f to surface.copy(alpha = topAlpha),
-                    0.40f to surface.copy(alpha = topAlpha * 0.52f),
-                    0.72f to surface.copy(alpha = topAlpha * 0.18f),
-                    1f to Color.Transparent,
-                ),
+            .then(
+                // 低性能模式：不画渐变 shader，直接一块接近不透明的纯色遮罩，
+                // 地图拖动时少一层逐帧重绘的渐变。
+                if (com.ghostrun.app.ui.PerformanceMode.enabled) {
+                    Modifier.background(surface.copy(alpha = 0.96f))
+                } else {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            0f to surface.copy(alpha = topAlpha),
+                            0.40f to surface.copy(alpha = topAlpha * 0.52f),
+                            0.72f to surface.copy(alpha = topAlpha * 0.18f),
+                            1f to Color.Transparent,
+                        ),
+                    )
+                },
             ),
     )
 }
@@ -229,7 +245,7 @@ internal fun MiuixOs4TopBlurBand(
     blurRadius: Float = 26f,
 ) {
     val surface = MiuixTheme.colorScheme.surface
-    if (backdrop == null || !isRuntimeShaderSupported()) {
+    if (backdrop == null || !glassEffectsEnabled()) {
         MiuixMapTopScrim(
             modifier = modifier,
             height = height,
@@ -472,7 +488,8 @@ internal fun MiuixGlassPanel(
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val surface = MiuixTheme.colorScheme.surface
-    val blurEnabled = backdrop != null && isRuntimeShaderSupported()
+    val blurEnabled = backdrop != null && glassEffectsEnabled()
+    val solid = com.ghostrun.app.ui.PerformanceMode.enabled
     Box(
         modifier = modifier
             .shadow(12.dp, shape, clip = false)
@@ -489,20 +506,27 @@ internal fun MiuixGlassPanel(
                     Modifier
                 },
             )
-            .background(
-                brush = if (blurEnabled) {
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            surface.copy(alpha = 0.72f),
-                            surface.copy(alpha = 0.60f),
-                        ),
-                    )
+            .then(
+                // 低性能模式：面板退化成纯色（无渐变），保证文字对比度同时省掉一层 shader。
+                if (solid) {
+                    Modifier.background(surface)
                 } else {
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            surface.copy(alpha = 0.88f),
-                            surface.copy(alpha = 0.78f),
-                        ),
+                    Modifier.background(
+                        brush = if (blurEnabled) {
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    surface.copy(alpha = 0.72f),
+                                    surface.copy(alpha = 0.60f),
+                                ),
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    surface.copy(alpha = 0.88f),
+                                    surface.copy(alpha = 0.78f),
+                                ),
+                            )
+                        },
                     )
                 },
             )

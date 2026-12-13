@@ -28,6 +28,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,6 +87,9 @@ internal fun MiuixRouteRecordScreen(
     var initialCentered by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
+    // 底部玻璃卡实测高度：地图提示条贴它上方，不悬在屏幕中间挡轨迹。
+    var mapPanelHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
 
     LaunchedEffect(permissionGranted) {
         if (permissionGranted) {
@@ -134,7 +139,7 @@ internal fun MiuixRouteRecordScreen(
     // 地图单独录一层玻璃采样：面板再采样这一层，才有真正的背景模糊
     //（与路线模拟页同一套做法；不接 backdrop 时面板就是一整块死白，实机反馈「框内白色长方形」）。
     val mapBackdrop =
-        if (isRuntimeShaderSupported()) {
+        if (glassEffectsEnabled()) {
             rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
         } else {
             null
@@ -158,6 +163,7 @@ internal fun MiuixRouteRecordScreen(
             followTarget = if (followLocation) recordingState.currentLocation else null,
             satelliteMap = satelliteMap,
             onUserInteract = { followLocation = false },
+            bottomPanelHeight = mapPanelHeight,
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (mapBackdrop != null) Modifier.layerBackdrop(mapBackdrop) else Modifier),
@@ -241,6 +247,7 @@ internal fun MiuixRouteRecordScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .onSizeChanged { mapPanelHeight = with(density) { it.height.toDp() } }
                 .padding(12.dp),
         ) {
             Column(

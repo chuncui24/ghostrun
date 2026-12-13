@@ -45,8 +45,11 @@ internal object CompassHook {
                                 // 注意：TYPE_ORIENTATION 传感器事件的 values[0] 本身就是角度，
                                 // 那条路径（GhostRunSensorProxy）不需要也不能做这个转换。
                                 val deg = SensorHub.currentBearing
-                                val signedDeg = if (deg > 180f) deg - 360f else deg
-                                values[0] = Math.toRadians(signedDeg.toDouble()).toFloat()
+                                // 异常值兜底：NaN/Infinity 直接透传真实结果，不写入事件。
+                                if (deg.isFinite()) {
+                                    val signedDeg = if (deg > 180f) deg - 360f else deg
+                                    values[0] = Math.toRadians(signedDeg.toDouble()).toFloat()
+                                }
                             }
                         }
                         return result

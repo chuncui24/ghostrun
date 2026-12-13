@@ -5,13 +5,39 @@
  *   Compose/Kotlin 持有 Track / 撤销栈 / 录制状态；
  *   JS 只接收 GCJ-02 显示坐标，绝不回写路线 JSON。
  *
+ * 引擎抽象（免 Key 兜底地图）：
+ *   命令集 / 桥协议 / 事件语义与底图引擎无关，全部留在本文件；
+ *   底图相关调用全部收敛到 state.engine：
+ *     - amapEngine    本文件内实现，配置了 Key + 安全密钥时使用，
+ *                     逐条对应重构前的高德 JS API 调用；
+ *     - leafletEngine ./map-leaflet.js，未配置 Key 时动态加载
+ *                     （Leaflet + OSM / Esri 瓦片，免 Key）。
+ *   坐标约定：core 与桥一律是 GCJ-02 的 [lat, lng]；Leaflet 引擎只在渲染层内部
+ *   做 GCJ-02 ↔ WGS-84 转换（OSM/Esri 瓦片是 WGS-84），绝不回写路线数据。
+ *
  * 桥接协议见 docs/amap-webview-migration-assessment.md 第 4.1 节。
  */
 (function () {
   'use strict';
 
+  // 标记样式是渲染层唯一真源：两个引擎共用同一份 HTML/CSS（见 android-map.html）。
+  var MARKER_SPECS = {
+    start: { html: '<div class="gr-badge gr-start">起</div>', size: 10, zIndex: 100 },
+    end: { html: '<div class="gr-badge gr-end">终</div>', size: 10, zIndex: 100 },
+    waypoint: { html: '<div class="gr-waypoint"></div>', size: 6, zIndex: 80 },
+    current: { html: '<div class="gr-current"></div>', size: 14, zIndex: 200 },
+    // 跑道参数化用的场地中心手柄：可拖拽，拖动结束回传 GCJ-02 坐标（见 markerdragend）。
+    center: {
+      html: '<div class="gr-center-handle"></div>',
+      size: 28,
+      zIndex: 300,
+      draggable: true
+    }
+  };
+
   var state = {
-    map: null,
+    engine: null,
+    engineId: null,
     ready: false,
     initStarted: false,
     queue: [],
@@ -21,16 +47,23 @@
       start: null,
       end: null,
       current: null,
+      center: null,
       waypoints: []
     },
-    satelliteLayer: null,
     satellite: false,
     clickEnabled: false,
-    geocoder: null,
-    placeSearch: null,
     programmaticCamera: false,
-    searchSeq: 0,
-    searchPending: {}
+    settleTimer: null
+  };
+
+  // 自由手绘：按下 → 拖动采样（约 4m 一个点）→ 抬手一次性回传整条笔画。
+  // 只在地图端采样与画临时线，路线数据仍由 Kotlin 持有。
+  var freehand = {
+    active: false,
+    drawing: false,
+    points: [],
+    line: null,
+    savedClick: false
   };
 
   // HyperOS 4 + WebView 160 上，html/body 的 100% / 100vh 会算成 0，
@@ -74,6 +107,46 @@
     bridgeCall('onError', String(code || 'UNKNOWN'), String(message || ''));
   }
 
+  function codedError(code, message) {
+    var err = new Error(message);
+    err.code = code;
+    return err;
+  }
+
+  function errorText(err, fallback) {
+    if (err && err.message) return String(err.message);
+    return fallback;
+  }
+
+  /**
+   * 高德 Key 错误码 → 可操作的中文指引。
+   *
+   * 这些码来自 JS API 的真实回包（validateKey 用一次地理编码请求探测）；
+   * 不把原始英文码直接甩给用户，否则没人知道该去控制台改哪一项。
+   */
+  function keyErrorText(code) {
+    var c = String(code || '').toUpperCase();
+    if (c.indexOf('INVALID_USER_SCODE') >= 0 || c.indexOf('SCODE') >= 0) {
+      return '安全密钥（securityJsCode）不正确或与 Key 不匹配：请到高德控制台复制同一个应用的「安全密钥」。';
+    }
+    if (c.indexOf('PLAT_NOMATCH') >= 0) {
+      return 'Key 平台类型不匹配：这里需要「Web 端（JS API）」的 Key，不是 Web 服务/Android 平台的 Key。';
+    }
+    if (c.indexOf('INVALID_USER_DOMAIN') >= 0 || c.indexOf('USER_DOMAIN') >= 0) {
+      return '域名白名单未包含当前页面来源：Key 若是「域名白名单」模式，请把 localhost / 127.0.0.1 或 App 内来源加入白名单。';
+    }
+    if (c.indexOf('DAILY_QUERY_OVER_LIMIT') >= 0 || c.indexOf('OVER_LIMIT') >= 0) {
+      return '今日配额已用尽：请明天再试，或在高德控制台提升配额 / 更换 Key。';
+    }
+    if (c.indexOf('INVALID_USER_KEY') >= 0 || c.indexOf('USER_KEY') >= 0) {
+      return 'Key 不存在或已删除：请到高德控制台确认 Key 是否仍然有效、是否复制完整。';
+    }
+    if (c.indexOf('SERVICE_NOT_AVAILABLE') >= 0) {
+      return '高德服务暂不可用：通常是网络或高德侧波动，请稍后重试。';
+    }
+    return 'Key 校验失败（' + c + '）：请检查 Key、安全密钥与平台类型。';
+  }
+
   function normalizePoint(point) {
     if (!point || point.length < 2) return null;
     var lat = Number(point[0]);
@@ -91,9 +164,11 @@
     return a && b && Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9;
   }
 
+  // ---------- 引擎无关的叠加物（坐标一律 GCJ-02 [lat, lng]） ----------
+
   function clearOverlay(overlay) {
-    if (!overlay || !state.map) return;
-    try { state.map.remove(overlay); } catch (e) { /* ignore */ }
+    if (!overlay || !state.engine) return;
+    try { state.engine.removeOverlay(overlay); } catch (e) { /* ignore */ }
   }
 
   function clearTrackOverlays() {
@@ -109,27 +184,19 @@
     state.overlays.waypoints = [];
   }
 
-  function linePath() {
+  function linePoints() {
     var points = state.track.points;
-    if (points.length < 2) return points.map(toLngLat);
+    if (points.length < 2) return points.slice();
+    // AMap.Polyline / Leaflet polyline 都不自动闭合：闭环要另补 [last, first] 一段。
     if (state.track.loop && !samePoint(points[0], points[points.length - 1])) {
-      return points.concat([points[0]]).map(toLngLat);
+      return points.concat([points[0]]);
     }
-    return points.map(toLngLat);
+    return points.slice();
   }
 
   function createLine() {
-    if (!state.map || state.track.points.length < 2) return;
-    state.overlays.line = new AMap.Polyline({
-      path: linePath(),
-      strokeColor: '#4F8CFF',
-      strokeWeight: 8,
-      strokeOpacity: 0.95,
-      lineJoin: 'round',
-      lineCap: 'round',
-      zIndex: 20
-    });
-    state.map.add(state.overlays.line);
+    if (!state.engine || state.track.points.length < 2) return;
+    state.overlays.line = state.engine.createLine(linePoints());
   }
 
   function updateLine() {
@@ -137,33 +204,12 @@
       createLine();
       return;
     }
-    state.overlays.line.setPath(linePath());
-  }
-
-  function markerOffset(size) {
-    var half = size / 2;
-    return new AMap.Pixel(-half, -half);
-  }
-
-  function marker(positionLngLat, content, size, zIndex) {
-    return new AMap.Marker({
-      position: positionLngLat,
-      content: content,
-      offset: markerOffset(size),
-      zIndex: zIndex,
-      bubble: false
-    });
+    state.engine.setLinePath(state.overlays.line, linePoints());
   }
 
   function addStartMarker() {
-    if (!state.map || state.track.points.length === 0) return;
-    state.overlays.start = marker(
-      toLngLat(state.track.points[0]),
-      '<div class="gr-badge gr-start">起</div>',
-      10,
-      100
-    );
-    state.map.add(state.overlays.start);
+    if (!state.engine || state.track.points.length === 0) return;
+    state.overlays.start = state.engine.createMarker('start', state.track.points[0], MARKER_SPECS.start);
   }
 
   function removeEndMarker() {
@@ -179,19 +225,13 @@
       removeEndMarker();
       return;
     }
-    var position = toLngLat(points[points.length - 1]);
+    var position = points[points.length - 1];
     if (!state.overlays.end) {
       // size 必须与 .gr-badge 的 CSS 尺寸（10x10px）一致：传 30 会让高德按 30x30
       // 的包围盒居中，实际 10px 的图标就整体偏到左上方 10px。
-      state.overlays.end = marker(
-        position,
-        '<div class="gr-badge gr-end">终</div>',
-        10,
-        100
-      );
-      state.map.add(state.overlays.end);
+      state.overlays.end = state.engine.createMarker('end', position, MARKER_SPECS.end);
     } else {
-      state.overlays.end.setPosition(position);
+      state.engine.setMarkerPosition(state.overlays.end, position);
     }
   }
 
@@ -205,19 +245,14 @@
     // 闭环时最后一个顶点也是途经点（起点≠终点时要标出来），否则闭环路线缺一个角。
     // 开环时最后一个顶点由终点 marker 负责，不重复标。
     var maxIndex = state.track.loop ? points.length - 1 : points.length - 2;
-    if (!state.map || index <= 0 || index > maxIndex) return;
+    if (!state.engine || index <= 0 || index > maxIndex) return;
     // 闭环且末点与首点重合（闭合段），跳过：否则和起点 marker 叠在一起。
     if (state.track.loop && index === points.length - 1 && samePoint(points[0], points[index])) {
       return;
     }
-    var m = marker(
-      toLngLat(points[index]),
-      '<div class="gr-waypoint"></div>',
-      6,
-      80
+    state.overlays.waypoints.push(
+      state.engine.createMarker('waypoint', points[index], MARKER_SPECS.waypoint)
     );
-    state.overlays.waypoints.push(m);
-    state.map.add(m);
   }
 
   function rebuildWaypoints() {
@@ -231,7 +266,7 @@
   }
 
   function renderTrack() {
-    if (!state.map) return;
+    if (!state.engine) return;
     clearTrackOverlays();
     var points = state.track.points;
     if (points.length === 0) return;
@@ -243,7 +278,7 @@
   }
 
   function appendTrackPoint(point, loop) {
-    if (!state.map) return;
+    if (!state.engine) return;
     var p = normalizePoint(point);
     if (!p) return;
     state.track.loop = !!loop;
@@ -270,27 +305,168 @@
     updateEndMarker();
   }
 
+  /**
+   * 显示 / 移动 / 清除「场地中心」手柄（跑道参数化用）。
+   *
+   * payload.point 为 null 时清除；坐标由 Kotlin 侧转成 GCJ-02 后传入。
+   * 手柄由两个引擎以相同 spec 创建，拖动结束通过 markerdragend 回传 GCJ-02，
+   * core 再转回 WGS-84 交给 Kotlin（与点击、搜索的坐标约定一致）。
+   */
+  function setCenterHandle(payload) {
+    if (!state.engine) return;
+    var point = payload && payload.point ? normalizePoint(payload.point) : null;
+    if (!point) {
+      clearOverlay(state.overlays.center);
+      state.overlays.center = null;
+      return;
+    }
+    if (!state.overlays.center) {
+      state.overlays.center = state.engine.createMarker('center', point, MARKER_SPECS.center);
+    } else {
+      state.engine.setMarkerPosition(state.overlays.center, point);
+    }
+  }
+
+  // ---------- 自由手绘 ----------
+
+  /** 手绘采样的两点间距离（米，等距圆柱近似，只用于 4m 抽稀阈值）。 */
+  function freehandDistanceMeters(a, b) {
+    var midLat = (a[0] + b[0]) / 2 * Math.PI / 180;
+    var dy = (b[0] - a[0]) * 111320;
+    var dx = (b[1] - a[1]) * 111320 * Math.cos(midLat);
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  function clearFreehandLine() {
+    if (freehand.line) {
+      clearOverlay(freehand.line);
+      freehand.line = null;
+    }
+  }
+
+  /** 结束当前笔画：把整条点序列一次性交给 Kotlin，并清掉临时线。 */
+  function finishFreehand() {
+    var path = freehand.points.slice();
+    freehand.points = [];
+    freehand.drawing = false;
+    clearFreehandLine();
+    if (path.length >= 2) {
+      bridgeCall('onFreehandPath', JSON.stringify(path));
+    }
+  }
+
+  /**
+   * 开 / 关手绘模式。
+   *
+   * 开启期间：暂停地图拖动、屏蔽点击加点（否则抬手会被当成一次点击）；
+   * 关闭时延迟 120ms 再恢复点击，让最后一次抬手的 click 先走完。
+   */
+  function setFreehandMode(payload) {
+    var enabled = !!(payload && payload.enabled);
+    if (enabled === freehand.active) return;
+    freehand.active = enabled;
+    if (enabled) {
+      freehand.savedClick = state.clickEnabled;
+      state.clickEnabled = false;
+      freehand.points = [];
+      freehand.drawing = false;
+      clearFreehandLine();
+    } else {
+      if (freehand.drawing) finishFreehand();
+      window.setTimeout(function () {
+        if (!freehand.active) state.clickEnabled = !!freehand.savedClick;
+      }, 120);
+    }
+    if (state.engine) state.engine.setDraggingEnabled(!enabled);
+  }
+
+  /** 绑定一次指针事件：桌面用 mouse，移动端用 touch，坐标经引擎反算成 GCJ-02。 */
+  function setupFreehandInput() {
+    var el = document.getElementById('map');
+    if (!el || el.__grFreehandBound) return;
+    el.__grFreehandBound = true;
+
+    function pointAt(clientX, clientY) {
+      if (!state.engine) return null;
+      var rect = el.getBoundingClientRect();
+      return state.engine.containerPointToLatLng(clientX - rect.left, clientY - rect.top);
+    }
+
+    function begin(clientX, clientY) {
+      if (!freehand.active) return;
+      var p = pointAt(clientX, clientY);
+      if (!p) return;
+      freehand.drawing = true;
+      freehand.points = [p];
+      clearFreehandLine();
+    }
+
+    function extend(clientX, clientY) {
+      if (!freehand.active || !freehand.drawing) return;
+      var p = pointAt(clientX, clientY);
+      if (!p) return;
+      var last = freehand.points[freehand.points.length - 1];
+      if (last && freehandDistanceMeters(last, p) < 4) return;
+      freehand.points.push(p);
+      if (!freehand.line) {
+        freehand.line = state.engine.createLine(freehand.points.slice());
+      } else {
+        state.engine.setLinePath(freehand.line, freehand.points);
+      }
+    }
+
+    el.addEventListener('mousedown', function (e) {
+      if (!freehand.active) return;
+      e.preventDefault();
+      begin(e.clientX, e.clientY);
+    });
+    window.addEventListener('mousemove', function (e) {
+      if (!freehand.active || !freehand.drawing) return;
+      extend(e.clientX, e.clientY);
+    });
+    window.addEventListener('mouseup', function () {
+      if (freehand.active && freehand.drawing) finishFreehand();
+    });
+    el.addEventListener('touchstart', function (e) {
+      if (!freehand.active || !e.touches.length) return;
+      e.preventDefault();
+      begin(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+    el.addEventListener('touchmove', function (e) {
+      if (!freehand.active || !freehand.drawing || !e.touches.length) return;
+      e.preventDefault();
+      extend(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+    el.addEventListener('touchend', function () {
+      if (freehand.active && freehand.drawing) finishFreehand();
+    });
+    el.addEventListener('touchcancel', function () {
+      if (freehand.active && freehand.drawing) finishFreehand();
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', setupFreehandInput);
+  } else {
+    setupFreehandInput();
+  }
+
   function updateCurrentPosition(point) {
-    if (!state.map) return;
+    if (!state.engine) return;
     var p = normalizePoint(point);
     if (!p) {
       clearOverlay(state.overlays.current);
       state.overlays.current = null;
       return;
     }
-    var position = toLngLat(p);
     if (!state.overlays.current) {
-      state.overlays.current = marker(
-        position,
-        '<div class="gr-current"></div>',
-        14,
-        200
-      );
-      state.map.add(state.overlays.current);
+      state.overlays.current = state.engine.createMarker('current', p, MARKER_SPECS.current);
     } else {
-      state.overlays.current.setPosition(position);
+      state.engine.setMarkerPosition(state.overlays.current, p);
     }
   }
+
+  // ---------- 相机 / 图层 ----------
 
   function setProgrammaticCamera() {
     state.programmaticCamera = true;
@@ -299,138 +475,512 @@
     }, 80);
   }
 
+  function isProgrammatic(event) {
+    return state.programmaticCamera || !!(event && event.programmatic === true);
+  }
+
   function moveCamera(payload) {
-    if (!state.map) return;
+    if (!state.engine) return;
     var center = normalizePoint(payload.center);
     if (!center) return;
     setProgrammaticCamera();
-    var lngLat = toLngLat(center);
-    var animate = payload.animate === true;
-    var duration = Number(payload.duration || 300);
-    if (payload.zoom !== undefined && payload.zoom !== null) {
-      var zoom = Number(payload.zoom);
-      if (isFinite(zoom)) {
-        state.map.setZoomAndCenter(zoom, lngLat, !animate, duration);
-        return;
-      }
-    }
-    state.map.setCenter(lngLat, !animate, duration);
+    var zoom = Number(payload.zoom);
+    var hasZoom = payload.zoom !== undefined && payload.zoom !== null && isFinite(zoom);
+    state.engine.moveCamera({
+      center: center,
+      zoom: hasZoom ? zoom : null,
+      animate: payload.animate === true,
+      duration: Number(payload.duration || 300)
+    });
   }
 
   function fitCamera(payload) {
-    if (!state.map) return;
-    var overlays = [];
-    var tempOverlays = [];
-    if (state.overlays.line) overlays.push(state.overlays.line);
-    if (state.overlays.start) overlays.push(state.overlays.start);
-    if (state.overlays.end) overlays.push(state.overlays.end);
-    if (overlays.length === 0 && state.track.points.length > 0) {
-      // 没有可见 overlay 时用隐形 Marker 撑出视野，用完必须删掉，
-      // 否则每次 fitCamera 都在地图上堆积一批不可见 Marker（内存泄漏）。
-      tempOverlays = state.track.points.map(function (p) {
-        return new AMap.Marker({ position: toLngLat(p), visible: false });
-      });
-      overlays = tempOverlays;
-      state.map.add(tempOverlays);
-    }
-    if (overlays.length === 0) return;
+    if (!state.engine) return;
+    if (state.track.points.length === 0) return;
     setProgrammaticCamera();
-    var padding = payload.padding || [48, 48, 48, 48];
-    state.map.setFitView(overlays, false, padding, 18);
-    if (tempOverlays.length > 0) {
-      state.map.remove(tempOverlays);
-    }
+    state.engine.fitCamera({
+      // handles：引擎自己的叠加物句柄（高德用 setFitView）；points：兜底视野点。
+      handles: [state.overlays.line, state.overlays.start, state.overlays.end].filter(Boolean),
+      points: linePoints(),
+      padding: payload.padding || [48, 48, 48, 48]
+    });
   }
 
   function setSatellite(enabled) {
-    if (!state.map) return;
     state.satellite = !!enabled;
-    if (state.satellite) {
-      if (!state.satelliteLayer) {
-        state.satelliteLayer = new AMap.TileLayer.Satellite({ zIndex: 5 });
-      }
-      state.map.add(state.satelliteLayer);
-    } else if (state.satelliteLayer) {
-      state.map.remove(state.satelliteLayer);
-    }
+    if (!state.engine) return;
+    state.engine.setSatellite(state.satellite);
   }
 
+  // ---------- 搜索（结果坐标一律 GCJ-02） ----------
+
   function geocode(requestId, address) {
-    if (!state.geocoder) {
+    if (!state.engine) {
       bridgeCall('onSearchResult', requestId, 0, 0, '', '地图尚未初始化');
       return;
     }
-    state.geocoder.getLocation(address, function (status, result) {
-      if (status === 'complete' && result && result.geocodes && result.geocodes.length > 0) {
-        var first = result.geocodes[0];
-        var location = first.location;
-        bridgeCall(
-          'onSearchResult',
-          requestId,
-          location.getLat(),
-          location.getLng(),
-          first.formattedAddress || first.address || '',
-          ''
-        );
-      } else {
-        bridgeCall(
-          'onSearchResult',
-          requestId,
-          0,
-          0,
-          '',
-          result && result.info ? result.info : '未找到相关地点'
-        );
-      }
+    state.engine.geocode(address).then(function (result) {
+      bridgeCall('onSearchResult', requestId, result.lat, result.lng, result.address || '', '');
+    }).catch(function (err) {
+      bridgeCall('onSearchResult', requestId, 0, 0, '', errorText(err, '未找到相关地点'));
     });
   }
 
   function searchPlaces(requestId, query) {
-    if (!state.placeSearch) {
+    if (!state.engine) {
       bridgeCall('onSearchResults', requestId, '[]', '地点搜索尚未初始化');
       return;
     }
-    state.placeSearch.search(query, function (status, result) {
-      if (status !== 'complete') {
-        bridgeCall(
-          'onSearchResults',
-          requestId,
-          '[]',
-          (result && result.info) ? result.info : '地点搜索失败'
-        );
-        return;
-      }
-      var pois = (result && result.poiList && result.poiList.pois) || [];
-      var items = [];
-      for (var i = 0; i < pois.length; i += 1) {
-        var poi = pois[i];
-        if (!poi || !poi.location) continue;
-        items.push({
-          name: poi.name || '未命名地点',
-          address: poi.address || poi.pname || '',
-          lat: poi.location.getLat(),
-          lng: poi.location.getLng()
-        });
-      }
-      bridgeCall('onSearchResults', requestId, JSON.stringify(items), '');
+    state.engine.searchPlaces(query).then(function (items) {
+      bridgeCall('onSearchResults', requestId, JSON.stringify(items || []), '');
+    }).catch(function (err) {
+      bridgeCall('onSearchResults', requestId, '[]', errorText(err, '地点搜索失败'));
     });
   }
 
+  // ---------- 引擎事件 → 桥（语义与重构前逐条对应） ----------
 
-  function validateKey() {
-    if (!state.geocoder) return;
-    // JS API 1.4 的底图瓦片对无效 Key 很宽松，仍会渲染地图；这里用一次地理编码
-    // 请求做真实校验，只有 Key/域名/安全密钥相关的错误才判为无效，网络错误不误伤。
-    try {
-      state.geocoder.getLocation('北京市', function (status, result) {
-        if (status === 'complete') return;
-        var info = (result && result.info) ? String(result.info) : '';
-        if (/INVALID|USER_KEY|USER_SCODE|USER_DOMAIN|DOMAIN|SCODE/i.test(info)) {
-          showError('INVALID_KEY', '高德 Web Key 无效或未授权当前域名：' + (info || 'INVALID_USER_KEY'));
-        }
-      });
-    } catch (e) { /* ignore */ }
+  function markMapBusy(busy) {
+    if (busy && state.settleTimer) {
+      clearTimeout(state.settleTimer);
+      state.settleTimer = null;
+    }
+    bridgeCall('onMapBusy', busy ? 1 : 0);
   }
+
+  function scheduleSettle() {
+    if (state.settleTimer) clearTimeout(state.settleTimer);
+    // `complete` / 瓦片 load 正常会在加载完后触发；这里只是断网/瓦片缺失时的兜底。
+    state.settleTimer = setTimeout(function () {
+      state.settleTimer = null;
+      markMapBusy(false);
+    }, 3000);
+  }
+
+  function refreshMapSize() {
+    // HyperOS WebView 上拖动后瓦片层偶尔只画出一部分，触发一次 resize 让
+    // 引擎重新按当前容器尺寸计算瓦片覆盖范围。
+    setTimeout(function () {
+      if (state.engine) state.engine.resize();
+    }, 120);
+  }
+
+  function attachEngine(engine) {
+    state.engine = engine;
+    state.engineId = engine.id;
+
+    engine.on('movestart', function (event) {
+      if (!isProgrammatic(event)) markMapBusy(true);
+    });
+    engine.on('zoomstart', function (event) {
+      if (!isProgrammatic(event)) markMapBusy(true);
+    });
+    engine.on('moveend', function () {
+      scheduleSettle();
+      refreshMapSize();
+    });
+    engine.on('zoomend', function () {
+      scheduleSettle();
+      refreshMapSize();
+    });
+    engine.on('tilesloaded', function () {
+      markMapBusy(false);
+    });
+    engine.on('click', function (point) {
+      if (!state.clickEnabled || !point) return;
+      bridgeCall('onMapClick', point.lat, point.lng);
+    });
+    engine.on('userstart', function () {
+      if (!state.programmaticCamera) bridgeCall('onUserInteract');
+    });
+    engine.on('markerdragend', function (info) {
+      // 只有「场地中心」手柄需要回传；其它 marker 当前不可拖。
+      if (!info || info.kind !== 'center') return;
+      var lat = Number(info.lat);
+      var lng = Number(info.lng);
+      if (!isFinite(lat) || !isFinite(lng)) return;
+      bridgeCall('onTrackCenterMoved', lat, lng);
+    });
+    engine.on('keyinvalid', function (info) {
+      var detail = (info && info.info) ? String(info.info) : 'INVALID_USER_KEY';
+      showError('INVALID_KEY', keyErrorText(detail));
+    });
+    engine.on('keyvalid', function () {
+      // 真实校验通过：通知 Kotlin 侧给一次「验证通过」反馈。
+      bridgeCall('onKeyChecked', true, '高德 Key 验证通过');
+    });
+    engine.on('fatal', function (info) {
+      showError(
+        (info && info.code) || 'ENGINE_FAILED',
+        (info && info.message) || '地图引擎初始化失败'
+      );
+    });
+    engine.on('ready', function (info) {
+      markMapBusy(false);
+      if (state.ready) return;
+      state.ready = true;
+      flushQueue();
+      bridgeCall('onReady', JSON.stringify({
+        version: (info && info.version) || '',
+        engine: engine.id
+      }));
+      if (typeof engine.validateKey === 'function') engine.validateKey();
+    });
+  }
+
+  // ---------- 高德引擎（配置了 Key 时） ----------
+
+  function isConfigured(value) {
+    return !!value && String(value).indexOf('__AMAP') !== 0;
+  }
+
+  function loadAmapApi() {
+    var pending = window.__GHOSTRUN_AMAP_LOAD__;
+    var base = (pending && typeof pending.then === 'function') ? pending : Promise.resolve();
+    return base.then(function () {
+      // 1.4 的 maps 脚本已经同步注入 AMap，这时不需要 Loader。
+      if (window.AMap && window.AMap.Map) return window.AMap;
+      if (window.AMapLoader && typeof window.AMapLoader.load === 'function') {
+        return window.AMapLoader.load({
+          key: window.__GHOSTRUN_AMAP_KEY__,
+          version: '2.0',
+          plugins: ['AMap.Geocoder', 'AMap.PlaceSearch']
+        });
+      }
+      throw codedError('NO_LOADER', '高德 JS API 加载失败，请检查网络');
+    });
+  }
+
+  function createAmapEngine() {
+    var AMapRef = null;
+    var map = null;
+    var geocoder = null;
+    var placeSearch = null;
+    var satelliteLayer = null;
+    var listeners = {};
+
+    function emit(name, payload) {
+      var list = listeners[name] || [];
+      list.forEach(function (fn) {
+        try { fn(payload); } catch (e) { console.warn('amap engine listener failed:', name, e); }
+      });
+    }
+
+    return {
+      id: 'amap',
+
+      on: function (name, fn) {
+        (listeners[name] = listeners[name] || []).push(fn);
+      },
+
+      init: function (payload) {
+        return loadAmapApi().then(function (AMap) {
+          AMapRef = AMap;
+          fitViewport();
+          // normalizePoint 对越界 / NaN 坐标返回 null，不能直接喂给 toLngLat
+          // （它会读 point[1] → null[1] 抛 TypeError，地图整个白屏）。
+          var normalizedCenter = payload.center ? normalizePoint(payload.center) : null;
+          var center = normalizedCenter
+            ? toLngLat(normalizedCenter)
+            : [117.000923, 36.675807];
+          var wants3d = String(payload.viewMode || '2D').toUpperCase() === '3D';
+          var canWebgl = false;
+          try {
+            canWebgl = !!document.createElement('canvas').getContext('webgl');
+          } catch (e) {
+            canWebgl = false;
+          }
+          // 优先用 JSAPI 1.4（Canvas2D）：2.0 的矢量渲染强依赖 WebGL，而 HyperOS 4 +
+          // WebView 160 的 Vulkan/WebGL 路径在部分机型上会白屏甚至触发 SIGTRAP。
+          map = new AMap.Map('map', {
+            viewMode: wants3d && canWebgl ? '3D' : '2D',
+            zoom: Number(payload.zoom || 16),
+            center: center,
+            resizeEnable: true,
+            showBuildingBlock: true,
+            mapStyle: payload.style || 'amap://styles/normal',
+            features: ['bg', 'road', 'building', 'point']
+          });
+          geocoder = new AMap.Geocoder({ city: '全国' });
+          try {
+            placeSearch = new AMap.PlaceSearch({ city: '全国', pageSize: 12, pageIndex: 1 });
+          } catch (e) {
+            placeSearch = null;
+          }
+
+          map.on('movestart', function () { emit('movestart', { programmatic: false }); });
+          map.on('zoomstart', function () { emit('zoomstart', { programmatic: false }); });
+          map.on('moveend', function () { emit('moveend'); });
+          map.on('zoomend', function () { emit('zoomend'); });
+          map.on('click', function (e) {
+            if (!e || !e.lnglat) return;
+            emit('click', { lat: e.lnglat.getLat(), lng: e.lnglat.getLng() });
+          });
+          map.on('touchstart', function () { emit('userstart'); });
+          map.on('mousedown', function () { emit('userstart'); });
+          map.on('complete', function () {
+            emit('tilesloaded');
+            emit('ready', { version: (AMap && AMap.VERSION) || '2.0' });
+          });
+        });
+      },
+
+      createLine: function (points) {
+        var line = new AMapRef.Polyline({
+          path: points.map(toLngLat),
+          strokeColor: '#4F8CFF',
+          strokeWeight: 8,
+          strokeOpacity: 0.95,
+          lineJoin: 'round',
+          lineCap: 'round',
+          zIndex: 20
+        });
+        map.add(line);
+        return line;
+      },
+
+      setLinePath: function (line, points) {
+        line.setPath(points.map(toLngLat));
+      },
+
+      createMarker: function (kind, point, spec) {
+        var half = spec.size / 2;
+        var marker = new AMapRef.Marker({
+          position: toLngLat(point),
+          content: spec.html,
+          offset: new AMapRef.Pixel(-half, -half),
+          zIndex: spec.zIndex,
+          bubble: false,
+          draggable: !!spec.draggable
+        });
+        map.add(marker);
+        if (spec.draggable) {
+          marker.on('dragend', function () {
+            var position = marker.getPosition();
+            if (!position) return;
+            emit('markerdragend', {
+              kind: kind,
+              lat: position.getLat(),
+              lng: position.getLng()
+            });
+          });
+        }
+        return marker;
+      },
+
+      setMarkerPosition: function (marker, point) {
+        marker.setPosition(toLngLat(point));
+      },
+
+      setDraggingEnabled: function (enabled) {
+        if (map && typeof map.setStatus === 'function') {
+          map.setStatus({ dragEnable: !!enabled });
+        }
+      },
+
+      containerPointToLatLng: function (x, y) {
+        if (!map || !AMapRef) return null;
+        var lngLat = map.containerToLngLat(new AMapRef.Pixel(x, y));
+        if (!lngLat) return null;
+        return [lngLat.getLat(), lngLat.getLng()];
+      },
+
+      removeOverlay: function (overlay) {
+        map.remove(overlay);
+      },
+
+      moveCamera: function (options) {
+        var lngLat = toLngLat(options.center);
+        if (options.zoom !== null && options.zoom !== undefined && isFinite(options.zoom)) {
+          map.setZoomAndCenter(options.zoom, lngLat, !options.animate, options.duration);
+          return;
+        }
+        map.setCenter(lngLat, !options.animate, options.duration);
+      },
+
+      fitCamera: function (options) {
+        var overlays = options.handles.slice();
+        var tempOverlays = [];
+        if (overlays.length === 0) {
+          // 没有可见 overlay 时用隐形 Marker 撑出视野，用完必须删掉，
+          // 否则每次 fitCamera 都在地图上堆积一批不可见 Marker（内存泄漏）。
+          tempOverlays = options.points.map(function (p) {
+            return new AMapRef.Marker({ position: toLngLat(p), visible: false });
+          });
+          overlays = tempOverlays;
+          map.add(tempOverlays);
+        }
+        if (overlays.length === 0) return;
+        map.setFitView(overlays, false, options.padding, 18);
+        if (tempOverlays.length > 0) {
+          map.remove(tempOverlays);
+        }
+      },
+
+      zoomBy: function (delta) {
+        map.setZoom(map.getZoom() + delta, false, 200);
+      },
+
+      resize: function () {
+        if (map && typeof map.resize === 'function') map.resize();
+      },
+
+      setSatellite: function (enabled) {
+        if (enabled) {
+          if (!satelliteLayer) {
+            satelliteLayer = new AMapRef.TileLayer.Satellite({ zIndex: 5 });
+          }
+          map.add(satelliteLayer);
+        } else if (satelliteLayer) {
+          map.remove(satelliteLayer);
+        }
+      },
+
+      setStyle: function (style) {
+        map.setMapStyle(style || 'amap://styles/normal');
+      },
+
+      geocode: function (address) {
+        return new Promise(function (resolve, reject) {
+          if (!geocoder) {
+            reject(new Error('地图尚未初始化'));
+            return;
+          }
+          geocoder.getLocation(address, function (status, result) {
+            if (status === 'complete' && result && result.geocodes && result.geocodes.length > 0) {
+              var first = result.geocodes[0];
+              var location = first.location;
+              resolve({
+                lat: location.getLat(),
+                lng: location.getLng(),
+                address: first.formattedAddress || first.address || ''
+              });
+            } else {
+              reject(new Error((result && result.info) ? result.info : '未找到相关地点'));
+            }
+          });
+        });
+      },
+
+      searchPlaces: function (query) {
+        return new Promise(function (resolve, reject) {
+          if (!placeSearch) {
+            reject(new Error('地点搜索尚未初始化'));
+            return;
+          }
+          placeSearch.search(query, function (status, result) {
+            if (status !== 'complete') {
+              reject(new Error((result && result.info) ? result.info : '地点搜索失败'));
+              return;
+            }
+            var pois = (result && result.poiList && result.poiList.pois) || [];
+            var items = [];
+            for (var i = 0; i < pois.length; i += 1) {
+              var poi = pois[i];
+              if (!poi || !poi.location) continue;
+              items.push({
+                name: poi.name || '未命名地点',
+                address: poi.address || poi.pname || '',
+                lat: poi.location.getLat(),
+                lng: poi.location.getLng()
+              });
+            }
+            resolve(items);
+          });
+        });
+      },
+
+      validateKey: function () {
+        if (!geocoder) return;
+        // JS API 1.4 的底图瓦片对无效 Key 很宽松，仍会渲染地图；这里用一次地理编码
+        // 请求做真实校验，只有 Key/域名/安全密钥相关的错误才判为无效，网络错误不误伤。
+        try {
+          geocoder.getLocation('北京市', function (status, result) {
+            if (status === 'complete') {
+              emit('keyvalid', {});
+              return;
+            }
+            var info = (result && result.info) ? String(result.info) : '';
+            if (/INVALID|USER_KEY|USER_SCODE|USER_DOMAIN|DOMAIN|SCODE/i.test(info)) {
+              emit('keyinvalid', { info: info || 'INVALID_USER_KEY' });
+            }
+          });
+        } catch (e) { /* ignore */ }
+      }
+    };
+  }
+
+  // ---------- 免 Key 兜底：Leaflet 引擎（./map-leaflet.js） ----------
+
+  function loadAssetScript(src) {
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      var el = document.createElement('script');
+      var timer = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        reject(codedError('LEAFLET_ASSET_TIMEOUT', '兜底地图引擎脚本加载超时（' + src + '）'));
+      }, 8000);
+      el.src = src;
+      el.async = false;
+      el.onload = function () {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      el.onerror = function () {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(codedError('LEAFLET_ASSET_MISSING', '兜底地图引擎脚本缺失（' + src + '）'));
+      };
+      document.head.appendChild(el);
+    });
+  }
+
+  function startLeafletEngine(payload) {
+    return loadAssetScript('./map-leaflet.js').then(function () {
+      var factory = window.GhostRunLeaflet;
+      if (!factory || typeof factory.createEngine !== 'function') {
+        throw codedError('LEAFLET_ASSET_MISSING', '兜底地图引擎脚本未暴露 createEngine');
+      }
+      var engine = factory.createEngine();
+      attachEngine(engine);
+      return engine.init(payload);
+    }).catch(function (err) {
+      showError(
+        (err && err.code) || 'LEAFLET_LOAD_FAILED',
+        errorText(err, '免 Key 兜底地图加载失败，请检查网络')
+      );
+    });
+  }
+
+  function initMap(payload) {
+    if (state.initStarted) return;
+    state.initStarted = true;
+
+    fitViewport();
+
+    var hasAmap = isConfigured(window.__GHOSTRUN_AMAP_KEY__) && isConfigured(window.__GHOSTRUN_AMAP_SEC__);
+    if (!hasAmap) {
+      // 未配置高德 Key：自动降级到免 Key 的 Leaflet + OSM 兜底地图，
+      // 桥协议 / 命令集 / 回调语义完全不变。
+      startLeafletEngine(payload);
+      return;
+    }
+
+    var engine = createAmapEngine();
+    attachEngine(engine);
+    engine.init(payload).catch(function (err) {
+      showError(
+        (err && err.code) || 'LOAD_FAILED',
+        errorText(err, '高德 JS API 初始化失败')
+      );
+    });
+  }
+
+  // ---------- 命令分发 ----------
 
   function handle(frame) {
     if (!frame || !frame.cmd) return;
@@ -455,6 +1005,12 @@
         state.track.loop = true;
         clearTrackOverlays();
         break;
+      case 'track.centerHandle':
+        setCenterHandle(payload);
+        break;
+      case 'draw.mode':
+        setFreehandMode(payload);
+        break;
       case 'position.update':
         updateCurrentPosition(payload.point);
         break;
@@ -465,19 +1021,19 @@
         fitCamera(payload);
         break;
       case 'camera.zoom':
-        if (state.map) {
+        if (state.engine) {
           setProgrammaticCamera();
-          state.map.setZoom(state.map.getZoom() + Number(payload.delta || 0), false, 200);
+          state.engine.zoomBy(Number(payload.delta || 0));
         }
         break;
       case 'map.resize':
-        if (state.map && typeof state.map.resize === 'function') state.map.resize();
+        if (state.engine) state.engine.resize();
         break;
       case 'layer.set':
         setSatellite(payload.satellite);
         break;
       case 'theme.set':
-        if (state.map) state.map.setMapStyle(payload.style || 'amap://styles/normal');
+        if (state.engine) state.engine.setStyle(payload.style || 'amap://styles/normal');
         break;
       case 'interaction.set':
         state.clickEnabled = payload.click === true;
@@ -491,6 +1047,7 @@
       case 'diagnostics.ping':
         bridgeCall('onDiagnostics', JSON.stringify({
           ready: state.ready,
+          engine: state.engineId,
           points: state.track.points.length,
           satellite: state.satellite,
           click: state.clickEnabled,
@@ -508,129 +1065,6 @@
   function flushQueue() {
     var queue = state.queue.splice(0);
     queue.forEach(handle);
-  }
-
-  function initMap(payload) {
-    if (state.initStarted) return;
-    state.initStarted = true;
-
-    var key = window.__GHOSTRUN_AMAP_KEY__;
-    if (!key || key.indexOf('__AMAP') === 0) {
-      showError('NO_KEY', '未配置高德 Web 端 Key');
-      return;
-    }
-    if (!window.AMapLoader || typeof window.AMapLoader.load !== 'function') {
-      // 1.4 的 maps 脚本已经同步注入 AMap，这时不需要 Loader。
-      if (!window.AMap || !window.AMap.Map) {
-        showError('NO_LOADER', '高德 JS API 加载失败，请检查网络');
-        return;
-      }
-    }
-
-    // 优先用 JSAPI 1.4（Canvas2D）：2.0 的矢量渲染强依赖 WebGL，而 HyperOS 4 +
-    // WebView 160 的 Vulkan/WebGL 路径在部分机型上会白屏甚至触发 SIGTRAP。
-    // 1.4 走 Canvas2D，兼容性更好；路线编辑/模拟需要的 Polyline/Marker/Geocoder 都有。
-    var loadPromise;
-    if (window.AMap && window.AMap.Map) {
-      loadPromise = Promise.resolve(window.AMap);
-    } else {
-      loadPromise = AMapLoader.load({
-        key: key,
-        version: '2.0',
-        plugins: ['AMap.Geocoder', 'AMap.PlaceSearch']
-      });
-    }
-
-    loadPromise.then(function (AMap) {
-      fitViewport();
-      // normalizePoint 对越界 / NaN 坐标返回 null，不能直接喂给 toLngLat
-      // （它会读 point[1] → null[1] 抛 TypeError，地图整个白屏）。
-      var normalizedCenter = payload.center ? normalizePoint(payload.center) : null;
-      var center = normalizedCenter
-        ? toLngLat(normalizedCenter)
-        : [117.000923, 36.675807];
-      var wants3d = String(payload.viewMode || '2D').toUpperCase() === '3D';
-      var canWebgl = false;
-      try {
-        canWebgl = !!document.createElement('canvas').getContext('webgl');
-      } catch (e) {
-        canWebgl = false;
-      }
-      state.map = new AMap.Map('map', {
-        viewMode: wants3d && canWebgl ? '3D' : '2D',
-        zoom: Number(payload.zoom || 16),
-        center: center,
-        resizeEnable: true,
-        showBuildingBlock: true,
-        mapStyle: payload.style || 'amap://styles/normal',
-        features: ['bg', 'road', 'building', 'point']
-      });
-      state.geocoder = new AMap.Geocoder({ city: '全国' });
-      try {
-        state.placeSearch = new AMap.PlaceSearch({ city: '全国', pageSize: 12, pageIndex: 1 });
-      } catch (e) {
-        state.placeSearch = null;
-      }
-
-      var settleTimer = null;
-      function markMapBusy(busy) {
-        if (busy && settleTimer) {
-          clearTimeout(settleTimer);
-          settleTimer = null;
-        }
-        bridgeCall('onMapBusy', busy ? 1 : 0);
-      }
-      function scheduleSettle() {
-        if (settleTimer) clearTimeout(settleTimer);
-        // `complete` 正常会在瓦片加载完后触发；这里只是断网/瓦片缺失时的兜底。
-        settleTimer = setTimeout(function () {
-          settleTimer = null;
-          markMapBusy(false);
-        }, 3000);
-      }
-      state.map.on('movestart', function () {
-        if (!state.programmaticCamera) markMapBusy(true);
-      });
-      state.map.on('zoomstart', function () {
-        if (!state.programmaticCamera) markMapBusy(true);
-      });
-      function refreshMapSize() {
-        // HyperOS WebView 上拖动后瓦片层偶尔只画出一部分，触发一次 resize 让
-        // 高德重新按当前容器尺寸计算瓦片覆盖范围。
-        setTimeout(function () {
-          if (state.map && typeof state.map.resize === 'function') state.map.resize();
-        }, 120);
-      }
-      state.map.on('moveend', function () {
-        scheduleSettle();
-        refreshMapSize();
-      });
-      state.map.on('zoomend', function () {
-        scheduleSettle();
-        refreshMapSize();
-      });
-
-      state.map.on('click', function (e) {
-        if (!state.clickEnabled || !e || !e.lnglat) return;
-        bridgeCall('onMapClick', e.lnglat.getLat(), e.lnglat.getLng());
-      });
-      state.map.on('touchstart', function () {
-        if (!state.programmaticCamera) bridgeCall('onUserInteract');
-      });
-      state.map.on('mousedown', function () {
-        if (!state.programmaticCamera) bridgeCall('onUserInteract');
-      });
-      state.map.on('complete', function () {
-        markMapBusy(false);
-        if (state.ready) return;
-        state.ready = true;
-        flushQueue();
-        bridgeCall('onReady', JSON.stringify({ version: (AMap && AMap.VERSION) || '2.0' }));
-        validateKey();
-      });
-    }).catch(function (e) {
-      showError('LOAD_FAILED', (e && e.message) || '高德 JS API 初始化失败');
-    });
   }
 
   window.GhostRunMap = {
@@ -651,9 +1085,9 @@
     if (event && event.message) bridgeCall('onError', 'JS_ERROR', event.message);
   });
 
-  // WebView 尺寸变化（分屏/旋转/首帧延迟布局）后，高德地图不会自己重算画布。
+  // WebView 尺寸变化（分屏/旋转/首帧延迟布局）后，引擎不会自己重算画布。
   window.addEventListener('resize', function () {
     fitViewport();
-    if (state.map && typeof state.map.resize === 'function') state.map.resize();
+    if (state.engine) state.engine.resize();
   });
 })();

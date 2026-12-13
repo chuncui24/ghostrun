@@ -50,7 +50,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -59,12 +61,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ghostrun.app.ui.m3e.M3eConfirmDialog
 import com.ghostrun.app.ui.m3e.M3eIconButton
+import com.ghostrun.app.ui.m3e.M3eInputDialog
 import com.ghostrun.app.ui.m3e.M3ePillButton
 import com.ghostrun.app.ui.m3e.M3eRadius
+import com.ghostrun.app.ui.m3e.M3eSingleChoiceDialog
 import com.ghostrun.app.ui.m3e.M3eSpace
 import com.ghostrun.app.ui.m3e.M3eStatus
 import com.ghostrun.app.ui.m3e.M3eType
 import com.ghostrun.app.data.AppUiTheme
+import com.ghostrun.app.data.RoadSnapper
+import com.ghostrun.app.ui.common.TrackShapeDialog
+import com.ghostrun.app.ui.common.TrackShapeParams
 import com.ghostrun.app.ui.map.MapPlaceResult
 import com.ghostrun.app.ui.map.MapPlaceSearchSheet
 import com.ghostrun.app.ui.map.TrackMapView
@@ -74,6 +81,8 @@ import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackGeometry
+import com.ghostrun.core.route.TrackPoint
+import com.ghostrun.core.route.TrackPresets
 import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.PrecheckSeverity
 import com.ghostrun.core.sim.SettingsMath
@@ -98,13 +107,25 @@ fun RouteEditorScreen(
     onTrackPointAdd: (GeoPoint) -> Unit,
     onTrackClear: () -> Unit,
     onTrackToggleLoop: (Boolean) -> Unit,
-    onTrackLoadSample: (GeoPoint) -> Unit,
+    onTrackLoadSample: (GeoPoint, Int) -> Unit,
     onTrackReplace: (Track) -> Unit,
     onConfirm: (() -> Unit)? = null,
 ) {
     var undoStack by remember { mutableStateOf(listOf<Track>()) }
     var processingNote by remember { mutableStateOf<String?>(null) }
+    // 底部面板实测高度：地图提示条贴它上方，不悬在屏幕中间挡轨迹。
+    var mapPanelHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
     var selectedProcess by remember { mutableIntStateOf(-1) }
+    var sampleDialogOpen by remember { mutableStateOf(false) }
+    var customTrackDialogOpen by remember { mutableStateOf(false) }
+    // 示例 / 自定义跑道的场地中心：null = 尚未手动放置，退回当前路线质心。
+    var sampleCenter by remember { mutableStateOf<GeoPoint?>(null) }
+    var centerHandleVisible by remember { mutableStateOf(false) }
+    var shapeDialogOpen by remember { mutableStateOf(false) }
+    var shapeDraft by remember { mutableStateOf(TrackShapeParams()) }
+    var snapping by remember { mutableStateOf(false) }
+    var freehand by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
     var searchLoading by remember { mutableStateOf(false) }
@@ -117,9 +138,11 @@ fun RouteEditorScreen(
         undoStack = (undoStack + track).takeLast(20)
     }
 
+    fun sampleCenterNow(): GeoPoint = sampleCenter ?: currentEditorCenter(track)
+
     // 路线处理改成两段式：点标签只算「预览」，点「应用」才真正改路线。
     // 原来是点选即执行，手滑点到「圆角」就会立刻削掉路线尖角，只能靠撤销找回。
-    val processingModes = listOf("加密", "圆角", "平滑", "简化")
+    val processingModes = listOf("加密", "圆角", "平滑", "简化", "贴路")
 
     fun processWith(src: Track, index: Int): Track = when (index) {
         0 -> TrackGeometry.densify(src, 20.0, keepOriginal = true)
@@ -130,18 +153,47 @@ fun RouteEditorScreen(
 
     // 预览按 (track, 选中项) 缓存：只有路线或选择变化才重算几何。
     val previewTrack = remember(track, selectedProcess) {
-        if (selectedProcess < 0 || track.points.size < 2) {
+        if (selectedProcess !in 0..3 || track.points.size < 2) {
             null
         } else {
             processWith(track, selectedProcess)
         }
     }
-    val previewText = previewTrack?.let { after ->
-        processingModes[selectedProcess] + "：" + track.points.size + " → " + after.points.size + " 点"
+    val previewText = when {
+        selectedProcess == processingModes.lastIndex -> "贴路：按真实路网重新连线（需要联网）"
+        previewTrack != null -> processingModes[selectedProcess] + "：" +
+            track.points.size + " → " + previewTrack.points.size + " 点"
+        else -> null
+    }
+
+    fun snapToRoads() {
+        if (snapping || track.points.size < 2) return
+        snapping = true
+        processingNote = "正在沿道路吸附…"
+        RoadSnapper.snap(track) { snapped, error ->
+            snapping = false
+            if (snapped == null) {
+                processingNote = error ?: "贴路失败"
+                return@snap
+            }
+            rememberCurrent()
+            selectedProcess = -1
+            onTrackReplace(track.copy(points = snapped.points.map { TrackPoint.of(it) }))
+            processingNote = String.format(
+                java.util.Locale.US,
+                "已贴路：%d 点 · %.0f m，可撤销",
+                snapped.points.size,
+                snapped.distanceMeters,
+            )
+        }
     }
 
     fun applyPending() {
         val index = selectedProcess
+        if (index == processingModes.lastIndex) {
+            snapToRoads()
+            return
+        }
         val processed = previewTrack ?: return
         rememberCurrent()
         onTrackReplace(processed)
@@ -173,7 +225,18 @@ fun RouteEditorScreen(
             track = track,
             satelliteMap = satelliteMap,
             modifier = Modifier.fillMaxSize(),
+            bottomPanelHeight = mapPanelHeight,
             cameraTarget = cameraTarget,
+            centerHandle = if (centerHandleVisible) sampleCenterNow() else null,
+            onCenterHandleMoved = { sampleCenter = it },
+            freehand = freehand,
+            onFreehandComplete = { points ->
+                freehand = false
+                rememberCurrent()
+                selectedProcess = -1
+                onTrackReplace(track.copy(points = track.points + points.map { TrackPoint.of(it) }))
+                processingNote = "已加入手绘笔画：${points.size} 点，可撤销"
+            },
             onMapClick = { clicked ->
                 val first = track.points.firstOrNull()
                 val last = track.points.lastOrNull()
@@ -284,6 +347,7 @@ fun RouteEditorScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .onSizeChanged { mapPanelHeight = with(density) { it.height.toDp() } }
                 .padding(12.dp),
         ) {
             processingNote?.let { note ->
@@ -330,11 +394,21 @@ fun RouteEditorScreen(
                     modifier = Modifier.weight(1f),
                 )
                 M3ePillButton(
-                    text = "示例",
+                    text = if (freehand) "手绘中" else "手绘",
                     onClick = {
-                        rememberCurrent()
-                        onTrackLoadSample(currentEditorCenter(track))
+                        freehand = !freehand
+                        processingNote = if (freehand) {
+                            "手绘：按住地图拖动描绘路线，松手即加入"
+                        } else {
+                            "已退出手绘"
+                        }
                     },
+                    primary = freehand,
+                    modifier = Modifier.weight(1f),
+                )
+                M3ePillButton(
+                    text = "示例",
+                    onClick = { sampleDialogOpen = true },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -379,14 +453,95 @@ fun RouteEditorScreen(
                     modifier = Modifier.weight(1f),
                 )
                 M3ePillButton(
-                    text = "应用",
+                    text = if (snapping) "贴路中" else "应用",
                     onClick = { applyPending() },
-                    enabled = previewTrack != null,
+                    enabled = !snapping &&
+                        (previewTrack != null ||
+                            (selectedProcess == processingModes.lastIndex && track.points.size >= 2)),
                     primary = true,
                     horizontalPadding = 16.dp,
                 )
             }
         }
+
+        if (sampleDialogOpen) {
+            M3eSingleChoiceDialog(
+                title = "示例路线",
+                options = listOf(
+                    "标准 400m 跑道" to "标准田径场一圈",
+                    "标准 800m 跑道" to "同一块场地跑两圈，共约 800 米",
+                    "自定义周长…" to "100–2000 米，按标准场地比例缩放",
+                    "自定义尺寸…" to "直道 / 半径 / 朝向独立可调",
+                    (if (centerHandleVisible) "隐藏场地中心" else "拖动场地中心") to
+                        "在地图上拖动橙色十字，决定示例 / 自定义跑道的中心",
+                ),
+                selectedIndex = -1,
+                onSelect = { index ->
+                    sampleDialogOpen = false
+                    when (index) {
+                        2 -> customTrackDialogOpen = true
+                        3 -> shapeDialogOpen = true
+                        4 -> {
+                            centerHandleVisible = !centerHandleVisible
+                            processingNote = if (centerHandleVisible) {
+                                "拖动地图上的橙色十字调整场地中心，再生成跑道"
+                            } else {
+                                "已隐藏场地中心标记"
+                            }
+                        }
+                        else -> {
+                            rememberCurrent()
+                            selectedProcess = -1
+                            onTrackLoadSample(sampleCenterNow(), index + 1)
+                            processingNote = if (index == 0) {
+                                "已载入 400m 标准跑道"
+                            } else {
+                                "已载入 800m 标准跑道（两圈）"
+                            }
+                        }
+                    }
+                },
+                onDismiss = { sampleDialogOpen = false },
+            )
+        }
+
+        if (customTrackDialogOpen) {
+            M3eInputDialog(
+                title = "自定义跑道周长",
+                initialValue = "400",
+                label = "一圈米数（100–2000）",
+                confirmLabel = "生成",
+                summary = "直道与弯道按标准 400m 场地等比缩放；中心取当前路线质心。",
+                confirmEnabled = { (it.trim().toDoubleOrNull() ?: 0.0) in 100.0..2000.0 },
+                onConfirm = { text ->
+                    val meters = text.trim().toDoubleOrNull()
+                    if (meters != null && meters in 100.0..2000.0) {
+                        val custom = TrackPresets.customTrack(sampleCenterNow(), meters)
+                        rememberCurrent()
+                        selectedProcess = -1
+                        onTrackReplace(custom)
+                        processingNote = "已生成 ${meters.toInt()}m 跑道，可撤销"
+                    }
+                    customTrackDialogOpen = false
+                },
+                onDismiss = { customTrackDialogOpen = false },
+            )
+        }
+
+        TrackShapeDialog(
+            theme = AppUiTheme.MD3E,
+            visible = shapeDialogOpen,
+            initial = shapeDraft,
+            onDismiss = { shapeDialogOpen = false },
+            onConfirm = { params ->
+                shapeDraft = params
+                shapeDialogOpen = false
+                rememberCurrent()
+                selectedProcess = -1
+                onTrackReplace(params.toTrack(sampleCenterNow()))
+                processingNote = "已生成 ${params.lapLengthMeters.toInt()}m 跑道，可撤销"
+            },
+        )
     }
 }
 
@@ -423,10 +578,14 @@ fun RouteSimulateScreen(
     onRequestMockPermission: () -> Unit,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    var exactParam by remember { mutableStateOf<SimParam?>(null) }
     val tabs = listOf("速度", "步频", "步幅", "联动")
     val scopeActions = rememberScopeProcessActions()
     // 镜头是否跟随当前模拟点；用户一拖地图就自动停跟随，避免和用户抢镜头。
     var followLocation by remember { mutableStateOf(true) }
+    // 底部参数面板实测高度：地图提示条贴它上方，面板再高也不会把提示压住。
+    var mapPanelHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
     // 启动前联合检查：Miuix / COUI 两侧早就有，MD3E 之前直接 onStart()，
     // 路线有跳变、境外点、步频与速度不匹配时没有任何提示。
     var precheckReport by remember { mutableStateOf<SimulationPrecheckReport?>(null) }
@@ -451,6 +610,7 @@ fun RouteSimulateScreen(
             satelliteMap = satelliteMap,
             followTarget = if (followLocation) currentLocation else null,
             onUserInteract = { followLocation = false },
+            bottomPanelHeight = mapPanelHeight,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -508,6 +668,7 @@ fun RouteSimulateScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .onSizeChanged { mapPanelHeight = with(density) { it.height.toDp() } }
                 .padding(M3eSpace.d12),
         ) {
             Row(
@@ -572,20 +733,41 @@ fun RouteSimulateScreen(
             }
 
             when (selectedTab) {
-                0 -> M3eParamSlider(
-                    title = "速度",
-                    valueText = String.format(Locale.US, "%.2f m/s", config.targetSpeedMps),
-                    fraction = config.sliderFromSpeed(config.targetSpeedMps),
-                ) { fraction ->
-                    val newSpeed = config.speedFromSlider(fraction)
-                    val newCadence = config.cadenceForSpeed(newSpeed)
-                    onConfigChange(
-                        config.copy(
-                            pacingMode = PacingMode.SPEED,
-                            targetSpeedMps = newSpeed,
-                            baseCadenceSpm = newCadence,
-                        ),
-                    )
+                0 -> Column(verticalArrangement = Arrangement.spacedBy(M3eSpace.d6)) {
+                    M3eSpeedPresets { speed ->
+                        onConfigChange(
+                            config.copy(
+                                pacingMode = PacingMode.SPEED,
+                                targetSpeedMps = speed,
+                                baseCadenceSpm = config.cadenceForSpeed(speed),
+                            ),
+                        )
+                    }
+                    M3eParamSlider(
+                        title = "速度",
+                        valueText = String.format(Locale.US, "%.2f m/s", config.targetSpeedMps),
+                        fraction = config.sliderFromSpeed(config.targetSpeedMps),
+                        onValueClick = { exactParam = SimParam.SPEED },
+                        onReset = {
+                            onConfigChange(
+                                config.copy(
+                                    pacingMode = PacingMode.SPEED,
+                                    targetSpeedMps = DEFAULT_SPEED_MPS,
+                                    baseCadenceSpm = config.cadenceForSpeed(DEFAULT_SPEED_MPS),
+                                ),
+                            )
+                        },
+                    ) { fraction ->
+                        val newSpeed = config.speedFromSlider(fraction)
+                        val newCadence = config.cadenceForSpeed(newSpeed)
+                        onConfigChange(
+                            config.copy(
+                                pacingMode = PacingMode.SPEED,
+                                targetSpeedMps = newSpeed,
+                                baseCadenceSpm = newCadence,
+                            ),
+                        )
+                    }
                 }
                 1 -> M3eParamSlider(
                     title = "步频",
@@ -593,6 +775,16 @@ fun RouteSimulateScreen(
                     // 与设置页同一套取值范围（60~200）：原来这里写死 120~200，
                     // 设置页存下来的低步频在模拟页会被钳成 0 且一拖就跳到 120 以上。
                     fraction = SettingsMath.cadenceFraction(config.baseCadenceSpm),
+                    onValueClick = { exactParam = SimParam.CADENCE },
+                    onReset = {
+                        onConfigChange(
+                            config.copy(
+                                pacingMode = PacingMode.CADENCE,
+                                baseCadenceSpm = DEFAULT_CADENCE_SPM,
+                                targetSpeedMps = config.speedForCadence(DEFAULT_CADENCE_SPM),
+                            ),
+                        )
+                    },
                 ) { fraction ->
                     val newCadence = SettingsMath.cadenceFromFraction(fraction)
                     val newSpeed = config.speedForCadence(newCadence)
@@ -608,6 +800,15 @@ fun RouteSimulateScreen(
                     title = "步幅",
                     valueText = String.format(Locale.US, "%.2f m", config.strideMeters),
                     fraction = ((config.strideMeters - 0.5) / 1.0).coerceIn(0.0, 1.0),
+                    onValueClick = { exactParam = SimParam.STRIDE },
+                    onReset = {
+                        onConfigChange(
+                            config.copy(
+                                strideMeters = DEFAULT_STRIDE_M,
+                                targetSpeedMps = config.baseCadenceSpm / 60.0 * DEFAULT_STRIDE_M,
+                            ),
+                        )
+                    },
                 ) { fraction ->
                     val newStride = 0.5 + 1.0 * fraction
                     val newSpeed = config.baseCadenceSpm / 60.0 * newStride
@@ -824,6 +1025,66 @@ fun RouteSimulateScreen(
             },
         )
     }
+
+    exactParam?.let { param ->
+        val title = when (param) {
+            SimParam.SPEED -> "速度"
+            SimParam.CADENCE -> "步频"
+            SimParam.STRIDE -> "步幅"
+        }
+        val label = when (param) {
+            SimParam.SPEED -> "m/s（0.5–12）"
+            SimParam.CADENCE -> "步/分（60–200）"
+            SimParam.STRIDE -> "米（0.5–1.5）"
+        }
+        val initial = when (param) {
+            SimParam.SPEED -> String.format(Locale.US, "%.2f", config.targetSpeedMps)
+            SimParam.CADENCE -> String.format(Locale.US, "%.0f", config.baseCadenceSpm)
+            SimParam.STRIDE -> String.format(Locale.US, "%.2f", config.strideMeters)
+        }
+        M3eInputDialog(
+            title = "精确输入$title",
+            initialValue = initial,
+            label = label,
+            confirmLabel = "应用",
+            confirmEnabled = { it.trim().toDoubleOrNull() != null },
+            onConfirm = { text ->
+                val v = text.trim().toDoubleOrNull()
+                if (v != null) {
+                    when (param) {
+                        SimParam.SPEED -> if (v in 0.5..12.0) {
+                            onConfigChange(
+                                config.copy(
+                                    pacingMode = PacingMode.SPEED,
+                                    targetSpeedMps = v,
+                                    baseCadenceSpm = config.cadenceForSpeed(v),
+                                ),
+                            )
+                        }
+                        SimParam.CADENCE -> if (v in 60.0..200.0) {
+                            onConfigChange(
+                                config.copy(
+                                    pacingMode = PacingMode.CADENCE,
+                                    baseCadenceSpm = v,
+                                    targetSpeedMps = config.speedForCadence(v),
+                                ),
+                            )
+                        }
+                        SimParam.STRIDE -> if (v in 0.5..1.5) {
+                            onConfigChange(
+                                config.copy(
+                                    strideMeters = v,
+                                    targetSpeedMps = config.baseCadenceSpm / 60.0 * v,
+                                ),
+                            )
+                        }
+                    }
+                }
+                exactParam = null
+            },
+            onDismiss = { exactParam = null },
+        )
+    }
 }
 
 @Composable
@@ -995,22 +1256,41 @@ private fun M3eParamSlider(
     title: String,
     valueText: String,
     fraction: Double,
+    onValueClick: (() -> Unit)? = null,
+    onReset: (() -> Unit)? = null,
     onFractionChange: (Double) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(M3eSpace.d4)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = title,
                 color = MaterialTheme.colorScheme.onSurface,
                 style = LocalTextStyle.current.merge(M3eType.bodyEmphasis),
+                modifier = Modifier.weight(1f),
             )
+            if (onReset != null) {
+                Text(
+                    text = "恢复默认",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = LocalTextStyle.current.merge(M3eType.captionSmall),
+                    modifier = Modifier
+                        .clickable(onClick = onReset)
+                        .padding(horizontal = M3eSpace.d6),
+                )
+            }
             Text(
                 text = valueText,
                 color = MaterialTheme.colorScheme.primary,
                 style = LocalTextStyle.current.merge(M3eType.bodyEmphasis),
+                modifier = if (onValueClick != null) {
+                    Modifier.clickable(onClick = onValueClick)
+                } else {
+                    Modifier
+                },
             )
         }
         Slider(
@@ -1019,6 +1299,41 @@ private fun M3eParamSlider(
         )
     }
 }
+
+/** 速度页的常用配速胶囊：点一下直接切到对应配速，比拖滑条精确。 */
+@Composable
+private fun M3eSpeedPresets(onPick: (Double) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(M3eSpace.d6),
+    ) {
+        listOf(
+            "慢走" to 1.2,
+            "轻松跑 6'00\"" to 2.78,
+            "体测 4'30\"" to 3.70,
+        ).forEach { (label, speed) ->
+            FilterChip(
+                selected = false,
+                onClick = { onPick(speed) },
+                label = {
+                    Text(
+                        text = label,
+                        style = LocalTextStyle.current.merge(M3eType.captionSmall),
+                        maxLines = 1,
+                    )
+                },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(M3eRadius.chip),
+            )
+        }
+    }
+}
+
+private enum class SimParam { SPEED, CADENCE, STRIDE }
+
+private const val DEFAULT_SPEED_MPS = 2.8
+private const val DEFAULT_CADENCE_SPM = 172.0
+private const val DEFAULT_STRIDE_M = 0.85
 
 /** MD3E 版实时速度曲线：与 Miuix 侧的 SpeedCurveStrip 同源数据，补齐两套主题的能力差。 */
 @Composable

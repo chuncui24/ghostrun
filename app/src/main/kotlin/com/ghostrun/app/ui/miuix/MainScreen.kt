@@ -241,14 +241,16 @@ private val ghostRunExpansionRadius = GhostShapes.control
     1 -> "配速"
     2 -> "心率"
     3 -> "定位信号拟真"
-    4 -> "反检测（WiFi）"
+    4 -> "反检测"
     5 -> "主题设置"
     6 -> "关于"
     7 -> "目标应用管理"
-    8 -> "隐身"
+    8 -> "应用隐身"
     9 -> "通知"
     10 -> "地图与高德 Key"
     11 -> "备份与恢复"
+    13 -> "注入与自动化"
+    14 -> "性能与悬浮球"
     else -> "设置"
 }
 
@@ -303,7 +305,7 @@ fun MainScreen(
     onTrackPointAdd: (GeoPoint) -> Unit,
     onTrackClear: () -> Unit,
     onTrackToggleLoop: (Boolean) -> Unit,
-    onTrackLoadSample: (GeoPoint) -> Unit,
+    onTrackLoadSample: (GeoPoint, Int) -> Unit,
     onTrackReplace: (Track) -> Unit,
     onTrackPointDelete: (Int) -> Unit,
     onSelectTrack: (String) -> Unit = {},
@@ -985,7 +987,7 @@ fun MainScreen(
         // 不要在这里或某个 entry 上单独调，否则各处无缝动画又会各走各的。
         // 运行时着色器不可用（API 31-32 / 极老 GPU / 软件渲染）时关闭全部玻璃采样，
         // 避免退化成半透明糊层或离屏图层脏区残留。
-        val glassSupported = isRuntimeShaderSupported()
+        val glassSupported = glassEffectsEnabled()
         val expansionContainerColor = MiuixTheme.colorScheme.surface
         val expansionTransition = remember(expansionContainerColor, glassSupported) {
             if (glassSupported) {
@@ -1259,7 +1261,7 @@ private fun MiuixTabPage(
     content: @Composable (NestedScrollConnection, Dp) -> Unit,
 ) {
     val behavior = scrollBehavior ?: MiuixScrollBehavior()
-    val glassSupported = isRuntimeShaderSupported()
+    val glassSupported = glassEffectsEnabled()
     val surface = MiuixTheme.colorScheme.surface
     val barBackdrop = if (glassSupported) {
         rememberLayerBackdrop(backgroundColor = surface)

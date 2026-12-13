@@ -62,8 +62,8 @@ enum class AppUiTheme {
 /**
  * 通知样式：实况通知 / 小米超级岛二选一（设置页「通知」）。
  *
- * - [LIVE_UPDATE]：Android 16 QPR2+ 的 ProgressStyle 实况通知，卡片由系统绘制；
- *   系统不支持（或用户关闭了实况通知）时退化为普通常驻通知。
+ * - [LIVE_UPDATE]：Android 16+（API 36.0+）的 `ProgressStyle` 原生实况通知，
+ *   ColorOS 16+ 会自动渲染为流体云胶囊与卡片；系统不支持或未授权时退化为普通常驻通知。
  * - [HYPER_ISLAND]：小米焦点通知 / 超级岛（`miui.focus.param`），卡片由系统按模板排版；
  *   需要 HyperOS 3+ 与焦点通知权限，不支持时同样退化为普通常驻通知。
  *
@@ -329,6 +329,27 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_HIDE_IN_RECENTS, value).apply()
         }
 
+    /**
+     * 低性能模式：关闭 Miuix 实时毛玻璃等重效果，照顾老机与长距离省电。
+     *
+     * 只影响渲染效果，不改变模拟精度与数据。
+     */
+    var lowPerformance: Boolean
+        get() = prefs.getBoolean(KEY_LOW_PERFORMANCE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_LOW_PERFORMANCE, value).apply()
+        }
+
+    /**
+     * 悬浮控制球：模拟运行时在其他 App 上层显示可拖动小球，
+     * 点按暂停 / 继续、长按停止（需要「显示在其他应用上层」权限）。
+     */
+    var floatingBall: Boolean
+        get() = prefs.getBoolean(KEY_FLOATING_BALL, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_FLOATING_BALL, value).apply()
+        }
+
     /** 通知样式：实况通知（默认）/ 小米超级岛，二选一。 */
     var notificationStyle: NotificationStyle
         get() = runCatching {
@@ -518,6 +539,43 @@ class SettingsStore(context: Context) {
         editor.commit()
     }
 
+    /** Wi-Fi / 基站环境伪装模式（OFF / BLIND / PLAYBACK）。 */
+    var envSpoofMode: EnvSpoofMode
+        get() = runCatching {
+            EnvSpoofMode.valueOf(prefs.getString(KEY_ENV_SPOOF_MODE, EnvSpoofMode.BLIND.name)!!)
+        }.getOrDefault(EnvSpoofMode.BLIND)
+        set(value) {
+            prefs.edit().putString(KEY_ENV_SPOOF_MODE, value.name).apply()
+        }
+
+    /** Xposed 目标进程直注定位（不依赖开发者选项 TestProvider）。 */
+    var directLocationInjection: Boolean
+        get() = prefs.getBoolean(KEY_DIRECT_LOC_INJECT, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_DIRECT_LOC_INJECT, value).apply()
+        }
+
+    /** 外部广播自动化控制（默认关闭）。 */
+    var externalControlEnabled: Boolean
+        get() = prefs.getBoolean(KEY_EXTERNAL_CONTROL, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_EXTERNAL_CONTROL, value).apply()
+        }
+
+    /** 自定义 su 可执行文件路径（留空则用系统默认 su）。 */
+    var customSuPath: String
+        get() = prefs.getString(KEY_CUSTOM_SU_PATH, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_CUSTOM_SU_PATH, value.trim()).apply()
+        }
+
+    /** 应用图标伪装样式（DEFAULT / CALCULATOR / NOTES）。 */
+    var appIconStyle: String
+        get() = prefs.getString(KEY_APP_ICON_STYLE, "DEFAULT") ?: "DEFAULT"
+        set(value) {
+            prefs.edit().putString(KEY_APP_ICON_STYLE, value).apply()
+        }
+
     companion object {
         const val PREFS_NAME = "ghostrun_mock"
 
@@ -550,6 +608,13 @@ class SettingsStore(context: Context) {
         const val KEY_THEME_COLOR_SPEC = "theme_color_spec"
         const val KEY_SATELLITE_MAP = "use_satellite_map"
         const val KEY_HIDE_IN_RECENTS = "hide_in_recents"
+        const val KEY_LOW_PERFORMANCE = "low_performance"
+        const val KEY_FLOATING_BALL = "floating_ball"
+        const val KEY_ENV_SPOOF_MODE = "env_spoof_mode"
+        const val KEY_DIRECT_LOC_INJECT = "direct_loc_inject"
+        const val KEY_EXTERNAL_CONTROL = "external_control"
+        const val KEY_CUSTOM_SU_PATH = "custom_su_path"
+        const val KEY_APP_ICON_STYLE = "app_icon_style"
         private const val KEY_MONET_ENABLED = "monet_enabled"
         const val DEFAULT_THEME_PALETTE_STYLE = "TonalSpot"
         const val DEFAULT_THEME_COLOR_SPEC = "SPEC_2025"

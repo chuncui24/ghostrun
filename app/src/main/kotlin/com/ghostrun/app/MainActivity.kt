@@ -45,6 +45,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // 低性能模式：冷启动第一帧就把窗口刷新率上限应用到 30Hz（见 PerformanceMode）。
+        com.ghostrun.app.ui.PerformanceMode.applyWindowRate(this)
+
         // 隐身：冷启动第一帧就应用，避免任务先在最近任务里露出、再被移掉。
         applyRecentsVisibility(viewModel.uiState.value.hideInRecents)
 
@@ -96,6 +99,10 @@ class MainActivity : ComponentActivity() {
         // 从设置页回来后重新检查权限，并同步后台服务最新进度
         viewModel.refreshPermissions()
         viewModel.syncProgressFromPrefs()
+        // 设置页可能刚切过低性能模式，回前台再兜一次窗口刷新率。
+        com.ghostrun.app.ui.PerformanceMode.applyWindowRate(this)
+        // 悬浮控制球：设置页可能刚授权「显示在其他应用上层」，回前台按运行态补齐。
+        com.ghostrun.app.service.FloatingBallService.refresh(this)
         // 前台挂上电脑主动同步的长轮询；onStop 会停，避免后台空转
         viewModel.startSyncCommandListener()
         // 隐身：个别 ROM 在进程重启/任务重建后会丢任务级标记，回前台再兜一次。

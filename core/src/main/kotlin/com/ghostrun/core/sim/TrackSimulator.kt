@@ -3,6 +3,7 @@ package com.ghostrun.core.sim
 import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
+import com.ghostrun.core.elevation.ElevationProfile
 import kotlin.math.floor
 import kotlin.math.roundToLong
 import kotlin.random.Random
@@ -50,10 +51,36 @@ class TrackSimulator(
     private var pathOffset: Double = 0.0
     private var pathOffsetTarget: Double = 0.0
 
+    /** 真实地形海拔剖面；null = 回退 [SimulationConfig.baseAltitudeMeters] 平海拔。 */
+    private var elevationProfile: ElevationProfile? = null
+
+    /**
+     * 弯道减速 / 起停加减速剖面；null = 匀速（保持旧行为）。
+     *
+     * 默认关闭是为了不改变既有调用方与单测的语义；App 的模拟服务会主动开启
+     * （见 `MockLocationService`），桌面编辑器侧不涉及速度推导，无需设置。
+     */
+    private var speedProfile: SpeedProfile? = null
+
+    /** 上一帧航向 / 已运行秒数：给「合成卫星几何反算 DOP」当输入（1 Hz 下用上一帧足够）。 */
+    private var gnssBearingDeg: Double = 0.0
+    private var gnssElapsedSeconds: Double = 0.0
+
     /** GNSS 噪声源，与模拟器同生命周期。 */
     private val gnssNoise = GnssNoise(
         seed = seed,
         satelliteJitterRatio = config.gnssSatelliteJitterRatio,
+        dopProvider = { count ->
+            DopGeometry.compute(
+                GnssSynthesis.satellites(
+                    count = count,
+                    signalQuality = 3,
+                    bearingDeg = gnssBearingDeg,
+                    elapsedSeconds = gnssElapsedSeconds,
+                    seed = 20_261_121L,
+                ),
+            )
+        },
     )
     private var lastGnss: GnssState = GnssState.DEFAULT
 
@@ -69,7 +96,7 @@ class TrackSimulator(
         rebuildGeometry()
         cadence = config.resolvedBaseCadence()
         cadenceTarget = cadence
-        altitude = config.baseAltitudeMeters
+        altitude = baseAltitudeAt(0.0)
         altitudeTarget = altitude
     }
 
@@ -99,11 +126,40 @@ class TrackSimulator(
         cadenceProvider = provider
     }
 
+    /**
+     * 设置/清除真实地形海拔剖面；传 null 恢复 [SimulationConfig.baseAltitudeMeters] 平海拔。
+     *
+     * 剖面必须与当前路线同源：按 `track.simulationPoints()` 等距采样（见
+     * `core.elevation.ElevationSampler`），第 i 个样本对应 `fraction = i / (n - 1)`，
+     * 与 [progressInLoop] 同一把尺子。换路线时 [updateTrack] 会自动清空。
+     *
+     * 基准海拔换了，altitude / altitudeTarget 里那套平滑状态属于旧基准，
+     * 这里直接对齐到新基准，否则会从平海拔慢慢「爬」过去，像一段不存在的陡坡。
+     */
+    fun setElevationProfile(profile: ElevationProfile?) {
+        elevationProfile = profile
+        val base = baseAltitudeAt(progressInLoop)
+        altitude = base
+        altitudeTarget = base
+    }
+
+    /** 设置/清除速度剖面（弯道减速 + 起停加减速），传 null 恢复匀速。 */
+    fun setSpeedProfile(profile: SpeedProfile?) {
+        speedProfile = profile
+    }
+
+    /** 进度 [fraction] 处的基准海拔：有剖面走剖面，否则回退平海拔。 */
+    private fun baseAltitudeAt(fraction: Double): Double =
+        elevationProfile?.altitudeAt(fraction) ?: config.baseAltitudeMeters
+
     fun updateConfig(newConfig: SimulationConfig) {
         if (newConfig.pathJitterSide != config.pathJitterSide) {
             // 抖动方向变了，旧的横向偏移不再有意义，归零重新起步
             pathOffset = 0.0
             pathOffsetTarget = 0.0
+        }
+        if (speedProfile != null && newConfig.loopCount != config.loopCount) {
+            speedProfile = SpeedProfile.forTrack(track, newConfig.loopCount)
         }
         config = newConfig
         gnssNoise.retargetJitter(newConfig.gnssSatelliteJitterRatio)
@@ -119,7 +175,13 @@ class TrackSimulator(
     fun updateTrack(newTrack: Track) {
         require(newTrack.isUsable()) { "track must have at least two distinct points" }
         track = newTrack
+        // 路线换了，旧剖面不再对齐，必须清空并回退平海拔
+        elevationProfile = null
         rebuildGeometry()
+        // 速度剖面是按点序列算的：路线换了必须重算，否则弯道位置全部错位。
+        if (speedProfile != null) {
+            speedProfile = SpeedProfile.forTrack(newTrack, config.loopCount)
+        }
         distanceInLoop = if (totalLength <= 0.0) 0.0 else totalDistance % totalLength
     }
 
@@ -162,6 +224,7 @@ class TrackSimulator(
             )
         }
 
+        gnssElapsedSeconds = elapsedMillis / 1000.0
         lastGnss = gnssNoise.advance(dt)
 
         val linked = config.pacingMode == PacingMode.LINKED && cadenceProvider != null
@@ -179,10 +242,19 @@ class TrackSimulator(
         }
         val speed = config.clampSpeed(rawSpeed)
 
-        // 限速生效时步频必须同比例下调：否则位移按限速后的 speed 算、步数仍按原
+        // 弯道减速 + 起停加减速：只改系数，速度与步频必须同步缩放，
+        // 否则位移按降速后的值算、步数仍按原步频算，配速与步频会互相矛盾。
+        val speedFactor = speedProfile?.factorAt(
+            distanceInLoop = distanceInLoop,
+            travelledMeters = totalDistance,
+            loopIndex = loopIndex,
+        ) ?: 1.0
+        val pacedSpeed = speed * speedFactor
+
+        // 限速或剖面生效时步频必须同比例下调：否则位移按降速后的 speed 算、步数仍按原
         // cadence 算，步频与配速就脱节了（目标 App 会看到「配速慢但步频高」的矛盾数据）。
-        val effectiveCadence = if (rawSpeed > 0.0 && speed < rawSpeed) {
-            cadence * (speed / rawSpeed)
+        val effectiveCadence = if (rawSpeed > 0.0) {
+            cadence * (pacedSpeed / rawSpeed)
         } else {
             cadence
         }
@@ -193,7 +265,7 @@ class TrackSimulator(
         stepAccumulator -= wholeSteps
         stepCount += wholeSteps.toLong()
 
-        val wanted = speed * dt
+        val wanted = pacedSpeed * dt
         var remaining = wanted
         while (remaining > 0.0 && !finished) {
             val toLoopEnd = totalLength - distanceInLoop
@@ -213,11 +285,12 @@ class TrackSimulator(
         totalDistance += (wanted - remaining)
 
         val at = locate(if (finished) totalLength else distanceInLoop)
-        val point = applyNaturalVariation(at.point, at.bearing)
+        gnssBearingDeg = at.bearing
+        val point = applyNaturalVariation(at.point, at.bearing, progressInLoop)
         val hr = heartRateModel.advance(
             dtSeconds = dt,
-            speedMps = speed,
-            cadenceSpm = cadence,
+            speedMps = pacedSpeed,
+            cadenceSpm = effectiveCadence,
             running = active && !finished,
         )
         lastHeartRateBpm = hr.bpm
@@ -225,7 +298,7 @@ class TrackSimulator(
         return SimFrame(
             point = point,
             bearingDeg = at.bearing,
-            speedMps = if (finished || !active) 0.0 else speed,
+            speedMps = if (finished || !active) 0.0 else pacedSpeed,
             cadenceSpm = if (finished || !active) 0.0 else effectiveCadence,
             totalDistanceMeters = totalDistance,
             stepCount = stepCount,
@@ -307,7 +380,7 @@ class TrackSimulator(
         cadence = cadence.coerceIn(config.minCadence(), config.maxCadence())
     }
 
-    private fun applyNaturalVariation(p: GeoPoint, bearing: Double): GeoPoint {
+    private fun applyNaturalVariation(p: GeoPoint, bearing: Double, fraction: Double): GeoPoint {
         var out = p
         if (config.pathJitterMeters > 0.0) {
             if (random.nextDouble() < 0.3) {
@@ -318,15 +391,16 @@ class TrackSimulator(
                 out = Geo.offset(out, pathOffset, bearing + 90.0)
             }
         }
+        val baseAltitude = baseAltitudeAt(fraction)
         if (config.altitudeJitterMeters > 0.0) {
             if (random.nextDouble() < 0.3) {
-                altitudeTarget = config.baseAltitudeMeters +
+                altitudeTarget = baseAltitude +
                     (random.nextDouble() * 2.0 - 1.0) * config.altitudeJitterMeters
             }
             altitude += (altitudeTarget - altitude) * 0.2
             out = out.copy(alt = altitude)
         } else {
-            out = out.copy(alt = config.baseAltitudeMeters)
+            out = out.copy(alt = baseAltitude)
         }
         return out
     }

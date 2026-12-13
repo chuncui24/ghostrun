@@ -21,6 +21,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.ui.map.TrackMapView
 import com.ghostrun.app.ui.miuix.defaultRecordedTrackName
@@ -69,6 +71,9 @@ internal fun CouiRouteRecordScreen(
     val discardSheetVisible = remember { mutableStateOf(false) }
     var draftName by remember { mutableStateOf("") }
     var draftLoop by remember { mutableStateOf(false) }
+    // 底部控制卡实测高度：地图提示条贴它上方，避免悬在屏幕中间或压在面板下。
+    var mapPanelHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
 
     LaunchedEffect(permissionGranted) {
         if (permissionGranted) onPrepareRecording()
@@ -139,6 +144,7 @@ internal fun CouiRouteRecordScreen(
             followTarget = if (followLocation) recordingState.currentLocation else null,
             satelliteMap = satelliteMap,
             onUserInteract = { followLocation = false },
+            bottomPanelHeight = mapPanelHeight,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -188,6 +194,7 @@ internal fun CouiRouteRecordScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .onSizeChanged { mapPanelHeight = with(density) { it.height.toDp() } }
                 .padding(12.dp),
         ) {
             Row(

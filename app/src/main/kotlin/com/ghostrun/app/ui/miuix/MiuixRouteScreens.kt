@@ -1,6 +1,7 @@
 package com.ghostrun.app.ui.miuix
 
 import com.ghostrun.app.data.AppUiTheme
+import com.ghostrun.app.data.RoadSnapper
 import com.ghostrun.app.ui.map.TrackMapView
 import com.ghostrun.app.ui.map.MapPlaceResult
 import com.ghostrun.app.ui.map.MapPlaceSearchSheet
@@ -37,7 +38,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -50,7 +53,11 @@ import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackGeometry
+import com.ghostrun.core.route.TrackPoint
+import com.ghostrun.core.route.TrackPresets
 import com.ghostrun.app.ui.currentEditorCenter
+import com.ghostrun.app.ui.common.TrackShapeDialog
+import com.ghostrun.app.ui.common.TrackShapeParams
 import com.ghostrun.app.ui.common.rememberRouteReorderState
 import com.ghostrun.app.ui.common.routeReorderContainer
 import com.ghostrun.app.ui.common.routeReorderItem
@@ -70,6 +77,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.ListPopupColumn
+import top.yukonga.miuix.kmp.basic.PopupPositionProvider
+import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -345,12 +355,24 @@ internal fun MiuixRouteEditorScreen(
     onTrackPointAdd: (GeoPoint) -> Unit,
     onTrackClear: () -> Unit,
     onTrackToggleLoop: (Boolean) -> Unit,
-    onTrackLoadSample: (GeoPoint) -> Unit,
+    onTrackLoadSample: (GeoPoint, Int) -> Unit,
     onTrackReplace: (Track) -> Unit,
     onSaveRoute: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var undoStack by remember { mutableStateOf(listOf<Track>()) }
+    // 底部操作面板实测高度：地图提示条贴它上方，不悬在屏幕中间挡轨迹。
+    var mapPanelHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
+    var sampleMenuOpen by remember { mutableStateOf(false) }
+    var customTrackDialogOpen by remember { mutableStateOf(false) }
+    // 示例 / 自定义跑道的场地中心：null = 尚未手动放置，退回当前路线质心。
+    var sampleCenter by remember { mutableStateOf<GeoPoint?>(null) }
+    var centerHandleVisible by remember { mutableStateOf(false) }
+    var shapeDialogOpen by remember { mutableStateOf(false) }
+    var shapeDraft by remember { mutableStateOf(TrackShapeParams()) }
+    var snapping by remember { mutableStateOf(false) }
+    var freehand by remember { mutableStateOf(false) }
     // 提示只描述「发生了什么」；「可撤销」由 undoStack 在渲染时实时派生。
     // 之前把「可撤销」写进文案字符串，撤销后提示不会跟着变（实机反馈③）。
     var notice by remember { mutableStateOf<EditorNotice?>(EditorNotice("点选处理方式后按「应用」生效")) }
@@ -365,6 +387,8 @@ internal fun MiuixRouteEditorScreen(
     fun rememberCurrent() {
         undoStack = (undoStack + track).takeLast(20)
     }
+
+    fun sampleCenterNow(): GeoPoint = sampleCenter ?: currentEditorCenter(track)
 
     fun undoLast() {
         val previous = undoStack.lastOrNull() ?: return
@@ -409,7 +433,7 @@ internal fun MiuixRouteEditorScreen(
     //      （TabRowConfig.scrollToSelected 的字节码已核实），传 -1 是否安全取决于
     //      Compose 内部实现，不赌它。
     // 所以改用四个可反选的 Button 承载「选中/未选」语义，索引恒不越界。
-    val processingModes = listOf("加密", "圆角", "平滑", "简化")
+    val processingModes = listOf("加密", "圆角", "平滑", "简化", "贴路")
 
     fun processWith(src: Track, index: Int): Track = when (index) {
         0 -> TrackGeometry.densify(src, 20.0, keepOriginal = true)
@@ -420,7 +444,7 @@ internal fun MiuixRouteEditorScreen(
 
     // 预览按 (track, 选中项) 缓存：只有路线或选择变化才重算几何。
     val previewTrack = remember(track, pendingProcess) {
-        if (pendingProcess < 0 || track.points.size < 2) {
+        if (pendingProcess !in 0..3 || track.points.size < 2) {
             null
         } else {
             processWith(track, pendingProcess)
@@ -429,8 +453,33 @@ internal fun MiuixRouteEditorScreen(
     val previewBefore = track.points.size
     val previewAfter = previewTrack?.points?.size
 
+    fun snapToRoads() {
+        if (snapping || track.points.size < 2) return
+        snapping = true
+        notice = EditorNotice("正在沿道路吸附…")
+        RoadSnapper.snap(track) { snapped, error ->
+            snapping = false
+            if (snapped == null) {
+                notice = EditorNotice(error ?: "贴路失败")
+                return@snap
+            }
+            rememberCurrent()
+            pendingProcess = -1
+            onTrackReplace(track.copy(points = snapped.points.map { TrackPoint.of(it) }))
+            notice = EditorNotice(
+                "已贴路：" + snapped.points.size + " 点 · " +
+                    String.format(java.util.Locale.US, "%.0f m", snapped.distanceMeters),
+                undoable = true,
+            )
+        }
+    }
+
     fun applyPending() {
         val index = pendingProcess
+        if (index == processingModes.lastIndex) {
+            snapToRoads()
+            return
+        }
         val processed = previewTrack ?: return
         val before = track.points.size
         rememberCurrent()
@@ -446,7 +495,7 @@ internal fun MiuixRouteEditorScreen(
     // 地图单独录一层玻璃采样：面板再采样这一层，才有真正的背景模糊。
     // 采样层只包地图、不包面板（面板是兄弟节点），避免自采样递归。
     val mapBackdrop =
-        if (isRuntimeShaderSupported()) {
+        if (glassEffectsEnabled()) {
             rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
         } else {
             null
@@ -466,6 +515,17 @@ internal fun MiuixRouteEditorScreen(
                 .then(if (mapBackdrop != null) Modifier.layerBackdrop(mapBackdrop) else Modifier),
             cameraTarget = cameraTarget,
             satelliteMap = satelliteMap,
+            bottomPanelHeight = mapPanelHeight,
+            centerHandle = if (centerHandleVisible) sampleCenterNow() else null,
+            onCenterHandleMoved = { sampleCenter = it },
+            freehand = freehand,
+            onFreehandComplete = { points ->
+                freehand = false
+                rememberCurrent()
+                pendingProcess = -1
+                onTrackReplace(track.copy(points = track.points + points.map { TrackPoint.of(it) }))
+                notice = EditorNotice("已加入手绘笔画：" + points.size + " 点", undoable = true)
+            },
             onMapClick = { clicked ->
                 val first = track.points.firstOrNull()
                 val last = track.points.lastOrNull()
@@ -593,6 +653,7 @@ internal fun MiuixRouteEditorScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .onSizeChanged { mapPanelHeight = with(density) { it.height.toDp() } }
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -642,6 +703,27 @@ internal fun MiuixRouteEditorScreen(
                         )
                         Spacer(Modifier.weight(1f))
                         MiuixOs4Pill(
+                            text = if (freehand) "手绘中" else "手绘",
+                            onClick = {
+                                freehand = !freehand
+                                notice = EditorNotice(
+                                    if (freehand) {
+                                        "手绘：按住地图拖动描绘路线，松手即加入"
+                                    } else {
+                                        "已退出手绘"
+                                    },
+                                )
+                            },
+                            primary = freehand,
+                            active = false,
+                            minWidth = 64.dp,
+                            contentColor = if (freehand) {
+                                MiuixTheme.colorScheme.onPrimary
+                            } else {
+                                MiuixTheme.colorScheme.onSurface
+                            },
+                        )
+                        MiuixOs4Pill(
                             text = if (track.loop) "已闭环" else "闭环",
                             onClick = {
                                 rememberCurrent()
@@ -661,19 +743,99 @@ internal fun MiuixRouteEditorScreen(
                                 MiuixTheme.colorScheme.onSurface
                             },
                         )
-                        MiuixOs4Pill(
-                            text = "示例",
-                            onClick = {
-                                rememberCurrent()
-                                pendingProcess = -1
-                                onTrackLoadSample(currentEditorCenter(track))
-                                notice = EditorNotice("已载入示例跑道", undoable = true)
+                        Box {
+                            MiuixOs4Pill(
+                                text = "示例",
+                                onClick = { sampleMenuOpen = true },
+                                active = false,
+                                minWidth = 68.dp,
+                                contentColor = MiuixTheme.colorScheme.onSurface,
+                            )
+                            OverlayListPopup(
+                                show = sampleMenuOpen,
+                                alignment = PopupPositionProvider.Align.End,
+                                enableWindowDim = false,
+                                onDismissRequest = { sampleMenuOpen = false },
+                            ) {
+                                ListPopupColumn {
+                                    listOf(
+                                        "标准 400m 跑道" to 1,
+                                        "标准 800m 跑道（两圈）" to 2,
+                                        "自定义周长…" to 0,
+                                        "自定义尺寸…" to -1,
+                                        (if (centerHandleVisible) "隐藏场地中心" else "拖动场地中心") to -2,
+                                    ).forEach { (label, laps) ->
+                                        BasicComponent(
+                                            title = label,
+                                            onClick = {
+                                                sampleMenuOpen = false
+                                                when (laps) {
+                                                    0 -> customTrackDialogOpen = true
+                                                    -1 -> shapeDialogOpen = true
+                                                    -2 -> {
+                                                        centerHandleVisible = !centerHandleVisible
+                                                        notice = EditorNotice(
+                                                            if (centerHandleVisible) {
+                                                                "拖动地图上的橙色十字调整场地中心，再生成跑道"
+                                                            } else {
+                                                                "已隐藏场地中心标记"
+                                                            },
+                                                        )
+                                                    }
+                                                    else -> {
+                                                        rememberCurrent()
+                                                        pendingProcess = -1
+                                                        onTrackLoadSample(sampleCenterNow(), laps)
+                                                        notice = EditorNotice("已载入 $label", undoable = true)
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (customTrackDialogOpen) {
+                        MiuixInputDialog(
+                            show = true,
+                            title = "自定义跑道周长",
+                            label = "一圈米数（100–2000）",
+                            initialValue = "400",
+                            confirmText = "生成",
+                            onDismissRequest = { customTrackDialogOpen = false },
+                            onConfirm = { text ->
+                                val meters = text.trim().toDoubleOrNull()
+                                if (meters != null && meters in 100.0..2000.0) {
+                                    val custom = TrackPresets.customTrack(sampleCenterNow(), meters)
+                                    rememberCurrent()
+                                    pendingProcess = -1
+                                    onTrackReplace(custom)
+                                    notice = EditorNotice("已生成 ${meters.toInt()}m 跑道", undoable = true)
+                                }
+                                customTrackDialogOpen = false
                             },
-                            active = false,
-                            minWidth = 68.dp,
-                            contentColor = MiuixTheme.colorScheme.onSurface,
                         )
                     }
+
+                    TrackShapeDialog(
+                        theme = AppUiTheme.MIUIX,
+                        visible = shapeDialogOpen,
+                        initial = shapeDraft,
+                        onDismiss = { shapeDialogOpen = false },
+                        onConfirm = { params ->
+                            shapeDraft = params
+                            shapeDialogOpen = false
+                            rememberCurrent()
+                            pendingProcess = -1
+                            onTrackReplace(params.toTrack(sampleCenterNow()))
+                            notice = EditorNotice(
+                                "已生成 " + params.lapLengthMeters.toInt() + "m 跑道（可拖动中心后重新生成）",
+                                undoable = true,
+                            )
+                        },
+                    )
 
                     // 路线处理四项：与模拟页底部参数 Tab 同一套胶囊语言。
                     // 未选为深色 surfaceContainerHigh，选中直接走主题色实心；再点一次取消选择。
@@ -702,6 +864,9 @@ internal fun MiuixRouteEditorScreen(
                     }
 
                     val currentLabel = if (previewTrack != null) processingModes[pendingProcess] else null
+                    val snappingMode = pendingProcess == processingModes.lastIndex
+                    val canApply = !snapping &&
+                        (previewTrack != null || (snappingMode && track.points.size >= 2))
                     val summary = if (currentLabel != null && previewAfter != null) {
                         buildAnnotatedString {
                             withStyle(
@@ -744,11 +909,17 @@ internal fun MiuixRouteEditorScreen(
                             }
                         }
                     } else {
-                        AnnotatedString("选一种处理方式，点「应用」生效")
+                        AnnotatedString(
+                            if (snappingMode) {
+                                "贴路：按真实路网重新连线（需要联网）"
+                            } else {
+                                "选一种处理方式，点「应用」生效"
+                            },
+                        )
                     }
                     Text(
                         text = summary,
-                        color = if (previewTrack != null) {
+                        color = if (previewTrack != null || snappingMode) {
                             MiuixTheme.colorScheme.onSurface
                         } else {
                             miuixGlassSecondary()
@@ -760,9 +931,9 @@ internal fun MiuixRouteEditorScreen(
                     )
                     // 主操作与模拟页「开始模拟」同规格：50dp 全宽主色胶囊，居中单行文字。
                     MiuixOs4Pill(
-                        text = "应用",
+                        text = if (snapping) "贴路中" else "应用",
                         onClick = { applyPending() },
-                        enabled = previewTrack != null,
+                        enabled = canApply,
                         primary = true,
                         height = 50.dp,
                         modifier = Modifier.fillMaxWidth(),

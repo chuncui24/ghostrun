@@ -1,6 +1,5 @@
 package com.ghostrun.app.service
 
-import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,7 +9,6 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.drawable.Icon
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
@@ -21,14 +19,19 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.ghostrun.app.MainActivity
 import com.ghostrun.app.R
+import com.ghostrun.app.data.ElevationProfileCache
 import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.util.WifiRootController
 import com.ghostrun.app.xposed.XposedManager
+import com.ghostrun.core.elevation.ElevationProfile
 import com.ghostrun.core.geo.GeoPoint
+import com.ghostrun.core.elevation.ElevationSampler
+import com.ghostrun.core.elevation.OpenMeteoElevationClient
 import com.ghostrun.core.route.Track
 import androidx.core.content.ContextCompat
 import com.ghostrun.core.sim.PathJitterSide
@@ -39,6 +42,7 @@ import com.ghostrun.core.sim.SimStateSnapshot
 import java.util.Locale
 import kotlin.math.roundToInt
 import com.ghostrun.core.sim.SimFrame
+import com.ghostrun.core.sim.SpeedProfile
 import com.ghostrun.core.sim.TrackSimulator
 
 /**
@@ -143,10 +147,83 @@ class MockLocationService : Service() {
     @Volatile
     private var latestSpeedMps: Double = 0.0
 
+    /** 已成功套用真实海拔剖面的路线 id；同一条路线不重复请求。 */
+    @Volatile
+    private var elevationAppliedTrackId: String? = null
+
+    /** 正在拉取海拔剖面的路线 id；避免同一条路线并发重复请求。 */
+    @Volatile
+    private var elevationInFlightTrackId: String? = null
+
     /**
      * 主线程 Handler：引擎线程要弹 Toast / stopSelf 时用它投递回主线程。
      */
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /**
+     * 后台拉一次真实地形海拔剖面（免 Key 的 Open-Meteo），成功后套到 [target] 上。
+     *
+     * - 联网与解析都在独立线程做，绝不阻塞引擎线程与启动流程；
+     * - 任何失败（离线 / 超时 / 响应畸形）都只写日志，模拟器继续用
+     *   `SimulationConfig.baseAltitudeMeters` 平海拔，行为不回归；
+     * - 拉回来时若模拟器已被换掉或路线已变，直接丢弃这份剖面，
+     *   避免把旧路线的海拔套到新路线上（AGENTS.md §3.4：闭环轨迹只认一个真源）；
+     * - 只在用户启动/续跑模拟时触发，不做轮询。
+     */
+    private fun requestElevationProfile(track: Track, target: TrackSimulator) {
+        if (!track.isUsable()) return
+        if (elevationAppliedTrackId == track.id || elevationInFlightTrackId == track.id) return
+        elevationInFlightTrackId = track.id
+        val trackId = track.id
+        Thread({
+            val samples = ElevationSampler.sampleTrack(track)
+            val cacheKey = ElevationProfileCache.fingerprint(samples)
+            var fromCache = false
+            var profile: ElevationProfile? = null
+            // 1. 先看本地缓存：同一条几何（指纹一致）直接复用上次成功拉到的剖面，
+            //    离线 / Open-Meteo 不可达时也有真实爬升，而不是退回平海拔。
+            val cached = ElevationProfileCache.load(applicationContext, cacheKey)
+            if (cached != null) {
+                profile = ElevationProfile.of(cached)
+                fromCache = profile != null
+            }
+            // 2. 没有缓存才联网；失败只写日志，继续用平海拔。
+            var fetched: List<Double>? = null
+            if (profile == null) {
+                fetched = try {
+                    OpenMeteoElevationClient.fetchElevations(samples)
+                } catch (t: Throwable) {
+                    android.util.Log.w(TAG, "elevation fetch failed", t)
+                    null
+                }
+                profile = fetched?.let { ElevationProfile.of(it) }
+            }
+            val fetchedSamples = fetched
+            postToEngine {
+                elevationInFlightTrackId = null
+                val sim = simulator
+                val resolved = profile
+                if (resolved == null) {
+                    android.util.Log.w(TAG, "elevation unavailable, keep flat altitude")
+                    return@postToEngine
+                }
+                if (sim !== target || sim.track.id != trackId) {
+                    android.util.Log.i(TAG, "elevation profile dropped: simulator or track changed")
+                    return@postToEngine
+                }
+                sim.setElevationProfile(resolved)
+                elevationAppliedTrackId = trackId
+                if (!fromCache && fetchedSamples != null) {
+                    ElevationProfileCache.save(applicationContext, cacheKey, fetchedSamples)
+                }
+                android.util.Log.i(
+                    TAG,
+                    "elevation profile applied: ${resolved.sampleCount} samples" +
+                        if (fromCache) " (offline cache)" else "",
+                )
+            }
+        }, "GhostRunElevation").apply { isDaemon = true }.start()
+    }
 
     /**
      * 把对 simulator / providerManager / cadenceTracker 的读写串行到引擎线程。
@@ -287,6 +364,9 @@ class MockLocationService : Service() {
             }
 
             ACTION_START -> {
+                // 阶段 1：开始模拟前，把还在跑旧代模块的目标进程静默热重载一次。
+                // 冷却 / 退避 / 永久跳过都在 XposedManager 里，不会卡住启动。
+                com.ghostrun.app.xposed.XposedManager.autoHotReloadIfNeeded("sim-start")
                 if (RouteRecordingService.isServiceActive.value) {
                     android.util.Log.w(TAG, "refuse ACTION_START: route recording is active")
                     stopLoop(resetProgress = false)
@@ -320,6 +400,8 @@ class MockLocationService : Service() {
                     paused = false
                     _speedHistory.value = emptyList()
                     simulator = TrackSimulator(track, config)
+                    // 弯道减速 + 起停加减速：系数同时作用于速度与步频，保持配速/步频自洽。
+                    simulator?.setSpeedProfile(SpeedProfile.forTrack(track, config.loopCount))
                     // LINKED：把真实步频传感器接到模拟器上（startLoop 之前）
                     if (!syncCadenceTracker()) {
                         stopLoop(resetProgress = false)
@@ -327,6 +409,9 @@ class MockLocationService : Service() {
                         return
                     }
                     latestHeartRateBpm = simulator?.currentHeartRateBpm ?: 0
+                    // 真实地形海拔：后台拉一次 Open-Meteo 剖面，成功才套到模拟器上；
+                    // 失败或离线继续用平海拔，不阻塞启动（AGENTS.md §3.3：绝不编造坐标）。
+                    simulator?.let { requestElevationProfile(track, it) }
                     startedByUser = true
                     prefs.edit()
                         // 必须用运行态独立键：KEY_TRACK_JSON 是路线库的「当前路线」，
@@ -339,6 +424,7 @@ class MockLocationService : Service() {
                     saveProgress()
                     startLoop()
                     broadcastState()
+                    FloatingBallService.startIfEnabled(this@MockLocationService)
                 } catch (t: Throwable) {
                     android.util.Log.e(TAG, "failed to start simulation", t)
                     stopSelf()
@@ -363,6 +449,7 @@ class MockLocationService : Service() {
                 // 续跑前同样作废「自然跑完」标记：否则本次停止会漏掉进度复位。
                 finishedNaturally = false
                 resumeLoop()
+                FloatingBallService.startIfEnabled(this@MockLocationService)
             }
 
             ACTION_STOP -> {
@@ -468,6 +555,11 @@ class MockLocationService : Service() {
         if (hadProvider) {
             showProviderToast("模拟定位已注销，真实 GPS 已恢复")
         }
+        // 停止后本机位置自检：延迟复查系统是否还在收到模拟 fix（只写日志，不打扰用户）。
+        try {
+            com.ghostrun.app.location.LocationLeakGuard.verifyAfterStop(this)
+        } catch (_: Throwable) {
+        }
         // 还原 WiFi 策略，避免用户被留在断网状态
         try {
             WifiRootController.restore(this)
@@ -476,6 +568,11 @@ class MockLocationService : Service() {
         appliedWifiMode = null
         try {
             settingsStore.linkStatus = "OFF"
+        } catch (_: Throwable) {
+        }
+        // 模拟结束：悬浮控制球不再有意义，和 provider 一起收掉。
+        try {
+            FloatingBallService.stop(this)
         } catch (_: Throwable) {
         }
     }
@@ -534,6 +631,8 @@ class MockLocationService : Service() {
         }
         // 服务没了，岛也不该继续挂在前台（cancel 对不存在的通知是 no-op）
         cancelIslandIfAlone()
+        // 自然跑完 / 异常销毁也要收掉悬浮球（幂等）。
+        FloatingBallService.stop(this)
         releaseWakeLock()
         handlerThread.quitSafely()
         super.onDestroy()
@@ -637,6 +736,7 @@ class MockLocationService : Service() {
         lastTickAt = 0L
         lastNotificationUpdateAt = 0L
         lastIslandUpdateAt = 0L
+        liveUpdateSupported = LiveUpdate.isSupported(this)
         updateNotification(runningText())
         pushIsland()
         // 递增代次：之前排队的 tick 全部作废，只留这一条链
@@ -661,6 +761,7 @@ class MockLocationService : Service() {
             // 暂停期间没有注入，实时速度必须归零：留旧值会让模块以为还在移动。
             .putFloat(SettingsStore.KEY_LIVE_SPEED, 0f)
             .apply()
+        liveUpdateSupported = LiveUpdate.isSupported(this)
         updateNotification(pausedText())
         pushIsland()
         publishProgress()
@@ -814,10 +915,18 @@ class MockLocationService : Service() {
             _currentLocation.value = frame.point
             publishProgress()
 
-            // 实况通知的进度、里程每 3s 刷一次：太低像卡住，1Hz 会白白唤醒 SystemUI。
-            if (liveUpdateSupported && now - lastNotificationUpdateAt >= LIVE_UPDATE_INTERVAL_MS) {
+            // 实况通知 / ColorOS 流体云进度、里程每 3s 刷一次，并顺带感知用户中途开关权限。
+            if (LiveUpdate.isApiSupported() &&
+                notificationStyle == NotificationStyle.LIVE_UPDATE &&
+                now - lastNotificationUpdateAt >= LIVE_UPDATE_INTERVAL_MS
+            ) {
                 lastNotificationUpdateAt = now
-                updateNotification(runningText())
+                val supportedNow = LiveUpdate.isSupported(this)
+                val changed = supportedNow != liveUpdateSupported
+                liveUpdateSupported = supportedNow
+                if (supportedNow || changed) {
+                    updateNotification(runningText())
+                }
             }
 
             // 超级岛单独节流：岛在状态栏会重排整行，2s 一次比实况通知再慢一点。
@@ -1116,6 +1225,7 @@ class MockLocationService : Service() {
                     // 不重放的话，续跑会退回用户全局配速，与被杀之前的行为不一致。
                     track.profile?.let { profile -> config = profile.applyTo(config) }
                     simulator = TrackSimulator(track, config)
+                    simulator?.setSpeedProfile(SpeedProfile.forTrack(track, config.loopCount))
                     // 恢复进度（含心率惯性状态）。
                     // distanceInLoop / loopIndex 必须一起恢复：以前漏了这两项，
                     // 重启后 totalDistance 还在、圈内位置却归零 → 注入点瞬移回路线起点。
@@ -1133,6 +1243,9 @@ class MockLocationService : Service() {
                         ),
                     )
                     latestHeartRateBpm = simulator?.currentHeartRateBpm ?: 0
+                    // 续跑同样补一次真实海拔；setElevationProfile 会按已恢复的圈内进度对齐基准，
+                    // 所以必须放在 restore() 之后。
+                    simulator?.let { requestElevationProfile(track, it) }
                 }
             } catch (t: Throwable) {
                 android.util.Log.w(TAG, "restore failed", t)
@@ -1242,16 +1355,37 @@ class MockLocationService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "模拟定位",
                 NotificationManager.IMPORTANCE_LOW,
-            )
-            channel.description = "模拟定位运行状态与进度（Android 16+ 以实况通知展示）"
-            val nm = getSystemService(NotificationManager::class.java)
+            ).apply {
+                description = "模拟定位运行状态与进度"
+            }
             nm.createNotificationChannel(channel)
+
+            val liveChannel = NotificationChannel(
+                LIVE_CHANNEL_ID,
+                "模拟定位 · 实况与流体云",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Android 16+ 实况通知与 ColorOS 16+ 流体云实时状态（静音）"
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(liveChannel)
         }
     }
+
+    private fun activeChannelId(): String =
+        if (LiveUpdate.isApiSupported() && notificationStyle == NotificationStyle.LIVE_UPDATE) {
+            LIVE_CHANNEL_ID
+        } else {
+            CHANNEL_ID
+        }
 
     /**
      * 点通知回到「路径 → 模拟」。
@@ -1284,54 +1418,21 @@ class MockLocationService : Service() {
     /**
      * 前台通知。
      *
-     * Android 16+ 且系统允许时，运行/暂停态用 [Notification.ProgressStyle] 申请实况通知：
+     * Android 16+（API 36.0+）且系统允许时，运行/暂停态用 [NotificationCompat.ProgressStyle] 申请
+     * 实况通知（ColorOS 16+ 会自动渲染为流体云胶囊与卡片）：
      * 锁屏与状态栏可以看到当前圈进度、里程，以及暂停/继续、停止两个操作。
-     * 系统不支持（或用户在设置里关了）时完全退回 NotificationCompat，行为与旧版一致。
-     *
-     * `setRequestPromotedOngoing` 是 API 36.1 才有的方法，调用前由
-     * [LiveUpdate.isSupported] 同时校验 SDK_INT_FULL，这里抑制 lint 的 36.0 误报。
+     * 系统不支持（或用户在设置里关了）时退回普通 NotificationCompat 样式。
      */
-    @SuppressLint("NewApi")
     private fun buildNotification(text: String, promote: Boolean = false): Notification {
         val sim = simulator
         val live = promote && liveUpdateSupported && sim != null &&
-            notificationStyle == NotificationStyle.LIVE_UPDATE
+            notificationStyle == NotificationStyle.LIVE_UPDATE &&
+            LiveUpdate.isApiSupported()
         val progress = sim?.let {
             (it.progressInLoop * PROGRESS_MAX).roundToInt().coerceIn(0, PROGRESS_MAX)
         } ?: 0
 
-        // setRequestPromotedOngoing 是 API 36.1 才有的方法：36.0 只有普通进度样式。
-        if (live && Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
-            // 实况通知的排版只依赖 ProgressStyle 的三件事：进度值、分段、跟点图标。
-            // 之前只给 progress、没有 segments，系统按「空分段」画轨道，进度条和跟点图标
-            // 会挤在一起（实机反馈排版错乱）；这里补一个整段 + 关掉 styledByProgress，
-            // 让系统按标准实况卡片排版，不再拿进度去改整张卡片的配色。
-            val style = Notification.ProgressStyle()
-                .setStyledByProgress(false)
-                .setProgressIndeterminate(false)
-                .setProgress(progress)
-                .setProgressSegments(
-                    listOf(Notification.ProgressStyle.Segment(PROGRESS_MAX)),
-                )
-                .setProgressTrackerIcon(Icon.createWithResource(this, R.drawable.ic_stat_run))
-            val builder = Notification.Builder(this, CHANNEL_ID)
-                // 标题只留应用名，状态放正文：之前「GhostRun 模拟定位」+「模拟中 · …」
-                // 在实况卡片里两行都在说「模拟」，换行后很难读。
-                .setContentTitle("GhostRun")
-                .setContentText(text)
-                .setSmallIcon(R.drawable.ic_stat_run)
-                .setContentIntent(contentIntent())
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setShowWhen(false)
-                .setStyle(style)
-                .setRequestPromotedOngoing(true)
-                .setShortCriticalText(LiveUpdate.shortText(shortCriticalText()))
-            addActions(builder)
-            return builder.build()
-        }
-
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, activeChannelId())
             .setContentTitle("GhostRun")
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_stat_run)
@@ -1339,44 +1440,42 @@ class MockLocationService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
+
+        if (live) {
+            val style = NotificationCompat.ProgressStyle()
+                .setStyledByProgress(false)
+                .setProgressIndeterminate(false)
+                .setProgress(progress)
+                .setProgressSegments(
+                    listOf(NotificationCompat.ProgressStyle.Segment(PROGRESS_MAX)),
+                )
+                .setProgressTrackerIcon(IconCompat.createWithResource(this, R.drawable.ic_stat_run))
+            builder
+                .setStyle(style)
+                .setRequestPromotedOngoing(true)
+                .setShortCriticalText(LiveUpdate.shortText(shortCriticalText()))
+        }
+
         if (promote) {
             builder.addAction(
-                NotificationCompat.Action(
-                    if (paused) R.drawable.ic_stat_play else R.drawable.ic_stat_pause,
+                NotificationCompat.Action.Builder(
+                    IconCompat.createWithResource(
+                        this,
+                        if (paused) R.drawable.ic_stat_play else R.drawable.ic_stat_pause,
+                    ),
                     if (paused) "继续" else "暂停",
                     serviceAction(if (paused) ACTION_RESUME else ACTION_PAUSE, REQ_TOGGLE),
-                ),
+                ).build(),
             )
             builder.addAction(
-                NotificationCompat.Action(
-                    R.drawable.ic_stat_stop,
+                NotificationCompat.Action.Builder(
+                    IconCompat.createWithResource(this, R.drawable.ic_stat_stop),
                     "停止",
                     serviceAction(ACTION_STOP, REQ_STOP),
-                ),
+                ).build(),
             )
         }
         return builder.build()
-    }
-
-    /** Android 16 实况通知的操作区：暂停/继续 + 停止。 */
-    private fun addActions(builder: Notification.Builder) {
-        builder.addAction(
-            Notification.Action.Builder(
-                Icon.createWithResource(
-                    this,
-                    if (paused) R.drawable.ic_stat_play else R.drawable.ic_stat_pause,
-                ),
-                if (paused) "继续" else "暂停",
-                serviceAction(if (paused) ACTION_RESUME else ACTION_PAUSE, REQ_TOGGLE),
-            ).build(),
-        )
-        builder.addAction(
-            Notification.Action.Builder(
-                Icon.createWithResource(this, R.drawable.ic_stat_stop),
-                "停止",
-                serviceAction(ACTION_STOP, REQ_STOP),
-            ).build(),
-        )
     }
 
     private fun runningText(): String {
@@ -1497,6 +1596,7 @@ class MockLocationService : Service() {
 
     /** 样式切换后立刻重发通知 / 撤岛，不必等下一次 tick。 */
     private fun syncNotificationMode() {
+        liveUpdateSupported = LiveUpdate.isSupported(this)
         val text = when {
             running -> runningText()
             paused -> pausedText()
@@ -1547,6 +1647,7 @@ class MockLocationService : Service() {
         private const val MAX_SPEED_HISTORY_POINTS = 60
         private const val TAG = "GhostRunMock"
         private const val CHANNEL_ID = "ghostrun_mock"
+        private const val LIVE_CHANNEL_ID = "ghostrun_mock_live"
         private const val NOTIFICATION_ID = 1
         private const val PREFS_NAME = "ghostrun_mock"
 

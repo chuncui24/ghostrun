@@ -60,6 +60,10 @@ import com.ghostrun.app.ui.common.DeveloperAvatar
 import com.ghostrun.app.ui.common.GhostRunDeveloper
 import com.ghostrun.app.ui.common.GhostRunLegal
 import com.ghostrun.app.ui.common.ghostRunDevelopers
+import com.ghostrun.app.ui.common.UpdateCheckPhase
+import com.ghostrun.app.ui.common.UpdateCheckState
+import com.ghostrun.app.ui.common.rememberUpdateCheckState
+import com.ghostrun.app.ui.common.updateCheckCopy
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -95,7 +99,7 @@ internal fun MiuixAboutScreen(
     val uriHandler = LocalUriHandler.current
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
-    val glassSupported = isRuntimeShaderSupported()
+    val glassSupported = glassEffectsEnabled()
     val surface = MiuixTheme.colorScheme.surface
     val backdrop = if (glassSupported) {
         rememberLayerBackdrop(backgroundColor = surface)
@@ -115,6 +119,9 @@ internal fun MiuixAboutScreen(
     )
 
     var showLicenses by remember { mutableStateOf(false) }
+
+    // 「检查更新」状态三套皮肤共用同一份实现（ui/common/UpdateCheck.kt）。
+    val updateState = rememberUpdateCheckState()
 
     Box(
         modifier = Modifier
@@ -185,6 +192,11 @@ internal fun MiuixAboutScreen(
                             title = "问题反馈",
                             value = "Issues",
                             onClick = { uriHandler.openUri("https://github.com/chuncui24/ghostrun/issues") },
+                        )
+                        AboutRow(
+                            title = "检查更新",
+                            value = if (updateState.isChecking) "检查中…" else null,
+                            onClick = { updateState.check() },
                         )
                     }
                 }
@@ -266,6 +278,11 @@ internal fun MiuixAboutScreen(
     ThirdPartyLicensesDialog(
         show = showLicenses,
         onDismiss = { showLicenses = false },
+    )
+
+    MiuixUpdateResultDialog(
+        state = updateState,
+        onOpenRelease = { uriHandler.openUri(it) },
     )
 }
 
@@ -526,5 +543,54 @@ private fun LicenseEntry(name: String, license: String) {
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             fontSize = 12.sp,
         )
+    }
+}
+
+/**
+ * 「检查更新」结果弹窗：玻璃弹窗 + 可滚动正文（Release 说明可能很长）。
+ *
+ * 只有「发现新版本」给两个动作（取消 / 前往下载）；已是最新或失败时只留「知道了」。
+ */
+@Composable
+private fun MiuixUpdateResultDialog(
+    state: UpdateCheckState,
+    onOpenRelease: (String) -> Unit,
+) {
+    val result = state.result ?: return
+    val copy = updateCheckCopy(result)
+    GlassDialog(
+        show = state.phase == UpdateCheckPhase.FINISHED,
+        title = copy.title,
+        // 弹窗在页面 layerBackdrop 的采样范围内，不能再采样同一份内容。
+        backdrop = null,
+        onDismissRequest = state::dismiss,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = copy.message,
+                    color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                    fontSize = MiuixTheme.textStyles.body1.fontSize,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            MiuixDialogActions(
+                dismissText = if (copy.releaseUrl != null) "取消" else null,
+                confirmText = copy.confirmLabel,
+                onDismiss = state::dismiss,
+                onConfirm = {
+                    val url = copy.releaseUrl
+                    state.dismiss()
+                    if (url != null) onOpenRelease(url)
+                },
+            )
+        }
     }
 }

@@ -1,6 +1,7 @@
 package com.ghostrun.app
 
 import android.app.Application
+import com.ghostrun.app.ui.PerformanceMode
 import com.ghostrun.app.ui.map.AmapRuntimeConfig
 
 /**
@@ -13,6 +14,7 @@ class GhostRunApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        PerformanceMode.load(this)
         AmapRuntimeConfig.load(this)
         com.ghostrun.app.xposed.XposedManager.init(this)
     }
