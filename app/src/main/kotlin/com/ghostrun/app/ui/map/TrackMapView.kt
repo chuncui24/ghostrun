@@ -916,7 +916,10 @@ private fun renderCamera(
         state.lastCameraTarget = target
         state.lastCenteredTrackId = track.id
     } else if (target == null && track.points.isNotEmpty() && state.lastCenteredTrackId != track.id) {
-        bridge.moveCamera(track.points.first().toGeo(), zoom = 16f, animate = false)
+        // 正在跟随模拟点时换路线（track.id 变了）只平移、不重设缩放：
+        // 强制 zoom = 16f 会把用户调好的视角一把拉回去，模拟运行中就是一次缩放跳变（issue #133）。
+        val zoom = if (followTarget != null) null else 16f
+        bridge.moveCamera(track.points.first().toGeo(), zoom = zoom, animate = false)
         state.lastCenteredTrackId = track.id
     }
 
