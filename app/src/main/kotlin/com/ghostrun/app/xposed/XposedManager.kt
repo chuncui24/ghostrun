@@ -12,6 +12,7 @@ import io.github.libxposed.service.XposedServiceHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -37,6 +38,13 @@ object XposedManager {
         if (initialized) return
         initialized = true
 
+        // 覆盖安装（含同版本号 Debug 重装）后 lastUpdateTime 必变：
+        // 记下来，清掉自动热重载的退避/跳过状态，让所有目标都被重载一次。
+        runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            noteModuleUpdateTime(info.lastUpdateTime)
+        }.onFailure { Log.w(TAG, "read lastUpdateTime failed: ${it.message}") }
+
         try {
             XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
                 override fun onServiceBind(service: XposedService) {
@@ -44,6 +52,8 @@ object XposedManager {
                     xposedService = service
                     _serviceConnected.value = true
                     refreshScope()
+                    // 冷启动 / 服务重连：目标进程若还跑着旧代模块，静默热重载一次。
+                    autoHotReloadIfNeeded("service-connected")
                 }
 
                 override fun onServiceDied(service: XposedService) {
@@ -263,5 +273,110 @@ object XposedManager {
         HotReloadResult.Status.UNSUPPORTED -> "框架不支持"
         HotReloadResult.Status.IN_PROGRESS -> "仍在进行"
         HotReloadResult.Status.PROCESS_DIED -> "进程已退出"
+    }
+
+    // ------------------------------------------------------------------
+    // 自动热重载编排（阶段 1，2026-12-13）
+    //
+    // 之前只有手动按钮：覆盖安装后目标进程还跑着旧代模块，AGENTS.md 里记录的
+    // 「偶发旧模块残留」就是这么来的。这里在三个时机静默重载：
+    //   1. LSPosed 服务连接（App 冷启动 / 服务重连）
+    //   2. MY_PACKAGE_REPLACED / BOOT_COMPLETED 广播（AutoHotReloadReceiver）
+    //   3. 点「开始模拟」之前（MockLocationService）
+    // 约束：单目标 15s 冷却、最多 2 次退避重试、UNSUPPORTED 永久跳过，
+    // 避免失败目标被反复重载卡住启动模拟。
+    // ------------------------------------------------------------------
+
+    private const val AUTO_COOLDOWN_MS = 15_000L
+    private const val AUTO_MAX_ATTEMPTS = 2
+
+    private class AutoState {
+        @Volatile var lastAttemptAt: Long = 0L
+        @Volatile var attempts: Int = 0
+        @Volatile var permanentlySkipped: Boolean = false
+    }
+
+    private val autoStates = ConcurrentHashMap<String, AutoState>()
+
+    /** 已处理过的模块自身 lastUpdateTime；变化即视为覆盖安装，清空所有退避状态。 */
+    @Volatile
+    private var handledModuleUpdateTime: Long = 0L
+
+    /**
+     * 记录模块自身 `PackageInfo.lastUpdateTime`。
+     *
+     * 同版本号 Debug 覆盖安装不会改 versionCode，只有 lastUpdateTime 会变；
+     * 变化时清空退避/跳过状态，让所有目标都被重载一次。
+     */
+    fun noteModuleUpdateTime(lastUpdateTime: Long) {
+        if (lastUpdateTime <= 0L || lastUpdateTime == handledModuleUpdateTime) return
+        handledModuleUpdateTime = lastUpdateTime
+        autoStates.clear()
+        Log.i(TAG, "module update detected (lastUpdateTime=$lastUpdateTime), auto reload states reset")
+    }
+
+    /**
+     * 对仍在运行、且可能跑着旧代模块的目标静默发起一次热重载。
+     *
+     * 全程不回调 UI：成功/失败只写日志，避免自动编排弹提示打扰用户。
+     */
+    fun autoHotReloadIfNeeded(reason: String) {
+        val service = xposedService ?: return
+        if (service.apiVersion < XposedService.API_102) return
+        val targets = runningTargets()
+        if (targets.isEmpty()) return
+
+        val now = System.currentTimeMillis()
+        for (target in targets) {
+            val key: String = target.processName ?: continue
+            val state = autoStates.getOrPut(key) { AutoState() }
+            if (state.permanentlySkipped) continue
+            if (state.attempts >= AUTO_MAX_ATTEMPTS) {
+                // 连续失败：不再重试，避免每次冷启动都去打扰目标进程。
+                state.permanentlySkipped = true
+                Log.w(TAG, "auto hot reload gave up on $key after $AUTO_MAX_ATTEMPTS attempts")
+                continue
+            }
+            if (now - state.lastAttemptAt < AUTO_COOLDOWN_MS) continue
+
+            state.lastAttemptAt = now
+            state.attempts++
+            try {
+                service.hotReloadModule(
+                    target,
+                    Bundle().apply {
+                        putString("source", "GhostRun-auto")
+                        putString("reason", reason)
+                    },
+                    object : XposedService.HotReloadCallback {
+                        override fun onHotReloadResult(target: HookedTarget, result: HotReloadResult) {
+                            when (result.status()) {
+                                HotReloadResult.Status.SUCCEEDED -> {
+                                    state.attempts = 0
+                                    Log.i(TAG, "auto hot reload ok: $key ($reason)")
+                                }
+                                HotReloadResult.Status.UNSUPPORTED -> {
+                                    state.permanentlySkipped = true
+                                    Log.i(TAG, "auto hot reload unsupported, skip permanently: $key")
+                                }
+                                HotReloadResult.Status.PROCESS_DIED -> {
+                                    state.attempts = 0
+                                }
+                                else -> {
+                                    // 保留 attempts，等 15s 冷却后按退避重试。
+                                    Log.w(
+                                        TAG,
+                                        "auto hot reload failed: $key -> " +
+                                            (result.message() ?: statusLabel(result.status())),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "auto hot reload request failed for $key: ${t.message}")
+            }
+        }
     }
 }

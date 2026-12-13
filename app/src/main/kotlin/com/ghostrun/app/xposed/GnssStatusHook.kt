@@ -282,7 +282,8 @@ internal object GnssHub {
 
     private fun newScheduler(): java.util.concurrent.ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { runnable ->
-            Thread(runnable, "GhostRun-Gnss").apply { isDaemon = true }
+            // 同 SensorHub：线程名不带项目特征，避免 /proc/self/task/*/comm 扫描暴露。
+            Thread(runnable, "AsyncTask #1").apply { isDaemon = true }
         }
 
     @Volatile private var tickerStarted = false

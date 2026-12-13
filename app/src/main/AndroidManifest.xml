@@ -151,5 +151,18 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <!-- 覆盖安装 / 开机后自动触发一次 API 102 热重载（阶段 1）。
+             两个 action 都是系统受保护广播，只有系统能发，exported=true 不构成暴露面。
+             冷却 / 退避 / 永久跳过在 XposedManager.autoHotReloadIfNeeded 里。 -->
+        <receiver
+            android:name=".xposed.AutoHotReloadReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

@@ -112,6 +112,8 @@ class GhostRunModule : XposedModule() {
             SensorHub.attachRemotePreferences(
                 runCatching { getRemotePreferences(SimStateProtocol.REMOTE_PREFS_GROUP) }.getOrNull(),
             )
+            // 新代接管：允许重新排一次延迟补装（旧代的 delayed 任务不会进新代）。
+            LateArmHooks.reset()
             installAllHooks()
         }
         SensorHub.restoreAfterHotReload(param.savedInstanceState, startWorker = true)
@@ -147,6 +149,18 @@ class GhostRunModule : XposedModule() {
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to install compass hook", t)
         }
+        // 阶段 1 隐蔽性补漏：锁定定位源（WiFi 扫描 / 基站 / BLE / 原始 GNSS）+ 抹除 Mock 痕迹。
+        try {
+            StealthHooks.install { method, hookId, hooker ->
+                hook(method).setId(hookId).intercept(hooker)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to install stealth hooks", t)
+        }
+        // 加固壳延迟补装：真实 DEX / 地图 SDK 在 attachBaseContext 之后才解壳，
+        // 1.5s / 5s / 15s / 45s 各重装一次（hook id 稳定，框架原子替换，不会叠加）。
+        // LateArmHooks 内部有 armed 标志，重装回调再次进入本方法不会递归排任务。
+        LateArmHooks.arm { installAllHooks() }
     }
 
     /** 稳定 hook id：方法名 + 参数类型。新代以同 id 注册时由框架原子替换旧 hook。 */
@@ -991,7 +1005,9 @@ internal object SensorHub {
                     }
                 }
                 Log.i(TAG, "SensorHub background worker thread stopped")
-            }, "GhostRun-SensorHub")
+            // 线程名不能带项目特征：目标 App 扫 /proc/self/task/*/comm 时
+            // "GhostRun-*" 一眼就暴露注入。改成系统里最常见的线程池命名。
+            }, "pool-2-thread-1")
             thread.isDaemon = true
             workerThread = thread
             thread.start()

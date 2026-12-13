@@ -287,6 +287,9 @@ class MockLocationService : Service() {
             }
 
             ACTION_START -> {
+                // 阶段 1：开始模拟前，把还在跑旧代模块的目标进程静默热重载一次。
+                // 冷却 / 退避 / 永久跳过都在 XposedManager 里，不会卡住启动。
+                com.ghostrun.app.xposed.XposedManager.autoHotReloadIfNeeded("sim-start")
                 if (RouteRecordingService.isServiceActive.value) {
                     android.util.Log.w(TAG, "refuse ACTION_START: route recording is active")
                     stopLoop(resetProgress = false)
