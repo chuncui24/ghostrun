@@ -77,33 +77,36 @@
       width: 14px;
       height: 2px;
     }
+    /* 当前位置蓝点：压在 8px 宽的蓝色路线上也要一眼看得见，
+       所以外圈给白环 + 阴影，实心点比原来的 7px 放大到 14px（含 2px 白边）。 */
     .gr-current {
       position: relative;
       box-sizing: border-box;
-      width: 14px;
-      height: 14px;
+      width: 24px;
+      height: 24px;
       border-radius: 50%;
-      background: rgba(10, 132, 255, 0.18);
+      background: rgba(10, 132, 255, 0.24);
     }
     .gr-current::before {
       content: "";
       position: absolute;
-      left: 3.5px;
-      top: 3.5px;
+      left: 5px;
+      top: 5px;
       box-sizing: border-box;
-      width: 7px;
-      height: 7px;
+      width: 14px;
+      height: 14px;
       border-radius: 50%;
       background: #0a84ff;
-      border: 1px solid #ffffff;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
     }
     .gr-current::after {
       content: "";
       position: absolute;
-      left: 6px;
-      top: 6px;
-      width: 2px;
-      height: 2px;
+      left: 10px;
+      top: 10px;
+      width: 4px;
+      height: 4px;
       border-radius: 50%;
       background: #ffffff;
     }
