@@ -67,9 +67,54 @@ internal object StealthHooks {
     fun install(hookFn: (Method, String, XposedInterface.Hooker) -> Unit) {
         installWifiScanHooks(hookFn)
         installCellHooks(hookFn)
+        installMiuiBlurLocationHooks(hookFn)
         installBleHooks(hookFn)
         installRawGnssHooks(hookFn)
         installMockTraceHooks(hookFn)
+        installStackCleanerHooks(hookFn)
+    }
+
+    /**
+     * 调用栈清洗：`Throwable.getStackTrace()` 与 `Thread.getStackTrace()` 剔除模块/LSPosed 帧。
+     * 只在模拟运行期生效；绝不 Hook `Class.forName`。
+     */
+    private fun installStackCleanerHooks(hookFn: (Method, String, XposedInterface.Hooker) -> Unit) {
+        val prefixes = arrayOf(
+            "io.github.libxposed",
+            "de.robv.android.xposed",
+            "org.lsposed",
+            "com.ghostrun.app.xposed",
+        )
+        fun cleanFrames(frames: Array<StackTraceElement>?): Array<StackTraceElement>? {
+            if (frames == null || frames.isEmpty()) return frames
+            val filtered = frames.filter { el ->
+                val cls = el.className
+                prefixes.none { cls.startsWith(it) }
+            }
+            return if (filtered.size == frames.size) frames else filtered.toTypedArray()
+        }
+        var count = 0
+        for (clazz in arrayOf(Throwable::class.java, Thread::class.java)) {
+            for (method in clazz.declaredMethods) {
+                if (method.name != "getStackTrace" || method.parameterTypes.isNotEmpty()) continue
+                try {
+                    hookFn(
+                        method,
+                        idFor("stealth.stack.${clazz.simpleName}", method),
+                        hooker { chain ->
+                            val raw = chain.proceed()
+                            if (!simulating()) return@hooker raw
+                            @Suppress("UNCHECKED_CAST")
+                            cleanFrames(raw as? Array<StackTraceElement>) ?: raw
+                        },
+                    )
+                    count++
+                } catch (t: Throwable) {
+                    Log.w(TAG, "hook ${clazz.simpleName}.getStackTrace failed: " + t.message)
+                }
+            }
+        }
+        Log.i(TAG, "stack cleaner hooks installed: $count")
     }
 
     // ------------------------------------------------------------------
@@ -88,7 +133,7 @@ internal object StealthHooks {
                         idFor("stealth.wifi", method),
                         hooker { chain ->
                             if (!sourceLockActive()) return@hooker chain.proceed()
-                            Collections.emptyList<Any>()
+                            EnvPlaybackHooks.buildWifiScanResults() ?: Collections.emptyList<Any>()
                         },
                     )
                     count++
@@ -156,6 +201,50 @@ internal object StealthHooks {
         } catch (t: Throwable) {
             Log.e(TAG, "install cell hooks failed", t)
         }
+    }
+
+    /**
+     * 小米 HyperOS 的模糊定位管理器（geoshift 提到的 `MiuiBlurLocationManager`）。
+     *
+     * 它和 `MiuiTelephonyManager.getBlurryCellInfos` 是两条独立通道：
+     * 前者返回模糊后的 `Location`，部分国内 App 会直接用它做粗定位。
+     * 类不存在（非小米 / 旧版本）就静默跳过，不算失败。
+     */
+    private fun installMiuiBlurLocationHooks(hookFn: (Method, String, XposedInterface.Hooker) -> Unit) {
+        val classNames = listOf(
+            "android.location.MiuiBlurLocationManager",
+            "miui.location.MiuiBlurLocationManager",
+        )
+        var count = 0
+        for (className in classNames) {
+            val clazz = runCatching { Class.forName(className) }.getOrNull() ?: continue
+            for (method in clazz.declaredMethods) {
+                val returnsLocation = method.name == "getLastLocation" ||
+                    method.name == "getLastLocationWithIntent"
+                // 只吞返回 void 的注册方法：若方法有返回值（token/request 对象），
+                // 返回 null 可能让调用方 NPE。
+                val isRequest = method.returnType == Void.TYPE && (
+                    method.name.startsWith("requestLocationUpdates") ||
+                        method.name.startsWith("requestBlurLocation")
+                    )
+                if (!returnsLocation && !isRequest) continue
+                try {
+                    hookFn(
+                        method,
+                        idFor("stealth.miui.blur", method),
+                        hooker { chain ->
+                            if (!sourceLockActive()) return@hooker chain.proceed()
+                            // 模糊定位同样属于「真实周边环境」，模拟期间一律抹掉。
+                            null
+                        },
+                    )
+                    count++
+                } catch (t: Throwable) {
+                    Log.w(TAG, "hook $className.${method.name} failed: " + t.message)
+                }
+            }
+        }
+        if (count > 0) Log.i(TAG, "miui blur location hooks installed: $count")
     }
 
     /** BLE：`BluetoothLeScanner.startScan(...)` 直接吞掉，不产生真实扫描。 */
@@ -381,5 +470,33 @@ internal object LateArmHooks {
     /** 热重载新代接管后允许重新排一次（旧代的 delayed 任务不会再进新代）。 */
     fun reset() {
         armed = false
+    }
+}
+
+/**
+ * 缺失 Hook 入口名单。
+ *
+ * 反射 Hook 在部分 ROM / 加固壳上会找不到方法或注册失败；逐条 warn 在 logcat 里
+ * 很难一眼看出「这台机器到底少了几条」。这里按 hook id 去重收集，安装结束后
+ * 用一行汇总写进日志，用户导诊断时能直接定位兼容性问题。
+ */
+internal object HookReport {
+
+    private const val MAX_IDS = 40
+    private val failed = LinkedHashSet<String>()
+
+    fun recordFailure(id: String) {
+        synchronized(failed) {
+            if (failed.size < MAX_IDS) failed.add(id)
+        }
+    }
+
+    fun logSummary(tag: String) {
+        val list = synchronized(failed) { failed.toList() }
+        if (list.isEmpty()) {
+            Log.i(tag, "hook summary: all entries installed")
+        } else {
+            Log.w(tag, "hook summary: missing ${list.size} -> " + list.joinToString(", "))
+        }
     }
 }

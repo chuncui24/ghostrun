@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
@@ -26,18 +27,27 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.ghostrun.app.home.ColorOsEntry
+import com.ghostrun.app.home.ColorOsSettings
 import com.ghostrun.app.home.EnvCheck
 import com.ghostrun.app.home.EnvStatus
 import com.ghostrun.app.home.EnvironmentChecker
 import com.ghostrun.app.home.HyperOsEntry
 import com.ghostrun.app.home.HyperOsSettings
 import com.ghostrun.app.root.RootChecker
+import com.ghostrun.app.service.LiveUpdate
 import com.ghostrun.app.xposed.PresetTargets
 import com.ghostrun.app.xposed.XposedManager
 import com.itos.coui.button.Button
@@ -128,6 +138,51 @@ internal fun CouiPermissionGuideScreen(
                         actionText = "去开启",
                         optional = true,
                     ) { HyperOsSettings.open(context, HyperOsEntry.BACKGROUND_POPUP) }
+                }
+            }
+
+            if (ColorOsSettings.isColorOs()) {
+                var liveStatus by remember { mutableStateOf(LiveUpdate.status(context)) }
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                    liveStatus = LiveUpdate.status(context)
+                }
+                val fluidStatus = when (liveStatus) {
+                    LiveUpdate.Status.GRANTED -> EnvStatus.OK
+                    LiveUpdate.Status.DENIED -> EnvStatus.PENDING
+                    LiveUpdate.Status.UNSUPPORTED -> null
+                }
+                val fluidSubtitle = when (liveStatus) {
+                    LiveUpdate.Status.GRANTED -> "已开启：模拟与录制时将自动以流体云胶囊与卡片展示。"
+                    LiveUpdate.Status.DENIED -> "在系统通知设置中允许本应用的「流体云 / 实时活动」，模拟与录制才会显示胶囊。"
+                    LiveUpdate.Status.UNSUPPORTED -> "需要 Android 16（ColorOS 16+）才能接入开放流体云通道；低版本将使用普通常驻通知。"
+                }
+                Group(title = "ColorOS 系统设置（可选）") {
+                    CouiGuideItem(
+                        icon = Icons.Filled.Notifications,
+                        title = "流体云 / 实况通知",
+                        subtitle = fluidSubtitle,
+                        status = fluidStatus,
+                        actionText = "去设置",
+                        optional = true,
+                    ) { ColorOsSettings.open(context, ColorOsEntry.FLUID_CLOUD) }
+                    Divider(startIndent = 56.dp)
+                    CouiGuideItem(
+                        icon = Icons.Filled.BatterySaver,
+                        title = "耗电管理",
+                        subtitle = "设为「允许完全后台行为」，避免息屏后模拟服务被系统清理。",
+                        status = statusOf(checks, EnvironmentChecker.ID_BATTERY_UNRESTRICTED),
+                        actionText = "去设置",
+                        optional = true,
+                    ) { ColorOsSettings.open(context, ColorOsEntry.BATTERY) }
+                    Divider(startIndent = 56.dp)
+                    CouiGuideItem(
+                        icon = Icons.Filled.Autorenew,
+                        title = "允许自启动",
+                        subtitle = "允许进程被系统清理后自动恢复模拟与通知状态。",
+                        status = null,
+                        actionText = "去开启",
+                        optional = true,
+                    ) { ColorOsSettings.open(context, ColorOsEntry.AUTOSTART) }
                 }
             }
 

@@ -48,6 +48,35 @@
       border: 1px solid #ffffff;
       box-shadow: 0 0 2px rgba(0, 0, 0, 0.2);
     }
+    /* 跑道参数化：可拖拽的场地中心手柄 */
+    .gr-center-handle {
+      position: relative;
+      box-sizing: border-box;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: rgba(255, 149, 0, 0.20);
+      border: 2px solid #ff9500;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+    }
+    .gr-center-handle::before,
+    .gr-center-handle::after {
+      content: "";
+      position: absolute;
+      background: #ff9500;
+    }
+    .gr-center-handle::before {
+      left: 11px;
+      top: 5px;
+      width: 2px;
+      height: 14px;
+    }
+    .gr-center-handle::after {
+      left: 5px;
+      top: 11px;
+      width: 14px;
+      height: 2px;
+    }
     .gr-current {
       position: relative;
       box-sizing: border-box;

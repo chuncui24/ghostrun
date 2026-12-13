@@ -22,9 +22,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.data.AppUiTheme
+import com.ghostrun.app.data.RoadSnapper
+import com.ghostrun.app.ui.common.TrackShapeDialog
+import com.ghostrun.app.ui.common.TrackShapeParams
 import com.ghostrun.app.ui.currentEditorCenter
 import com.ghostrun.app.ui.map.MapPlaceResult
 import com.ghostrun.app.ui.map.MapPlaceSearchSheet
@@ -34,7 +39,12 @@ import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackGeometry
+import com.ghostrun.core.route.TrackPoint
+import com.ghostrun.core.route.TrackPresets
 import com.itos.coui.icons.CouiIcons
+import com.itos.coui.layout.Divider
+import com.itos.coui.layout.Group
+import com.itos.coui.layout.Item
 import com.itos.coui.segmentbutton.SegmentedControl
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text as CouiText
@@ -60,13 +70,22 @@ internal fun CouiRouteEditorScreen(
     onTrackPointAdd: (GeoPoint) -> Unit,
     onTrackClear: () -> Unit,
     onTrackToggleLoop: (Boolean) -> Unit,
-    onTrackLoadSample: (GeoPoint) -> Unit,
+    onTrackLoadSample: (GeoPoint, Int) -> Unit,
     onTrackReplace: (Track) -> Unit,
     onConfirm: (() -> Unit)? = null,
 ) {
     var undoStack by remember { mutableStateOf(listOf<Track>()) }
     var processingNote by remember { mutableStateOf<String?>(null) }
     var selectedProcess by remember { mutableIntStateOf(-1) }
+    val sampleSheetVisible = remember { mutableStateOf(false) }
+    var customTrackDialogVisible by remember { mutableStateOf(false) }
+    // 示例 / 自定义跑道的场地中心：null = 尚未手动放置，退回当前路线质心。
+    var sampleCenter by remember { mutableStateOf<GeoPoint?>(null) }
+    var centerHandleVisible by remember { mutableStateOf(false) }
+    var shapeDialogVisible by remember { mutableStateOf(false) }
+    var shapeDraft by remember { mutableStateOf(TrackShapeParams()) }
+    var snapping by remember { mutableStateOf(false) }
+    var freehand by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     val searchVisible = remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
@@ -74,13 +93,18 @@ internal fun CouiRouteEditorScreen(
     var searchResults by remember { mutableStateOf<List<MapPlaceResult>>(emptyList()) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var cameraTarget by remember { mutableStateOf<GeoPoint?>(null) }
+    // 底部面板实测高度：地图提示条要贴它上方，不能悬在屏幕中间。
+    var mapPanelHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
     val context = LocalContext.current
 
     fun rememberCurrent() {
         undoStack = (undoStack + track).takeLast(20)
     }
 
-    val processingModes = listOf("加密", "圆角", "平滑", "简化")
+    fun sampleCenterNow(): GeoPoint = sampleCenter ?: currentEditorCenter(track)
+
+    val processingModes = listOf("加密", "圆角", "平滑", "简化", "贴路")
 
     fun processWith(src: Track, index: Int): Track = when (index) {
         0 -> TrackGeometry.densify(src, 20.0, keepOriginal = true)
@@ -90,14 +114,47 @@ internal fun CouiRouteEditorScreen(
     }
 
     val previewTrack = remember(track, selectedProcess) {
-        if (selectedProcess < 0 || track.points.size < 2) null else processWith(track, selectedProcess)
+        if (selectedProcess !in 0..3 || track.points.size < 2) {
+            null
+        } else {
+            processWith(track, selectedProcess)
+        }
     }
-    val previewText = previewTrack?.let { after ->
-        processingModes[selectedProcess] + "：" + track.points.size + " → " + after.points.size + " 点"
+    val previewText = when {
+        selectedProcess == processingModes.lastIndex -> "贴路：按真实路网重新连线（需要联网）"
+        previewTrack != null -> processingModes[selectedProcess] + "：" +
+            track.points.size + " → " + previewTrack.points.size + " 点"
+        else -> null
+    }
+
+    fun snapToRoads() {
+        if (snapping || track.points.size < 2) return
+        snapping = true
+        processingNote = "正在沿道路吸附…"
+        RoadSnapper.snap(track) { snapped, error ->
+            snapping = false
+            if (snapped == null) {
+                processingNote = error ?: "贴路失败"
+                return@snap
+            }
+            rememberCurrent()
+            selectedProcess = -1
+            onTrackReplace(track.copy(points = snapped.points.map { TrackPoint.of(it) }))
+            processingNote = String.format(
+                Locale.US,
+                "已贴路：%d 点 · %.0f m，可撤销",
+                snapped.points.size,
+                snapped.distanceMeters,
+            )
+        }
     }
 
     fun applyPending() {
         val index = selectedProcess
+        if (index == processingModes.lastIndex) {
+            snapToRoads()
+            return
+        }
         val processed = previewTrack ?: return
         rememberCurrent()
         onTrackReplace(processed)
@@ -131,8 +188,19 @@ internal fun CouiRouteEditorScreen(
         TrackMapView(
             track = track,
             satelliteMap = satelliteMap,
+            bottomPanelHeight = mapPanelHeight,
             modifier = Modifier.fillMaxSize(),
             cameraTarget = cameraTarget,
+            centerHandle = if (centerHandleVisible) sampleCenterNow() else null,
+            onCenterHandleMoved = { sampleCenter = it },
+            freehand = freehand,
+            onFreehandComplete = { points ->
+                freehand = false
+                rememberCurrent()
+                selectedProcess = -1
+                onTrackReplace(track.copy(points = track.points + points.map { TrackPoint.of(it) }))
+                processingNote = "已加入手绘笔画：${points.size} 点，可撤销"
+            },
             onMapClick = { clicked ->
                 val first = track.points.firstOrNull()
                 val last = track.points.lastOrNull()
@@ -214,6 +282,7 @@ internal fun CouiRouteEditorScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .onSizeChanged { mapPanelHeight = with(density) { it.height.toDp() } }
                 .padding(12.dp),
         ) {
             processingNote?.let { note ->
@@ -264,12 +333,21 @@ internal fun CouiRouteEditorScreen(
                     modifier = Modifier.weight(1f),
                 )
                 CouiSecondaryButton(
-                    text = "400m 跑道",
+                    text = if (freehand) "结束手绘" else "手绘",
                     onClick = {
-                        rememberCurrent()
-                        selectedProcess = -1
-                        processingNote = "已载入 400m 标准跑道"
-                        onTrackLoadSample(currentEditorCenter(track))
+                        freehand = !freehand
+                        processingNote = if (freehand) {
+                            "手绘：按住地图拖动描绘路线，松手即加入"
+                        } else {
+                            "已退出手绘"
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                CouiSecondaryButton(
+                    text = "示例",
+                    onClick = {
+                        sampleSheetVisible.value = true
                     },
                     modifier = Modifier.weight(1f),
                 )
@@ -295,14 +373,157 @@ internal fun CouiRouteEditorScreen(
                     modifier = Modifier.weight(1f),
                 )
                 CouiPrimaryButton(
-                    text = "应用",
+                    text = if (snapping) "贴路中" else "应用",
                     onClick = { applyPending() },
-                    enabled = previewTrack != null,
+                    enabled = !snapping &&
+                        (previewTrack != null || selectedProcess == processingModes.lastIndex),
                     modifier = Modifier.width(84.dp),
                 )
             }
         }
     }
+
+    CouiActionSheet(
+        visible = sampleSheetVisible,
+        title = "示例路线",
+    ) {
+        Group {
+            Item(
+                onClick = {
+                    sampleSheetVisible.value = false
+                    rememberCurrent()
+                    selectedProcess = -1
+                    onTrackLoadSample(sampleCenterNow(), 1)
+                    processingNote = "已载入 400m 标准跑道"
+                },
+                title = { CouiText(text = "标准 400m 跑道", kind = CouiTextKind.ItemTitle) },
+                summary = {
+                    CouiText(
+                        text = "标准田径场一圈",
+                        kind = CouiTextKind.ItemSummary,
+                        color = CouiTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+            Divider()
+            Item(
+                onClick = {
+                    sampleSheetVisible.value = false
+                    rememberCurrent()
+                    selectedProcess = -1
+                    onTrackLoadSample(sampleCenterNow(), 2)
+                    processingNote = "已载入 800m 标准跑道（两圈）"
+                },
+                title = { CouiText(text = "标准 800m 跑道（两圈）", kind = CouiTextKind.ItemTitle) },
+                summary = {
+                    CouiText(
+                        text = "同一块场地跑两圈，共约 800 米",
+                        kind = CouiTextKind.ItemSummary,
+                        color = CouiTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+            Divider()
+            Item(
+                onClick = {
+                    sampleSheetVisible.value = false
+                    customTrackDialogVisible = true
+                },
+                title = { CouiText(text = "自定义周长…", kind = CouiTextKind.ItemTitle) },
+                summary = {
+                    CouiText(
+                        text = "100–2000 米，按标准场地比例缩放",
+                        kind = CouiTextKind.ItemSummary,
+                        color = CouiTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+            Divider()
+            Item(
+                onClick = {
+                    sampleSheetVisible.value = false
+                    shapeDialogVisible = true
+                },
+                title = { CouiText(text = "自定义尺寸…", kind = CouiTextKind.ItemTitle) },
+                summary = {
+                    CouiText(
+                        text = "直道 / 半径 / 朝向独立可调",
+                        kind = CouiTextKind.ItemSummary,
+                        color = CouiTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+            Divider()
+            Item(
+                onClick = {
+                    sampleSheetVisible.value = false
+                    centerHandleVisible = !centerHandleVisible
+                    processingNote = if (centerHandleVisible) {
+                        "拖动地图上的橙色十字调整场地中心，再生成跑道"
+                    } else {
+                        "已隐藏场地中心标记"
+                    }
+                },
+                title = {
+                    CouiText(
+                        text = if (centerHandleVisible) "隐藏场地中心" else "拖动场地中心",
+                        kind = CouiTextKind.ItemTitle,
+                    )
+                },
+                summary = {
+                    CouiText(
+                        text = "在地图上拖动橙色十字，决定示例 / 自定义跑道的中心",
+                        kind = CouiTextKind.ItemSummary,
+                        color = CouiTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+        }
+    }
+
+    CouiInputDialog(
+        visible = customTrackDialogVisible,
+        title = "自定义跑道周长",
+        placeholder = "一圈米数（100–2000）",
+        initialValue = "400",
+        confirmLabel = "生成",
+        confirmEnabled = { (it.trim().toDoubleOrNull() ?: 0.0) in 100.0..2000.0 },
+        onConfirm = { text ->
+            val meters = text.trim().toDoubleOrNull()
+            if (meters != null && meters in 100.0..2000.0) {
+                val custom = TrackPresets.customTrack(sampleCenterNow(), meters)
+                rememberCurrent()
+                selectedProcess = -1
+                onTrackReplace(custom)
+                processingNote = "已生成 ${meters.toInt()}m 跑道，可撤销"
+            }
+            customTrackDialogVisible = false
+        },
+        onDismiss = { customTrackDialogVisible = false },
+    )
+
+    TrackShapeDialog(
+        theme = AppUiTheme.COUI,
+        visible = shapeDialogVisible,
+        initial = shapeDraft,
+        onDismiss = { shapeDialogVisible = false },
+        onConfirm = { params ->
+            shapeDraft = params
+            shapeDialogVisible = false
+            val generated = params.toTrack(sampleCenterNow())
+            rememberCurrent()
+            selectedProcess = -1
+            onTrackReplace(generated)
+            processingNote = String.format(
+                Locale.US,
+                "已生成 %.0fm 跑道（直道 %.1fm / 半径 %.1fm / 朝向 %.0f°），可撤销",
+                params.lapLengthMeters,
+                params.straightMeters,
+                params.radiusMeters,
+                params.headingDegrees,
+            )
+        },
+    )
 
     CouiActionSheet(
         visible = searchVisible,

@@ -34,6 +34,27 @@ object RootChecker {
         "io.github.a13e300.ksu",
     )
 
+    @Volatile
+    private var cachedSuBinary: String? = null
+
+    /**
+     * 实际可用的 `su` 可执行文件路径。
+     *
+     * 非标准 Root（KernelSU / APatch / 临时 Root）不一定有 `/system/bin/su`，
+     * 直接写死 `su` 会依赖 PATH；这里按常见路径探测一次并缓存，找不到再回退 "su"。
+     */
+    fun suBinary(): String {
+        cachedSuBinary?.let { return it }
+        val found = SU_PATHS.firstOrNull { File(it).exists() } ?: "su"
+        cachedSuBinary = found
+        return found
+    }
+
+    /** 清除缓存（例如用户刚完成 Root，重新检测时调用）。 */
+    fun resetSuBinaryCache() {
+        cachedSuBinary = null
+    }
+
     data class RootReport(
         val isGranted: Boolean,
         val isBinaryPresent: Boolean,
@@ -49,7 +70,7 @@ object RootChecker {
             // 合并 stderr + 先带超时等待再读输出：
             // 旧写法先 readLine() 再 waitFor(1200ms)，su 等 root 授权弹窗时
             // readLine() 会永久阻塞，后面那个超时形同虚设。
-            val process = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()
+            val process = ProcessBuilder(suBinary(), "-c", "id").redirectErrorStream(true).start()
             val finished = process.waitFor(1200, TimeUnit.MILLISECONDS)
             if (!finished) {
                 process.destroyForcibly()
@@ -132,7 +153,7 @@ object RootChecker {
 
         Thread {
             try {
-                val process = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()
+                val process = ProcessBuilder(suBinary(), "-c", "id").redirectErrorStream(true).start()
                 val finished = process.waitFor(15, TimeUnit.SECONDS)
                 if (!finished) {
                     process.destroyForcibly()
@@ -149,7 +170,7 @@ object RootChecker {
                 if (ok) {
                     try {
                         val grant = ProcessBuilder(
-                            "su", "-c",
+                            suBinary(), "-c",
                             "pm grant $safePkg android.permission.WRITE_SECURE_SETTINGS",
                         ).redirectErrorStream(true).start()
                         if (!grant.waitFor(10, TimeUnit.SECONDS)) grant.destroyForcibly()

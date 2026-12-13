@@ -40,6 +40,58 @@ class TrackPresetsTest {
     }
 
     @Test
+    fun `800m preset runs two laps of the same standard track`() {
+        val single = TrackPresets.standardTrack(center)
+        val double = TrackPresets.standardTrack800m(center)
+        // 同一块场地跑两圈：第二圈去掉与第一圈末点重合的首点
+        assertEquals(single.points.size * 2 - 1, double.points.size)
+        assertEquals(TrackPresets.TWO_LAP_TRACK_LENGTH_M, double.lengthMeters(), 1.0)
+        assertTrue(double.loop, "800m preset must be a loop")
+        assertEquals("标准 800m 跑道", double.name)
+        // 首末仍重合，模拟器走完不会瞬移
+        assertTrue(
+            Geo.distanceMeters(double.points.first().toGeo(), double.points.last().toGeo()) < 0.01,
+            "loop not closed",
+        )
+    }
+
+    @Test
+    fun `800m preset has no duplicate point at the lap seam`() {
+        // 两圈接缝处若把同一坐标写两次，TrackValidator 会报 0 距离重复点，编辑器会判定路线脏。
+        val track = TrackPresets.standardTrack800m(center)
+        assertEquals(0, TrackValidator.inspect(track).duplicateCount)
+    }
+
+    @Test
+    fun `custom length scales the track and keeps it closed`() {
+        val track = TrackPresets.customTrack(center, totalMeters = 200.0)
+        assertEquals(200.0, track.lengthMeters(), 1.0)
+        assertTrue(track.loop && track.isUsable())
+        assertEquals("自定义 200m 跑道", track.name)
+        assertTrue(
+            Geo.distanceMeters(track.points.first().toGeo(), track.points.last().toGeo()) < 0.01,
+        )
+    }
+
+    @Test
+    fun `custom length accepts 800m and rejects out of range`() {
+        assertEquals(800.0, TrackPresets.customTrack(center, 800.0).lengthMeters(), 2.0)
+        assertFailsWith<IllegalArgumentException> {
+            TrackPresets.customTrack(center, 50.0)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            TrackPresets.customTrack(center, 2500.0)
+        }
+    }
+
+    @Test
+    fun `non positive lap count is rejected`() {
+        assertFailsWith<IllegalArgumentException> {
+            TrackPresets.standardTrack(center, laps = 0)
+        }
+    }
+
+    @Test
     fun `altitude is preserved on every point`() {
         val track = TrackPresets.standardTrack(center)
         assertTrue(track.points.all { it.alt == center.alt }, "all points must keep center altitude")

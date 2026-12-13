@@ -28,6 +28,7 @@ object GnssSynthesis {
     /** 与 android.location.GnssStatus 的常量保持同值（core 不能引 Android 类）。 */
     const val CONSTELLATION_GPS = 1
     const val CONSTELLATION_GLONASS = 3
+    const val CONSTELLATION_QZSS = 4
     const val CONSTELLATION_BEIDOU = 5
     const val CONSTELLATION_GALILEO = 6
 
@@ -43,12 +44,14 @@ object GnssSynthesis {
         Constellation(CONSTELLATION_GPS, "GP", 1, 32, 1575.42e6f),
         Constellation(CONSTELLATION_BEIDOU, "BD", 201, 30, 1561.098e6f),
         Constellation(CONSTELLATION_GALILEO, "GA", 301, 24, 1575.42e6f),
+        Constellation(CONSTELLATION_QZSS, "QZ", 193, 10, 1575.42e6f),
         Constellation(CONSTELLATION_GLONASS, "GL", 65, 24, 1602.0e6f),
     )
 
     fun talkerFor(constellationType: Int): String = when (constellationType) {
         CONSTELLATION_BEIDOU -> "BD"
         CONSTELLATION_GALILEO -> "GA"
+        CONSTELLATION_QZSS -> "QZ"
         CONSTELLATION_GLONASS -> "GL"
         else -> "GP"
     }
@@ -111,14 +114,20 @@ object GnssSynthesis {
         return result
     }
 
-    /** 按卫星数分配星座：GPS 约六成，北斗两成，Galileo 一成，GLONASS 兜底。 */
+    /**
+     * 按卫星数分配星座：GPS 约五成，北斗两成，Galileo 一成，QZSS 一成，GLONASS 兜底。
+     *
+     * 中国地区真实手机经常能收到 1~3 颗 QZSS（日本准天顶），补上它以后
+     * 多星座 GSA / GSV 才和真实接收机一致。
+     */
     private fun constellationFor(index: Int, total: Int): Constellation {
         val ratio = (index + 1).toDouble() / total.toDouble()
         return when {
-            ratio <= 0.60 -> CONSTELLATIONS[0]
-            ratio <= 0.80 -> CONSTELLATIONS[1]
-            ratio <= 0.92 -> CONSTELLATIONS[2]
-            else -> CONSTELLATIONS[3]
+            ratio <= 0.50 -> CONSTELLATIONS[0]
+            ratio <= 0.72 -> CONSTELLATIONS[1]
+            ratio <= 0.84 -> CONSTELLATIONS[2]
+            ratio <= 0.94 -> CONSTELLATIONS[3]
+            else -> CONSTELLATIONS[4]
         }
     }
 

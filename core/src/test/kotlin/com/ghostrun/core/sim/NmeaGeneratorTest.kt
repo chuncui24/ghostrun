@@ -104,6 +104,79 @@ class NmeaGeneratorTest {
     }
 
     @Test
+    fun `messages include gst and zda sentences`() {
+        val messages = NmeaGenerator.messages(
+            latitude = 36.667662,
+            longitude = 117.027707,
+            altitudeMeters = 50.0,
+            satellites = sats.size,
+            hdop = 1.1,
+            signalQuality = 3,
+            speedMps = 2.8,
+            bearingDeg = 123.4,
+            timeMillis = 1_764_000_000_000L,
+            sats = sats,
+        )
+        val gst = messages.first { it.startsWith("\$GPGST") }
+        val zda = messages.first { it.startsWith("\$GPZDA") }
+        // GST 字段：语句名 + 时间 + RMS + 长短轴 + 方向 + 经纬高三个标准差 = 9 段
+        assertEquals(9, gst.substringBefore('*').split(',').size)
+        assertTrue(gst.substringBefore('*').split(',')[5] == "123.4", "GST 方向应取当前航向：$gst")
+        // ZDA 字段：语句名 + 时间 + 日 + 月 + 年 + 两个空时区 = 7 段
+        val zdaFields = zda.substringBefore('*').split(',')
+        assertEquals(7, zdaFields.size)
+        val utc = java.time.Instant.ofEpochMilli(1_764_000_000_000L)
+            .atZone(java.time.ZoneOffset.UTC)
+        assertEquals(String.format(java.util.Locale.US, "%02d", utc.dayOfMonth), zdaFields[2])
+        assertEquals(String.format(java.util.Locale.US, "%02d", utc.monthValue), zdaFields[3])
+        assertEquals(utc.year.toString(), zdaFields[4])
+    }
+
+    @Test
+    fun `every constellation present in the fix emits its own gsa`() {
+        val messages = NmeaGenerator.messages(
+            latitude = 36.667662,
+            longitude = 117.027707,
+            altitudeMeters = 50.0,
+            satellites = sats.size,
+            hdop = 1.1,
+            signalQuality = 3,
+            speedMps = 2.8,
+            bearingDeg = 90.0,
+            timeMillis = 1_764_000_000_000L,
+            sats = sats,
+        )
+        val talkers = sats.map { it.constellationType }.distinct().map { GnssSynthesis.talkerFor(it) }
+        for (talker in talkers) {
+            assertTrue(
+                messages.any { it.startsWith("\$${talker}GSA") },
+                "缺少 ${talker}GSA：$messages",
+            )
+        }
+    }
+
+    @Test
+    fun `qzss satellites get their own nmea talker`() {
+        // 12 颗卫星的默认分配里应包含 QZSS（中国地区真实手机常见）。
+        assertTrue(sats.any { it.constellationType == GnssSynthesis.CONSTELLATION_QZSS })
+        assertTrue(sats.filter { it.constellationType == GnssSynthesis.CONSTELLATION_QZSS }
+            .all { it.svid in 193..202 })
+        val gsv = NmeaGenerator.gsv(sats)
+        assertTrue(gsv.any { it.startsWith("\$QZGSV") }, "缺少 QZGSV：$gsv")
+    }
+
+    @Test
+    fun `gsaFor formats non gps svid with three digits`() {
+        val beidou = sats.filter { it.constellationType == GnssSynthesis.CONSTELLATION_BEIDOU }
+        val gsa = NmeaGenerator.gsaFor(GnssSynthesis.CONSTELLATION_BEIDOU, beidou, 1.2)
+        val fields = gsa.substringBefore('*').split(',')
+        assertEquals("BDGSA", fields[0].removePrefix("$"))
+        // 北斗 SVID 是 201 起的三位号
+        assertTrue(fields[3].length == 3, "北斗槽位应是三位：${fields[3]}")
+        assertEquals(1 + 2 + 12 + 3, fields.size)
+    }
+
+    @Test
     fun `messages are internally consistent with simulation frame`() {
         val messages = NmeaGenerator.messages(
             latitude = 22.543096,

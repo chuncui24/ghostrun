@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.wifi.WifiManager
 import android.util.Log
+import com.ghostrun.app.root.RootChecker
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -152,7 +153,7 @@ object WifiRootController {
     private fun execSu(cmd: String): Boolean {
         var process: Process? = null
         return try {
-            val proc = ProcessBuilder("su", "-c", cmd)
+            val proc = ProcessBuilder(RootChecker.suBinary(), "-c", cmd)
                 .redirectErrorStream(true)
                 .start()
             process = proc

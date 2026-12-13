@@ -71,6 +71,11 @@ val manualTest by tasks.registering(JavaExec::class) {
         "com.ghostrun.core.sync.TrackSyncPlannerTest",
         "com.ghostrun.core.elevation.ElevationProfileTest",
         "com.ghostrun.core.elevation.OpenMeteoElevationClientTest",
+        "com.ghostrun.core.geo.CoordinateTextParserTest",
+        "com.ghostrun.core.sim.DopGeometryTest",
+        "com.ghostrun.core.sim.SpeedProfileTest",
+        "com.ghostrun.core.io.AtomicFileWriterTest",
+        "com.ghostrun.core.elevation.OfflineDemGridTest",
     )
 
     // 必须先编译测试类，否则 class 目录是空的

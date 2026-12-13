@@ -35,6 +35,10 @@
     <!-- Android 16+ 实况通知（Live Updates）：普通权限，缺失时系统不会提升常驻通知。 -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 开机后自动触发一次 API 102 热重载（AutoHotReloadReceiver）。 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 悬浮控制球：模拟运行时在其他 App 上层暂停/停止，需要用户单独授权「显示在其他应用上层」。 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 作用域进程控制（issue #33）：无 root 时的降级通道，只能结束后台进程。
          真正的「停止作用域应用」仍走 su -c am force-stop（FORCE_STOP_PACKAGES 是 signature 权限，
          普通 App 声明了也拿不到），这条权限只保证没有 root 时至少不静默失败。 -->
@@ -64,7 +68,7 @@
 
     <!-- 包可见性：查询目标 hook 应用。必须与 GhostRunModule.PRESET_TARGETS 保持一致，
          否则模块在目标进程里解析 StepProvider / 探测包信息会被 Android 11+ 的可见性过滤挡掉。
-         后两个是 HyperOS 权限引导的系统设置深链目标，不加就 resolve/拉起不到。 -->
+         后面的包名是 HyperOS 与 ColorOS 权限引导的系统设置深链目标，不加就 resolve/拉起不到。 -->
     <queries>
         <package android:name="com.yunzhi.tiyu" />
         <package android:name="com.lptyu.tanke" />
@@ -75,6 +79,10 @@
         <package android:name="io.github.lsposed.manager" />
         <package android:name="com.miui.securitycenter" />
         <package android:name="com.miui.powerkeeper" />
+        <package android:name="com.oplus.notificationmanager" />
+        <package android:name="com.oplus.battery" />
+        <package android:name="com.coloros.safecenter" />
+        <package android:name="com.coloros.oppoguardelf" />
         <!-- 作用域进程控制（issue #33）：自定义作用域目标要能被 getLaunchIntentForPackage 解析到。
              只放开「带桌面入口（MAIN/LAUNCHER）」的应用，不申请 QUERY_ALL_PACKAGES；
              没有 launcher 的目标本来也无法“启动 activity”。 -->
@@ -137,6 +145,30 @@
             </intent-filter>
         </activity>
 
+        <!-- 可切换应用图标别名（默认关闭，由 AppIconSwitcher 切换） -->
+        <activity-alias
+            android:name=".AliasCalculator"
+            android:enabled="false"
+            android:exported="true"
+            android:label="计算器"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".AliasNotes"
+            android:enabled="false"
+            android:exported="true"
+            android:label="便签"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- 模拟定位前台服务 -->
         <service
             android:name=".service.MockLocationService"
@@ -152,6 +184,12 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <!-- 悬浮控制球（可选）：不持有自己的前台通知，生命周期跟随 MockLocationService。 -->
+        <service
+            android:name=".service.FloatingBallService"
+            android:enabled="true"
+            android:exported="false" />
+
         <!-- 覆盖安装 / 开机后自动触发一次 API 102 热重载（阶段 1）。
              两个 action 都是系统受保护广播，只有系统能发，exported=true 不构成暴露面。
              冷却 / 退避 / 永久跳过在 XposedManager.autoHotReloadIfNeeded 里。 -->
@@ -162,6 +200,19 @@
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 外部广播自动化控制（默认关闭，onReceive 门控） -->
+        <receiver
+            android:name=".control.ExternalControlReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.ghostrun.app.action.START" />
+                <action android:name="com.ghostrun.app.action.PAUSE" />
+                <action android:name="com.ghostrun.app.action.RESUME" />
+                <action android:name="com.ghostrun.app.action.STOP" />
             </intent-filter>
         </receiver>
     </application>

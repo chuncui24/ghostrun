@@ -469,11 +469,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         updateActiveTrack { it.copy(points = track.points, loop = track.loop) }
     }
 
-    override fun onTrackLoadSample(center: GeoPoint) {
-        // 阶段 2：示例路线从「200m 半径正圆」换成「标准 400m 田径场跑道」。
+    override fun onTrackLoadSample(center: GeoPoint, laps: Int) {
+        // 示例路线：标准 400m 田径场（单圈）/ 800m（同场地跑两圈）。
         // 几何在 core 的 TrackPresets 里，生成结果仍是普通 Track，走既有闭环真源，
         // 坐标一律 WGS-84（AGENTS.md §3.1 / §3.4）。
-        val sample = TrackPresets.standardTrack(center, name = "标准 400m 跑道")
+        val sample = if (laps > 1) {
+            TrackPresets.standardTrack800m(center)
+        } else {
+            TrackPresets.standardTrack(center)
+        }
         updateActiveTrack { it.copy(points = sample.points, loop = sample.loop, name = sample.name) }
     }
 

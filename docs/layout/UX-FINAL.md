@@ -2244,3 +2244,28 @@ issue #33：模拟页退出时弹窗选择是否杀掉 LSPosed 作用域进程�
   - 屏幕旋转、配置变更、深浅色/皮肤切换、后台切回前台不重播（`rememberSaveable`）；不额外增加设置开关。
 - **涉及文件**：`res/interpolator/interpolator_splash_main.xml`、`res/animator/anim_splash_main.xml`、`res/drawable/ic_launcher_splash_vector.xml`、`res/drawable/ic_launcher_splash.xml`、`res/values/themes.xml`、`res/values-night/themes.xml`、`res/values/strings.xml`、`ui/splash/GhostSplashOverlay.kt`、`MainActivity.kt`、`ui/GhostRunRoot.kt`、`GhostSplashPolicyTest.kt`。
 - **验收口径**：`build.cmd check` 全绿；`build.cmd release-v8a` 构建成功且 `ic_launcher_splash` 未被 `shrinkResources` 误裁。
+
+## 75. 地图页提示条位置（2026-12-13）
+
+- **现象**：路线编辑页「高德 Key 验证通过」提示悬在屏幕中下部，挡住轨迹；模拟页同款提示被底部参数面板压住。
+- **根因**：`TrackMapView` 的提示固定 `padding(bottom = 340/360dp)`，按「最高面板」猜位置；编辑页面板较矮时提示悬在屏幕中央，模拟页面板更高时提示被完全盖住。
+- **规范**：地图页提示条一律贴在**当前页面底部面板上方 8dp**，位置由页面实测传入，不再写死 dp。
+  - `TrackMapView(bottomPanelHeight = …)`：页面在底部面板外层（`padding(12.dp)` 之前）用 `onSizeChanged` 实测整体高度并回传；0 表示没有底部面板（提示贴底 8dp）。
+  - Miuix / MD3E / COUI 三套主题共用同一规则：`MiuixMapToast` / `M3SnackbarHost` / `CouiMapNotice` 都用 `bottomPanelHeight + 8.dp`。
+- **覆盖页面**：Miuix 路线编辑 / 模拟 / 录制、MD3E 路线编辑 / 模拟 / 录制、COUI 路线编辑 / 模拟 / 录制。
+- **验收**：编辑页提示落在底部操作面板上沿之上，不遮轨迹中心；模拟页提示完整可见，不被参数面板覆盖。
+
+## 76. 设置页信息架构（2026-12-13）
+
+三套主题共用同一套一级分组与二级页职责，禁止各自加塞：
+
+| 一级分组 | 二级入口 |
+| --- | --- |
+| 模拟 | 配速 / 心率 / 定位信号拟真 |
+| 隐蔽性 | 反检测（WiFi 策略 + Wi-Fi/基站环境伪装 + 环境采集 + 出口 IP）/ 应用隐身（最近任务 + 图标伪装）/ 注入与自动化（Xposed 直注 + 外部广播）/ 性能与悬浮球（低性能模式 + 悬浮球） |
+| 应用与数据 | 目标应用管理 / 通知 / 外观 / 地图与高德 Key / 与电脑连接 / 备份与恢复 |
+| 其他 | 首次启动引导 / 关于 |
+
+- 不再保留独立的「反检测（WiFi）」与杂物间式的「隐身」页；低性能模式、悬浮球从隐身页移出。
+- 新增设置项必须三端同步落地（Miuix / MD3E / COUI），按职责归入对应二级页，不允许只加在一套主题里。
+- stage 编号：Miuix 1–14（13 注入与自动化、14 性能与悬浮球）；MD3E / COUI 用 17、18 保留给注入与性能，法律文档继续占 12–15。

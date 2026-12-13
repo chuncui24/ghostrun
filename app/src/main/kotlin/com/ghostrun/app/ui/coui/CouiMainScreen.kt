@@ -154,7 +154,7 @@ fun CouiMainScreen(
     onTrackPointAdd: (GeoPoint) -> Unit,
     onTrackClear: () -> Unit,
     onTrackToggleLoop: (Boolean) -> Unit,
-    onTrackLoadSample: (GeoPoint) -> Unit,
+    onTrackLoadSample: (GeoPoint, Int) -> Unit,
     onTrackReplace: (Track) -> Unit,
     onSelectTrack: (String) -> Unit = {},
     onRenameTrack: (String, String) -> Unit = { _, _ -> },

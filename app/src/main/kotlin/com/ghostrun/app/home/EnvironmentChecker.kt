@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import com.ghostrun.app.location.LocationLeakGuard
 import com.ghostrun.app.location.MockLocationPermission
 import com.ghostrun.app.root.RootChecker
 import com.ghostrun.app.data.SettingsStore
@@ -51,19 +52,27 @@ class EnvironmentChecker(private val context: Context) {
         add(mockPermissionCheck())
         add(locationPermissionCheck())
         add(foregroundServiceCheck())
-        // HyperOS 的省电策略只对小米系设备有意义，其他品牌不生成这一项。
+        add(lastLocationCheck())
+        // HyperOS / ColorOS 的省电策略只对对应品牌设备有意义，其他品牌不生成这一项。
         // 这一项是「可选」：只能手动去系统设置里确认，不参与首页整体结论，也不能被当成强制授权。
-        if (HyperOsSettings.isHyperOs()) add(batteryPolicyCheck())
+        if (HyperOsSettings.isHyperOs() || ColorOsSettings.isColorOs()) add(batteryPolicyCheck())
     }
 
     /**
-     * HyperOS 省电策略：唯一可编程读取的是系统电池优化白名单。
+     * 省电策略：唯一可编程读取的是系统电池优化白名单。
      *
-     * 「省电策略 → 无限制」会同步到该白名单；读不到时诚实显示「手动确认」并给出路径，
+     * 「无限制 / 允许完全后台行为」会同步到该白名单；读不到时诚实显示「手动确认」并给出路径，
      * 不谎报「已无限制」，也不再写成含糊的「待确认」。
      */
     private fun batteryPolicyCheck(): EnvCheck {
         val unrestricted = HyperOsSettings.isBatteryUnrestricted(context)
+        val unconfiguredDetail = if (ColorOsSettings.isColorOs()) {
+            "建议：ColorOS 应用管理 → 耗电管理 → 允许完全后台行为；" +
+                "只加电池优化白名单时，熄屏后仍可能被系统冻结"
+        } else {
+            "建议：HyperOS 应用信息 → 省电策略 → 无限制；" +
+                "只加电池优化白名单时，熄屏十几秒后仍可能被冻结（长距离模拟务必设置）"
+        }
         return EnvCheck(
             id = ID_BATTERY_UNRESTRICTED,
             label = "省电策略",
@@ -72,7 +81,7 @@ class EnvironmentChecker(private val context: Context) {
             detail = if (unrestricted) {
                 "已加入电池优化白名单"
             } else {
-                "可选：HyperOS 应用信息 → 省电策略 → 无限制，不设置也能正常模拟"
+                unconfiguredDetail
             },
             optional = true,
         )
@@ -231,6 +240,46 @@ class EnvironmentChecker(private val context: Context) {
         )
     }
 
+    /**
+     * 停止注入后的本机定位自检（2026-12-13）。
+     *
+     * 判断依据只有系统缓存的 lastKnownLocation：不发起新的定位请求，避免自检本身耗电。
+     * - 模拟服务在跑：lastKnown 是模拟点属于预期，显示「模拟运行中」；
+     * - 服务已停但 15 秒内还在刷新模拟 fix：说明还有别的 Mock 应用 / 残留 TestProvider
+     *   在接管定位，给 WARN 让用户去处理（否则真实 GPS 会被悄悄屏蔽，正是 #26 的痛点）；
+     * - 只有旧的模拟缓存：真实定位刷新后会覆盖，如实说明即可，不算异常。
+     */
+    private fun lastLocationCheck(): EnvCheck {
+        val running = LocationLeakGuard.isMockServiceRunning(context)
+        val freshMock = LocationLeakGuard.probeLastKnownFixes(context)
+            .firstOrNull { it.isMock && it.ageMillis <= LocationLeakGuard.FRESH_MOCK_WINDOW_MS }
+        return when {
+            running -> EnvCheck(
+                id = ID_LAST_LOCATION,
+                label = "定位残留",
+                value = "模拟运行中",
+                status = EnvStatus.OK,
+                detail = "模拟服务正在注入坐标；停止后会自动复查真实定位是否恢复",
+            )
+            freshMock != null -> EnvCheck(
+                id = ID_LAST_LOCATION,
+                label = "定位残留",
+                value = "仍有模拟定位",
+                status = EnvStatus.WARN,
+                detail = "停止后 ${freshMock.ageMillis / 1000} 秒内仍收到模拟坐标（${freshMock.provider}）：" +
+                    "可能有其它 Mock 应用占用模拟位置，或本机残留了 TestProvider；" +
+                    "关掉其它 Mock 应用 / 重启设备后再试",
+            )
+            else -> EnvCheck(
+                id = ID_LAST_LOCATION,
+                label = "定位残留",
+                value = "无残留",
+                status = EnvStatus.OK,
+                detail = "未检测到仍在生效的模拟定位；系统缓存里若有旧模拟点，真实定位刷新后会覆盖",
+            )
+        }
+    }
+
     private fun foregroundServiceCheck(): EnvCheck {
         return EnvCheck(
             id = ID_FOREGROUND_SERVICE,
@@ -249,6 +298,7 @@ class EnvironmentChecker(private val context: Context) {
         const val ID_MOCK_PERMISSION = "mock_permission"
         const val ID_LOCATION_PERMISSION = "location_permission"
         const val ID_FOREGROUND_SERVICE = "foreground_service"
+        const val ID_LAST_LOCATION = "last_location"
         const val ID_BATTERY_UNRESTRICTED = "battery_unrestricted"
     }
 }

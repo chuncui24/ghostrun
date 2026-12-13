@@ -79,12 +79,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import com.ghostrun.app.ui.PerformanceMode
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.R
 import com.ghostrun.app.data.AppThemeMode
@@ -92,6 +95,8 @@ import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
+import com.ghostrun.app.home.ColorOsSettings
+import com.ghostrun.app.service.LiveUpdate
 import com.ghostrun.app.ui.settings.PairingState
 import com.ghostrun.app.ui.settings.rememberPairingGate
 import com.ghostrun.app.ui.settings.SettingsActions
@@ -125,7 +130,8 @@ import kotlin.math.roundToInt
  * 设置子页阶段号。
  *
  * 0 = 设置首页；1–11 = 原有分类；12–15 = 关于页的四份法律文档
- * （顺序与 [GhostRunLegal.documents] 一致，返回时回到「关于」而不是设置首页）。
+ * （顺序与 [GhostRunLegal.documents] 一致，返回时回到「关于」而不是设置首页）；
+ * 16 = 与电脑连接，17 = 注入与自动化，18 = 性能与悬浮球。
  */
 internal const val M3E_SETTINGS_STAGE_ABOUT = 6
 internal const val M3E_SETTINGS_STAGE_PAIRING = 16
@@ -182,8 +188,8 @@ internal fun M3eSettingsScreen(
             M3eGnssSection(config, actions.onConfigChange)
         }
 
-        4 -> M3eSubPage(title = "反检测（WiFi）", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
-            M3eWifiSection(wifiBlockMode, actions.onWifiBlockModeChange)
+        4 -> M3eSubPage(title = "反检测", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+            M3eAntiDetectionSection(wifiBlockMode, actions.onWifiBlockModeChange)
         }
 
         5 -> M3eSubPage(title = "主题设置", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
@@ -215,11 +221,19 @@ internal fun M3eSettingsScreen(
             M3eScopeSelector(rememberScopeEditorState())
         }
 
-        8 -> M3eSubPage(title = "隐身", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+        8 -> M3eSubPage(title = "应用隐身", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
             M3eStealthSection(
                 hideInRecents = state.hideInRecents,
                 onHideInRecentsChange = actions.onHideInRecentsChange,
             )
+        }
+
+        17 -> M3eSubPage(title = "注入与自动化", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+            M3eInjectionSection()
+        }
+
+        18 -> M3eSubPage(title = "性能与悬浮球", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+            M3ePerformanceSection()
         }
 
         9 -> M3eSubPage(title = "通知", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
@@ -263,6 +277,17 @@ internal fun M3eSettingsScreen(
     }
 }
 
+/** 设置主页的一级分组标题（模拟 / 隐蔽性 / 应用与数据 / 其他）。 */
+@Composable
+private fun M3eGroupTitle(text: String) {
+    Text(
+        text = text,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = LocalTextStyle.current.merge(M3eType.captionLoose),
+        modifier = Modifier.padding(horizontal = M3eSpace.d8, vertical = M3eSpace.d2),
+    )
+}
+
 @Composable
 private fun M3eSettingsHome(
     onOpenCategory: (Int) -> Unit,
@@ -277,14 +302,13 @@ private fun M3eSettingsHome(
             .padding(top = M3eSpace.d16, bottom = M3eSpace.d24),
         verticalArrangement = Arrangement.spacedBy(M3eSpace.d10),
     ) {
-        M3eLargeHeader(title = "设置", subtitle = "配速、心率、隐身与关于")
+        M3eLargeHeader(title = "设置", subtitle = "模拟、隐蔽性与应用数据")
 
         Spacer(modifier = Modifier.height(M3eSpace.d6))
 
-        // SukiSU Nova 的 MD3E 设置首页：每一类是一段独立 Surface，
-        // 外层 24dp、内层 6dp 圆角 + 2dp 缝，比「一张大卡 + 分隔线」更像一摞胶囊。
+        M3eGroupTitle("模拟")
         M3eSegmentedGroup {
-            M3eSegment(index = 0, count = 10) {
+            M3eSegment(index = 0, count = 3) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Speed,
                     title = "配速",
@@ -292,7 +316,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(1) },
                 )
             }
-            M3eSegment(index = 1, count = 10) {
+            M3eSegment(index = 1, count = 3) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Favorite,
                     title = "心率",
@@ -300,7 +324,7 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(2) },
                 )
             }
-            M3eSegment(index = 2, count = 10) {
+            M3eSegment(index = 2, count = 3) {
                 M3eCategoryRow(
                     icon = Icons.Filled.GpsFixed,
                     title = "定位信号拟真",
@@ -308,39 +332,47 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(3) },
                 )
             }
-            M3eSegment(index = 3, count = 10) {
-                M3eCategoryRow(
-                    icon = Icons.Filled.Map,
-                    title = "地图与高德 Key",
-                    subtitle = "配置高德地图密钥（解决地图空白不显示问题）",
-                    onClick = { onOpenCategory(10) },
-                )
-            }
-            M3eSegment(index = 4, count = 10) {
+        }
+
+        M3eGroupTitle("隐蔽性")
+        M3eSegmentedGroup {
+            M3eSegment(index = 0, count = 4) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Wifi,
-                    title = "反检测（WiFi）",
-                    subtitle = "防止运动 App 通过连接着 WiFi 发现异常",
+                    title = "反检测",
+                    subtitle = "WiFi 处理策略、Wi-Fi / 基站环境伪装与出口 IP 检查",
                     onClick = { onOpenCategory(4) },
                 )
             }
-            M3eSegment(index = 5, count = 10) {
-                M3eCategoryRow(
-                    icon = Icons.Filled.Notifications,
-                    title = "通知",
-                    subtitle = "实况通知 / 小米超级岛二选一",
-                    onClick = { onOpenCategory(9) },
-                )
-            }
-            M3eSegment(index = 6, count = 10) {
+            M3eSegment(index = 1, count = 4) {
                 M3eCategoryRow(
                     icon = Icons.Filled.VisibilityOff,
-                    title = "隐身",
-                    subtitle = "最近任务（多任务界面）不显示本应用",
+                    title = "应用隐身",
+                    subtitle = "最近任务不显示、桌面图标伪装",
                     onClick = { onOpenCategory(8) },
                 )
             }
-            M3eSegment(index = 7, count = 10) {
+            M3eSegment(index = 2, count = 4) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Extension,
+                    title = "注入与自动化",
+                    subtitle = "Xposed 直注定位、ADB / Tasker 外部广播控制",
+                    onClick = { onOpenCategory(17) },
+                )
+            }
+            M3eSegment(index = 3, count = 4) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Speed,
+                    title = "性能与悬浮球",
+                    subtitle = "低性能模式、悬浮控制球",
+                    onClick = { onOpenCategory(18) },
+                )
+            }
+        }
+
+        M3eGroupTitle("应用与数据")
+        M3eSegmentedGroup {
+            M3eSegment(index = 0, count = 6) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Layers,
                     title = "目标应用管理",
@@ -348,7 +380,15 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(7) },
                 )
             }
-            M3eSegment(index = 8, count = 10) {
+            M3eSegment(index = 1, count = 6) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Notifications,
+                    title = "通知",
+                    subtitle = "实况通知 / ColorOS 流体云 / 小米超级岛",
+                    onClick = { onOpenCategory(9) },
+                )
+            }
+            M3eSegment(index = 2, count = 6) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Palette,
                     title = "主题设置",
@@ -356,7 +396,23 @@ private fun M3eSettingsHome(
                     onClick = { onOpenCategory(5) },
                 )
             }
-            M3eSegment(index = 9, count = 10) {
+            M3eSegment(index = 3, count = 6) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Map,
+                    title = "地图与高德 Key",
+                    subtitle = "配置高德地图密钥（解决地图空白不显示问题）",
+                    onClick = { onOpenCategory(10) },
+                )
+            }
+            M3eSegment(index = 4, count = 6) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Devices,
+                    title = "与电脑连接",
+                    subtitle = "配对电脑端的路线编辑器，为路线同步做准备",
+                    onClick = { onOpenCategory(M3E_SETTINGS_STAGE_PAIRING) },
+                )
+            }
+            M3eSegment(index = 5, count = 6) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Backup,
                     title = "备份与恢复",
@@ -365,29 +421,23 @@ private fun M3eSettingsHome(
                 )
             }
         }
+
+        M3eGroupTitle("其他")
         M3eSegmentedGroup {
-            M3eSegment(index = 0, count = 3) {
-                M3eCategoryRow(
-                    icon = Icons.Filled.Info,
-                    title = "关于",
-                    subtitle = "应用名称、版本信息与相关入口",
-                    onClick = { onOpenCategory(6) },
-                )
-            }
-            M3eSegment(index = 1, count = 3) {
-                M3eCategoryRow(
-                    icon = Icons.Filled.Devices,
-                    title = "与电脑连接",
-                    subtitle = "配对电脑端的路线编辑器，为路线同步做准备",
-                    onClick = { onOpenCategory(M3E_SETTINGS_STAGE_PAIRING) },
-                )
-            }
-            M3eSegment(index = 2, count = 3) {
+            M3eSegment(index = 0, count = 2) {
                 M3eCategoryRow(
                     icon = Icons.Filled.RocketLaunch,
                     title = "首次启动引导",
                     subtitle = "重新查看权限、作用域与定位残留说明",
                     onClick = onOpenOobe,
+                )
+            }
+            M3eSegment(index = 1, count = 2) {
+                M3eCategoryRow(
+                    icon = Icons.Filled.Info,
+                    title = "关于",
+                    subtitle = "应用名称、版本信息与相关入口",
+                    onClick = { onOpenCategory(6) },
                 )
             }
         }
@@ -792,23 +842,73 @@ private fun M3eWifiSection(
 
 @Composable
 private fun M3eNotificationSection(state: SettingsState, actions: SettingsActions) {
-    M3eCard {
-        M3ePickerRow(
-            title = "通知样式",
-            selectedLabel = when (state.notificationStyle) {
-                NotificationStyle.LIVE_UPDATE -> "实况通知"
-                NotificationStyle.HYPER_ISLAND -> "小米超级岛"
-            },
-            subtitle = "二选一：同一时间只发一种岛卡片",
-            options = listOf(
-                "实况通知" to "系统原生进度卡片，排版由 HyperOS 决定",
-                "小米超级岛" to "焦点通知模板，可显示步频 / 步幅 / 速度 / 里程",
-            ),
-            onSelect = { idx ->
-                actions.onNotificationStyleChange(
-                    if (idx == 0) NotificationStyle.LIVE_UPDATE else NotificationStyle.HYPER_ISLAND,
-                )
-            },
+    val context = LocalContext.current
+    val isColorOs = remember { ColorOsSettings.isColorOs() }
+    var liveStatus by remember { mutableStateOf(LiveUpdate.status(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        liveStatus = LiveUpdate.status(context)
+    }
+    val statusText = when (liveStatus) {
+        LiveUpdate.Status.GRANTED -> "已开启"
+        LiveUpdate.Status.DENIED -> "去开启"
+        LiveUpdate.Status.UNSUPPORTED -> "需 Android 16+"
+    }
+    val statusSummary = when (liveStatus) {
+        LiveUpdate.Status.GRANTED -> if (isColorOs) {
+            "系统已允许：模拟与录制时将自动以流体云胶囊与卡片展示"
+        } else {
+            "系统已允许：模拟与录制时将展示原生实况通知"
+        }
+        LiveUpdate.Status.DENIED -> if (isColorOs) {
+            "请在系统通知设置中允许「流体云 / 实时活动」，否则仅显示普通通知"
+        } else {
+            "请在系统通知设置中允许「实时更新 / 实况通知」，否则仅显示普通通知"
+        }
+        LiveUpdate.Status.UNSUPPORTED -> "当前系统低于 Android 16（API 36），暂不支持原生实况与 ColorOS 16+ 开放流体云"
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(M3eSpace.d10)) {
+        M3eCard {
+            M3ePickerRow(
+                title = "通知样式",
+                selectedLabel = when (state.notificationStyle) {
+                    NotificationStyle.LIVE_UPDATE -> "实况通知"
+                    NotificationStyle.HYPER_ISLAND -> "小米超级岛"
+                },
+                subtitle = "二选一：同一时间只发一种岛卡片",
+                options = listOf(
+                    "实况通知" to "Android 16+ 原生实况卡片（适配 ColorOS 16+ 流体云 / 系统胶囊）",
+                    "小米超级岛" to "焦点通知模板，可显示步频 / 步幅 / 速度 / 里程",
+                ),
+                onSelect = { idx ->
+                    actions.onNotificationStyleChange(
+                        if (idx == 0) NotificationStyle.LIVE_UPDATE else NotificationStyle.HYPER_ISLAND,
+                    )
+                },
+            )
+            M3eDivider()
+            M3eRow(
+                title = if (isColorOs) "流体云 / 实况通知权限" else "实况通知权限",
+                subtitle = statusSummary,
+                onClick = if (liveStatus != LiveUpdate.Status.UNSUPPORTED) {
+                    { LiveUpdate.openSettings(context) }
+                } else {
+                    null
+                },
+                trailing = {
+                    M3eRowEndText(statusText)
+                    if (liveStatus != LiveUpdate.Status.UNSUPPORTED) {
+                        M3eRowChevron()
+                    }
+                },
+            )
+        }
+        Text(
+            text = "「实况通知」走 Android 16 原生 Live Updates 通道，ColorOS 16+ 会自动渲染为流体云胶囊与卡片；" +
+                "「小米超级岛」走焦点通知模板。系统不支持或未授权时均自动退回普通常驻通知。",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = LocalTextStyle.current.merge(M3eType.captionLoose),
+            modifier = Modifier.padding(horizontal = M3eSpace.d6),
         )
     }
 }
@@ -822,13 +922,213 @@ private fun M3eStealthSection(
     hideInRecents: Boolean,
     onHideInRecentsChange: (Boolean) -> Unit,
 ) {
-    M3eCard {
-        M3eSwitchRow(
-            title = "最近任务不显示",
-            subtitle = "多任务界面里看不到本应用；需要时从桌面图标重新打开" +
-                "（通知栏、模拟定位与计步不受影响）",
-            checked = hideInRecents,
-            onCheckedChange = onHideInRecentsChange,
+    val context = LocalContext.current
+    var iconStyle by remember {
+        mutableStateOf(
+            com.ghostrun.app.util.AppIconStyle.fromKey(
+                com.ghostrun.app.data.SettingsStore(context).appIconStyle,
+            ),
+        )
+    }
+    M3eSegmentedGroup {
+        M3eSegment(index = 0, count = 2) {
+            M3eSwitchRow(
+                title = "最近任务不显示",
+                subtitle = "多任务界面里看不到本应用；需要时从桌面图标重新打开" +
+                    "（通知栏、模拟定位与计步不受影响）",
+                checked = hideInRecents,
+                onCheckedChange = onHideInRecentsChange,
+            )
+        }
+        M3eSegment(index = 1, count = 2) {
+            M3eRow(
+                title = "应用图标伪装",
+                subtitle = "当前：${iconStyle.label}（点击切换）",
+                onClick = {
+                    val entries = com.ghostrun.app.util.AppIconStyle.entries
+                    val next = entries[(entries.indexOf(iconStyle) + 1) % entries.size]
+                    iconStyle = next
+                    com.ghostrun.app.util.AppIconSwitcher.apply(context, next)
+                },
+                trailing = { M3eRowChevron() },
+            )
+        }
+    }
+    Text(
+        text = "只隐藏「最近任务」里的卡片：通知栏、模拟定位与计步都不受影响；" +
+            "部分 ROM 的最近任务缓存需 1~2 秒才刷新。",
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = LocalTextStyle.current.merge(M3eType.captionLoose),
+        modifier = Modifier.padding(horizontal = M3eSpace.d8, vertical = M3eSpace.d10),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 分类 4：反检测（WiFi / 基站 / 出口 IP）
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun M3eAntiDetectionSection(
+    wifiBlockMode: WifiBlockMode,
+    onWifiBlockModeChange: (WifiBlockMode) -> Unit,
+) {
+    val context = LocalContext.current
+    var envMode by remember { mutableStateOf(com.ghostrun.app.data.SettingsStore(context).envSpoofMode) }
+    var envCaptureNote by remember { mutableStateOf("采集当前周边 Wi-Fi 与基站，供回放模式使用") }
+    var ipNote by remember { mutableStateOf("点击手动检查当前公网 IP 所在城市") }
+    Column(verticalArrangement = Arrangement.spacedBy(M3eSpace.d10)) {
+        M3eWifiSection(wifiBlockMode, onWifiBlockModeChange)
+        M3eSegmentedGroup {
+            M3eSegment(index = 0, count = 3) {
+                M3eRow(
+                    title = "Wi-Fi / 基站环境伪装",
+                    subtitle = when (envMode) {
+                        com.ghostrun.app.data.EnvSpoofMode.OFF -> "当前：关闭（透传真实扫描）"
+                        com.ghostrun.app.data.EnvSpoofMode.BLIND -> "当前：清空致盲（点击切换）"
+                        com.ghostrun.app.data.EnvSpoofMode.PLAYBACK -> "当前：真实快照回放（点击切换）"
+                    },
+                    onClick = {
+                        val next = when (envMode) {
+                            com.ghostrun.app.data.EnvSpoofMode.OFF -> com.ghostrun.app.data.EnvSpoofMode.BLIND
+                            com.ghostrun.app.data.EnvSpoofMode.BLIND -> com.ghostrun.app.data.EnvSpoofMode.PLAYBACK
+                            com.ghostrun.app.data.EnvSpoofMode.PLAYBACK -> com.ghostrun.app.data.EnvSpoofMode.OFF
+                        }
+                        envMode = next
+                        com.ghostrun.app.data.SettingsStore(context).envSpoofMode = next
+                    },
+                    trailing = { M3eRowChevron() },
+                )
+            }
+            M3eSegment(index = 1, count = 3) {
+                M3eRow(
+                    title = "一键采集当前环境",
+                    subtitle = envCaptureNote,
+                    onClick = {
+                        val snap = com.ghostrun.app.data.EnvSnapshotStore.captureCurrentEnvironment(context)
+                        envCaptureNote = if (snap == null) {
+                            "采集失败：请先授予定位权限"
+                        } else {
+                            "已采集 Wi-Fi ${snap.wifis.size} 个、基站 ${snap.cells.size} 个"
+                        }
+                    },
+                    trailing = { M3eRowChevron() },
+                )
+            }
+            M3eSegment(index = 2, count = 3) {
+                M3eRow(
+                    title = "出口 IP 一致性检查",
+                    subtitle = ipNote,
+                    onClick = {
+                        ipNote = "正在查询公网 IP…"
+                        com.ghostrun.app.data.ExitIpChecker.check(null) { res, err ->
+                            ipNote = if (res != null) {
+                                "${res.ip} · ${res.city}" + (res.warning?.let { "（$it）" } ?: "")
+                            } else {
+                                err ?: "查询失败"
+                            }
+                        }
+                    },
+                    trailing = { M3eRowChevron() },
+                )
+            }
+        }
+        Text(
+            text = "环境伪装由 Xposed 在目标进程内生效：清空致盲让扫描结果为空，" +
+                "快照回放把采集到的周边 Wi-Fi / 基站原样喂给目标 App；" +
+                "出口 IP 只做一致性检查，不改变网络出口。",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = LocalTextStyle.current.merge(M3eType.captionLoose),
+            modifier = Modifier.padding(horizontal = M3eSpace.d8, vertical = M3eSpace.d10),
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 分类 17：注入与自动化
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun M3eInjectionSection() {
+    val context = LocalContext.current
+    var directLoc by remember { mutableStateOf(com.ghostrun.app.data.SettingsStore(context).directLocationInjection) }
+    var extCtrl by remember { mutableStateOf(com.ghostrun.app.data.SettingsStore(context).externalControlEnabled) }
+    Column(verticalArrangement = Arrangement.spacedBy(M3eSpace.d10)) {
+        M3eCard {
+            M3eSwitchRow(
+                title = "Xposed 直注定位",
+                subtitle = "目标进程内直接接管定位与国内地图 SDK，降低对模拟位置权限的依赖",
+                checked = directLoc,
+                onCheckedChange = {
+                    directLoc = it
+                    com.ghostrun.app.data.SettingsStore(context).directLocationInjection = it
+                },
+            )
+            M3eSwitchRow(
+                title = "外部广播控制",
+                subtitle = "允许通过 ADB / Tasker 广播启停模拟（默认关闭）",
+                checked = extCtrl,
+                onCheckedChange = {
+                    extCtrl = it
+                    com.ghostrun.app.data.SettingsStore(context).externalControlEnabled = it
+                },
+            )
+        }
+        Text(
+            text = "Xposed 直注需要先在 LSPosed 里启用 GhostRun 模块并勾选目标应用；" +
+                "外部广播控制面向 ADB / Tasker 自动化，默认关闭。",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = LocalTextStyle.current.merge(M3eType.captionLoose),
+            modifier = Modifier.padding(horizontal = M3eSpace.d8, vertical = M3eSpace.d10),
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 分类 18：性能与悬浮球
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun M3ePerformanceSection() {
+    val context = LocalContext.current
+    var lowPerformance by remember { mutableStateOf(PerformanceMode.enabled) }
+    var floatingBall by remember { mutableStateOf(com.ghostrun.app.data.SettingsStore(context).floatingBall) }
+    val overlayGranted = Settings.canDrawOverlays(context)
+    Column(verticalArrangement = Arrangement.spacedBy(M3eSpace.d10)) {
+        M3eCard {
+            M3eSwitchRow(
+                title = "低性能模式",
+                subtitle = "实时毛玻璃、地图 30Hz、纯色面板；老机与长距离更省电，不影响模拟精度",
+                checked = lowPerformance,
+                onCheckedChange = {
+                    lowPerformance = it
+                    PerformanceMode.set(context, it)
+                },
+            )
+            M3eSwitchRow(
+                title = "悬浮控制球",
+                subtitle = if (overlayGranted) {
+                    "模拟时停在其他 App 上也能暂停/停止；拖动可换位置，长按停止"
+                } else {
+                    "需要「显示在其他应用上层」权限；打开开关后会跳到系统授权页"
+                },
+                checked = floatingBall,
+                onCheckedChange = { value ->
+                    floatingBall = value
+                    com.ghostrun.app.data.SettingsStore(context).floatingBall = value
+                    if (value && !overlayGranted) {
+                        com.ghostrun.app.service.FloatingBallService.requestOverlayPermission(context)
+                    } else {
+                        com.ghostrun.app.service.FloatingBallService.refresh(context)
+                    }
+                },
+            )
+        }
+        Text(
+            text = "低性能模式只影响界面渲染与地图刷新率，不影响模拟精度；" +
+                "悬浮球需要「显示在其他应用上层」权限。",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = LocalTextStyle.current.merge(M3eType.captionLoose),
+            modifier = Modifier.padding(horizontal = M3eSpace.d8, vertical = M3eSpace.d10),
         )
     }
 }
@@ -1662,4 +1962,3 @@ private fun M3ePickerRow(
 
 private fun m3eFmt(value: Double, decimals: Int, suffix: String): String =
     String.format(Locale.US, "%.${decimals}f%s", value, suffix)
-

@@ -118,7 +118,11 @@ interface MainUiActions {
     fun onTrackPointAdd(point: GeoPoint)
     fun onTrackClear()
     fun onTrackToggleLoop(loop: Boolean)
-    fun onTrackLoadSample(center: GeoPoint)
+
+    /**
+     * 载入示例跑道。[laps] = 1 → 标准 400m 单圈；2 → 标准 800m（同场地跑两圈）。
+     */
+    fun onTrackLoadSample(center: GeoPoint, laps: Int)
     fun onTrackReplace(track: Track)
     fun onTrackPointDelete(index: Int)
     fun onSelectTrack(id: String)

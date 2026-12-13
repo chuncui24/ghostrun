@@ -152,15 +152,32 @@ class GhostRunModule : XposedModule() {
         // 阶段 1 隐蔽性补漏：锁定定位源（WiFi 扫描 / 基站 / BLE / 原始 GNSS）+ 抹除 Mock 痕迹。
         try {
             StealthHooks.install { method, hookId, hooker ->
-                hook(method).setId(hookId).intercept(hooker)
+                try {
+                    hook(method).setId(hookId).intercept(hooker)
+                } catch (t: Throwable) {
+                    // 记录缺失入口，安装结束后由 HookReport 汇总成一行日志。
+                    HookReport.recordFailure(hookId)
+                    throw t
+                }
             }
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to install stealth hooks", t)
+        }
+        try {
+            LocationInjectionHook.install { method, hookId, hooker ->
+                hook(method).setId(hookId).intercept(hooker)
+            }
+            VendorSdkHooks.install { method, hookId, hooker ->
+                hook(method).setId(hookId).intercept(hooker)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to install direct location / vendor SDK hooks", t)
         }
         // 加固壳延迟补装：真实 DEX / 地图 SDK 在 attachBaseContext 之后才解壳，
         // 1.5s / 5s / 15s / 45s 各重装一次（hook id 稳定，框架原子替换，不会叠加）。
         // LateArmHooks 内部有 armed 标志，重装回调再次进入本方法不会递归排任务。
         LateArmHooks.arm { installAllHooks() }
+        HookReport.logSummary(TAG)
     }
 
     /** 稳定 hook id：方法名 + 参数类型。新代以同 id 注册时由框架原子替换旧 hook。 */
@@ -491,7 +508,9 @@ internal class GhostRunSensorProxy(
                         // TYPE_ORIENTATION 传感器事件的 azimuth 本身就是角度（0..360），
                         // 与 SensorHub.currentBearing 同量纲，不需要再转弧度
                         // （只有 SensorManager.getOrientation 出口才是弧度，见 CompassHook）。
-                        event.values[0] = SensorHub.currentBearing
+                        val bearing = SensorHub.currentBearing
+                        // 异常值兜底：偶发 NaN/Infinity 不能写进事件，否则目标 App 的罗盘会直接崩。
+                        if (bearing.isFinite()) event.values[0] = bearing
                     }
                 }
                 Sensor.TYPE_MAGNETIC_FIELD -> rewriteMagneticField(event)
@@ -509,12 +528,16 @@ internal class GhostRunSensorProxy(
     private fun rewriteRotationVector(event: SensorEvent) {
         val v = event.values
         if (v.size < 3 || !SensorHub.isCompassActive) return
+        // 异常值兜底：硬件偶发 NaN/Infinity 时不参与旋转，避免把 NaN 传给目标 App。
+        if (!v[0].isFinite() || !v[1].isFinite() || !v[2].isFinite()) return
+        val bearing = SensorHub.currentBearing
+        if (!bearing.isFinite()) return
         val x = v[0]
         val y = v[1]
         val z = v[2]
         val w = if (v.size >= 4) v[3] else CompassMath.scalarFromTruncated(x, y, z)
         val rotated = CompassMath.rotateRotationVector(
-            x, y, z, w, SensorHub.currentBearing.toDouble(),
+            x, y, z, w, bearing.toDouble(),
         ) ?: return
         if (v.size >= 4) {
             v[0] = rotated[0]
@@ -537,8 +560,11 @@ internal class GhostRunSensorProxy(
     private fun rewriteMagneticField(event: SensorEvent) {
         val v = event.values
         if (v.size < 2 || !SensorHub.isCompassActive) return
+        if (!v[0].isFinite() || !v[1].isFinite()) return
+        val bearing = SensorHub.currentBearing
+        if (!bearing.isFinite()) return
         val rotated = CompassMath.rotateMagneticField(
-            v[0], v[1], SensorHub.currentBearing.toDouble(),
+            v[0], v[1], bearing.toDouble(),
         )
         v[0] = rotated[0]
         v[1] = rotated[1]

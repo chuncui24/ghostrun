@@ -71,7 +71,7 @@ internal fun MiuixAmapKeyDialog(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             MiuixText(
-                text = "在高德控制台创建「Web 端（JS API）」应用，填入 Key 和安全密钥。",
+                text = "在高德控制台创建「Web 端（JS API）」应用，填入 Key 和安全密钥。保存后会自动做一次地理编码校验，并给出错误码对应的排查建议。",
                 color = MiuixTheme.colorScheme.onSurfaceSecondary,
                 fontSize = MiuixTheme.textStyles.body2.fontSize,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
@@ -93,7 +93,7 @@ internal fun MiuixAmapKeyDialog(
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
             )
             MiuixDialogActions(
-                confirmText = "保存",
+                confirmText = "保存并测试",
                 confirmEnabled = keyState.text.isNotBlank() && securityState.text.isNotBlank(),
                 onDismiss = onDismiss,
                 onConfirm = { onSave(keyState.text.toString().trim(), securityState.text.toString().trim()) },
@@ -116,13 +116,13 @@ internal fun CouiAmapKeyDialog(
     CouiContentDialog(
         visible = show,
         title = "高德 Web Key",
-        confirmLabel = "保存",
+        confirmLabel = "保存并测试",
         confirmEnabled = key.isNotBlank() && securityCode.isNotBlank(),
         onConfirm = { onSave(key.trim(), securityCode.trim()) },
         onDismiss = onDismiss,
     ) {
         CouiText(
-            text = "在高德控制台创建「Web 端（JS API）」应用，填入 Key 和安全密钥。",
+            text = "在高德控制台创建「Web 端（JS API）」应用，填入 Key 和安全密钥。保存后会自动做一次地理编码校验，并给出错误码对应的排查建议。",
             kind = CouiTextKind.ItemSummary,
             color = CouiTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
@@ -162,7 +162,8 @@ internal fun M3eAmapKeyDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "在高德控制台创建「Web 端（JS API）」应用，填入 Key 和安全密钥。",
+                    "在高德控制台创建「Web 端（JS API）」应用，填入 Key 和安全密钥。" +
+                        "保存后会自动做一次地理编码校验，并给出错误码对应的排查建议。",
                     style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                 )
                 OutlinedTextField(
@@ -185,7 +186,7 @@ internal fun M3eAmapKeyDialog(
             TextButton(
                 enabled = key.isNotBlank() && securityCode.isNotBlank(),
                 onClick = { onSave(key.trim(), securityCode.trim()) },
-            ) { Text("保存") }
+            ) { Text("保存并测试") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }

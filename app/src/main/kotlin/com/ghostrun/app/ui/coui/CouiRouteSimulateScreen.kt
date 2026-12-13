@@ -1,6 +1,7 @@
 package com.ghostrun.app.ui.coui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.ui.map.TrackMapView
 import com.ghostrun.app.ui.scope.rememberScopeProcessActions
@@ -79,9 +82,13 @@ internal fun CouiRouteSimulateScreen(
     onRequestMockPermission: () -> Unit,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    var exactParam by remember { mutableStateOf<CouiSimParam?>(null) }
     var followLocation by remember { mutableStateOf(true) }
     var precheckReport by remember { mutableStateOf<SimulationPrecheckReport?>(null) }
     var precheckVisible by remember { mutableStateOf(false) }
+    // 底部参数面板实测高度：地图提示条贴它上方，模拟页面板更高也不会被盖住。
+    var mapPanelHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
     val tabs = listOf("速度", "步频", "步幅", "联动")
     val scopeActions = rememberScopeProcessActions()
 
@@ -106,6 +113,7 @@ internal fun CouiRouteSimulateScreen(
             satelliteMap = satelliteMap,
             followTarget = if (followLocation) currentLocation else null,
             onUserInteract = { followLocation = false },
+            bottomPanelHeight = mapPanelHeight,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -146,6 +154,7 @@ internal fun CouiRouteSimulateScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .onSizeChanged { mapPanelHeight = with(density) { it.height.toDp() } }
                 .padding(12.dp),
         ) {
             Row(
@@ -188,20 +197,102 @@ internal fun CouiRouteSimulateScreen(
                 onSelected = { selectedTab = it },
             )
 
+            exactParam?.let { param ->
+                val title = when (param) {
+                    CouiSimParam.SPEED -> "速度"
+                    CouiSimParam.CADENCE -> "步频"
+                    CouiSimParam.STRIDE -> "步幅"
+                }
+                val placeholder = when (param) {
+                    CouiSimParam.SPEED -> "m/s（0.5–12）"
+                    CouiSimParam.CADENCE -> "步/分（60–200）"
+                    CouiSimParam.STRIDE -> "米（0.5–1.5）"
+                }
+                val initial = when (param) {
+                    CouiSimParam.SPEED -> String.format(Locale.US, "%.2f", config.targetSpeedMps)
+                    CouiSimParam.CADENCE -> String.format(Locale.US, "%.0f", config.baseCadenceSpm)
+                    CouiSimParam.STRIDE -> String.format(Locale.US, "%.2f", config.strideMeters)
+                }
+                CouiInputDialog(
+                    visible = true,
+                    title = "精确输入$title",
+                    placeholder = placeholder,
+                    initialValue = initial,
+                    confirmLabel = "应用",
+                    confirmEnabled = { it.trim().toDoubleOrNull() != null },
+                    onConfirm = { text ->
+                        val v = text.trim().toDoubleOrNull()
+                        if (v != null) {
+                            when (param) {
+                                CouiSimParam.SPEED -> if (v in 0.5..12.0) {
+                                    onConfigChange(
+                                        config.copy(
+                                            pacingMode = PacingMode.SPEED,
+                                            targetSpeedMps = v,
+                                            baseCadenceSpm = config.cadenceForSpeed(v),
+                                        ),
+                                    )
+                                }
+                                CouiSimParam.CADENCE -> if (v in 60.0..200.0) {
+                                    onConfigChange(
+                                        config.copy(
+                                            pacingMode = PacingMode.CADENCE,
+                                            baseCadenceSpm = v,
+                                            targetSpeedMps = config.speedForCadence(v),
+                                        ),
+                                    )
+                                }
+                                CouiSimParam.STRIDE -> if (v in 0.5..1.5) {
+                                    onConfigChange(
+                                        config.copy(
+                                            strideMeters = v,
+                                            targetSpeedMps = config.baseCadenceSpm / 60.0 * v,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                        exactParam = null
+                    },
+                    onDismiss = { exactParam = null },
+                )
+            }
+
             when (selectedTab) {
-                0 -> CouiParamSlider(
-                    title = "速度",
-                    valueText = String.format(Locale.US, "%.2f m/s", config.targetSpeedMps),
-                    fraction = config.sliderFromSpeed(config.targetSpeedMps),
-                ) { fraction ->
-                    val newSpeed = config.speedFromSlider(fraction)
-                    onConfigChange(
-                        config.copy(
-                            pacingMode = PacingMode.SPEED,
-                            targetSpeedMps = newSpeed,
-                            baseCadenceSpm = config.cadenceForSpeed(newSpeed),
-                        ),
-                    )
+                0 -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CouiSpeedPresets { speed ->
+                        onConfigChange(
+                            config.copy(
+                                pacingMode = PacingMode.SPEED,
+                                targetSpeedMps = speed,
+                                baseCadenceSpm = config.cadenceForSpeed(speed),
+                            ),
+                        )
+                    }
+                    CouiParamSlider(
+                        title = "速度",
+                        valueText = String.format(Locale.US, "%.2f m/s", config.targetSpeedMps),
+                        fraction = config.sliderFromSpeed(config.targetSpeedMps),
+                        onValueClick = { exactParam = CouiSimParam.SPEED },
+                        onReset = {
+                            onConfigChange(
+                                config.copy(
+                                    pacingMode = PacingMode.SPEED,
+                                    targetSpeedMps = COUI_DEFAULT_SPEED_MPS,
+                                    baseCadenceSpm = config.cadenceForSpeed(COUI_DEFAULT_SPEED_MPS),
+                                ),
+                            )
+                        },
+                    ) { fraction ->
+                        val newSpeed = config.speedFromSlider(fraction)
+                        onConfigChange(
+                            config.copy(
+                                pacingMode = PacingMode.SPEED,
+                                targetSpeedMps = newSpeed,
+                                baseCadenceSpm = config.cadenceForSpeed(newSpeed),
+                            ),
+                        )
+                    }
                 }
 
                 1 -> CouiParamSlider(
@@ -210,6 +301,16 @@ internal fun CouiRouteSimulateScreen(
                     // 与设置页同一套取值范围（60~200）：原来这里写死 120~200，
                     // 设置页存下来的低步频在模拟页会被钳成 0 且一拖就跳到 120 以上。
                     fraction = SettingsMath.cadenceFraction(config.baseCadenceSpm),
+                    onValueClick = { exactParam = CouiSimParam.CADENCE },
+                    onReset = {
+                        onConfigChange(
+                            config.copy(
+                                pacingMode = PacingMode.CADENCE,
+                                baseCadenceSpm = COUI_DEFAULT_CADENCE_SPM,
+                                targetSpeedMps = config.speedForCadence(COUI_DEFAULT_CADENCE_SPM),
+                            ),
+                        )
+                    },
                 ) { fraction ->
                     val newCadence = SettingsMath.cadenceFromFraction(fraction)
                     onConfigChange(
@@ -225,6 +326,15 @@ internal fun CouiRouteSimulateScreen(
                     title = "步幅",
                     valueText = String.format(Locale.US, "%.2f m", config.strideMeters),
                     fraction = ((config.strideMeters - 0.5) / 1.0).coerceIn(0.0, 1.0),
+                    onValueClick = { exactParam = CouiSimParam.STRIDE },
+                    onReset = {
+                        onConfigChange(
+                            config.copy(
+                                strideMeters = COUI_DEFAULT_STRIDE_M,
+                                targetSpeedMps = config.baseCadenceSpm / 60.0 * COUI_DEFAULT_STRIDE_M,
+                            ),
+                        )
+                    },
                 ) { fraction ->
                     val newStride = 0.5 + 1.0 * fraction
                     onConfigChange(
@@ -380,6 +490,8 @@ private fun CouiParamSlider(
     title: String,
     valueText: String,
     fraction: Double,
+    onValueClick: (() -> Unit)? = null,
+    onReset: (() -> Unit)? = null,
     onFractionChange: (Double) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -392,11 +504,27 @@ private fun CouiParamSlider(
                 text = title,
                 kind = CouiTextKind.ItemTitle,
                 color = CouiTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
             )
+            if (onReset != null) {
+                CouiText(
+                    text = "恢复默认",
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clickable(onClick = onReset)
+                        .padding(horizontal = 6.dp),
+                )
+            }
             CouiText(
                 text = valueText,
                 kind = CouiTextKind.ItemValue,
                 color = CouiTheme.colorScheme.accent,
+                modifier = if (onValueClick != null) {
+                    Modifier.clickable(onClick = onValueClick)
+                } else {
+                    Modifier
+                },
             )
         }
         Slider(
@@ -406,6 +534,33 @@ private fun CouiParamSlider(
         )
     }
 }
+
+/** 速度页的常用配速胶囊。 */
+@Composable
+private fun CouiSpeedPresets(onPick: (Double) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        listOf(
+            "慢走" to 1.2,
+            "轻松跑 6'00\"" to 2.78,
+            "体测 4'30\"" to 3.70,
+        ).forEach { (label, speed) ->
+            CouiSecondaryButton(
+                text = label,
+                onClick = { onPick(speed) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+private enum class CouiSimParam { SPEED, CADENCE, STRIDE }
+
+private const val COUI_DEFAULT_SPEED_MPS = 2.8
+private const val COUI_DEFAULT_CADENCE_SPM = 172.0
+private const val COUI_DEFAULT_STRIDE_M = 0.85
 
 /** COUI 速度曲线：细线 + 强调色渐变面积，不做 Material 的大圆点。 */
 @Composable

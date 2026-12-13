@@ -99,7 +99,7 @@ internal fun MiuixAboutScreen(
     val uriHandler = LocalUriHandler.current
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
-    val glassSupported = isRuntimeShaderSupported()
+    val glassSupported = glassEffectsEnabled()
     val surface = MiuixTheme.colorScheme.surface
     val backdrop = if (glassSupported) {
         rememberLayerBackdrop(backgroundColor = surface)

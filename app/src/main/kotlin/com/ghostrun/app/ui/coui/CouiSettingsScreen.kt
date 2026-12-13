@@ -65,12 +65,15 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import com.ghostrun.app.ui.PerformanceMode
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.R
 import com.ghostrun.app.data.AppThemeMode
@@ -78,6 +81,8 @@ import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
+import com.ghostrun.app.home.ColorOsSettings
+import com.ghostrun.app.service.LiveUpdate
 import com.ghostrun.app.ui.scope.ScopePresets
 import com.ghostrun.app.ui.scope.rememberScopeEditorState
 import com.ghostrun.app.ui.scope.scopePackageError
@@ -135,6 +140,8 @@ internal const val COUI_SETTINGS_STAGE_NOTIFICATION = 9
 internal const val COUI_SETTINGS_STAGE_AMAP = 10
 internal const val COUI_SETTINGS_STAGE_BACKUP = 11
 internal const val COUI_SETTINGS_STAGE_PAIRING = 16
+internal const val COUI_SETTINGS_STAGE_INJECTION = 17
+internal const val COUI_SETTINGS_STAGE_PERFORMANCE = 18
 
 /**
  * 关于页的四份法律文档（12–15），顺序与 [com.ghostrun.app.ui.common.GhostRunLegal.documents] 一致。
@@ -167,8 +174,8 @@ internal fun CouiSettingsScreen(
             CouiGnssSection(state, actions)
         }
 
-        COUI_SETTINGS_STAGE_WIFI -> CouiSettingsSubPage("反检测（WiFi）", onBack = { onStageChange(0) }) {
-            CouiWifiSection(state, actions)
+        COUI_SETTINGS_STAGE_WIFI -> CouiSettingsSubPage("反检测", onBack = { onStageChange(0) }) {
+            CouiAntiDetectionSection(state, actions)
         }
 
         COUI_SETTINGS_STAGE_APPEARANCE -> CouiSettingsSubPage("外观", onBack = { onStageChange(0) }) {
@@ -187,8 +194,16 @@ internal fun CouiSettingsScreen(
             CouiScopeSection()
         }
 
-        COUI_SETTINGS_STAGE_STEALTH -> CouiSettingsSubPage("隐身", onBack = { onStageChange(0) }) {
+        COUI_SETTINGS_STAGE_STEALTH -> CouiSettingsSubPage("应用隐身", onBack = { onStageChange(0) }) {
             CouiStealthSection(state, actions)
+        }
+
+        COUI_SETTINGS_STAGE_INJECTION -> CouiSettingsSubPage("注入与自动化", onBack = { onStageChange(0) }) {
+            CouiInjectionSection()
+        }
+
+        COUI_SETTINGS_STAGE_PERFORMANCE -> CouiSettingsSubPage("性能与悬浮球", onBack = { onStageChange(0) }) {
+            CouiPerformanceSection()
         }
 
         COUI_SETTINGS_STAGE_NOTIFICATION -> CouiSettingsSubPage("通知", onBack = { onStageChange(0) }) {
@@ -240,7 +255,7 @@ private fun CouiSettingsHome(
                 .couiVerticalScroll(scrollState)
                 .padding(bottom = 112.dp),
         ) {
-            Group {
+            Group(title = "模拟") {
                 CouiCategoryRow("配速", "安全限速、默认配速模式、步频步幅与圈数", Icons.Filled.Speed) {
                     onStageChange(COUI_SETTINGS_STAGE_PACING)
                 }
@@ -252,49 +267,53 @@ private fun CouiSettingsHome(
                 CouiCategoryRow("定位信号拟真", "模拟卫星信号与轨迹轻微偏移，更接近真实户外跑步", Icons.Filled.GpsFixed) {
                     onStageChange(COUI_SETTINGS_STAGE_GNSS)
                 }
-                Divider()
-                CouiCategoryRow("地图与高德 Key", "Web JS API Key、安全密钥与域名白名单说明", Icons.Filled.Map) {
-                    onStageChange(COUI_SETTINGS_STAGE_AMAP)
-                }
-                Divider()
-                CouiCategoryRow("反检测（WiFi）", "模拟运行时的 WiFi 处理策略", Icons.Filled.Wifi) {
+            }
+
+            Group(title = "隐蔽性") {
+                CouiCategoryRow("反检测", "WiFi 处理策略、Wi-Fi / 基站环境伪装与出口 IP 检查", Icons.Filled.Wifi) {
                     onStageChange(COUI_SETTINGS_STAGE_WIFI)
                 }
                 Divider()
-                CouiCategoryRow("通知", "实况通知 / 小米超级岛二选一", Icons.Filled.Notifications) {
-                    onStageChange(COUI_SETTINGS_STAGE_NOTIFICATION)
-                }
-                Divider()
-                CouiCategoryRow("隐身", "最近任务（多任务界面）不显示本应用", Icons.Filled.VisibilityOff) {
+                CouiCategoryRow("应用隐身", "最近任务不显示、桌面图标伪装", Icons.Filled.VisibilityOff) {
                     onStageChange(COUI_SETTINGS_STAGE_STEALTH)
                 }
                 Divider()
+                CouiCategoryRow("注入与自动化", "Xposed 直注定位、ADB / Tasker 外部广播控制", Icons.Filled.Extension) {
+                    onStageChange(COUI_SETTINGS_STAGE_INJECTION)
+                }
+                Divider()
+                CouiCategoryRow("性能与悬浮球", "低性能模式、悬浮控制球", Icons.Filled.Speed) {
+                    onStageChange(COUI_SETTINGS_STAGE_PERFORMANCE)
+                }
+            }
+
+            Group(title = "应用与数据") {
                 CouiCategoryRow("目标应用管理", "选择要对哪些运动 App 生效及查看生效状态", Icons.Filled.Layers) {
                     onStageChange(COUI_SETTINGS_STAGE_SCOPE)
+                }
+                Divider()
+                CouiCategoryRow("通知", "实况通知 / ColorOS 流体云 / 小米超级岛", Icons.Filled.Notifications) {
+                    onStageChange(COUI_SETTINGS_STAGE_NOTIFICATION)
                 }
                 Divider()
                 CouiCategoryRow("外观", "界面风格、主题明暗配色", Icons.Filled.Palette) {
                     onStageChange(COUI_SETTINGS_STAGE_APPEARANCE)
                 }
                 Divider()
+                CouiCategoryRow("地图与高德 Key", "Web JS API Key、安全密钥与域名白名单说明", Icons.Filled.Map) {
+                    onStageChange(COUI_SETTINGS_STAGE_AMAP)
+                }
+                Divider()
+                CouiCategoryRow("与电脑连接", "配对电脑端的路线编辑器，为路线同步做准备", Icons.Filled.Devices) {
+                    onStageChange(COUI_SETTINGS_STAGE_PAIRING)
+                }
+                Divider()
                 CouiCategoryRow("备份与恢复", "导出设置与路线库，或从备份文件恢复", Icons.Filled.Backup) {
                     onStageChange(COUI_SETTINGS_STAGE_BACKUP)
                 }
-                Divider()
-                CouiCategoryRow("关于", "应用名称、版本信息与相关入口", Icons.Filled.Settings) {
-                    onStageChange(COUI_SETTINGS_STAGE_ABOUT)
-                }
             }
 
-            Group(title = "引导") {
-                Item(
-                    icon = { CouiIcon(Icons.Filled.Devices) },
-                    onClick = { onStageChange(COUI_SETTINGS_STAGE_PAIRING) },
-                    title = { CouiText(text = "与电脑连接", kind = CouiTextKind.ItemTitle) },
-                    summary = { CouiText(text = "配对电脑端的路线编辑器，为路线同步做准备", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
-                    trailing = { CouiChevron() },
-                )
-                Divider()
+            Group(title = "其他") {
                 Item(
                     icon = { CouiIcon(Icons.Filled.RocketLaunch) },
                     onClick = actions.onOpenOobe,
@@ -302,6 +321,10 @@ private fun CouiSettingsHome(
                     summary = { CouiText(text = "重新查看权限、作用域与定位残留说明", kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
                     trailing = { CouiChevron() },
                 )
+                Divider()
+                CouiCategoryRow("关于", "应用名称、版本信息与相关入口", Icons.Filled.Settings) {
+                    onStageChange(COUI_SETTINGS_STAGE_ABOUT)
+                }
             }
 
             CouiSettingsFooterNote()
@@ -827,9 +850,39 @@ private fun CouiWifiSection(state: SettingsState, actions: SettingsActions) {
 
 @Composable
 private fun CouiNotificationSection(state: SettingsState, actions: SettingsActions) {
+    val context = LocalContext.current
+    val isColorOs = remember { ColorOsSettings.isColorOs() }
+    var liveStatus by remember { mutableStateOf(LiveUpdate.status(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        liveStatus = LiveUpdate.status(context)
+    }
+    val statusText = when (liveStatus) {
+        LiveUpdate.Status.GRANTED -> "已开启"
+        LiveUpdate.Status.DENIED -> "去开启"
+        LiveUpdate.Status.UNSUPPORTED -> "需 Android 16+"
+    }
+    val statusColor = when (liveStatus) {
+        LiveUpdate.Status.GRANTED -> CouiStatus.success
+        LiveUpdate.Status.DENIED -> CouiStatus.warning
+        LiveUpdate.Status.UNSUPPORTED -> CouiTheme.colorScheme.onSurfaceVariant
+    }
+    val statusSummary = when (liveStatus) {
+        LiveUpdate.Status.GRANTED -> if (isColorOs) {
+            "系统已允许：模拟与录制时将自动以流体云胶囊与卡片展示"
+        } else {
+            "系统已允许：模拟与录制时将展示原生实况通知"
+        }
+        LiveUpdate.Status.DENIED -> if (isColorOs) {
+            "请在系统通知设置中允许「流体云 / 实时活动」，否则仅显示普通通知"
+        } else {
+            "请在系统通知设置中允许「实时更新 / 实况通知」，否则仅显示普通通知"
+        }
+        LiveUpdate.Status.UNSUPPORTED -> "当前系统低于 Android 16（API 36），暂不支持原生实况与 ColorOS 16+ 开放流体云"
+    }
+
     Group(
-        footer = "「实况通知」由系统绘制；「小米超级岛」走焦点通知模板，可显示步频 / 步幅 / 速度 / 里程。" +
-            "系统不支持时都退回普通常驻通知。",
+        footer = "「实况通知」走 Android 16 原生 Live Updates 通道，ColorOS 16+ 会自动渲染为流体云胶囊与卡片；" +
+            "「小米超级岛」走焦点通知模板，可显示步频 / 步幅 / 速度 / 里程。系统不支持或未授权时均自动退回普通常驻通知。",
     ) {
         CouiPickerRow(
             title = "通知样式",
@@ -838,13 +891,45 @@ private fun CouiNotificationSection(state: SettingsState, actions: SettingsActio
                 NotificationStyle.HYPER_ISLAND -> "小米超级岛"
             },
             options = listOf(
-                "实况通知" to "系统原生进度卡片（HyperOS 4 实况通知）",
+                "实况通知" to "Android 16+ 原生实况卡片（适配 ColorOS 16+ 流体云 / 系统胶囊）",
                 "小米超级岛" to "HyperOS 3 焦点通知模板（指标更全）",
             ),
             onSelect = { idx ->
                 actions.onNotificationStyleChange(
                     if (idx == 0) NotificationStyle.LIVE_UPDATE else NotificationStyle.HYPER_ISLAND,
                 )
+            },
+        )
+        Divider()
+        Item(
+            onClick = if (liveStatus != LiveUpdate.Status.UNSUPPORTED) {
+                { LiveUpdate.openSettings(context) }
+            } else {
+                null
+            },
+            title = {
+                CouiText(
+                    text = if (isColorOs) "流体云 / 实况通知权限" else "实况通知权限",
+                    kind = CouiTextKind.ItemTitle,
+                )
+            },
+            summary = {
+                CouiText(
+                    text = statusSummary,
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            trailing = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    CouiItemValue(text = statusText, color = statusColor)
+                    if (liveStatus != LiveUpdate.Status.UNSUPPORTED) {
+                        CouiChevron()
+                    }
+                }
             },
         )
     }
@@ -854,12 +939,166 @@ private fun CouiNotificationSection(state: SettingsState, actions: SettingsActio
 
 @Composable
 private fun CouiStealthSection(state: SettingsState, actions: SettingsActions) {
+    val context = LocalContext.current
+    var iconStyle by remember {
+        mutableStateOf(
+            com.ghostrun.app.util.AppIconStyle.fromKey(
+                com.ghostrun.app.data.SettingsStore(context).appIconStyle,
+            ),
+        )
+    }
     Group(footer = "只隐藏「最近任务」里的卡片：通知栏、模拟定位与计步都不受影响；部分 ROM 的缓存需 1~2 秒才刷新。") {
         CouiSwitchRow(
             title = "最近任务不显示",
             summary = "多任务/最近应用里看不到本应用；需要时从桌面图标重新打开",
             checked = state.hideInRecents,
             onCheckedChange = actions.onHideInRecentsChange,
+        )
+        CouiPickerRow(
+            title = "应用图标伪装",
+            selectedLabel = iconStyle.label,
+            options = com.ghostrun.app.util.AppIconStyle.entries.map { it.label to "切换后桌面入口立即变为「${it.label}」" },
+            summary = "把桌面图标换成计算器或便签，减少被翻手机时被发现的概率",
+            onSelect = { idx ->
+                val next = com.ghostrun.app.util.AppIconStyle.entries[idx]
+                iconStyle = next
+                com.ghostrun.app.util.AppIconSwitcher.apply(context, next)
+            },
+        )
+    }
+}
+
+// ---------------------------------------------------------------- 反检测
+
+@Composable
+private fun CouiAntiDetectionSection(state: SettingsState, actions: SettingsActions) {
+    val context = LocalContext.current
+    var envMode by remember { mutableStateOf(com.ghostrun.app.data.SettingsStore(context).envSpoofMode) }
+    var envCaptureNote by remember { mutableStateOf("采集当前周边 Wi-Fi 与基站，供回放模式使用") }
+    var ipNote by remember { mutableStateOf("点击手动检查当前公网 IP 所在城市") }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        CouiWifiSection(state, actions)
+        Group(footer = "环境伪装由 Xposed 在目标进程内生效：清空致盲让扫描结果为空，快照回放把采集到的周边 Wi-Fi / 基站原样喂给目标 App；出口 IP 只做一致性检查，不改变网络出口。") {
+            CouiPickerRow(
+                title = "Wi-Fi / 基站环境伪装",
+                selectedLabel = when (envMode) {
+                    com.ghostrun.app.data.EnvSpoofMode.OFF -> "关闭"
+                    com.ghostrun.app.data.EnvSpoofMode.BLIND -> "清空致盲"
+                    com.ghostrun.app.data.EnvSpoofMode.PLAYBACK -> "真实快照回放"
+                },
+                options = listOf(
+                    "关闭" to "透传真实扫描结果",
+                    "清空致盲" to "让目标 App 看不到任何周边 Wi-Fi / 基站",
+                    "真实快照回放" to "把采集到的真实环境原样喂给目标 App",
+                ),
+                onSelect = { idx ->
+                    val next = when (idx) {
+                        0 -> com.ghostrun.app.data.EnvSpoofMode.OFF
+                        1 -> com.ghostrun.app.data.EnvSpoofMode.BLIND
+                        else -> com.ghostrun.app.data.EnvSpoofMode.PLAYBACK
+                    }
+                    envMode = next
+                    com.ghostrun.app.data.SettingsStore(context).envSpoofMode = next
+                },
+            )
+            Item(
+                icon = { CouiIcon(Icons.Filled.Refresh) },
+                onClick = {
+                    val snap = com.ghostrun.app.data.EnvSnapshotStore.captureCurrentEnvironment(context)
+                    envCaptureNote = if (snap == null) {
+                        "采集失败：请先授予定位权限"
+                    } else {
+                        "已采集 Wi-Fi ${snap.wifis.size} 个、基站 ${snap.cells.size} 个"
+                    }
+                },
+                title = { CouiText(text = "一键采集当前环境", kind = CouiTextKind.ItemTitle) },
+                summary = { CouiText(text = envCaptureNote, kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
+                trailing = { CouiChevron() },
+            )
+            Item(
+                icon = { CouiIcon(Icons.Filled.Wifi) },
+                onClick = {
+                    ipNote = "正在查询公网 IP…"
+                    com.ghostrun.app.data.ExitIpChecker.check(null) { res, err ->
+                        ipNote = if (res != null) {
+                            "${res.ip} · ${res.city}" + (res.warning?.let { "（$it）" } ?: "")
+                        } else {
+                            err ?: "查询失败"
+                        }
+                    }
+                },
+                title = { CouiText(text = "出口 IP 一致性检查", kind = CouiTextKind.ItemTitle) },
+                summary = { CouiText(text = ipNote, kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
+                trailing = { CouiChevron() },
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 注入与自动化
+
+@Composable
+private fun CouiInjectionSection() {
+    val context = LocalContext.current
+    var directLoc by remember { mutableStateOf(com.ghostrun.app.data.SettingsStore(context).directLocationInjection) }
+    var extCtrl by remember { mutableStateOf(com.ghostrun.app.data.SettingsStore(context).externalControlEnabled) }
+    Group(footer = "Xposed 直注需要先在 LSPosed 里启用 GhostRun 模块并勾选目标应用；外部广播控制面向 ADB / Tasker 自动化，默认关闭。") {
+        CouiSwitchRow(
+            title = "Xposed 直注定位",
+            summary = "目标进程内直接接管定位与国内地图 SDK，降低对模拟位置权限的依赖",
+            checked = directLoc,
+            onCheckedChange = {
+                directLoc = it
+                com.ghostrun.app.data.SettingsStore(context).directLocationInjection = it
+            },
+        )
+        CouiSwitchRow(
+            title = "外部广播控制",
+            summary = "允许通过 ADB / Tasker 广播启停模拟（默认关闭）",
+            checked = extCtrl,
+            onCheckedChange = {
+                extCtrl = it
+                com.ghostrun.app.data.SettingsStore(context).externalControlEnabled = it
+            },
+        )
+    }
+}
+
+// ---------------------------------------------------------------- 性能与悬浮球
+
+@Composable
+private fun CouiPerformanceSection() {
+    val context = LocalContext.current
+    var lowPerformance by remember { mutableStateOf(PerformanceMode.enabled) }
+    var floatingBall by remember { mutableStateOf(com.ghostrun.app.data.SettingsStore(context).floatingBall) }
+    val overlayGranted = Settings.canDrawOverlays(context)
+    Group(footer = "低性能模式只影响界面渲染与地图刷新率，不影响模拟精度；悬浮球需要「显示在其他应用上层」权限。") {
+        CouiSwitchRow(
+            title = "低性能模式",
+            summary = "实时毛玻璃、地图 30Hz、纯色面板；老机与长距离更省电，不影响模拟精度",
+            checked = lowPerformance,
+            onCheckedChange = {
+                lowPerformance = it
+                PerformanceMode.set(context, it)
+            },
+        )
+        CouiSwitchRow(
+            title = "悬浮控制球",
+            summary = if (overlayGranted) {
+                "模拟时停在其他 App 上也能暂停/停止；拖动可换位置，长按停止"
+            } else {
+                "需要「显示在其他应用上层」权限；打开开关后会跳到系统授权页"
+            },
+            checked = floatingBall,
+            onCheckedChange = { value ->
+                floatingBall = value
+                com.ghostrun.app.data.SettingsStore(context).floatingBall = value
+                if (value && !overlayGranted) {
+                    com.ghostrun.app.service.FloatingBallService.requestOverlayPermission(context)
+                } else {
+                    com.ghostrun.app.service.FloatingBallService.refresh(context)
+                }
+            },
         )
     }
 }

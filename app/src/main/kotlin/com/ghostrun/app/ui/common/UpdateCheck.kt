@@ -114,7 +114,15 @@ fun updateCheckCopy(result: UpdateCheckResult): UpdateCheckCopy = when (result) 
 
     is UpdateCheckResult.Failed -> UpdateCheckCopy(
         title = "检查更新失败",
-        message = "未能获取最新版本信息：${result.message}\n请检查网络后重试。",
+        message = buildString {
+            append("所有更新源都没能返回版本信息。")
+            val detail = result.message.trim()
+            if (detail.isNotEmpty()) {
+                append("\n\n")
+                append(if (detail.length > 160) detail.take(160) + "…" else detail)
+            }
+            append("\n\n请检查网络或稍后再试。")
+        },
         confirmLabel = "知道了",
         releaseUrl = null,
     )

@@ -4,13 +4,17 @@ import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 import kotlin.math.PI
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
  * 预设路线生成器（阶段 2，2026-12-13）。
  *
- * 目前只提供「标准 400m 田径场跑道」：国内校园跑/体育打卡最常用的场景，
- * 用户只需要给一个中心点就能一键生成一条精确 400m 的闭环路线，
+ * 提供「标准田径场跑道」的单圈 400m 与双圈 800m 两个预设：国内校园跑/体育打卡最常用的场景，
+ * 用户只需要给一个中心点就能一键生成一条精确 400m / 800m 的闭环路线，
  * 不用再手工在地图上描点。
+ *
+ * 800m 预设沿用同一块标准场地的几何，点序列跑两圈（800m 比赛就是两圈），
+ * 不做「把场地放大到周长 800m」这种现实中不存在的形状。
  *
  * 几何依据（IAAF 标准 400m 场地，第 1 道）：
  * - 两条平行直道各 [STRAIGHT_LENGTH_M] = 84.39 m；
@@ -26,6 +30,9 @@ object TrackPresets {
 
     /** 标准场地第 1 道跑线周长（米）。 */
     const val STANDARD_TRACK_LENGTH_M: Double = 400.0
+
+    /** 双圈预设总长（米）：标准场地跑两圈。 */
+    const val TWO_LAP_TRACK_LENGTH_M: Double = STANDARD_TRACK_LENGTH_M * 2.0
 
     /** 直道长度（米）。 */
     const val STRAIGHT_LENGTH_M: Double = 84.39
@@ -43,7 +50,7 @@ object TrackPresets {
     private const val DEFAULT_STRAIGHT_STEP_M: Double = 20.0
 
     /**
-     * 生成一条标准 400m 田径场跑道（闭环，逆时针）。
+     * 生成一条标准田径场跑道（闭环，逆时针）。
      *
      * 布局（以 [headingDegrees] = 90 即直道东西向为例）：
      * - 两个弯道圆心在中心点东西两侧各 [STRAIGHT_LENGTH_M] / 2 处；
@@ -54,6 +61,8 @@ object TrackPresets {
      * @param headingDegrees 直道朝向（0=正北，90=正东）。默认 90°（东西向直道）。
      * @param arcStepMeters 弯道采样间隔，越小点越密；必须 > 0。
      * @param straightStepMeters 直道采样间隔；必须 > 0。
+     * @param laps 圈数，必须 >= 1。> 1 时点序列连续跑多圈（总长为 400 × laps），
+     *   后一圈去掉与上一圈末点重合的首点，接缝处不会出现 0 距离重复点。
      */
     fun standardTrack(
         center: GeoPoint,
@@ -62,11 +71,78 @@ object TrackPresets {
         arcStepMeters: Double = DEFAULT_ARC_STEP_M,
         straightStepMeters: Double = DEFAULT_STRAIGHT_STEP_M,
         id: String = Track.defaultId(),
+        laps: Int = 1,
+        straightMeters: Double = STRAIGHT_LENGTH_M,
+        radiusMeters: Double = RUN_LINE_RADIUS_M,
     ): Track {
+        require(laps >= 1) { "laps must be >= 1, got $laps" }
+        require(straightMeters > 0.0) { "straightMeters must be > 0, got $straightMeters" }
+        require(radiusMeters > 0.0) { "radiusMeters must be > 0, got $radiusMeters" }
         require(arcStepMeters > 0.0) { "arcStepMeters must be > 0, got $arcStepMeters" }
         require(straightStepMeters > 0.0) { "straightStepMeters must be > 0, got $straightStepMeters" }
 
-        val half = STRAIGHT_LENGTH_M / 2.0
+        val lap = lapPoints(
+            center = center,
+            headingDegrees = headingDegrees,
+            arcStepMeters = arcStepMeters,
+            straightStepMeters = straightStepMeters,
+            straightMeters = straightMeters,
+            radiusMeters = radiusMeters,
+        )
+        // 单圈直接用；多圈的每一圈都从第二点开始接上一圈（首点已由上一圈末点表示）。
+        val points = if (laps == 1) {
+            lap
+        } else {
+            ArrayList<TrackPoint>(lap.size * laps - (laps - 1)).apply {
+                addAll(lap)
+                repeat(laps - 1) { addAll(lap.subList(1, lap.size)) }
+            }
+        }
+
+        val track = Track(
+            id = id,
+            name = name,
+            points = points,
+            loop = true,
+            createdAt = System.currentTimeMillis(),
+        )
+        require(track.isUsable()) { "generated track is not usable (points=${points.size})" }
+        return track
+    }
+
+    /**
+     * 标准 800m 预设：同一块 IAAF 400m 场地跑两圈（800m 比赛 = 两圈），总长约 800m。
+     *
+     * 几何与 [standardTrack] 完全一致，只是圈数为 2；画面上仍是标准田径场形状，
+     * 两圈点序列在接缝处共享同一个起终点，不会产生重复点。
+     */
+    fun standardTrack800m(
+        center: GeoPoint,
+        name: String = "标准 800m 跑道",
+        headingDegrees: Double = 90.0,
+        arcStepMeters: Double = DEFAULT_ARC_STEP_M,
+        straightStepMeters: Double = DEFAULT_STRAIGHT_STEP_M,
+        id: String = Track.defaultId(),
+    ): Track = standardTrack(
+        center = center,
+        name = name,
+        headingDegrees = headingDegrees,
+        arcStepMeters = arcStepMeters,
+        straightStepMeters = straightStepMeters,
+        id = id,
+        laps = 2,
+    )
+
+    /** 单圈点序列：两条直道 + 两个弯道，首末点重合。 */
+    private fun lapPoints(
+        center: GeoPoint,
+        headingDegrees: Double,
+        arcStepMeters: Double,
+        straightStepMeters: Double,
+        straightMeters: Double,
+        radiusMeters: Double,
+    ): List<TrackPoint> {
+        val half = straightMeters / 2.0
         // 两个弯道圆心：沿直道朝向一前一后各偏移半个直道长度。
         val frontCenter = Geo.offset(center, half, headingDegrees)
         val backCenter = Geo.offset(center, half, headingDegrees + 180.0)
@@ -79,8 +155,8 @@ object TrackPresets {
 
         // 1) 一侧直道：自 back 圆心走向 front 圆心
         points += straight(
-            from = onCircle(backCenter, RUN_LINE_RADIUS_M, sideBearing),
-            to = onCircle(frontCenter, RUN_LINE_RADIUS_M, sideBearing),
+            from = onCircle(backCenter, radiusMeters, sideBearing),
+            to = onCircle(frontCenter, radiusMeters, sideBearing),
             stepMeters = straightStepMeters,
             includeStart = true,
         )
@@ -88,7 +164,7 @@ object TrackPresets {
         // 2) front 侧弯道：绕 frontCenter 从 sideBearing 扫 180° 到 otherSideBearing（向外凸）
         points += arc(
             center = frontCenter,
-            radius = RUN_LINE_RADIUS_M,
+            radius = radiusMeters,
             startBearingDegrees = sideBearing,
             sweepDegrees = -180.0,
             stepMeters = arcStepMeters,
@@ -97,8 +173,8 @@ object TrackPresets {
 
         // 3) 另一侧直道：自 front 圆心走回 back 圆心
         points += straight(
-            from = onCircle(frontCenter, RUN_LINE_RADIUS_M, otherSideBearing),
-            to = onCircle(backCenter, RUN_LINE_RADIUS_M, otherSideBearing),
+            from = onCircle(frontCenter, radiusMeters, otherSideBearing),
+            to = onCircle(backCenter, radiusMeters, otherSideBearing),
             stepMeters = straightStepMeters,
             includeStart = false,
         )
@@ -106,22 +182,44 @@ object TrackPresets {
         // 4) back 侧弯道：绕 backCenter 从 otherSideBearing 扫回 sideBearing，终点与起点重合 → 天然闭环
         points += arc(
             center = backCenter,
-            radius = RUN_LINE_RADIUS_M,
+            radius = radiusMeters,
             startBearingDegrees = otherSideBearing,
             sweepDegrees = -180.0,
             stepMeters = arcStepMeters,
             includeStart = false,
         )
+        return points
+    }
 
-        val track = Track(
-            id = id,
+    /**
+     * 自定义周长跑道：按 IAAF 400m 场地的比例整体缩放。
+     *
+     * 直道与弯道半径同步缩放，所以形状仍是标准田径场；
+     * 适合 200m / 300m 这类非标准场地，或者需要一圈正好是某个距离的打卡场景。
+     *
+     * @param totalMeters 目标周长，100–2000 米。
+     */
+    fun customTrack(
+        center: GeoPoint,
+        totalMeters: Double,
+        name: String = "自定义 ${totalMeters.roundToInt()}m 跑道",
+        headingDegrees: Double = 90.0,
+        arcStepMeters: Double = DEFAULT_ARC_STEP_M,
+        straightStepMeters: Double = DEFAULT_STRAIGHT_STEP_M,
+        id: String = Track.defaultId(),
+    ): Track {
+        require(totalMeters in 100.0..2000.0) { "totalMeters must be in 100..2000, got $totalMeters" }
+        val scale = totalMeters / STANDARD_TRACK_LENGTH_M
+        return standardTrack(
+            center = center,
             name = name,
-            points = points,
-            loop = true,
-            createdAt = System.currentTimeMillis(),
+            headingDegrees = headingDegrees,
+            arcStepMeters = arcStepMeters,
+            straightStepMeters = straightStepMeters,
+            id = id,
+            straightMeters = STRAIGHT_LENGTH_M * scale,
+            radiusMeters = RUN_LINE_RADIUS_M * scale,
         )
-        require(track.isUsable()) { "generated track is not usable (points=${points.size})" }
-        return track
     }
 
     /** 圆心 + 半径 + 方位角 → 圆上一点（高度沿用圆心）。 */

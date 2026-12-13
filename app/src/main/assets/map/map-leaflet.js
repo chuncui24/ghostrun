@@ -445,14 +445,35 @@
           icon: icon,
           interactive: true,
           keyboard: false,
+          draggable: !!spec.draggable,
           zIndexOffset: spec.zIndex
         });
+        if (spec.draggable) {
+          // Leaflet 的坐标是 WGS-84；桥协议统一 GCJ-02，回传前转换。
+          marker.on('dragend', function () {
+            var latlng = marker.getLatLng();
+            var gcj = toGcj(latlng);
+            emit('markerdragend', { kind: kind, lat: gcj[0], lng: gcj[1] });
+          });
+        }
         marker.addTo(map);
         return marker;
       },
 
       setMarkerPosition: function (marker, point) {
         marker.setLatLng(toWgs(point));
+      },
+
+      setDraggingEnabled: function (enabled) {
+        if (!map || !map.dragging) return;
+        if (enabled) map.dragging.enable(); else map.dragging.disable();
+      },
+
+      containerPointToLatLng: function (x, y) {
+        if (!map) return null;
+        var latlng = map.containerPointToLatLng([x, y]);
+        if (!latlng) return null;
+        return toGcj(latlng);
       },
 
       removeOverlay: function (overlay) {

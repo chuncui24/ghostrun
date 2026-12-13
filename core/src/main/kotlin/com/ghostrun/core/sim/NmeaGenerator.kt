@@ -33,14 +33,16 @@ object NmeaGenerator {
         timeMillis: Long,
         sats: List<SyntheticSatellite>,
     ): List<String> {
-        val out = ArrayList<String>(8)
+        val out = ArrayList<String>(12)
         out.add(gga(latitude, longitude, altitudeMeters, satellites, hdop, signalQuality, timeMillis))
         // 没有卫星 / 信号质量为 0 时 RMC 必须写 V（无效），否则等于谎报定位已锁定。
         val hasFix = satellites > 0 && signalQuality > 0
         out.add(rmc(latitude, longitude, speedMps, bearingDeg, timeMillis, valid = hasFix))
-        val gpsSats = sats.filter { it.constellationType == GnssSynthesis.CONSTELLATION_GPS }
-        if (gpsSats.isNotEmpty()) {
-            out.add(gsa(hdop, gpsSats))
+        out.add(gst(hdop, bearingDeg, timeMillis))
+        out.add(zda(timeMillis))
+        // 每个出现的星座各发一条 GSA（真实接收机在北斗/Galileo/QZSS 参与解算时都会发）。
+        for (constellation in sats.map { it.constellationType }.distinct()) {
+            out.add(gsaFor(constellation, sats, hdop))
         }
         out.addAll(gsv(sats))
         return out
@@ -103,12 +105,68 @@ object NmeaGenerator {
     }
 
     /** $GPGSA：定位模式与参与解算的卫星列表（固定 12 个槽位）。 */
-    fun gsa(hdop: Double, gpsSats: List<SyntheticSatellite>): String {
-        val hdopText = String.format(Locale.US, "%.1f", hdop.coerceIn(0.0, 99.9))
+    fun gsa(hdop: Double, gpsSats: List<SyntheticSatellite>): String =
+        gsaFor(GnssSynthesis.CONSTELLATION_GPS, gpsSats, hdop)
+
+    /**
+     * 按星座输出 GSA：`$GPGSA` / `$BDGSA` / `$GAGSA` / `$QZGSA` / `$GLGSA`。
+     *
+     * PDOP / VDOP 由 HDOP 按常见比例推导（水平几何通常优于垂直），
+     * 保持三者与注入的 Location 精度同一量级，不出现「HDOP 1.0、VDOP 99」的矛盾。
+     */
+    fun gsaFor(
+        constellationType: Int,
+        sats: List<SyntheticSatellite>,
+        hdop: Double,
+    ): String {
+        val list = sats.filter { it.constellationType == constellationType }
+        val talker = GnssSynthesis.talkerFor(constellationType)
+        val h = hdop.coerceIn(0.0, 99.9)
+        val vdop = (h * 1.4).coerceIn(0.0, 99.9)
+        val pdop = (h * 1.6).coerceIn(0.0, 99.9)
         val slots = (0 until 12).map { index ->
-            gpsSats.getOrNull(index)?.let { String.format(Locale.US, "%02d", it.svid) } ?: ""
+            list.getOrNull(index)?.let { formatSvid(it.svid, constellationType) } ?: ""
         }
-        val body = "GPGSA,A,3," + slots.joinToString(",") + ",$hdopText,$hdopText,$hdopText"
+        val body = talker + "GSA,A,3," + slots.joinToString(",") +
+            "," + format1(pdop) + "," + format1(h) + "," + format1(vdop)
+        return sentence(body)
+    }
+
+    /**
+     * $GPGST：定位误差统计。
+     *
+     * 真实接收机在固定解/浮点解后会输出 RMS、椭圆长短轴、方向与经纬高标准差；
+     * 只发 GGA/RMC 的假 NMEA 在专业一点的 App 里会显得「少了半套」。
+     * 这里按 HDOP 推导一组自洽的统计量，方向取当前航向。
+     */
+    fun gst(hdop: Double, bearingDeg: Double, timeMillis: Long): String {
+        val time = utc(timeMillis)
+        val sigma = (hdop.coerceIn(0.3, 9.9) * 3.0).coerceIn(0.5, 30.0)
+        val major = sigma
+        val minor = sigma * 0.6
+        val stdLat = sigma * 0.75
+        val stdLon = sigma * 0.75
+        val stdAlt = sigma * 1.5
+        val rms = sigma * 0.8
+        val body = buildString {
+            append("GPGST,")
+            append(time.hhmmss).append('.').append(time.centis)
+            append(',').append(format2(rms))
+            append(',').append(format2(major))
+            append(',').append(format2(minor))
+            append(',').append(format1(normalizeDegrees(bearingDeg)))
+            append(',').append(format2(stdLat))
+            append(',').append(format2(stdLon))
+            append(',').append(format2(stdAlt))
+        }
+        return sentence(body)
+    }
+
+    /** $GPZDA：UTC 日期与时间（本地时区偏移留空）。 */
+    fun zda(timeMillis: Long): String {
+        val time = utc(timeMillis)
+        val body = "GPZDA," + time.hhmmss + "." + time.centis +
+            "," + time.day + "," + time.month + "," + time.year + ",00,00"
         return sentence(body)
     }
 
@@ -151,7 +209,14 @@ object NmeaGenerator {
 
     private fun sentence(body: String): String = "\$$body*${checksum(body)}\r\n"
 
-    private data class UtcParts(val hhmmss: String, val centis: String, val ddmmyy: String)
+    private data class UtcParts(
+        val hhmmss: String,
+        val centis: String,
+        val ddmmyy: String,
+        val day: String,
+        val month: String,
+        val year: String,
+    )
 
     private fun utc(timeMillis: Long): UtcParts {
         val zdt: ZonedDateTime = Instant.ofEpochMilli(timeMillis).atZone(ZoneOffset.UTC)
@@ -165,8 +230,15 @@ object NmeaGenerator {
             ),
             centis = String.format(Locale.US, "%02d", zdt.nano / 10_000_000),
             ddmmyy = String.format(Locale.US, "%02d%02d%02d", zdt.dayOfMonth, zdt.monthValue, zdt.year % 100),
+            day = String.format(Locale.US, "%02d", zdt.dayOfMonth),
+            month = String.format(Locale.US, "%02d", zdt.monthValue),
+            year = String.format(Locale.US, "%04d", zdt.year),
         )
     }
+
+    private fun format1(value: Double): String = String.format(Locale.US, "%.1f", value)
+
+    private fun format2(value: Double): String = String.format(Locale.US, "%.2f", value)
 
     /** ddmm.mmmm（纬度）。 */
     fun formatLatitude(latitude: Double): String = formatAngle(latitude, degreeDigits = 2)

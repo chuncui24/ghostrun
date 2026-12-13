@@ -25,7 +25,14 @@
     start: { html: '<div class="gr-badge gr-start">起</div>', size: 10, zIndex: 100 },
     end: { html: '<div class="gr-badge gr-end">终</div>', size: 10, zIndex: 100 },
     waypoint: { html: '<div class="gr-waypoint"></div>', size: 6, zIndex: 80 },
-    current: { html: '<div class="gr-current"></div>', size: 14, zIndex: 200 }
+    current: { html: '<div class="gr-current"></div>', size: 14, zIndex: 200 },
+    // 跑道参数化用的场地中心手柄：可拖拽，拖动结束回传 GCJ-02 坐标（见 markerdragend）。
+    center: {
+      html: '<div class="gr-center-handle"></div>',
+      size: 28,
+      zIndex: 300,
+      draggable: true
+    }
   };
 
   var state = {
@@ -40,12 +47,23 @@
       start: null,
       end: null,
       current: null,
+      center: null,
       waypoints: []
     },
     satellite: false,
     clickEnabled: false,
     programmaticCamera: false,
     settleTimer: null
+  };
+
+  // 自由手绘：按下 → 拖动采样（约 4m 一个点）→ 抬手一次性回传整条笔画。
+  // 只在地图端采样与画临时线，路线数据仍由 Kotlin 持有。
+  var freehand = {
+    active: false,
+    drawing: false,
+    points: [],
+    line: null,
+    savedClick: false
   };
 
   // HyperOS 4 + WebView 160 上，html/body 的 100% / 100vh 会算成 0，
@@ -98,6 +116,35 @@
   function errorText(err, fallback) {
     if (err && err.message) return String(err.message);
     return fallback;
+  }
+
+  /**
+   * 高德 Key 错误码 → 可操作的中文指引。
+   *
+   * 这些码来自 JS API 的真实回包（validateKey 用一次地理编码请求探测）；
+   * 不把原始英文码直接甩给用户，否则没人知道该去控制台改哪一项。
+   */
+  function keyErrorText(code) {
+    var c = String(code || '').toUpperCase();
+    if (c.indexOf('INVALID_USER_SCODE') >= 0 || c.indexOf('SCODE') >= 0) {
+      return '安全密钥（securityJsCode）不正确或与 Key 不匹配：请到高德控制台复制同一个应用的「安全密钥」。';
+    }
+    if (c.indexOf('PLAT_NOMATCH') >= 0) {
+      return 'Key 平台类型不匹配：这里需要「Web 端（JS API）」的 Key，不是 Web 服务/Android 平台的 Key。';
+    }
+    if (c.indexOf('INVALID_USER_DOMAIN') >= 0 || c.indexOf('USER_DOMAIN') >= 0) {
+      return '域名白名单未包含当前页面来源：Key 若是「域名白名单」模式，请把 localhost / 127.0.0.1 或 App 内来源加入白名单。';
+    }
+    if (c.indexOf('DAILY_QUERY_OVER_LIMIT') >= 0 || c.indexOf('OVER_LIMIT') >= 0) {
+      return '今日配额已用尽：请明天再试，或在高德控制台提升配额 / 更换 Key。';
+    }
+    if (c.indexOf('INVALID_USER_KEY') >= 0 || c.indexOf('USER_KEY') >= 0) {
+      return 'Key 不存在或已删除：请到高德控制台确认 Key 是否仍然有效、是否复制完整。';
+    }
+    if (c.indexOf('SERVICE_NOT_AVAILABLE') >= 0) {
+      return '高德服务暂不可用：通常是网络或高德侧波动，请稍后重试。';
+    }
+    return 'Key 校验失败（' + c + '）：请检查 Key、安全密钥与平台类型。';
   }
 
   function normalizePoint(point) {
@@ -258,6 +305,152 @@
     updateEndMarker();
   }
 
+  /**
+   * 显示 / 移动 / 清除「场地中心」手柄（跑道参数化用）。
+   *
+   * payload.point 为 null 时清除；坐标由 Kotlin 侧转成 GCJ-02 后传入。
+   * 手柄由两个引擎以相同 spec 创建，拖动结束通过 markerdragend 回传 GCJ-02，
+   * core 再转回 WGS-84 交给 Kotlin（与点击、搜索的坐标约定一致）。
+   */
+  function setCenterHandle(payload) {
+    if (!state.engine) return;
+    var point = payload && payload.point ? normalizePoint(payload.point) : null;
+    if (!point) {
+      clearOverlay(state.overlays.center);
+      state.overlays.center = null;
+      return;
+    }
+    if (!state.overlays.center) {
+      state.overlays.center = state.engine.createMarker('center', point, MARKER_SPECS.center);
+    } else {
+      state.engine.setMarkerPosition(state.overlays.center, point);
+    }
+  }
+
+  // ---------- 自由手绘 ----------
+
+  /** 手绘采样的两点间距离（米，等距圆柱近似，只用于 4m 抽稀阈值）。 */
+  function freehandDistanceMeters(a, b) {
+    var midLat = (a[0] + b[0]) / 2 * Math.PI / 180;
+    var dy = (b[0] - a[0]) * 111320;
+    var dx = (b[1] - a[1]) * 111320 * Math.cos(midLat);
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  function clearFreehandLine() {
+    if (freehand.line) {
+      clearOverlay(freehand.line);
+      freehand.line = null;
+    }
+  }
+
+  /** 结束当前笔画：把整条点序列一次性交给 Kotlin，并清掉临时线。 */
+  function finishFreehand() {
+    var path = freehand.points.slice();
+    freehand.points = [];
+    freehand.drawing = false;
+    clearFreehandLine();
+    if (path.length >= 2) {
+      bridgeCall('onFreehandPath', JSON.stringify(path));
+    }
+  }
+
+  /**
+   * 开 / 关手绘模式。
+   *
+   * 开启期间：暂停地图拖动、屏蔽点击加点（否则抬手会被当成一次点击）；
+   * 关闭时延迟 120ms 再恢复点击，让最后一次抬手的 click 先走完。
+   */
+  function setFreehandMode(payload) {
+    var enabled = !!(payload && payload.enabled);
+    if (enabled === freehand.active) return;
+    freehand.active = enabled;
+    if (enabled) {
+      freehand.savedClick = state.clickEnabled;
+      state.clickEnabled = false;
+      freehand.points = [];
+      freehand.drawing = false;
+      clearFreehandLine();
+    } else {
+      if (freehand.drawing) finishFreehand();
+      window.setTimeout(function () {
+        if (!freehand.active) state.clickEnabled = !!freehand.savedClick;
+      }, 120);
+    }
+    if (state.engine) state.engine.setDraggingEnabled(!enabled);
+  }
+
+  /** 绑定一次指针事件：桌面用 mouse，移动端用 touch，坐标经引擎反算成 GCJ-02。 */
+  function setupFreehandInput() {
+    var el = document.getElementById('map');
+    if (!el || el.__grFreehandBound) return;
+    el.__grFreehandBound = true;
+
+    function pointAt(clientX, clientY) {
+      if (!state.engine) return null;
+      var rect = el.getBoundingClientRect();
+      return state.engine.containerPointToLatLng(clientX - rect.left, clientY - rect.top);
+    }
+
+    function begin(clientX, clientY) {
+      if (!freehand.active) return;
+      var p = pointAt(clientX, clientY);
+      if (!p) return;
+      freehand.drawing = true;
+      freehand.points = [p];
+      clearFreehandLine();
+    }
+
+    function extend(clientX, clientY) {
+      if (!freehand.active || !freehand.drawing) return;
+      var p = pointAt(clientX, clientY);
+      if (!p) return;
+      var last = freehand.points[freehand.points.length - 1];
+      if (last && freehandDistanceMeters(last, p) < 4) return;
+      freehand.points.push(p);
+      if (!freehand.line) {
+        freehand.line = state.engine.createLine(freehand.points.slice());
+      } else {
+        state.engine.setLinePath(freehand.line, freehand.points);
+      }
+    }
+
+    el.addEventListener('mousedown', function (e) {
+      if (!freehand.active) return;
+      e.preventDefault();
+      begin(e.clientX, e.clientY);
+    });
+    window.addEventListener('mousemove', function (e) {
+      if (!freehand.active || !freehand.drawing) return;
+      extend(e.clientX, e.clientY);
+    });
+    window.addEventListener('mouseup', function () {
+      if (freehand.active && freehand.drawing) finishFreehand();
+    });
+    el.addEventListener('touchstart', function (e) {
+      if (!freehand.active || !e.touches.length) return;
+      e.preventDefault();
+      begin(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+    el.addEventListener('touchmove', function (e) {
+      if (!freehand.active || !freehand.drawing || !e.touches.length) return;
+      e.preventDefault();
+      extend(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: false });
+    el.addEventListener('touchend', function () {
+      if (freehand.active && freehand.drawing) finishFreehand();
+    });
+    el.addEventListener('touchcancel', function () {
+      if (freehand.active && freehand.drawing) finishFreehand();
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', setupFreehandInput);
+  } else {
+    setupFreehandInput();
+  }
+
   function updateCurrentPosition(point) {
     if (!state.engine) return;
     var p = normalizePoint(point);
@@ -400,9 +593,21 @@
     engine.on('userstart', function () {
       if (!state.programmaticCamera) bridgeCall('onUserInteract');
     });
+    engine.on('markerdragend', function (info) {
+      // 只有「场地中心」手柄需要回传；其它 marker 当前不可拖。
+      if (!info || info.kind !== 'center') return;
+      var lat = Number(info.lat);
+      var lng = Number(info.lng);
+      if (!isFinite(lat) || !isFinite(lng)) return;
+      bridgeCall('onTrackCenterMoved', lat, lng);
+    });
     engine.on('keyinvalid', function (info) {
       var detail = (info && info.info) ? String(info.info) : 'INVALID_USER_KEY';
-      showError('INVALID_KEY', '高德 Web Key 无效或未授权当前域名：' + detail);
+      showError('INVALID_KEY', keyErrorText(detail));
+    });
+    engine.on('keyvalid', function () {
+      // 真实校验通过：通知 Kotlin 侧给一次「验证通过」反馈。
+      bridgeCall('onKeyChecked', true, '高德 Key 验证通过');
     });
     engine.on('fatal', function (info) {
       showError(
@@ -545,14 +750,39 @@
           content: spec.html,
           offset: new AMapRef.Pixel(-half, -half),
           zIndex: spec.zIndex,
-          bubble: false
+          bubble: false,
+          draggable: !!spec.draggable
         });
         map.add(marker);
+        if (spec.draggable) {
+          marker.on('dragend', function () {
+            var position = marker.getPosition();
+            if (!position) return;
+            emit('markerdragend', {
+              kind: kind,
+              lat: position.getLat(),
+              lng: position.getLng()
+            });
+          });
+        }
         return marker;
       },
 
       setMarkerPosition: function (marker, point) {
         marker.setPosition(toLngLat(point));
+      },
+
+      setDraggingEnabled: function (enabled) {
+        if (map && typeof map.setStatus === 'function') {
+          map.setStatus({ dragEnable: !!enabled });
+        }
+      },
+
+      containerPointToLatLng: function (x, y) {
+        if (!map || !AMapRef) return null;
+        var lngLat = map.containerToLngLat(new AMapRef.Pixel(x, y));
+        if (!lngLat) return null;
+        return [lngLat.getLat(), lngLat.getLng()];
       },
 
       removeOverlay: function (overlay) {
@@ -666,7 +896,10 @@
         // 请求做真实校验，只有 Key/域名/安全密钥相关的错误才判为无效，网络错误不误伤。
         try {
           geocoder.getLocation('北京市', function (status, result) {
-            if (status === 'complete') return;
+            if (status === 'complete') {
+              emit('keyvalid', {});
+              return;
+            }
             var info = (result && result.info) ? String(result.info) : '';
             if (/INVALID|USER_KEY|USER_SCODE|USER_DOMAIN|DOMAIN|SCODE/i.test(info)) {
               emit('keyinvalid', { info: info || 'INVALID_USER_KEY' });
@@ -771,6 +1004,12 @@
         state.track.points = [];
         state.track.loop = true;
         clearTrackOverlays();
+        break;
+      case 'track.centerHandle':
+        setCenterHandle(payload);
+        break;
+      case 'draw.mode':
+        setFreehandMode(payload);
         break;
       case 'position.update':
         updateCurrentPosition(payload.point);

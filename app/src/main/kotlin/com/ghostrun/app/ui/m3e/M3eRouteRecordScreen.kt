@@ -31,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.ghostrun.app.ui.map.TrackMapView
 import com.ghostrun.app.ui.miuix.defaultRecordedTrackName
@@ -81,6 +83,9 @@ internal fun M3eRouteRecordScreen(
     var initialCentered by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
+    // 底部卡片实测高度：地图提示条贴它上方，不悬在屏幕中间挡轨迹。
+    var mapPanelHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
 
     LaunchedEffect(permissionGranted) {
         if (permissionGranted) {
@@ -155,6 +160,7 @@ internal fun M3eRouteRecordScreen(
             followTarget = if (followLocation) recordingState.currentLocation else null,
             satelliteMap = satelliteMap,
             onUserInteract = { followLocation = false },
+            bottomPanelHeight = mapPanelHeight,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -233,6 +239,7 @@ internal fun M3eRouteRecordScreen(
         M3eCard(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .onSizeChanged { mapPanelHeight = with(density) { it.height.toDp() } }
                 .padding(M3eSpace.d12),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {

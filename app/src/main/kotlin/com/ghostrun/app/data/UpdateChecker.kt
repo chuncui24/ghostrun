@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
 
 /**
  * 内置更新检查（阶段 2，2026-12-13）。
@@ -16,7 +17,9 @@ import java.net.URL
  *
  * 设计约束：
  * - **只在用户主动点「检查更新」时联网**，不做开机自检、不做轮询；
- * - 只读 `tag_name` / `html_url` / `body`，不下载 APK、不自动安装；
+ * - 首选 GitHub Releases API；被限流 / 被墙时回退仓库根目录的 `update.json`
+ *   （jsDelivr → raw.githubusercontent，维护者发版时同步该文件）；
+ * - 只读版本号 / 下载页 / 更新说明，不下载 APK、不自动安装；
  * - 版本比较按 [compareVersion] 的语义化规则，预发布后缀（`-beta`）视为低于正式版；
  * - 网络失败 / JSON 异常一律返回 [UpdateCheckResult.Failed]，不抛给 UI。
  */
@@ -28,6 +31,29 @@ object UpdateChecker {
     const val REPO = "chuncui24/ghostrun"
 
     private const val API_URL = "https://api.github.com/repos/$REPO/releases/latest"
+
+    /** Releases 页面，备用源里没写 url 时用它。 */
+    private const val RELEASES_URL = "https://github.com/$REPO/releases"
+
+    /**
+     * `/releases/latest` 会 302 到具体 tag。这条链不经过 API，不受 api.github.com 的限流影响，
+     * 服务器直连可达时优先于静态文件兜底。
+     */
+    private const val LATEST_RELEASE_PAGE = "$RELEASES_URL/latest"
+
+    /**
+     * 备用更新源：GitHub API 被限流 / 被墙时读取仓库根目录的 `update.json`。
+     *
+     * 为什么不用 GitHub API 镜像：jsDelivr 只能代理仓库文件，代理不了 API；
+     * 因此维护者发版时把版本号写进 `update.json`（见文件内注释），客户端按顺序回退。
+     * 国内 jsDelivr 的不同入口可达性差别很大，所以三个 host 都列上，谁通用谁。
+     */
+    private val BACKUP_UPDATE_JSON_URLS = listOf(
+        "https://cdn.jsdelivr.net/gh/$REPO@main/update.json",
+        "https://fastly.jsdelivr.net/gh/$REPO@main/update.json",
+        "https://gcore.jsdelivr.net/gh/$REPO@main/update.json",
+        "https://raw.githubusercontent.com/$REPO/main/update.json",
+    )
 
     private const val TIMEOUT_MS = 10_000
 
@@ -55,24 +81,128 @@ object UpdateChecker {
     suspend fun check(currentVersion: String): UpdateCheckResult =
         withContext(Dispatchers.IO) {
             val normalizedCurrent = currentVersion.substringBefore('-').trim()
+            val failures = mutableListOf<String>()
+
+            // 1. 首选 GitHub Releases API（信息最全，带 Release 正文）。
             try {
-                val json = JSONObject(fetch(API_URL))
-                val tag = json.optString("tag_name", "").removePrefix("v").trim()
-                if (tag.isBlank()) {
-                    return@withContext UpdateCheckResult.Failed("远端没有可用的发布版本")
-                }
-                val url = json.optString("html_url", "https://github.com/$REPO/releases")
-                val notes = json.optString("body", "").trim()
-                if (compareVersion(tag, normalizedCurrent) > 0) {
-                    UpdateCheckResult.UpdateAvailable(normalizedCurrent, tag, url, notes)
-                } else {
-                    UpdateCheckResult.UpToDate(normalizedCurrent, tag)
-                }
+                return@withContext resultFromReleaseJson(JSONObject(fetch(API_URL)), normalizedCurrent)
             } catch (t: Throwable) {
-                Log.w(TAG, "update check failed: ${t.message}")
-                UpdateCheckResult.Failed(t.message ?: t.javaClass.simpleName)
+                Log.w(TAG, "github api update check failed: ${t.message}")
+                failures += "API：${t.message ?: t.javaClass.simpleName}"
+            }
+
+            // 2. 发布页重定向（不经过 api.github.com，不吃 API 限流）。
+            try {
+                val tag = fetchLatestTagFromReleasePage()
+                Log.i(TAG, "update check via release page succeeded: $tag")
+                return@withContext compareResult(
+                    normalizedCurrent,
+                    tag.removePrefix("v"),
+                    "$RELEASES_URL/tag/$tag",
+                    "",
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "release page update check failed: ${t.message}")
+                failures += "发布页：${t.message ?: t.javaClass.simpleName}"
+            }
+
+            // 3. 回退仓库根目录的 update.json（jsDelivr → raw.githubusercontent）。
+            for (url in BACKUP_UPDATE_JSON_URLS) {
+                try {
+                    val result = resultFromUpdateJson(JSONObject(fetch(url)), normalizedCurrent)
+                    if (result != null) {
+                        Log.i(TAG, "update check fallback succeeded: $url")
+                        return@withContext result
+                    }
+                    failures += "${hostOf(url)}：没有版本字段"
+                } catch (t: Throwable) {
+                    Log.w(TAG, "update.json fallback failed: $url (${t.message})")
+                    failures += "${hostOf(url)}：${t.message ?: t.javaClass.simpleName}"
+                }
+            }
+
+            // 4. 所有源都失败：把每个源的原因带回去，别再只甩一句 API 限流。
+            UpdateCheckResult.Failed(failures.joinToString("；"))
+        }
+
+    private fun hostOf(url: String): String =
+        runCatching { URL(url).host }.getOrDefault(url)
+
+    /**
+     * 读取 `/releases/latest` 的 302 Location，从 `/releases/tag/<tag>` 里拿 tag。
+     *
+     * 手动跟随重定向而不用 [HttpURLConnection.instanceFollowRedirects]：
+     * 需要保留原始 Location 里的 tag（URL 编码、`v` 前缀都要原样）。
+     */
+    private fun fetchLatestTagFromReleasePage(): String {
+        var url = LATEST_RELEASE_PAGE
+        repeat(5) {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
+                setRequestProperty("Accept", "text/html")
+                setRequestProperty("User-Agent", "GhostRun-UpdateCheck")
+            }
+            try {
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location")
+                        ?: throw IllegalStateException("重定向缺少 Location")
+                    url = if (location.startsWith("http")) {
+                        location
+                    } else {
+                        URL(URL(url), location).toString()
+                    }
+                    return@repeat
+                }
+                if (code in 200..299) {
+                    val tag = Regex("/releases/tag/([^/?#]+)").find(url)?.groupValues?.get(1)
+                        ?: throw IllegalStateException("发布页未指向具体版本")
+                    return URLDecoder.decode(tag, "UTF-8")
+                }
+                val hint = if (code == 404) "没有找到发布记录" else "HTTP $code"
+                throw IllegalStateException(hint)
+            } finally {
+                conn.disconnect()
             }
         }
+        throw IllegalStateException("发布页重定向次数过多")
+    }
+
+    /** 解析 GitHub Releases API 的 `latest` 响应。字段缺失按失败处理，交给备用源。 */
+    private fun resultFromReleaseJson(json: JSONObject, current: String): UpdateCheckResult {
+        val tag = json.optString("tag_name", "").removePrefix("v").trim()
+        if (tag.isBlank()) throw IllegalStateException("远端没有可用的发布版本")
+        val url = json.optString("html_url", RELEASES_URL).ifBlank { RELEASES_URL }
+        val notes = json.optString("body", "").trim()
+        return compareResult(current, tag, url, notes)
+    }
+
+    /**
+     * 解析备用 `update.json`：`{ "version": "0.6.1", "url": "...", "notes": "..." }`。
+     *
+     * 文件里没有可用版本号时返回 null（换下一个源），不把空版本当成「已是最新」。
+     */
+    private fun resultFromUpdateJson(json: JSONObject, current: String): UpdateCheckResult? {
+        val tag = json.optString("version", "").removePrefix("v").trim()
+        if (tag.isBlank()) return null
+        val url = json.optString("url", RELEASES_URL).trim().ifBlank { RELEASES_URL }
+        val notes = json.optString("notes", "").trim()
+        return compareResult(current, tag, url, notes)
+    }
+
+    private fun compareResult(
+        current: String,
+        latest: String,
+        releaseUrl: String,
+        notes: String,
+    ): UpdateCheckResult = if (compareVersion(latest, current) > 0) {
+        UpdateCheckResult.UpdateAvailable(current, latest, releaseUrl, notes)
+    } else {
+        UpdateCheckResult.UpToDate(current, latest)
+    }
 
     /** 读取本机 versionName（不含 `-build.*` 后缀）。 */
     fun localVersionName(context: Context): String = try {
@@ -119,7 +249,7 @@ object UpdateChecker {
             requestMethod = "GET"
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
-            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("Accept", "application/json")
             setRequestProperty("User-Agent", "GhostRun-UpdateCheck")
         }
         try {

@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,6 +54,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import androidx.compose.foundation.clickable
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
@@ -97,6 +100,7 @@ internal fun MiuixSimulateScreen(
     onRequestMockPermission: () -> Unit,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    var exactParam by remember { mutableStateOf<MiuixSimParam?>(null) }
     val tabs = listOf("速度", "步频", "步幅", "联动")
     // 预检查结果与「弹窗是否可见」拆成两个状态：
     // - precheckReport 在组合期直接读（下面的 `precheckReport?.let`），点击写入会立刻触发重组；
@@ -109,6 +113,9 @@ internal fun MiuixSimulateScreen(
     val scopeActions = rememberScopeProcessActions()
     // 镜头是否跟随当前模拟点；用户一拖地图就自动停跟随，避免和用户抢镜头。
     var followLocation by remember { mutableStateOf(true) }
+    // 底部面板实测高度：地图提示条贴它上方，面板再高也不会把提示压住。
+    var mapPanelHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
 
     // 模拟页不能用「整页 layerBackdrop」直接采 WebView：HyperOS 4 + WebView 160 会在
     // HWUI 的 WebView Overlay(Vulkan) 绘制路径里触发 SIGTRAP。这里改成给玻璃面板一个
@@ -158,6 +165,7 @@ internal fun MiuixSimulateScreen(
             satelliteMap = satelliteMap,
             followTarget = if (followLocation) currentLocation else null,
             onUserInteract = { followLocation = false },
+            bottomPanelHeight = mapPanelHeight,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -239,6 +247,7 @@ internal fun MiuixSimulateScreen(
                 // 底部面板在小屏/横屏下可能超出可用高度，按屏幕剩余空间限制最大高度并允许内部滚动，
                 // 正常竖屏下可完整展示 Slider 与开始按钮，横屏/极小屏下仍保留顶部地图可视区。
                 .heightIn(max = bottomPanelMaxHeight)
+                .onSizeChanged { mapPanelHeight = with(density) { it.height.toDp() } }
                 .miuixScrollEndHaptic()
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp),
@@ -322,21 +331,102 @@ internal fun MiuixSimulateScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
+                    exactParam?.let { param ->
+                        val title = when (param) {
+                            MiuixSimParam.SPEED -> "速度"
+                            MiuixSimParam.CADENCE -> "步频"
+                            MiuixSimParam.STRIDE -> "步幅"
+                        }
+                        val label = when (param) {
+                            MiuixSimParam.SPEED -> "m/s（0.5–12）"
+                            MiuixSimParam.CADENCE -> "步/分（60–200）"
+                            MiuixSimParam.STRIDE -> "米（0.5–1.5）"
+                        }
+                        val initial = when (param) {
+                            MiuixSimParam.SPEED -> String.format(Locale.US, "%.2f", config.targetSpeedMps)
+                            MiuixSimParam.CADENCE -> String.format(Locale.US, "%.0f", config.baseCadenceSpm)
+                            MiuixSimParam.STRIDE -> String.format(Locale.US, "%.2f", config.strideMeters)
+                        }
+                        MiuixInputDialog(
+                            show = true,
+                            title = "精确输入$title",
+                            label = label,
+                            initialValue = initial,
+                            confirmText = "应用",
+                            onDismissRequest = { exactParam = null },
+                            onConfirm = { text ->
+                                val v = text.trim().toDoubleOrNull()
+                                if (v != null) {
+                                    when (param) {
+                                        MiuixSimParam.SPEED -> if (v in 0.5..12.0) {
+                                            onConfigChange(
+                                                config.copy(
+                                                    pacingMode = PacingMode.SPEED,
+                                                    targetSpeedMps = v,
+                                                    baseCadenceSpm = config.cadenceForSpeed(v),
+                                                ),
+                                            )
+                                        }
+                                        MiuixSimParam.CADENCE -> if (v in 60.0..200.0) {
+                                            onConfigChange(
+                                                config.copy(
+                                                    pacingMode = PacingMode.CADENCE,
+                                                    baseCadenceSpm = v,
+                                                    targetSpeedMps = config.speedForCadence(v),
+                                                ),
+                                            )
+                                        }
+                                        MiuixSimParam.STRIDE -> if (v in 0.5..1.5) {
+                                            onConfigChange(
+                                                config.copy(
+                                                    strideMeters = v,
+                                                    targetSpeedMps = config.baseCadenceSpm / 60.0 * v,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                                exactParam = null
+                            },
+                        )
+                    }
+
                     when (selectedTab) {
-                        0 -> FloatingParam(
-                            title = "速度",
-                            valueText = String.format(Locale.US, "%.2f m/s", config.targetSpeedMps),
-                            fraction = config.sliderFromSpeed(config.targetSpeedMps),
-                        ) { fraction ->
-                            val newSpeed = config.speedFromSlider(fraction)
-                            val newCadence = config.cadenceForSpeed(newSpeed)
-                            onConfigChange(
-                                config.copy(
-                                    pacingMode = PacingMode.SPEED,
-                                    targetSpeedMps = newSpeed,
-                                    baseCadenceSpm = newCadence,
-                                ),
-                            )
+                        0 -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MiuixSpeedPresets { speed ->
+                                onConfigChange(
+                                    config.copy(
+                                        pacingMode = PacingMode.SPEED,
+                                        targetSpeedMps = speed,
+                                        baseCadenceSpm = config.cadenceForSpeed(speed),
+                                    ),
+                                )
+                            }
+                            FloatingParam(
+                                title = "速度",
+                                valueText = String.format(Locale.US, "%.2f m/s", config.targetSpeedMps),
+                                fraction = config.sliderFromSpeed(config.targetSpeedMps),
+                                onValueClick = { exactParam = MiuixSimParam.SPEED },
+                                onReset = {
+                                    onConfigChange(
+                                        config.copy(
+                                            pacingMode = PacingMode.SPEED,
+                                            targetSpeedMps = MIUIX_DEFAULT_SPEED_MPS,
+                                            baseCadenceSpm = config.cadenceForSpeed(MIUIX_DEFAULT_SPEED_MPS),
+                                        ),
+                                    )
+                                },
+                            ) { fraction ->
+                                val newSpeed = config.speedFromSlider(fraction)
+                                val newCadence = config.cadenceForSpeed(newSpeed)
+                                onConfigChange(
+                                    config.copy(
+                                        pacingMode = PacingMode.SPEED,
+                                        targetSpeedMps = newSpeed,
+                                        baseCadenceSpm = newCadence,
+                                    ),
+                                )
+                            }
                         }
                         1 -> FloatingParam(
                             title = "步频",
@@ -344,6 +434,16 @@ internal fun MiuixSimulateScreen(
                             // 与设置页同一套取值范围（60~200）：原来这里写死 120~200，
                             // 设置页存下来的低步频在模拟页会被钳成 0 且一拖就跳到 120 以上。
                             fraction = SettingsMath.cadenceFraction(config.baseCadenceSpm),
+                            onValueClick = { exactParam = MiuixSimParam.CADENCE },
+                            onReset = {
+                                onConfigChange(
+                                    config.copy(
+                                        pacingMode = PacingMode.CADENCE,
+                                        baseCadenceSpm = MIUIX_DEFAULT_CADENCE_SPM,
+                                        targetSpeedMps = config.speedForCadence(MIUIX_DEFAULT_CADENCE_SPM),
+                                    ),
+                                )
+                            },
                         ) { fraction ->
                             val newCadence = SettingsMath.cadenceFromFraction(fraction)
                             val newSpeed = config.speedForCadence(newCadence)
@@ -359,6 +459,15 @@ internal fun MiuixSimulateScreen(
                             title = "步幅",
                             valueText = String.format(Locale.US, "%.2f m", config.strideMeters),
                             fraction = ((config.strideMeters - 0.5) / 1.0).coerceIn(0.0, 1.0),
+                            onValueClick = { exactParam = MiuixSimParam.STRIDE },
+                            onReset = {
+                                onConfigChange(
+                                    config.copy(
+                                        strideMeters = MIUIX_DEFAULT_STRIDE_M,
+                                        targetSpeedMps = config.baseCadenceSpm / 60.0 * MIUIX_DEFAULT_STRIDE_M,
+                                    ),
+                                )
+                            },
                         ) { fraction ->
                             val newStride = 0.5 + 1.0 * fraction
                             val newSpeed = config.baseCadenceSpm / 60.0 * newStride
@@ -786,19 +895,37 @@ private fun FloatingParam(
     title: String,
     valueText: String,
     fraction: Double,
+    onValueClick: (() -> Unit)? = null,
+    onReset: (() -> Unit)? = null,
     onFractionChange: (Double) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = title, color = MiuixTheme.colorScheme.onBackground)
+            Text(text = title, color = MiuixTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
+            if (onReset != null) {
+                Text(
+                    text = "恢复默认",
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .clickable(onClick = onReset)
+                        .padding(horizontal = 6.dp),
+                )
+            }
             Text(
                 text = valueText,
                 color = miuixGlassAccent(),
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
+                modifier = if (onValueClick != null) {
+                    Modifier.clickable(onClick = onValueClick)
+                } else {
+                    Modifier
+                },
             )
         }
         Slider(
@@ -807,3 +934,33 @@ private fun FloatingParam(
         )
     }
 }
+
+/** 速度页的常用配速胶囊。 */
+@Composable
+private fun MiuixSpeedPresets(onPick: (Double) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        listOf(
+            "慢走" to 1.2,
+            "轻松跑 6'00\"" to 2.78,
+            "体测 4'30\"" to 3.70,
+        ).forEach { (label, speed) ->
+            MiuixOs4Pill(
+                text = label,
+                onClick = { onPick(speed) },
+                modifier = Modifier.weight(1f),
+                active = false,
+                minWidth = 0.dp,
+                contentColor = MiuixTheme.colorScheme.onBackground,
+            )
+        }
+    }
+}
+
+private enum class MiuixSimParam { SPEED, CADENCE, STRIDE }
+
+private const val MIUIX_DEFAULT_SPEED_MPS = 2.8
+private const val MIUIX_DEFAULT_CADENCE_SPM = 172.0
+private const val MIUIX_DEFAULT_STRIDE_M = 0.85
