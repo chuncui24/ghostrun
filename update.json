@@ -1,5 +1,5 @@
 {
   "version": "0.7.5",
   "url": "https://github.com/chuncui24/ghostrun/releases/latest",
-  "notes": "备用更新源：GitHub API 被限流或不可用时，客户端会读取本文件。发版时请把 version 改成新 tag（不带 v 前缀），并把 url 指到对应 Releases 页面。"
+  "notes": "· 隐蔽性全面补强：新增 StealthHooks、LocationInjectionHook、VendorSdkHooks 与 XposedManager，覆盖系统定位、厂商 SDK 与注入环境探测；新增 LocationLeakGuard、EnvSnapshotStore、ExitIpChecker，对基站 / WiFi / 出口 IP 等环境快照做一致性防护。\n· 注入与自动化：新增 ExternalControlReceiver 外部广播控制、AutoHotReloadReceiver 模块热重载、SuRunner root 执行通道，以及独立的 probe 检测模块。\n· 设置页重构：一级入口由 13 项平铺改为「模拟 / 隐蔽性 / 应用与数据 / 其他」四组，拆分出反检测、应用隐身、注入与自动化、性能与悬浮球等子页；Miuix / MD3E / COUI 三端同步。\n· 地图与路线：新增 Leaflet 免 Key 兜底底图与 Photon 地理编码；新增 400m 跑道等轨迹预设（TrackPresets）、TrackShape 形状生成与 RoadSnapper 道路吸附。\n· 海拔拟真：接入 Open-Meteo 海拔与离线 DEM 网格，新增 ElevationProfileCache / ElevationSampler，模拟海拔输出。\n· 性能与悬浮球：新增性能模式与悬浮球快捷控制服务。\n· 更新检查修复：GitHub API 限流时改走 Releases 发布页 302 跳转与 jsDelivr 多镜像兜底，新增 update.json 备用源，修复「检查更新」频繁报「GitHub 访问受限」。\n· 提示定位修复：地图页提示改为跟随底部面板实测高度定位，不再悬在屏幕中央遮挡轨迹，也不会被面板盖住。"
 }
