@@ -29,6 +29,8 @@ import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.util.WifiRootController
 import com.ghostrun.app.xposed.XposedManager
 import com.ghostrun.core.geo.GeoPoint
+import com.ghostrun.core.elevation.ElevationSampler
+import com.ghostrun.core.elevation.OpenMeteoElevationClient
 import com.ghostrun.core.route.Track
 import androidx.core.content.ContextCompat
 import com.ghostrun.core.sim.PathJitterSide
@@ -143,10 +145,58 @@ class MockLocationService : Service() {
     @Volatile
     private var latestSpeedMps: Double = 0.0
 
+    /** 已成功套用真实海拔剖面的路线 id；同一条路线不重复请求。 */
+    @Volatile
+    private var elevationAppliedTrackId: String? = null
+
+    /** 正在拉取海拔剖面的路线 id；避免同一条路线并发重复请求。 */
+    @Volatile
+    private var elevationInFlightTrackId: String? = null
+
     /**
      * 主线程 Handler：引擎线程要弹 Toast / stopSelf 时用它投递回主线程。
      */
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /**
+     * 后台拉一次真实地形海拔剖面（免 Key 的 Open-Meteo），成功后套到 [target] 上。
+     *
+     * - 联网与解析都在独立线程做，绝不阻塞引擎线程与启动流程；
+     * - 任何失败（离线 / 超时 / 响应畸形）都只写日志，模拟器继续用
+     *   `SimulationConfig.baseAltitudeMeters` 平海拔，行为不回归；
+     * - 拉回来时若模拟器已被换掉或路线已变，直接丢弃这份剖面，
+     *   避免把旧路线的海拔套到新路线上（AGENTS.md §3.4：闭环轨迹只认一个真源）；
+     * - 只在用户启动/续跑模拟时触发，不做轮询。
+     */
+    private fun requestElevationProfile(track: Track, target: TrackSimulator) {
+        if (!track.isUsable()) return
+        if (elevationAppliedTrackId == track.id || elevationInFlightTrackId == track.id) return
+        elevationInFlightTrackId = track.id
+        val trackId = track.id
+        Thread({
+            val profile = try {
+                OpenMeteoElevationClient.fetchProfile(ElevationSampler.sampleTrack(track))
+            } catch (t: Throwable) {
+                android.util.Log.w(TAG, "elevation fetch failed", t)
+                null
+            }
+            postToEngine {
+                elevationInFlightTrackId = null
+                val sim = simulator
+                if (profile == null) {
+                    android.util.Log.w(TAG, "elevation unavailable, keep flat altitude")
+                    return@postToEngine
+                }
+                if (sim !== target || sim.track.id != trackId) {
+                    android.util.Log.i(TAG, "elevation profile dropped: simulator or track changed")
+                    return@postToEngine
+                }
+                sim.setElevationProfile(profile)
+                elevationAppliedTrackId = trackId
+                android.util.Log.i(TAG, "elevation profile applied: ${profile.sampleCount} samples")
+            }
+        }, "GhostRunElevation").apply { isDaemon = true }.start()
+    }
 
     /**
      * 把对 simulator / providerManager / cadenceTracker 的读写串行到引擎线程。
@@ -330,6 +380,9 @@ class MockLocationService : Service() {
                         return
                     }
                     latestHeartRateBpm = simulator?.currentHeartRateBpm ?: 0
+                    // 真实地形海拔：后台拉一次 Open-Meteo 剖面，成功才套到模拟器上；
+                    // 失败或离线继续用平海拔，不阻塞启动（AGENTS.md §3.3：绝不编造坐标）。
+                    simulator?.let { requestElevationProfile(track, it) }
                     startedByUser = true
                     prefs.edit()
                         // 必须用运行态独立键：KEY_TRACK_JSON 是路线库的「当前路线」，
@@ -1136,6 +1189,9 @@ class MockLocationService : Service() {
                         ),
                     )
                     latestHeartRateBpm = simulator?.currentHeartRateBpm ?: 0
+                    // 续跑同样补一次真实海拔；setElevationProfile 会按已恢复的圈内进度对齐基准，
+                    // 所以必须放在 restore() 之后。
+                    simulator?.let { requestElevationProfile(track, it) }
                 }
             } catch (t: Throwable) {
                 android.util.Log.w(TAG, "restore failed", t)

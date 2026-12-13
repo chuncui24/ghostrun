@@ -3,6 +3,7 @@ package com.ghostrun.core.sim
 import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.Track
+import com.ghostrun.core.elevation.ElevationProfile
 import kotlin.math.floor
 import kotlin.math.roundToLong
 import kotlin.random.Random
@@ -50,6 +51,9 @@ class TrackSimulator(
     private var pathOffset: Double = 0.0
     private var pathOffsetTarget: Double = 0.0
 
+    /** 真实地形海拔剖面；null = 回退 [SimulationConfig.baseAltitudeMeters] 平海拔。 */
+    private var elevationProfile: ElevationProfile? = null
+
     /** GNSS 噪声源，与模拟器同生命周期。 */
     private val gnssNoise = GnssNoise(
         seed = seed,
@@ -69,7 +73,7 @@ class TrackSimulator(
         rebuildGeometry()
         cadence = config.resolvedBaseCadence()
         cadenceTarget = cadence
-        altitude = config.baseAltitudeMeters
+        altitude = baseAltitudeAt(0.0)
         altitudeTarget = altitude
     }
 
@@ -99,6 +103,27 @@ class TrackSimulator(
         cadenceProvider = provider
     }
 
+    /**
+     * 设置/清除真实地形海拔剖面；传 null 恢复 [SimulationConfig.baseAltitudeMeters] 平海拔。
+     *
+     * 剖面必须与当前路线同源：按 `track.simulationPoints()` 等距采样（见
+     * `core.elevation.ElevationSampler`），第 i 个样本对应 `fraction = i / (n - 1)`，
+     * 与 [progressInLoop] 同一把尺子。换路线时 [updateTrack] 会自动清空。
+     *
+     * 基准海拔换了，altitude / altitudeTarget 里那套平滑状态属于旧基准，
+     * 这里直接对齐到新基准，否则会从平海拔慢慢「爬」过去，像一段不存在的陡坡。
+     */
+    fun setElevationProfile(profile: ElevationProfile?) {
+        elevationProfile = profile
+        val base = baseAltitudeAt(progressInLoop)
+        altitude = base
+        altitudeTarget = base
+    }
+
+    /** 进度 [fraction] 处的基准海拔：有剖面走剖面，否则回退平海拔。 */
+    private fun baseAltitudeAt(fraction: Double): Double =
+        elevationProfile?.altitudeAt(fraction) ?: config.baseAltitudeMeters
+
     fun updateConfig(newConfig: SimulationConfig) {
         if (newConfig.pathJitterSide != config.pathJitterSide) {
             // 抖动方向变了，旧的横向偏移不再有意义，归零重新起步
@@ -119,6 +144,8 @@ class TrackSimulator(
     fun updateTrack(newTrack: Track) {
         require(newTrack.isUsable()) { "track must have at least two distinct points" }
         track = newTrack
+        // 路线换了，旧剖面不再对齐，必须清空并回退平海拔
+        elevationProfile = null
         rebuildGeometry()
         distanceInLoop = if (totalLength <= 0.0) 0.0 else totalDistance % totalLength
     }
@@ -213,7 +240,7 @@ class TrackSimulator(
         totalDistance += (wanted - remaining)
 
         val at = locate(if (finished) totalLength else distanceInLoop)
-        val point = applyNaturalVariation(at.point, at.bearing)
+        val point = applyNaturalVariation(at.point, at.bearing, progressInLoop)
         val hr = heartRateModel.advance(
             dtSeconds = dt,
             speedMps = speed,
@@ -307,7 +334,7 @@ class TrackSimulator(
         cadence = cadence.coerceIn(config.minCadence(), config.maxCadence())
     }
 
-    private fun applyNaturalVariation(p: GeoPoint, bearing: Double): GeoPoint {
+    private fun applyNaturalVariation(p: GeoPoint, bearing: Double, fraction: Double): GeoPoint {
         var out = p
         if (config.pathJitterMeters > 0.0) {
             if (random.nextDouble() < 0.3) {
@@ -318,15 +345,16 @@ class TrackSimulator(
                 out = Geo.offset(out, pathOffset, bearing + 90.0)
             }
         }
+        val baseAltitude = baseAltitudeAt(fraction)
         if (config.altitudeJitterMeters > 0.0) {
             if (random.nextDouble() < 0.3) {
-                altitudeTarget = config.baseAltitudeMeters +
+                altitudeTarget = baseAltitude +
                     (random.nextDouble() * 2.0 - 1.0) * config.altitudeJitterMeters
             }
             altitude += (altitudeTarget - altitude) * 0.2
             out = out.copy(alt = altitude)
         } else {
-            out = out.copy(alt = config.baseAltitudeMeters)
+            out = out.copy(alt = baseAltitude)
         }
         return out
     }
