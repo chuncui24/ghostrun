@@ -189,11 +189,17 @@ fun verifyPackagedRuntime(appDir: File, home: File) {
     println("app-image runtime: JDK $version（jpackage: ${home.absolutePath}）")
 }
 
-// 桌面端版本号跟随项目统一发版线（与 Android 同一个 v* tag），发版时由 CI 用
-// -Pghostrun.editor.version 注入。写进 classpath 资源后，启动器窗口标题、托盘、
-// OOBE、/api/info 与备份里的 appVersion 都从这一处读，不再各自写死。
+// 桌面端版本号跟随项目统一发版线（与 Android 同一个 v* tag）：
+//   1. 发版时 CI 用 -Pghostrun.editor.version 注入；
+//   2. 本机默认值 = 当前提交可达的最新 v* tag（gradle/version.gradle.kts）；
+//   3. 没有 .git / tag 时回退脚本里的 ghostrunFallbackVersion。
+// 写进 classpath 资源后，启动器窗口标题、托盘、OOBE、/api/info 与备份里的 appVersion
+// 都从这一处读，不再各自写死。
+apply(from = rootProject.file("gradle/version.gradle.kts"))
+val localEditorVersion = extra["ghostrunLocalVersionCore"] as String
 val resolvedEditorVersion =
-    (project.findProperty("ghostrun.editor.version") as String?)?.takeIf { it.isNotBlank() } ?: "0.6.0"
+    (project.findProperty("ghostrun.editor.version") as String?)?.takeIf { it.isNotBlank() }
+        ?: localEditorVersion
 
 val generatedVersionDir = layout.buildDirectory.dir("generated/resources/version")
 
