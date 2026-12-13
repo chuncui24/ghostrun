@@ -87,8 +87,88 @@ data class UpdateCheckCopy(
     val releaseUrl: String?,
 )
 
-/** Release 说明正文最多显示这么多字符，超出截断，避免长说明把弹窗撑满整屏。 */
-private const val NOTES_MAX_CHARS = 400
+/** 更新日志最多显示这么多字符：弹窗正文可滚动，这里只兜住异常超长的正文。 */
+private const val NOTES_MAX_CHARS = 1200
+
+/** 更新日志小节标题；和「当前版本」行一起构成弹窗正文。 */
+private const val NOTES_HEADING = "更新内容"
+
+/** Release 正文按端分节（`## Android 端` / `## Android 更新日志`），手机端只显示 Android 那节。 */
+private val ANDROID_SECTION_RE = Regex("^#{1,6}\\s*(?:android|安卓)", RegexOption.IGNORE_CASE)
+private val MARKDOWN_HEADING_RE = Regex("^#{1,6}\\s*")
+private val MARKDOWN_BULLET_RE = Regex("^[-*+]\\s+")
+private val MARKDOWN_LINK_RE = Regex("\\[([^\\]]+)]\\([^)]*\\)")
+private val MARKDOWN_BARE_URL_RE = Regex("<https?://[^>]+>")
+private val HORIZONTAL_RULE_RE = Regex("^(?:-{3,}|\\*{3,}|_{3,})$")
+
+/**
+ * Release 正文是 Markdown（`## 分端标题`、`**加粗**`、`- 列表`、`[文字](链接)`），
+ * 弹窗只能画纯文本，这里做一次轻量降级：
+ * - 只保留 Android 那一节，桌面端日志和 APK 用户无关；
+ * - 去掉 `**` / 反引号 / 行内链接，列表项换成「· 」；
+ * - 丢掉 `---` 分隔线和 `>` 引用（发版说明末尾的产物清单，弹窗里没意义）。
+ *
+ * 备用源 `update.json` 的 `notes` 已经是纯文本，过一遍这个函数结果不变（幂等）。
+ */
+internal fun plainReleaseNotes(raw: String): String {
+    val lines = raw.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+    val scope = run {
+        val start = lines.indexOfFirst { ANDROID_SECTION_RE.containsMatchIn(it.trimStart()) }
+        if (start < 0) {
+            lines
+        } else {
+            val rest = lines.drop(start + 1)
+            val end = rest.indexOfFirst { it.trimStart().startsWith("## ") }
+            if (end < 0) rest else rest.take(end)
+        }
+    }
+
+    val converted = scope.mapNotNull { line ->
+        val trimmed = line.trim()
+        when {
+            trimmed.isEmpty() -> ""
+            trimmed.startsWith(">") -> null
+            HORIZONTAL_RULE_RE.matches(trimmed) -> null
+            MARKDOWN_HEADING_RE.containsMatchIn(trimmed) ->
+                plainInline(trimmed.replaceFirst(MARKDOWN_HEADING_RE, ""))
+            else -> {
+                val bullet = MARKDOWN_BULLET_RE.find(trimmed)
+                if (bullet == null) {
+                    plainInline(trimmed)
+                } else {
+                    "· " + plainInline(trimmed.substring(bullet.range.last + 1))
+                }
+            }
+        }
+    }
+
+    // 连续空行折叠成一个，首尾不留空白；列表项之间仍按原文的分行显示。
+    val collapsed = mutableListOf<String>()
+    for (line in converted) {
+        if (line.isEmpty() && (collapsed.isEmpty() || collapsed.last().isEmpty())) continue
+        collapsed += line
+    }
+    return collapsed.joinToString("\n").trim()
+}
+
+/** 行内 Markdown 去标记：链接留文字、裸 URL 丢掉、`**` / 反引号 / 删除线去掉。 */
+private fun plainInline(text: String): String = text
+    .replace(MARKDOWN_LINK_RE, "${'$'}1")
+    .replace(MARKDOWN_BARE_URL_RE, "")
+    .replace("**", "")
+    .replace("__", "")
+    .replace("~~", "")
+    .replace("`", "")
+    .trim()
+
+/** 超长正文按行截断，尽量不在句子中间断开。 */
+private fun clampNotes(notes: String): String {
+    if (notes.length <= NOTES_MAX_CHARS) return notes
+    val head = notes.take(NOTES_MAX_CHARS)
+    val lastBreak = head.lastIndexOf('\n')
+    val body = if (lastBreak > NOTES_MAX_CHARS / 2) head.substring(0, lastBreak) else head
+    return body.trimEnd() + "…"
+}
 
 fun updateCheckCopy(result: UpdateCheckResult): UpdateCheckCopy = when (result) {
     is UpdateCheckResult.UpToDate -> UpdateCheckCopy(
@@ -102,10 +182,13 @@ fun updateCheckCopy(result: UpdateCheckResult): UpdateCheckCopy = when (result) 
         title = "发现新版本 v${result.latestVersion}",
         message = buildString {
             append("当前版本 v${result.currentVersion}。")
-            val notes = result.notes.trim()
-            if (notes.isNotEmpty()) {
-                append("\n\n")
-                append(if (notes.length > NOTES_MAX_CHARS) notes.take(NOTES_MAX_CHARS) + "…" else notes)
+            val notes = clampNotes(plainReleaseNotes(result.notes))
+            if (notes.isEmpty()) {
+                // 发布页跳转这条兜底链只拿得到版本号，没有正文：别让弹窗只剩一行版本号。
+                append("\n\n本次更新内容请前往 Releases 页面查看。")
+            } else {
+                append("\n\n$NOTES_HEADING\n")
+                append(notes)
             }
         },
         confirmLabel = "前往下载",
