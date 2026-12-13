@@ -6,7 +6,7 @@
 
 **可编排的 Android 路线模拟工具 · 跨平台桌面路线编辑器**
 
-在高德底图上画好路线或导入 GPX / TCX，一键局域网同步到手机，按真实生理节律输出模拟定位、步频、心率与卫星信号。
+在地图上画好路线或导入 GPX / TCX，一键局域网同步到手机，按真实生理节律输出模拟定位、步频、心率与卫星信号。
 
 ![version](https://img.shields.io/github/v/release/chuncui24/ghostrun?label=version&color=blue)
 ![Android](https://img.shields.io/badge/Android-12%2B%20(API%2031)-3DDC84?logo=android&logoColor=white)
@@ -14,13 +14,13 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?logo=kotlin&logoColor=white)
 ![UI](https://img.shields.io/badge/UI-Miuix%20%7C%20MD3E%20%7C%20COUI-8957E5)
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue)
-[![Website](https://img.shields.io/badge/Website-chuncui24.github.io%2Fghostrun-277AF7?logo=githubpages&logoColor=white)](https://chuncui24.github.io/ghostrun/)
+[![网站](https://img.shields.io/badge/Website-chuncui24.github.io%2Fghostrun-277AF7?logo=githubpages&logoColor=white)](https://chuncui24.github.io/ghostrun/)
 
 [官网](https://chuncui24.github.io/ghostrun/) · [核心能力](#核心能力) · [双端协作](#双端协作) · [下载与上手](#下载与上手) · [常见问题与限制](#常见问题与限制) · [自行构建与开发](#自行构建与开发) · [许可与声明](#许可与声明)
 
 </div>
 
-当前版本以 [Releases](https://github.com/chuncui24/ghostrun/releases) 为准 · `core` / `editor` / `app` 三模块 · GPL-3.0 开源（重写自 [Acooldog/fuckschoolrun](https://github.com/Acooldog/fuckschoolrun) → [ZCShou/GoGoGo](https://github.com/ZCShou/GoGoGo)）。
+当前版本以 [发行版](https://github.com/chuncui24/ghostrun/releases) 为准 · `core` / `editor` / `app` 三模块 · GPL-3.0 开源（重写自 [Acooldog/fuckschoolrun](https://github.com/Acooldog/fuckschoolrun) → [ZCShou/GoGoGo](https://github.com/ZCShou/GoGoGo)）。
 
 > [!CAUTION]
 > 仅供合法合规的开发、调试、学习与研究使用。请勿用于作弊、绕过平台规则或其他违法违规用途；使用者自行承担全部后果。
