@@ -1,4 +1,4 @@
-import { Compass, Footprints, HeartPulse, Laptop, Map, Smartphone } from 'lucide-react';
+import { Activity, Compass, EyeOff, Footprints, HeartPulse, Laptop, Map, ShieldCheck, Smartphone } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { t } from '@/lib/i18n.js';
 
@@ -16,6 +16,7 @@ export function CapabilitiesGrid({ lang }: CapabilitiesGridProps) {
       footer: (
         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
           <Badge variant="telemetry">40 Hz LSPosed</Badge>
+          <Badge variant="outline">SpeedProfile</Badge>
           <Badge variant="outline">PacingMode.LINKED</Badge>
         </div>
       ),
@@ -41,7 +42,10 @@ export function CapabilitiesGrid({ lang }: CapabilitiesGridProps) {
       footer: (
         <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
           <span className="text-signal">{t(lang, 'bentoGnssSignal')}</span>
-          <Badge variant="outline">{t(lang, 'bentoZeroFallback')}</Badge>
+          <div className="flex flex-wrap gap-1.5">
+            <Badge variant="outline">{t(lang, 'bentoElevationBadge')}</Badge>
+            <Badge variant="outline">DOP / QZSS</Badge>
+          </div>
         </div>
       ),
     },
@@ -52,8 +56,8 @@ export function CapabilitiesGrid({ lang }: CapabilitiesGridProps) {
       body: t(lang, 'feat4Body'),
       footer: (
         <div className="flex flex-wrap gap-1.5 font-mono text-[11px]">
-          <Badge variant="telemetry">WGS-84 ↔ GCJ-02</Badge>
-          <Badge variant="outline">GPX / TCX</Badge>
+          <Badge variant="telemetry">{t(lang, 'bentoMapFallback')}</Badge>
+          <Badge variant="outline">OSRM · GPX / TCX</Badge>
         </div>
       ),
     },
@@ -76,8 +80,44 @@ export function CapabilitiesGrid({ lang }: CapabilitiesGridProps) {
       body: t(lang, 'feat6Body'),
       footer: (
         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
-          <Badge variant="telemetry">HyperOS 4</Badge>
-          <Badge variant="outline">{t(lang, 'bentoRecentsHide')}</Badge>
+          <Badge variant="telemetry">HyperOS 4 · ColorOS 16+</Badge>
+          <Badge variant="outline">Android 16 Live</Badge>
+        </div>
+      ),
+    },
+    {
+      idx: '07',
+      icon: ShieldCheck,
+      title: t(lang, 'feat7Title'),
+      body: t(lang, 'feat7Body'),
+      footer: (
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+          <Badge variant="telemetry">{t(lang, 'bentoDirectInject')}</Badge>
+          <Badge variant="outline">{t(lang, 'bentoVendorSdk')}</Badge>
+        </div>
+      ),
+    },
+    {
+      idx: '08',
+      icon: EyeOff,
+      title: t(lang, 'feat8Title'),
+      body: t(lang, 'feat8Body'),
+      footer: (
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+          <Badge variant="outline">{t(lang, 'bentoDisguise')}</Badge>
+          <Badge variant="outline">30Hz · ADB / Tasker</Badge>
+        </div>
+      ),
+    },
+    {
+      idx: '09',
+      icon: Activity,
+      title: t(lang, 'feat9Title'),
+      body: t(lang, 'feat9Body'),
+      footer: (
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+          <Badge variant="signal">:probe</Badge>
+          <Badge variant="outline">Magisk / KernelSU / APatch</Badge>
         </div>
       ),
     },
@@ -98,7 +138,10 @@ export function CapabilitiesGrid({ lang }: CapabilitiesGridProps) {
           {cells.map((cell) => {
             const Icon = cell.icon;
             return (
-              <div key={cell.idx} className="flex flex-col justify-between gap-5 bg-card p-6">
+              <div
+                key={cell.idx}
+                className={`flex flex-col justify-between gap-5 bg-card p-6 ${cell.idx === '09' ? 'md:col-span-2 lg:col-span-1' : ''}`}
+              >
                 <div>
                   <div className="mb-4 flex items-center justify-between">
                     <div className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-muted/50 text-foreground">

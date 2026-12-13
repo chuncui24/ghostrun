@@ -21,6 +21,13 @@ export function SkinsAndPipeline({ lang }: SkinsAndPipelineProps) {
         ? t(lang, 'skinMd3eDesc')
         : t(lang, 'skinCouiDesc');
 
+  const livePillText =
+    skin === 'miuix'
+      ? t(lang, 'skinMockIsland')
+      : skin === 'coui'
+        ? t(lang, 'skinMockFluidCloud')
+        : t(lang, 'skinMockLiveUpdate');
+
   return (
     <>
       {/* 03 // NATIVE_SKINS */}
@@ -64,7 +71,7 @@ export function SkinsAndPipeline({ lang }: SkinsAndPipelineProps) {
               >
                 <div className="flex justify-center">
                   <span className="rounded-full bg-[#0d0f12] px-3 py-1 text-[11px] font-semibold text-[#f4f6fa]">
-                    {t(lang, 'skinMockIsland')}
+                    {livePillText}
                   </span>
                 </div>
 
