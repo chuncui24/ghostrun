@@ -97,13 +97,48 @@
     window.__GHOSTRUN_AMAP_KEY__ = '__AMAP_KEY__';
     window.__GHOSTRUN_AMAP_SEC__ = '__AMAP_SEC__';
     window._AMapSecurityConfig = { securityJsCode: window.__GHOSTRUN_AMAP_SEC__ };
+    // 未配置高德 Key 时不再加载高德 JS API（原来无条件加载两个高德脚本，
+    // 既是无用请求又是控制台报错来源）。此时 map-core.js 会自动降级到
+    // 免 Key 的 Leaflet + OpenStreetMap 兜底引擎。
+    // 配了 Key 才动态插入脚本，并把加载过程暴露成 Promise 给 map-core 等待，
+    // 否则会出现「脚本还没下完就 map.init」的竞态。
+    (function () {
+      var key = window.__GHOSTRUN_AMAP_KEY__;
+      var sec = window.__GHOSTRUN_AMAP_SEC__;
+      var configured = !!key && key.indexOf('__AMAP') !== 0 &&
+        !!sec && sec.indexOf('__AMAP') !== 0;
+      if (!configured) {
+        window.__GHOSTRUN_AMAP_LOAD__ = Promise.resolve();
+        return;
+      }
+      var urls = [
+        'https://webapi.amap.com/maps?v=1.4.15&key=__AMAP_KEY_URL__&plugin=AMap.Geocoder,AMap.PlaceSearch',
+        'https://webapi.amap.com/loader.js'
+      ];
+      window.__GHOSTRUN_AMAP_LOAD__ = new Promise(function (resolve) {
+        var left = urls.length;
+        function done() {
+          left -= 1;
+          if (left === 0) resolve();
+        }
+        urls.forEach(function (src) {
+          var el = document.createElement('script');
+          el.src = src;
+          el.async = false;
+          el.onload = done;
+          el.onerror = done;
+          document.head.appendChild(el);
+        });
+      });
+    })();
   </script>
-  <script src="https://webapi.amap.com/maps?v=1.4.15&key=__AMAP_KEY_URL__&plugin=AMap.Geocoder,AMap.PlaceSearch"></script>
-  <script src="https://webapi.amap.com/loader.js"></script>
 </head>
 <body>
   <div id="map"></div>
   <div id="error" class="gr-error"></div>
+  <!-- 兜底地图徽标：map-leaflet.js 的 showBadge() 会把它显示出来；
+       这里先用内联 style 藏住，Leaflet 没能加载时它不该露出来。 -->
+  <div id="fallback-badge" class="gr-fallback-badge" style="display:none">免 Key 兜底地图 · OpenStreetMap</div>
   <script src="./map-core.js"></script>
 </body>
 </html>

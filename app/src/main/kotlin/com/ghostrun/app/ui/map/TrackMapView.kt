@@ -194,19 +194,27 @@ internal fun TrackMapView(
         return
     }
     LaunchedEffect(keyRevision) {
-        if (!AmapRuntimeConfig.isComplete()) {
-            error = "尚未配置有效的高德地图密钥（Key 与安全密钥），请点击下方按钮填写后即可显示地图。"
-        } else if (error?.contains("高德地图密钥") == true) {
+        // 未配置高德 Key 时不再直接报错：地图页会自动降级到免 Key 的
+        // Leaflet + OpenStreetMap 兜底引擎，桥协议与交互完全一致。
+        // 只有兜底也起不来（CDN 不可达 / 瓦片全挂）时，JS 侧才通过 onError 给出可读提示。
+        if (AmapRuntimeConfig.isComplete() && error?.contains("高德地图密钥") == true) {
             // 有完整 Key 时清掉旧的缺失提示，交由后续加载结果决定。
             error = null
         }
     }
     // 有 Key 也可能因为网络/DNS/域名白名单卡住，不能让用户继续面对无提示白底。
     LaunchedEffect(ready, error, showKeyDialog, keyRevision) {
-        if (AmapRuntimeConfig.isComplete() && !ready && error == null && !showKeyDialog) {
-            delay(15_000)
-            if (AmapRuntimeConfig.isComplete() && !ready && error == null && !showKeyDialog) {
-                error = "地图初始化超时：请检查网络、Web Key 是否有域名白名单，或安全密钥是否匹配。"
+        if (!ready && error == null && !showKeyDialog) {
+            // 兜底引擎要串行试两个 CDN（各 8s 超时），预算比纯高德链路给得宽。
+            val hasKey = AmapRuntimeConfig.isComplete()
+            delay(if (hasKey) 15_000L else 30_000L)
+            if (!ready && error == null && !showKeyDialog) {
+                error = if (hasKey) {
+                    "地图初始化超时：请检查网络、Web Key 是否有域名白名单，或安全密钥是否匹配。"
+                } else {
+                    "地图初始化超时：未配置高德 Key，正在使用免 Key 兜底地图，" +
+                        "请检查网络能否访问 OpenStreetMap，或填写高德 Key 后重试。"
+                }
             }
         }
     }
@@ -1554,6 +1562,5 @@ internal object MapSearchBus {
         return handle.searchPlaces(query, onResult)
     }
 }
-
 
 
