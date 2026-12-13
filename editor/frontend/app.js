@@ -20,7 +20,9 @@
     dirty: false,
     mapReady: false,
     // 模拟参数
-    sim: { speed: 2.8, maxSpeed: 0, cadence: 172, stride: 0.85, loops: 1 },
+    // jitterMeters / jitterSide 是「水平漂移（轨迹横向抖动）」：null / '' 表示路线不带这个字段，
+    // App 端回退全局设置（与 core 的 TrackProfile 逐字段可空语义一致）。
+    sim: { speed: 2.8, maxSpeed: 0, cadence: 172, stride: 0.85, loops: 1, jitterMeters: null, jitterSide: '' },
     // 轨迹处理参数
     geo: { radius: 6, step: 5 },
   };
@@ -470,9 +472,18 @@
     $('btnLoop').classList.toggle('on', t ? !!t.loop : true);
 
     // 圈数从路线自带的 profile 回填；没有 profile 的旧路线退回默认 1 圈。
-    const loops = (t && t.profile && t.profile.loopCount) || 1;
+    const profile = (t && t.profile) || {};
+    const loops = profile.loopCount || 1;
     state.sim.loops = loops;
     $('fLoops').value = loops;
+
+    // 水平漂移：profile 里没有这两个字段就是「跟随 App 全局」，输入框留空、不写值。
+    const jitter = typeof profile.pathJitterMeters === 'number' ? profile.pathJitterMeters : null;
+    state.sim.jitterMeters = jitter;
+    $('fJitter').value = jitter == null ? '' : jitter;
+    const jitterSide = profile.pathJitterSide || '';
+    state.sim.jitterSide = jitterSide;
+    $('fJitterSide').value = jitterSide;
 
     const pts = t ? t.points.length : 0;
     const len = t ? t.lengthMeters : 0;
@@ -1201,6 +1212,42 @@
         });
         state.dirty = true;
       }
+    });
+
+    // 水平漂移（轨迹横向抖动）：幅度 pathJitterMeters + 方向 pathJitterSide。
+    // 留空 = 该字段不写进 profile，App 端逐字段回退全局设置；写了才随路线下发。
+    const applyJitterToProfile = () => {
+      if (!state.current) return;
+      const profile = Object.assign({}, state.current.profile);
+      if (state.sim.jitterMeters == null) delete profile.pathJitterMeters;
+      else profile.pathJitterMeters = state.sim.jitterMeters;
+      if (!state.sim.jitterSide) delete profile.pathJitterSide;
+      else profile.pathJitterSide = state.sim.jitterSide;
+      state.current.profile = profile;
+      state.dirty = true;
+    };
+
+    $('fJitter').addEventListener('input', () => {
+      const raw = $('fJitter').value.trim();
+      if (raw === '') {
+        state.sim.jitterMeters = null;
+      } else {
+        const v = Number(raw);
+        if (!isFinite(v)) {
+          msg('水平漂移幅度不是数字', 'err');
+          return;
+        }
+        // core 的 TrackProfile 只认「有限且 >= 0」，负数在 App 端会被整项判无效并悄悄回退全局，
+        // 这里直接夹到 0，别让用户以为写进去了。
+        if (v < 0) msg('水平漂移幅度不能为负数，已按 0 处理', 'err');
+        state.sim.jitterMeters = Math.max(0, v);
+      }
+      applyJitterToProfile();
+    });
+
+    $('fJitterSide').addEventListener('change', () => {
+      state.sim.jitterSide = $('fJitterSide').value;
+      applyJitterToProfile();
     });
 
     // 键盘

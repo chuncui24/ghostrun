@@ -576,9 +576,26 @@
           <input type="number" id="fLoops" min="1" max="1000" step="1" value="1">
           <span class="val" style="min-width:auto">圈</span>
         </div>
+        <div class="item">
+          <label for="fJitter">水平漂移</label>
+          <span style="flex:1 1 auto"></span>
+          <input type="number" id="fJitter" min="0" max="3" step="0.1" placeholder="跟随全局">
+          <span class="val" style="min-width:auto">m</span>
+        </div>
+        <div class="item">
+          <label for="fJitterSide">漂移方向</label>
+          <span style="flex:1 1 auto"></span>
+          <select id="fJitterSide">
+            <option value="">跟随全局</option>
+            <option value="SYMMETRIC">双向</option>
+            <option value="LEFT">只偏左</option>
+            <option value="RIGHT">只偏右</option>
+          </select>
+        </div>
         <div class="hint">
           <b>以步频为基准</b>：速度 = 步频 ÷ 60 × 步幅。<br>
-          调速度时会自动调步幅，调步幅时会自动调速度，步频保持不变。
+          调速度时会自动调步幅，调步幅时会自动调速度，步频保持不变。<br>
+          <b>水平漂移</b>是轨迹横向抖动幅度，留空 = 不写进路线、跟随 App 全局设置，填了才随路线下发。
         </div>
       </div>
     </div>
