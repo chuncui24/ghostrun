@@ -39,6 +39,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material3.BottomSheetDefaults as M3BottomSheetDefaults
 import androidx.compose.material3.Button as M3Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,7 +70,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -104,7 +108,6 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
-import top.yukonga.miuix.kmp.icon.symbol.DisplayBrightness
 import top.yukonga.miuix.kmp.icon.symbol.Location
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.symbol.toImageVector
@@ -122,6 +125,74 @@ private const val MAP_PATH = "/assets/map/android-map.html"
 private const val MAP_ASSET_PREFIX = "/assets/map/"
 private const val MAP_BASE_URL = "https://$MAP_HOST$MAP_PATH"
 private const val BRIDGE_NAME = "GhostRunBridge"
+
+/**
+ * 顶栏玻璃卡的大致高度：它压在铺满全屏的地图上，所以取景时也要当成不可用区，
+ * 否则路线会钻到顶栏下面。实测：模拟页顶栏下沿约 135dp，编辑页多了搜索行约 167dp，
+ * 取 140dp（全览时还会再加 CAMERA_FIT_GAP_DP 余量）两块都盖得住。
+ */
+private val CAMERA_TOP_INSET_DP = 140.dp
+
+/**
+ * 跟随/居中时当前定位点落在可视带的高度比例：0f = 可视带最上沿，0.5f = 正中，1f = 底部面板上沿。
+ * 实机反馈「太靠下、路线被面板挡住」，取 0.3 让定位点和前方路线整体上移；要再上/下只改这一个数。
+ */
+private const val CAMERA_POINT_BAND_FRACTION = 0.3f
+
+/** 全览取景时路线与可视带边缘之间留的余量（dp，等于 WebView 里的 CSS px），防止线宽贴着边缘被切。 */
+private const val CAMERA_FIT_GAP_DP = 36f
+
+/**
+ * 地图取景用的「黄金可视带」：夹在顶栏下沿与底部面板上沿之间。
+ * 布局给不出这块区域，只能由地图高度 + 页面实测的面板高度算出来。
+ *
+ * 单位一律是 **dp**，不是屏幕像素：WebView 的视口是 `width=device-width, initial-scale=1`，
+ * 里面 1 CSS px 正好等于 1dp。之前这里用 LocalDensity 折成设备像素再发给 JS，
+ * JS 又拿它跟容器的 CSS px 尺寸比，二者差了 density（常见 2.75 倍）——
+ * 算出来的可用高度直接变成负数、相机中心被推出去十几公里，整条路线跑出屏幕。
+ */
+private data class CameraBand(
+    val mapHeightDp: Float,
+    val panelDp: Float,
+    val topInsetDp: Float,
+) {
+    /** 面板还没量出来（0）或地图还没布局时不做任何避让，保持旧行为。 */
+    val active: Boolean get() = panelDp > 0f && mapHeightDp > 0f
+
+    val topDp: Float get() = if (active) topInsetDp.coerceAtMost(mapHeightDp * 0.4f) else 0f
+
+    val bottomDp: Float get() = if (active) {
+        (mapHeightDp - panelDp).coerceAtLeast(topDp + 1f)
+    } else {
+        mapHeightDp
+    }
+
+    val heightDp: Float get() = (bottomDp - topDp).coerceAtLeast(1f)
+
+    /**
+     * 让目标点落在可视带 [fraction] 高度处，相机中心需要相对屏幕中心南移的距离（dp）
+     * （南移 ⇒ 目标点在画面上抬）。0 表示不避让。
+     */
+    fun centerOffsetDp(fraction: Float): Float {
+        if (!active) return 0f
+        val pointY = topDp + heightDp * fraction
+        return (mapHeightDp / 2f - pointY).coerceAtLeast(0f)
+    }
+
+    /** 全览取景的内边距，顺序 [top, right, bottom, left]（dp/CSS px），保证路线整条落在可视带里。 */
+    fun fitPaddingDp(gapDp: Float): List<Int> {
+        if (!active) {
+            val gap = gapDp.toInt()
+            return listOf(gap, gap, gap, gap)
+        }
+        return listOf(
+            (topDp + gapDp).toInt(),
+            gapDp.toInt(),
+            (mapHeightDp - bottomDp + gapDp).toInt(),
+            gapDp.toInt(),
+        )
+    }
+}
 
 /**
  * 地图 WebView 外壳。
@@ -279,6 +350,18 @@ internal fun TrackMapView(
     var couiNotice by remember { mutableStateOf<String?>(null) }
     // 提示条贴在底部面板上方 8dp，面板高度由页面实测传入，不再用固定的 340/360dp 猜。
     val noticeBottomPadding = bottomPanelHeight + 8.dp
+    // 相机取景避让：地图铺满整屏，上被顶栏压、下被底部玻璃面板盖。取两者之间那条
+    // 「可视带」来摆镜头——跟随/居中把定位点放在带的 CAMERA_POINT_BAND_FRACTION 处，
+    // 全览则把整条路线装进带内，路线不会再钻到面板下面。0 = 无底部面板，行为与旧版一致。
+    val density = LocalDensity.current
+    // 地图自身高度（dp）：取景按「顶栏 → 面板上沿」这条可视带折算，不再靠面板高度猜。
+    var mapHeightDp by remember { mutableStateOf(0f) }
+    val cameraBand = CameraBand(
+        mapHeightDp = mapHeightDp,
+        panelDp = bottomPanelHeight.value,
+        topInsetDp = CAMERA_TOP_INSET_DP.value,
+    )
+    val cameraBottomOffsetDp = cameraBand.centerOffsetDp(CAMERA_POINT_BAND_FRACTION)
     fun showLocateNotice(text: String) {
         when (uiTheme) {
             AppUiTheme.MIUIX -> {
@@ -306,7 +389,7 @@ internal fun TrackMapView(
     fun locateHere() {
         val point = currentLocation ?: lastKnownLocation(context)
         if (point != null) {
-            bridge.moveCamera(point, zoom = 16f, animate = true)
+            bridge.moveCamera(point, zoom = 16f, animate = true, offsetDp = cameraBottomOffsetDp)
             showLocateNotice(if (currentLocation != null) "已回到模拟位置" else "已回到当前位置")
         } else {
             showLocateNotice("未获得定位：请检查定位权限和系统 GPS")
@@ -465,7 +548,9 @@ internal fun TrackMapView(
         }
     }
 
-    Box(modifier = modifier) {
+    Box(
+        modifier = modifier.onSizeChanged { mapHeightDp = with(density) { it.height.toDp().value } },
+    ) {
         // 读一次 ready，让首帧初始化也走重组；AndroidView 的 update 块不会可靠地观察状态。
         val mapReady = ready
         key(rendererGeneration) {
@@ -476,7 +561,7 @@ internal fun TrackMapView(
                 update = { view ->
                     if (mapReady) {
                         renderTrack(view, bridge, renderState, track, currentLocation, satelliteMap, onMapClick != null)
-                        renderCamera(bridge, renderState, track, cameraTarget, followTarget)
+                        renderCamera(bridge, renderState, track, cameraTarget, followTarget, cameraBand)
                     }
                 },
             )
@@ -829,6 +914,8 @@ private class RenderState {
 
     var lastFollowPoint: GeoPoint? = null
     var lastFollowAtMs: Long = 0L
+    /** 上一次取景用的可视带；变了就说明之前的取景作废，要重取。 */
+    var lastBand: CameraBand? = null
 
     fun reset() {
         trackFingerprint = null
@@ -844,6 +931,7 @@ private class RenderState {
         lastCameraTarget = null
         lastFollowPoint = null
         lastFollowAtMs = 0L
+        lastBand = null
     }
 }
 
@@ -909,17 +997,31 @@ private fun renderCamera(
     track: Track,
     cameraTarget: GeoPoint?,
     followTarget: GeoPoint?,
+    band: CameraBand,
 ) {
+    // 面板高度 / 地图尺寸变了（首帧面板还没量出来、面板展开收起、横竖屏切换），
+    // 之前那次取景就不成立了——清掉「已居中」标记，按当前状态重新取一次。
+    if (band != state.lastBand) {
+        state.lastBand = band
+        state.lastCenteredTrackId = null
+        state.lastFollowPoint = null
+    }
+    val offsetDp = band.centerOffsetDp(CAMERA_POINT_BAND_FRACTION)
     val target = cameraTarget
     if (target != null && target != state.lastCameraTarget) {
-        bridge.moveCamera(target, zoom = 16f, animate = true)
+        bridge.moveCamera(target, zoom = 16f, animate = true, offsetDp = offsetDp)
         state.lastCameraTarget = target
         state.lastCenteredTrackId = track.id
     } else if (target == null && track.points.isNotEmpty() && state.lastCenteredTrackId != track.id) {
-        // 正在跟随模拟点时换路线（track.id 变了）只平移、不重设缩放：
-        // 强制 zoom = 16f 会把用户调好的视角一把拉回去，模拟运行中就是一次缩放跳变（issue #133）。
-        val zoom = if (followTarget != null) null else 16f
-        bridge.moveCamera(track.points.first().toGeo(), zoom = zoom, animate = false)
+        if (followTarget != null) {
+            // 正在跟随模拟点时换路线（track.id 变了）只平移、不重设缩放：
+            // 全览会强制改 zoom，模拟运行中就是一次缩放跳变（issue #133）。
+            bridge.moveCamera(track.points.first().toGeo(), zoom = null, animate = false, offsetDp = offsetDp)
+        } else {
+            // 没有指定镜头点时做全览：整条路线装进可视带，而不是只把起点居中——
+            // 只居中起点时，起点之后的路线会延伸到面板下面（实机反馈「路线被遮挡」）。
+            bridge.fitCamera(padding = band.fitPaddingDp(CAMERA_FIT_GAP_DP))
+        }
         state.lastCenteredTrackId = track.id
     }
 
@@ -932,7 +1034,7 @@ private fun renderCamera(
     val now = SystemClock.elapsedRealtime()
     val moved = state.lastFollowPoint?.let { Geo.distanceMeters(it, follow) } ?: Double.MAX_VALUE
     if (moved >= 2.0 || now - state.lastFollowAtMs >= 1000L) {
-        bridge.moveCamera(follow, zoom = null, animate = false)
+        bridge.moveCamera(follow, zoom = null, animate = false, offsetDp = offsetDp)
         state.lastFollowPoint = follow
         state.lastFollowAtMs = now
     }
@@ -1244,14 +1346,17 @@ private fun MiuixMapZoomControl(
                 onClick = onToggleTheme,
                 modifier = Modifier.size(46.dp),
             ) {
+                // 图标表达「当前是哪种地图」：浅色地图=太阳，深色地图=月亮。
+                // 旧实现两种状态都用 Miuix 的 DisplayBrightness（太阳），深色下还把它染成 primary，
+                // 于是不管切到哪一边都是同一个浅色小太阳，看不出当前状态，也没法判断点下去会变成什么。
                 Icon(
-                    imageVector = MiuixIcons.Symbol.DisplayBrightness.toImageVector(),
-                    contentDescription = if (darkMap) "切换为浅色地图" else "切换为深色地图",
-                    tint = if (darkMap) {
-                        MiuixTheme.colorScheme.primary
+                    imageVector = if (darkMap) {
+                        Icons.Outlined.DarkMode
                     } else {
-                        MiuixTheme.colorScheme.onSurface
+                        Icons.Outlined.LightMode
                     },
+                    contentDescription = if (darkMap) "当前深色地图，切换为浅色地图" else "当前浅色地图，切换为深色地图",
+                    tint = MiuixTheme.colorScheme.onSurface,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -1432,13 +1537,26 @@ private class MapBridge(
         dispatch("draw.mode", JSONObject().put("enabled", enabled))
     }
 
-    fun moveCamera(center: GeoPoint, zoom: Float?, animate: Boolean) {
+    /**
+     * 移动相机。[offsetDp] 是底部面板遮挡的高度（dp = WebView 里的 CSS px），
+     * 传出去后 JS 会把相机中心南移这段距离，让目标点上抬到面板上方。
+     */
+    fun moveCamera(center: GeoPoint, zoom: Float?, animate: Boolean, offsetDp: Float = 0f) {
         val display = CoordTransform.wgs84ToGcj02(center)
         val payload = JSONObject()
             .put("center", JSONArray().put(display.lat).put(display.lng))
             .put("animate", animate)
         if (zoom != null) payload.put("zoom", zoom)
+        if (offsetDp > 0f) payload.put("offsetPx", offsetDp.toDouble())
         dispatch("camera.move", payload)
+    }
+
+    /** 全览：把整条路线装进可视带。[padding] 顺序 [top, right, bottom, left]，单位 dp（= JS 的 CSS px）。 */
+    fun fitCamera(padding: List<Int>) {
+        dispatch(
+            "camera.fit",
+            JSONObject().put("padding", JSONArray(padding)),
+        )
     }
 
     fun zoomBy(delta: Int) {

@@ -2269,3 +2269,70 @@ issue #33：模拟页退出时弹窗选择是否杀掉 LSPosed 作用域进程�
 - 不再保留独立的「反检测（WiFi）」与杂物间式的「隐身」页；低性能模式、悬浮球从隐身页移出。
 - 新增设置项必须三端同步落地（Miuix / MD3E / COUI），按职责归入对应二级页，不允许只加在一套主题里。
 - stage 编号：Miuix 1–14（13 注入与自动化、14 性能与悬浮球）；MD3E / COUI 用 17、18 保留给注入与性能，法律文档继续占 12–15。
+
+## 77. 地图跟随取景避让底部面板（2026-12-14）
+
+- **现象**：路线模拟页，**轨迹线被不透明的底部玻璃面板盖住**（实机录屏 + 截图反馈「地图的路线被挡住了」）；未启动时整条跑道下缘压在面板上沿，跑起来后前方路线也贴着面板。
+- **根因**（两层）：
+  1. 地图 `WebView` 铺满整屏，跟随/居中走 `camera.move → moveCamera()`，只 `setCenter`（`map-core.js` / `map-leaflet.js`），把目标点放在**整屏竖直中心**；`bottomPanelHeight` 此前只用于提示条定位（§75），完全没参与取景。
+  2. 更重要的是「全览」这条路：没有镜头点时只把**起点**居中在 zoom 16，路线其余部分向四面铺开——所以哪怕避开面板，跑道下缘照样被压住。
+- **规范**：带底部面板的地图页，取景一律按**可视带**摆，不按整屏摆：
+  - 可视带 = 「顶栏下沿 → 底部面板上沿」。`TrackMapView` 用 `onSizeChanged` 拿地图高，配 `bottomPanelHeight` 与常量 `CAMERA_TOP_INSET_DP`(140dp，顶栏玻璃卡高度；模拟页实测约 135dp、编辑页带搜索行约 167dp) 组成 `CameraBand`。
+  - **单位必须是 dp，不是设备像素**：地图 `WebView` 的视口是 `width=device-width, initial-scale=1`，里面 1 CSS px == 1dp。`CameraBand` 全程用 dp 计算，直接下发给 JS；此前用 `LocalDensity` 折成设备像素再发，JS 拿它跟容器的 CSS px 比，差值正好是 density（常见 2.75 倍）——可用高度算成负数、镜头被推出去十几公里，整条路线跑出屏幕（「路线又看不到了」的直接原因）。
+  - **跟随 / 居中**：定位点放在可视带高度的 `CAMERA_POINT_BAND_FRACTION`（现 0.3）处，`CameraBand.centerOffsetDp()` 给出相机中心要南移的 dp。要再上/下只改这一个常量。
+  - **全览**（无镜头点、路线第一次出现）：不再「起点居中」，改为**整条路线装进可视带**——`camera.fit` 由 `map-core.js` 统一算：按「米/CSS px」的分辨率取横纵两向都能装下的缩放，再把 bbox 中心对到可视带正中（相机中心南移 `offsetPx`）。
+  - **缩放与位移都用引擎实测分辨率，不用绝对 zoom**：高德与 Leaflet 的 zoom 刻度不是同一个比例尺（同一数字可能差一倍）。引擎暴露 `view()`：用容器中心与中心下方 1px 的投影距离反推「1 CSS px 多少米」，core 用 `needRes` 与它的比值求 zoom 增量、用该分辨率折纬度偏移。引擎只暴露 `size()` / `view()`，不提供 `fitView`。
+  - **offsetPx 必须在 core 里落到 center 上**：`camera.move` 的 `offsetPx` 曾只传给引擎、core 又没透传，跟随避让等于空转；现在 core 先算位移再调引擎，引擎的 `moveCamera` 只负责落点。
+  - 也不用 `panBy`：其 y 正负号两引擎相反，且会在动画后再补一次跳变。
+  - **面板高度变化必须重取景**：`RenderState.lastBand` 记住上一次的可视带，首帧面板还没量出来（0dp）、面板展开收起、横竖屏切换都会触发重新 fit/居中；否则第一次用 0 避让算出来的镜头会一直留着。
+  - 三套主题（Miuix / MD3E / COUI）的模拟 / 编辑 / 录制页共用同一机制：无底部面板时 `bottomPanelHeight = 0` → 不避让，行为与旧版一致。
+- **涉及文件**：`ui/map/TrackMapView.kt`（`CameraBand`、`CAMERA_TOP_INSET_DP`、`CAMERA_POINT_BAND_FRACTION`、`renderCamera`、`MapBridge.fitCamera/moveCamera`、`locateHere`）、`assets/map/map-core.js`（`fitCamera` 自算取景、`view()`/`size()`、`shiftCenterForPanel` 收敛到 core）、`assets/map/map-leaflet.js`。
+- **验收**：
+  - `build.cmd` 绿；数值校验（CSS px = dp）：873dp 高、面板 480dp、顶栏 140dp、gap 36 → 可用区 176~357dp，800m 跑道（约 366×293m）在 zoom 16 下 198×159px，完整落在带内，取景中心 266dp（正是可视带中心）。
+  - **真机复核**：未启动时整条跑道（含起终点）都在面板上方；跑起来后定位点与前方路线不被面板压住；缩放控件（§576）仍可见。两引擎（高德 / 免 Key 兜底）各看一次，取景应一致。
+
+## 78. 窄屏 / 大字号下的胶囊截断（2026-12-14）
+
+- **现象**（360dp 实机截图，Miuix）：路线编辑页副标题被截成「标准 800m 跑道 · 0.80 km · 253…」；底部动作行的「示例」被挤出面板，只剩半个「例」；模拟页配速预设「轻松跑 6'00"」被裁成「轻松跑 6'0」。
+- **根因**：
+  - 编辑页副标题 `maxLines = 1`，且尾部又拼了「· 闭环」；360dp 下标题列只有约 184dp，放不下「名称 · 距离 · 点数 · 闭环」。闭环状态底部胶囊本来就在显示，信息重复。
+  - 编辑页动作行是「两枚 40dp 图标 + `Spacer(weight)` + 三枚固定 `minWidth`（64/76/68dp）胶囊」：360dp 下面板内宽约 312dp，按序测量到「示例」时只剩约 44dp，`MiuixOs4Pill` 的 `TextOverflow.Clip` 直接切掉半个字。
+  - 模拟页三枚配速胶囊用 `weight(1f)` 等分，每枚约 100dp；「轻松跑 6'00"」内容约 120dp，同样被 `Clip` 硬裁。
+- **规范**：
+  - 动作胶囊不再写死 `minWidth`；撤销 / 清空之后的三枚胶囊改 `FlowRow(Modifier.weight(1f), spacedBy(8dp, Alignment.End))`：单行时仍右对齐，放不下自动换行，不再切字。
+  - `MiuixOs4Pill` 增加 `horizontalPadding`（默认 16dp）；「加密 / 圆角 / 平滑 / 简化 / 贴路」五枚等分胶囊显式传 10dp，避免 16dp 内边距把两字顶到边框。
+  - 配速预设改 `FlowRow`（6dp 间距），按内容宽度排布；宽屏三枚并排，窄屏 / 大字号自动换行。
+  - 编辑页副标题去掉重复的「· 闭环」，`maxLines = 2`；闭环状态只由底部胶囊表达。
+- **原则**：胶囊文字禁止用 `Clip` 硬裁；窄屏优先换行 / 收内边距，不缩字号、不改文案。
+- **涉及文件**：`ui/miuix/MiuixOs4.kt`、`ui/miuix/MiuixRouteScreens.kt`、`ui/miuix/MiuixSimulateScreen.kt`。
+- **验收**：360dp 设备（含系统大字号）上，编辑页副标题完整显示「名称 · 0.80 km · 253 点」，「手绘 / 已闭环 / 示例」三枚胶囊完整；模拟页三枚预设完整显示「轻松跑 6'00"」。
+
+## 79. 应用内显示大小 / 字体大小（2026-12-14）
+
+- **背景**：用户在另一台 360dp 设备上遇到文字被截断（§78），提出「能不能在引导页就加一个显示大小的设置项，比如 DPI 与字体大小」。目标不只是救那一台设备，而是让首次启动就能把界面调到合适比例。
+- **决策：不改系统 DPI**。改系统 `density` 需要 `WRITE_SECURE_SETTINGS` / root，影响整机 UI 和其他 App，回滚也麻烦；改为**应用内缩放**：只覆盖 GhostRun 自己的 `LocalDensity`，系统字号 / 屏幕密度仍然照常生效，两者是相乘关系。
+- **语义**：
+  - `显示大小` 改 `density`（dp）：控件、间距、图标一起缩放，等同 Android「显示大小」。
+  - `字体大小` 改 `fontScale`（sp）：只放大文字，不改控件尺寸，等同 Android「字体大小」。
+  - 各四档：小 `0.85×` / 标准 `1.0×` / 大 `1.15×` / 特大 `1.30×`；默认标准。
+  - 应用位置：根组合 `GhostRunRoot` 在 OOBE / 三套主壳外统一包一层 `CompositionLocalProvider(LocalDensity provides ...)`，所以引导页、主界面、弹窗、设置页同时生效，不区分主题。
+- **入口**：
+  - OOBE 欢迎页顶部固定区：`显示大小` / `字体大小` 两行步进器（`−  档位  +`）。放顶部而不是底部，是为了系统字号已经把欢迎页撑坏时，调节入口本身仍然点得到；用步进而不是四枚并排胶囊，窄屏下不会自己挤爆。
+  - 设置 → 外观：两个选择行，与 OOBE 共用 `DisplayScale` 的档位与文案。
+  - 三套主题（Miuix / MD3E / COUI）各自用本体系组件实现，档位语义与默认值完全一致。
+- **持久化**：`SettingsStore` 新增 `ui_scale` / `font_scale`；属于设备级显示偏好，和 `ui_theme` 一样**不进备份、不随恢复覆盖、不随重置设置清除**——另一台机器的字号习惯不应该被带过来。
+- **涉及文件**：`data/SettingsStore.kt`、`MainUiState.kt`、`MainViewModel.kt`、`data/BackupStore.kt`、`ui/GhostRunRoot.kt`、`ui/common/DisplayScale.kt`、`ui/oobe/{OobeScreen,MiuixOobeContent,M3eOobeContent}.kt`、`ui/coui/CouiOobeContent.kt`、`ui/{miuix,m3e,coui}/*SettingsScreen.kt`、`ui/{miuix,m3e,coui}/*MainScreen.kt`。
+- **验收**：
+  - 360dp 设备 + 系统特大字号：OOBE 欢迎页能直接调小一档，主界面文字不再截断；切到 `1.30×` 后布局仍可滚动、不出现负宽 / 崩溃。
+  - 三套主题切换后档位保持一致；重启 App 后保留；备份恢复到另一台设备不改变本机档位。
+
+## 80. MD3E / COUI 配速预设不再等分（2026-12-14）
+
+- **背景**：§78 只收了 Miuix 侧的胶囊截断。MD3E 的 `M3eSpeedPresets`（`ui/RouteFlowScreens.kt`）与 COUI 的 `CouiSpeedPresets`（`ui/coui/CouiRouteSimulateScreen.kt`）仍是 `Row` + `Modifier.weight(1f)` 三等分：360dp 下每枚约 100dp，「轻松跑 6'00"」约需 120dp，照旧会被裁成「轻松跑 6'0」；应用内 `1.15×` / `1.30×` 放大后更明显。
+- **规范**：两处统一改 `FlowRow`，间距 6dp（MD3E 用 `M3eSpace.d6`），胶囊按文字宽度测量，不再挂 `weight`：
+  - 宽屏三枚并排、左侧自然留白；
+  - 窄屏 / 系统大字号 / 应用内大档位放不下时自动换行，不缩字号、不改文案、不硬裁。
+- **组件**：MD3E 继续用 Material3 `FilterChip`（`RoundedCornerShape(M3eRadius.chip)`），COUI 继续用 `CouiSecondaryButton`，不跨体系借组件。
+- **涉及文件**：`ui/RouteFlowScreens.kt`、`ui/coui/CouiRouteSimulateScreen.kt`。
+- **验收**：360dp 设备在标准档、1.15×、1.30× 下，MD3E / COUI 模拟页三枚预设均完整显示「慢走」「轻松跑 6'00"」「体测 4'30"」；换行后不压住速度滑条。
+- **范围备注**：MD3E / COUI 编辑页底部动作行仍按权重分配，本轮未动；如再遇截断，按同一原则改 `FlowRow`。

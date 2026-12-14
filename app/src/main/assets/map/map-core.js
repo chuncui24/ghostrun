@@ -528,6 +528,31 @@
     state.lastCameraTarget = null;
   }
 
+  // 底部面板避让：把相机中心沿南北向平移 offsetPx 个屏幕像素对应的地面距离。
+  // 中心南移 ⇒ 该点在画面上抬到竖直中线之上 offsetPx 处（底部面板上沿的可见区）。
+  // resolution 是「当前 1 个 CSS px 对应的地面米数」，由引擎实测（见 engines 的 view()）：
+  // 高德和 Leaflet 的 zoom 刻度不是同一个比例尺，同一数字可能差一倍，不能拿 zoom 硬折算。
+  function shiftCenterForPanel(point, offsetPx, resolution) {
+    var lat = Number(point[0]);
+    var lng = Number(point[1]);
+    var res = Number(resolution);
+    if (!isFinite(res) || res <= 0) return [lat, lng];
+    return [lat - (res * offsetPx) / 111320, lng];
+  }
+
+  // 引擎实测「1 CSS px 多少米」：用容器中心与中心下方 1px 的投影距离反推，
+  // 不依赖任何一家的 zoom 刻度、也不依赖 getScale 这类各家口径不同的接口。
+  function engineView() {
+    if (!state.engine || typeof state.engine.view !== 'function') return null;
+    try {
+      var v = state.engine.view();
+      if (!v || !isFinite(v.zoom) || !isFinite(v.resolution) || v.resolution <= 0) return null;
+      return v;
+    } catch (e) {
+      return null;
+    }
+  }
+
   function moveCamera(payload) {
     if (!state.engine) return;
     var center = normalizePoint(payload.center);
@@ -541,6 +566,18 @@
     if (memo && samePoint(memo.center, center) && memo.zoom === wantedZoom) return;
     state.lastCameraTarget = { center: center, zoom: wantedZoom };
     setProgrammaticCamera(Number(payload.duration || 300));
+    // 底部面板避让在 core 里落到中心点上，引擎只管「把哪个点放到屏幕中心」。
+    // 备忘仍记用户视角的点，避让不改它的语义。
+    var offsetPx = Number(payload.offsetPx || 0);
+    if (isFinite(offsetPx) && offsetPx > 0) {
+      var view = engineView();
+      if (view) {
+        var res = view.resolution;
+        // 本次同时改 zoom 时，位移量要按目标比例尺折算。
+        if (hasZoom) res = res * Math.pow(2, view.zoom - zoom);
+        center = shiftCenterForPanel(center, offsetPx, res);
+      }
+    }
     state.engine.moveCamera({
       center: center,
       zoom: wantedZoom,
@@ -549,17 +586,75 @@
     });
   }
 
+  // 全览取景：把整条路线装进「顶栏 → 底部面板」之间的可视带，而不是整屏。
+  // 不走各引擎的 fitView：高德 setFitView 的 avoid 顺序与 Leaflet 的 paddingTopLeft
+  // 口径不一致，同一份 padding 两边会偏；这里按实测分辨率自己算缩放与中心：
+  //   - 缩放：横/纵两向都能装下的分辨率；
+  //   - 中心：bbox 中心放到可视带正中，即相机中心相对屏幕中心南移 offsetPx。
   function fitCamera(payload) {
     if (!state.engine) return;
-    if (state.track.points.length === 0) return;
+    var points = linePoints();
+    if (points.length === 0) return;
+    var size = state.engine.size ? state.engine.size() : null;
+    if (!size || !size.width || !size.height) return;
+    // [top, right, bottom, left]，单位 CSS px。Kotlin 侧传的是 dp：WebView 视口
+    // width=device-width/initial-scale=1，两者相等；这里再兜一层上限，
+    // 万一哪天又混进设备像素，也不会算出负的可用高度把镜头甩到城外。
+    var padding = payload.padding || [48, 48, 48, 48];
+    function pad(i, limit) {
+      var v = Number(padding[i]);
+      if (!isFinite(v) || v < 0) return 0;
+      return Math.min(v, limit);
+    }
+    var top = pad(0, size.height * 0.45);
+    var right = pad(1, size.width * 0.45);
+    var bottom = pad(2, size.height * 0.45);
+    var left = pad(3, size.width * 0.45);
+    var availW = Math.max(48, size.width - left - right);
+    var availH = Math.max(48, size.height - top - bottom);
+    var minLat = 90;
+    var maxLat = -90;
+    var minLng = 180;
+    var maxLng = -180;
+    points.forEach(function (p) {
+      if (p[0] < minLat) minLat = p[0];
+      if (p[0] > maxLat) maxLat = p[0];
+      if (p[1] < minLng) minLng = p[1];
+      if (p[1] > maxLng) maxLng = p[1];
+    });
+    var midLat = (minLat + maxLat) / 2;
+    var midLng = (minLng + maxLng) / 2;
+    var metersPerDegLat = 111320;
+    var metersPerDegLng = metersPerDegLat * Math.cos(midLat * Math.PI / 180);
+    var spanY = Math.max((maxLat - minLat) * metersPerDegLat, 1);
+    var spanX = Math.max((maxLng - minLng) * metersPerDegLng, 1);
+    var view = engineView();
+    var targetZoom;
+    var resTarget;
+    if (view) {
+      // 需要的分辨率（米/CSS px）：横纵两向都能装下的较大值。
+      var needRes = Math.max(spanY / availH, spanX / availW);
+      var deltaZoom = Math.log(view.resolution / needRes) / Math.LN2;
+      targetZoom = Math.floor(view.zoom + deltaZoom);
+      targetZoom = Math.max(3, Math.min(19, isFinite(targetZoom) ? targetZoom : view.zoom));
+      resTarget = view.resolution * Math.pow(2, view.zoom - targetZoom);
+    } else {
+      // 兜底：引擎没给出分辨率时按 Web Mercator 的绝对 zoom 估（这个刻度只有 Leaflet 准）。
+      var baseRes = 156543.03392804097 * Math.cos(midLat * Math.PI / 180);
+      targetZoom = Math.min(
+        Math.log(availW * baseRes / spanX) / Math.LN2,
+        Math.log(availH * baseRes / spanY) / Math.LN2
+      );
+      targetZoom = Math.max(3, Math.min(19, isFinite(targetZoom) ? Math.floor(targetZoom) : 16));
+      resTarget = baseRes / Math.pow(2, targetZoom);
+    }
+    var bandCenterY = (top + (size.height - bottom)) / 2;
+    var offsetPx = size.height / 2 - bandCenterY;
+    var center = [midLat, midLng];
+    if (isFinite(offsetPx) && offsetPx > 0) center = shiftCenterForPanel(center, offsetPx, resTarget);
     invalidateCameraTarget();
     setProgrammaticCamera(400);
-    state.engine.fitCamera({
-      // handles：引擎自己的叠加物句柄（高德用 setFitView）；points：兜底视野点。
-      handles: [state.overlays.line, state.overlays.start, state.overlays.end].filter(Boolean),
-      points: linePoints(),
-      padding: payload.padding || [48, 48, 48, 48]
-    });
+    state.engine.moveCamera({ center: center, zoom: targetZoom, animate: false, duration: 0 });
   }
 
   function setSatellite(enabled) {
@@ -889,24 +984,30 @@
         map.setCenter(lngLat, !options.animate, options.duration);
       },
 
-      fitCamera: function (options) {
-        var overlays = options.handles.slice();
-        var tempOverlays = [];
-        if (overlays.length === 0) {
-          // 没有可见 overlay 时用隐形 Marker 撑出视野，用完必须删掉，
-          // 否则每次 fitCamera 都在地图上堆积一批不可见 Marker（内存泄漏）。
-          tempOverlays = options.points.map(function (p) {
-            return new AMapRef.Marker({ position: toLngLat(p), visible: false });
-          });
-          overlays = tempOverlays;
-          map.add(tempOverlays);
-        }
-        if (overlays.length === 0) return;
-        markProgrammatic(400);
-        map.setFitView(overlays, false, options.padding, 18);
-        if (tempOverlays.length > 0) {
-          map.remove(tempOverlays);
-        }
+      // 引擎无关的取景用到：容器尺寸（CSS px）。fitCamera 自己算缩放，不用引擎 fitView。
+      size: function () {
+        if (!map || typeof map.getSize !== 'function') return null;
+        var s = map.getSize();
+        if (!s) return null;
+        return { width: s.getWidth(), height: s.getHeight() };
+      },
+
+      // 当前 zoom + 实测分辨率（米/CSS px）。高德的 zoom 刻度与 Leaflet 不同，
+      // 取景/避让一律用实测分辨率换算，不用绝对 zoom。
+      view: function () {
+        if (!map || typeof map.containerToLngLat !== 'function' || !AMapRef) return null;
+        var s = map.getSize();
+        if (!s) return null;
+        var cx = s.getWidth() / 2;
+        var cy = s.getHeight() / 2;
+        var a = map.containerToLngLat(new AMapRef.Pixel(cx, cy));
+        var b = map.containerToLngLat(new AMapRef.Pixel(cx, cy + 1));
+        if (!a || !b) return null;
+        var dy = (b.getLat() - a.getLat()) * 111320;
+        var dx = (b.getLng() - a.getLng()) * 111320 * Math.cos(a.getLat() * Math.PI / 180);
+        var res = Math.sqrt(dx * dx + dy * dy);
+        if (!isFinite(res) || res <= 0) return null;
+        return { zoom: Number(map.getZoom()), resolution: res };
       },
 
       zoomBy: function (delta) {
