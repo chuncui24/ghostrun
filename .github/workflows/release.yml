@@ -535,7 +535,7 @@ jobs:
             echo "older release re-run, keep existing notes"
           fi
 
-      - name: Sync README version
+      - name: Sync README + update.json
         env:
           TAG: ${{ needs.meta.outputs.tag }}
           VERSION: ${{ needs.meta.outputs.version }}
@@ -551,18 +551,23 @@ jobs:
 
           sync_once() {
             python3 scripts/update-readme-version.py "$VERSION" || return 1
-            if git diff --quiet -- README.md; then
-              echo "README already up to date"
+            # update.json 是检查更新的备用源，notes 直接取本次 Android 更新日志，
+            # 不再需要发版后人工回写版本号和说明。
+            python3 scripts/update-manifest.py \
+              --version "$VERSION" \
+              --notes RELEASE_NOTES.md || return 1
+            if git diff --quiet -- README.md update.json; then
+              echo "README / update.json already up to date"
               return 0
             fi
-            git add README.md
-            git commit -m "chore(readme): 版本号同步到 $VERSION"
+            git add README.md update.json
+            git commit -m "chore(release): 版本信息同步到 $VERSION"
           }
 
-          # 只有「当前最新」的正式 tag 才回写 README，避免重跑旧版本把版本号改回去。
+          # 只有「当前最新」的正式 tag 才回写，避免重跑旧版本把版本号改回去。
           LATEST=$(latest_tag)
           if [ "$LATEST" != "$TAG" ]; then
-            echo "not the latest release ($LATEST != $TAG), skip README sync"
+            echo "not the latest release ($LATEST != $TAG), skip version sync"
             exit 0
           fi
 
@@ -573,7 +578,7 @@ jobs:
           # 注意：GITHUB_TOKEN 推送的提交不会再触发 workflow，因此不会循环发版。
           for i in 1 2 3; do
             if git push origin HEAD:main; then
-              echo "README synced to $VERSION"
+              echo "README / update.json synced to $VERSION"
               exit 0
             fi
 
@@ -583,18 +588,18 @@ jobs:
             # 避免「Release 已经发成功、整个 workflow 却因为 README 同步标红」。
             if [ "$(git rev-parse HEAD~1)" = "$(git rev-parse origin/main)" ]; then
               echo "push to main rejected by branch protection, falling back to PR"
-              PR_BRANCH="chore/sync-readme-${VERSION}"
+              PR_BRANCH="chore/sync-version-${VERSION}"
               # 分支名带版本号，不会与历史 run 冲突，所以不需要 --force。
               if git push origin "HEAD:refs/heads/${PR_BRANCH}"; then
                 gh pr create \
                   --repo "${{ github.repository }}" \
                   --base main \
                   --head "${PR_BRANCH}" \
-                  --title "chore(readme): 版本号同步到 ${VERSION}" \
-                  --body "由 Release ${TAG} 自动生成（main 分支保护开启时回退为 PR）。" || true
+                  --title "chore(release): 版本信息同步到 ${VERSION}" \
+                  --body "由 Release ${TAG} 自动生成（main 分支保护开启时回退为 PR）：README 版本号与 update.json。" || true
                 echo "opened PR from ${PR_BRANCH}"
               else
-                echo "::warning::README 同步分支推送失败，Release 本身已完成，请手动同步 README"
+                echo "::warning::版本信息同步分支推送失败，Release 本身已完成，请手动同步 README / update.json"
               fi
               exit 0
             fi
@@ -604,12 +609,12 @@ jobs:
 
             LATEST=$(latest_tag)
             if [ "$LATEST" != "$TAG" ]; then
-              echo "not the latest release anymore ($LATEST != $TAG), skip README sync"
+              echo "not the latest release anymore ($LATEST != $TAG), skip version sync"
               exit 0
             fi
             sync_once || exit $?
           done
-          echo "::error::README 同步推送失败（检查 main 分支保护是否允许 GitHub Actions 推送）"
+          echo "::error::版本信息同步推送失败（检查 main 分支保护是否允许 GitHub Actions 推送）"
           exit 1
 
   # 任一构建失败时清掉 meta 建的空 draft，避免留下半成品 Release；

@@ -45,7 +45,8 @@ object UpdateChecker {
      * 备用更新源：GitHub API 被限流 / 被墙时读取仓库根目录的 `update.json`。
      *
      * 为什么不用 GitHub API 镜像：jsDelivr 只能代理仓库文件，代理不了 API；
-     * 因此维护者发版时把版本号写进 `update.json`（见文件内注释），客户端按顺序回退。
+     * 因此 `update.json` 由发版流水线自动生成（scripts/update-manifest.py 从本次
+     * Release 的 Android 更新日志取 notes），客户端按顺序回退。
      * 国内 jsDelivr 的不同入口可达性差别很大，所以三个 host 都列上，谁通用谁。
      */
     private val BACKUP_UPDATE_JSON_URLS = listOf(

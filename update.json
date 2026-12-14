@@ -1,5 +1,5 @@
 {
-  "version": "0.7.5",
+  "version": "0.8.0",
   "url": "https://github.com/chuncui24/ghostrun/releases/latest",
-  "notes": "· 隐蔽性全面补强：新增 StealthHooks、LocationInjectionHook、VendorSdkHooks 与 XposedManager，覆盖系统定位、厂商 SDK 与注入环境探测；新增 LocationLeakGuard、EnvSnapshotStore、ExitIpChecker，对基站 / WiFi / 出口 IP 等环境快照做一致性防护。\n· 注入与自动化：新增 ExternalControlReceiver 外部广播控制、AutoHotReloadReceiver 模块热重载、SuRunner root 执行通道，以及独立的 probe 检测模块。\n· 设置页重构：一级入口由 13 项平铺改为「模拟 / 隐蔽性 / 应用与数据 / 其他」四组，拆分出反检测、应用隐身、注入与自动化、性能与悬浮球等子页；Miuix / MD3E / COUI 三端同步。\n· 地图与路线：新增 Leaflet 免 Key 兜底底图与 Photon 地理编码；新增 400m 跑道等轨迹预设（TrackPresets）、TrackShape 形状生成与 RoadSnapper 道路吸附。\n· 海拔拟真：接入 Open-Meteo 海拔与离线 DEM 网格，新增 ElevationProfileCache / ElevationSampler，模拟海拔输出。\n· 性能与悬浮球：新增性能模式与悬浮球快捷控制服务。\n· 更新检查修复：GitHub API 限流时改走 Releases 发布页 302 跳转与 jsDelivr 多镜像兜底，新增 update.json 备用源，修复「检查更新」频繁报「GitHub 访问受限」。\n· 提示定位修复：地图页提示改为跟随底部面板实测高度定位，不再悬在屏幕中央遮挡轨迹，也不会被面板盖住。"
+  "notes": "· fix(app): 修复备份、同步、设置与编辑链路的既有缺陷\n· fix(core): 备份编解码增加大小与条数上限校验\n· chore(build): material-icons-extended 单独走阿里云 Google 镜像\n· feat(ui): 统一「外观」分类并补齐电脑端显示/字体缩放\n· fix(map): 取景按可视带避让底部面板，缩放与位移改用实测分辨率\n· fix(xposed): 修原始类型 Hook 拆箱崩溃，暂停态与监听注销不再漏真值\n· chore(build): 本地默认版本号自动跟随最新 v* tag\n· fix(miuix): 关于页背景光效不再越界绘制、也不再进玻璃采样层\n· fix(miuix): 低性能模式顶部遮罩保留渐隐，修掉 180dp 硬边色块\n· fix(map): 路线重绘后补画当前位置蓝点，并放大蓝点尺寸\n· fix(map): 修复跟随时地图缩放与视口抖动回归\n· fix(update): update.json 写入 0.7.5 更新日志，补弹窗文案单测\n· fix(update): 更新弹窗显示真正的更新日志"
 }

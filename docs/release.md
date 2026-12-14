@@ -50,7 +50,7 @@ Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本
 2. 按选择的版本位算出下一个 `X.Y.Z`；
 3. 创建并推送 `vX.Y.Z` tag；
 4. 显式 dispatch `release.yml`；
-5. `release.yml` 的 android / windows / windows-arm64 三个 job 分别构建，publish job 生成 **Android / 桌面端分开的更新日志**，合成**一个** GitHub Release（APK + 编辑器 x64/ARM64 安装器 exe + `SHA256SUMS.txt`）；README 顶部是动态版本徽章，会自动跟随最新 Release，无需回写。
+5. `release.yml` 的 android / windows / windows-arm64 三个 job 分别构建，publish job 生成 **Android / 桌面端分开的更新日志**，合成**一个** GitHub Release（APK + 编辑器 x64/ARM64 安装器 exe + `SHA256SUMS.txt`）；README 顶部是动态版本徽章，会自动跟随最新 Release，无需回写。同一 job 还会用 `scripts/update-manifest.py` 从本次 Android 更新日志生成根目录 `update.json`（检查更新的备用源），与 README 版本同步一起提交，不需要人工维护。
 
 版本位由人决定，不再按改动路径自动判断；纯文档、纯 CI 的 PR 不会产生 Release。连续手动触发时 `auto-release` 排队执行，后一个 run 能读到前一个刚推的 tag，不会撞版本。
 
