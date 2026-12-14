@@ -539,6 +539,10 @@ jobs:
         env:
           TAG: ${{ needs.meta.outputs.tag }}
           VERSION: ${{ needs.meta.outputs.version }}
+          # gh CLI 在 Actions 里必须显式给 token：否则分支保护回退到开 PR 时
+          # `gh pr create` 直接报 "set the GH_TOKEN environment variable"，
+          # 分支推上去了却没有 PR（2026-12-15 v0.9.0 实测）。
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
