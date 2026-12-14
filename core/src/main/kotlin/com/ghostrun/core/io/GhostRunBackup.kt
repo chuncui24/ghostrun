@@ -83,6 +83,33 @@ data class BackupSettings(
  */
 object BackupCodec {
 
+    /** 备份文件 / 编码后内容的大小上限（两端读取时都按这个拒收）。 */
+    const val MAX_BACKUP_BYTES: Long = 16L * 1024 * 1024
+
+    /** 一份备份能容纳的路线条数上限（两端恢复时都按这个拒收）。 */
+    const val MAX_TRACKS: Int = 4096
+
+    /**
+     * 校验一份备份是否在「导出后可被恢复」的范围内。
+     *
+     * 导出端用它在写文件前拦截超限内容 —— 否则会产出「能导出却读不回来」的备份：
+     * 读取端限制 [MAX_BACKUP_BYTES]，恢复端限制 [MAX_TRACKS]。恢复端也应在改动本机
+     * 数据前调用，避免先改了设置、再因路线超限抛错留下半状态。
+     *
+     * @param encodedBytes 编码后 UTF-8 字节数；导出端可传 `encode(backup)` 的字节数，
+     *   恢复端可传已读文件的字节数。传 null 时只校验条数。
+     * @return 不可恢复的原因；null 表示通过。
+     */
+    fun validateForRestore(backup: GhostRunBackup, encodedBytes: Long?): String? {
+        if (backup.library.tracks.size > MAX_TRACKS) {
+            return "备份里的路线过多（${backup.library.tracks.size} 条，上限 $MAX_TRACKS 条）"
+        }
+        if (encodedBytes != null && encodedBytes > MAX_BACKUP_BYTES) {
+            return "备份文件超过 ${MAX_BACKUP_BYTES / 1024 / 1024} MB"
+        }
+        return null
+    }
+
     fun encode(backup: GhostRunBackup): String {
         val root = JSONObject()
         root.put("app", GhostRunBackup.APP_TAG)
@@ -270,7 +297,7 @@ object BackupCodec {
 }
 
 /** 备份里可能带的一条路线数量上限保护（防止有人手工塞入超长数组）。 */
-internal const val GHOSTRUN_BACKUP_MAX_TRACKS = 4096
+internal const val GHOSTRUN_BACKUP_MAX_TRACKS = BackupCodec.MAX_TRACKS
 
 /** 供 App 层预览用的摘要（不解码全量数据也能显示）。 */
 data class BackupPreview(
