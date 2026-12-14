@@ -1,5 +1,5 @@
 {
-  "version": "0.9.0",
+  "version": "0.9.1",
   "url": "https://github.com/chuncui24/ghostrun/releases/latest",
-  "notes": "· feat(settings): 环境伪装改下拉单选，下线应用图标伪装\n· fix(route): 贴路按里程等距采样，编辑页退出确认再落盘\n· feat(map): 路线加方向箭头并放大起终点标记\n· fix(app): 更新弹窗只显示本端日志并去掉 commit 链接"
+  "notes": "· fix(update): 发布页兜底时用 update.json 补齐更新日志"
 }
