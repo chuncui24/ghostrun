@@ -275,7 +275,7 @@ private fun CouiSettingsHome(
                     onStageChange(COUI_SETTINGS_STAGE_WIFI)
                 }
                 Divider()
-                CouiCategoryRow("应用隐身", "最近任务不显示、桌面图标伪装", Icons.Filled.VisibilityOff) {
+                CouiCategoryRow("应用隐身", "最近任务不显示", Icons.Filled.VisibilityOff) {
                     onStageChange(COUI_SETTINGS_STAGE_STEALTH)
                 }
                 Divider()
@@ -940,31 +940,12 @@ private fun CouiNotificationSection(state: SettingsState, actions: SettingsActio
 
 @Composable
 private fun CouiStealthSection(state: SettingsState, actions: SettingsActions) {
-    val context = LocalContext.current
-    var iconStyle by remember {
-        mutableStateOf(
-            com.ghostrun.app.util.AppIconStyle.fromKey(
-                com.ghostrun.app.data.SettingsStore(context).appIconStyle,
-            ),
-        )
-    }
     Group(footer = "只隐藏「最近任务」里的卡片：通知栏、模拟定位与计步都不受影响；部分 ROM 的缓存需 1~2 秒才刷新。") {
         CouiSwitchRow(
             title = "最近任务不显示",
             summary = "多任务/最近应用里看不到本应用；需要时从桌面图标重新打开",
             checked = state.hideInRecents,
             onCheckedChange = actions.onHideInRecentsChange,
-        )
-        CouiPickerRow(
-            title = "应用图标伪装",
-            selectedLabel = iconStyle.label,
-            options = com.ghostrun.app.util.AppIconStyle.entries.map { it.label to "切换后桌面入口立即变为「${it.label}」" },
-            summary = "把桌面图标换成计算器或便签，减少被翻手机时被发现的概率",
-            onSelect = { idx ->
-                val next = com.ghostrun.app.util.AppIconStyle.entries[idx]
-                iconStyle = next
-                com.ghostrun.app.util.AppIconSwitcher.apply(context, next)
-            },
         )
     }
 }
