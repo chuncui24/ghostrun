@@ -33,7 +33,7 @@
 - **物理自洽的步频注入** — 以步频为第一性变量（`速度 = 步频 / 60 × 步幅`），通过 LSPosed 模块以 40 Hz 向已授权目标应用分发合成步数与运动加速度，不依赖假传感器；支持**真实跑步联动**（按真实步频推进虚拟路线）。
 - **生理心率曲线** — 针对 Health Connect 的心率拦截采用「静息 → 起步爬升 → 稳态跑步 → 跑后恢复」曲线模型，支持体质预设与自然微扰，告别死板直线。
 - **GNSS 卫星与罗盘仿真** — 模拟卫星数量、横向与海拔微幅抖动、NMEA 与行进朝向，解决模拟定位下卫星信号为空或罗盘不跟随的问题；内置模拟期 WiFi 反检测策略。
-- **隐蔽性与反检测** — LSPosed 侧新增 `StealthHooks` / `LocationInjectionHook` / `VendorSdkHooks`，覆盖系统定位与厂商 SDK 探测；`LocationLeakGuard`、`EnvSnapshotStore`、`ExitIpChecker` 对基站 / WiFi / 出口 IP 等环境快照做一致性校验；支持应用图标伪装与最近任务隐身。
+- **隐蔽性与反检测** — LSPosed 侧新增 `StealthHooks` / `LocationInjectionHook` / `VendorSdkHooks`，覆盖系统定位与厂商 SDK 探测；`LocationLeakGuard`、`EnvSnapshotStore`、`ExitIpChecker` 对基站 / WiFi / 出口 IP 等环境快照做一致性校验；支持最近任务隐身。
 - **海拔与轨迹形状** — 接入 Open-Meteo 在线海拔与离线 DEM 网格，按路线输出海拔剖面；内置 400m 跑道等轨迹预设，支持道路吸附与形状化轨迹生成。
 - **性能与自动化** — 提供性能模式与悬浮球快捷控制；支持外部广播控制模拟、Xposed 模块热重载。
 - **路线库与备份** — 支持手机端地图画线、实地轨迹录制、**GPX / TCX** 导入导出、路线排序，以及设置与路线库的一键备份恢复。
