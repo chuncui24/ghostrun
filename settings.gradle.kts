@@ -39,6 +39,14 @@ dependencyResolutionManagement {
                 content { includeGroupByRegex("top\\.yukonga\\.miuix.*") }
             }
         }
+        // material-icons-extended is a 35 MB AAR and dl.google.com intermittently stalls
+        // on the maintainer's network. The Aliyun Google mirror currently has matching
+        // metadata and artifact for the pinned 1.7.8 module. Keep this exception module-
+        // scoped: other AndroidX groups stay on Google's canonical repository because
+        // mirrors can publish metadata before the corresponding AAR (issue #16).
+        maven { url = uri("https://maven.aliyun.com/repository/google")
+            content { includeModule("androidx.compose.material", "material-icons-extended-android") }
+        }
         // AndroidX / AGP / Google 依赖只在 google() 解析：这几个 group 在阿里云/腾讯镜像上
         // 经常是「POM 到了 AAR 没到」的半同步状态，Gradle 一旦在某个仓库拿到模块元数据
         // 就不会再去别的仓库取 aar（issue #16 就是这么红的）。用 content filter 把每个
@@ -48,6 +56,7 @@ dependencyResolutionManagement {
                 includeGroupByRegex("com\\.android.*")
                 includeGroupByRegex("com\\.google.*")
                 includeGroupByRegex("androidx.*")
+                excludeModule("androidx.compose.material", "material-icons-extended-android")
             }
         }
         maven { url = uri("https://maven.aliyun.com/repository/public") }
