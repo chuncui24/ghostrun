@@ -41,6 +41,33 @@ class PlainReleaseNotesTest {
     }
 
     @Test
+    fun dropsCommitLinksCompareLineAndUrls() {
+        val body = """
+            同一个 GitHub Release：Android APK 与 Windows 安装器。
+
+            ## Android 更新日志
+
+            - fix(app): 修复备份与同步（[68c38f6](https://github.com/chuncui24/ghostrun/commit/68c38f6)）
+            - 修复见 [PR #127](https://github.com/chuncui24/ghostrun/pull/127)
+
+            **完整对比**：[v0.7.5...v0.8.0](https://github.com/chuncui24/ghostrun/compare/v0.7.5...v0.8.0)
+
+            ## 桌面端更新日志（Windows）
+
+            - fix(editor): 只改编辑器
+        """.trimIndent()
+
+        val notes = plainReleaseNotes(body)
+
+        assertEquals("· fix(app): 修复备份与同步\n· 修复见 PR #127", notes)
+        assertFalse(notes.contains("github.com"))
+        assertFalse(notes.contains("完整对比"))
+        assertFalse(notes.contains("68c38f6"))
+        assertFalse(notes.contains("同一个 GitHub Release"))
+        assertFalse(notes.contains("只改编辑器"))
+    }
+
+    @Test
     fun messageShowsUpdateLogSection() {
         val copy = updateCheckCopy(
             UpdateCheckResult.UpdateAvailable(
