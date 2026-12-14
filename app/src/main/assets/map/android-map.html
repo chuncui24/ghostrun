@@ -25,18 +25,28 @@
       -webkit-user-select: none;
       -webkit-touch-callout: none;
     }
+    /* 起终点徽标：10px 的点在密集路线里几乎分不清，放大到 20px 并加粗描边。 */
     .gr-badge {
       box-sizing: border-box;
-      width: 10px;
-      height: 10px;
+      width: 20px;
+      height: 20px;
       border-radius: 50%;
-      border: 1px solid #ffffff;
+      border: 2px solid #ffffff;
       color: #ffffff;
-      font: 700 5px/8px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font: 700 11px/16px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
       text-align: center;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32);
       overflow: hidden;
     }
+    /* 方向箭头：沿路径等距采样，按该段方位角旋转（生成逻辑见 map-core.js arrowHtml）。
+       16px 的 V 形 chevron 比实心三角更容易在地图底纹上看出朝向。 */
+    .gr-arrow {
+      width: 16px;
+      height: 16px;
+      transform-origin: 50% 50%;
+      filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.45));
+    }
+    .gr-arrow svg { display: block; }
     .gr-start { background: #34c759; }
     .gr-end { background: #ff3b30; }
     .gr-waypoint {
