@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1303,9 +1304,13 @@ private fun M3eParamSlider(
 /** 速度页的常用配速胶囊：点一下直接切到对应配速，比拖滑条精确。 */
 @Composable
 private fun M3eSpeedPresets(onPick: (Double) -> Unit) {
-    Row(
+    // 与 Miuix 侧同口径：胶囊按文字宽度排布，不按 1/3 等分。
+    // 360dp 设备等分后每枚约 100dp，「轻松跑 6'00"」需要约 120dp，会被裁成「轻松跑 6'0」。
+    // FlowRow：宽屏三枚并排，窄屏 / 系统大字号 / 应用内 1.15× 以上自动换行。
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(M3eSpace.d6),
+        verticalArrangement = Arrangement.spacedBy(M3eSpace.d6),
     ) {
         listOf(
             "慢走" to 1.2,
@@ -1322,7 +1327,6 @@ private fun M3eSpeedPresets(onPick: (Double) -> Unit) {
                         maxLines = 1,
                     )
                 },
-                modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(M3eRadius.chip),
             )
         }

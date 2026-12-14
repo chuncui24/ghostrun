@@ -101,8 +101,9 @@ class BackupStore(context: Context) {
      *   否则旧键残留会让恢复结果变成两份配置的混合体）。
      * @param restoreTracks 是否替换路线库（含当前选中项与兼容用的单条 `track_json`）。
      *
-     * 恢复设置时**跳过 `ui_theme`**：界面风格是当前设备的显示偏好，跨设备恢复不应该
-     * 把正在用 COUI / MD3E 的用户瞬间踢回 Miuix（页面本身也在这次操作里）。
+     * 恢复设置时**跳过设备级显示偏好**（界面风格、显示大小、字体大小）：
+     * 这些是当前设备的显示习惯，跨设备恢复不应该把正在用 COUI / MD3E 的用户
+     * 瞬间踢回 Miuix，也不该把另一台机器的 DPI / 字号放大带过来。
      * 其它外观偏好（主题明暗、主题色、配色风格）照常恢复。
      */
     fun restore(backup: GhostRunBackup, restoreSettings: Boolean, restoreTracks: Boolean): Result<Unit> =
@@ -112,7 +113,6 @@ class BackupStore(context: Context) {
             val editor = prefs.edit()
             if (restoreSettings) {
                 for (key in userSettingKeys()) {
-                    if (key == SettingsStore.KEY_UI_THEME) continue
                     editor.remove(key)
                 }
                 writeSettings(editor, backup.settings)
@@ -269,6 +269,19 @@ class BackupStore(context: Context) {
         )
 
         /**
+         * 设备级显示偏好：界面风格、显示大小、字体大小。
+         *
+         * 和 `ui_theme` 同一类语义——「这台设备看着舒服」的缩放值，跨设备恢复
+         * 不应该把另一台机器的 DPI / 字号习惯带过来（小屏调大的值到大屏会显得巨大）。
+         * 因此不进备份、不随恢复覆盖、也不随「重置设置」清掉。
+         */
+        private val DEVICE_PREFERENCE_KEYS = setOf(
+            SettingsStore.KEY_UI_THEME,
+            SettingsStore.KEY_UI_SCALE,
+            SettingsStore.KEY_FONT_SCALE,
+        )
+
+        /**
          * 设备级凭证（高德 Web Key / securityJsCode）：不进备份、不随恢复覆盖、不随重置清除。
          *
          * 理由：Key 与包名 + SHA1 绑定，换设备后用别人的 Key 也不生效；把它写进导出文件
@@ -290,6 +303,7 @@ class BackupStore(context: Context) {
         private fun isProtectedKey(key: String): Boolean =
             key in RUNTIME_KEYS ||
                 key in LIBRARY_KEYS ||
-                key in CREDENTIAL_KEYS
+                key in CREDENTIAL_KEYS ||
+                key in DEVICE_PREFERENCE_KEYS
     }
 }

@@ -92,6 +92,7 @@ import com.ghostrun.app.ui.settings.rememberPairingGate
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.app.ui.common.DeveloperAvatar
+import com.ghostrun.app.ui.common.DisplayScale
 import com.ghostrun.app.ui.common.GhostRunLegal
 import com.ghostrun.app.ui.common.LegalBlock
 import com.ghostrun.app.ui.common.LegalDocument
@@ -296,7 +297,7 @@ private fun CouiSettingsHome(
                     onStageChange(COUI_SETTINGS_STAGE_NOTIFICATION)
                 }
                 Divider()
-                CouiCategoryRow("外观", "界面风格、主题明暗配色", Icons.Filled.Palette) {
+                CouiCategoryRow("外观", "界面风格、显示大小、主题明暗配色", Icons.Filled.Palette) {
                     onStageChange(COUI_SETTINGS_STAGE_APPEARANCE)
                 }
                 Divider()
@@ -1130,6 +1131,31 @@ private fun CouiAppearanceSection(state: SettingsState, actions: SettingsActions
                     },
                 )
             },
+        )
+        Divider()
+        CouiPickerRow(
+            title = "显示大小",
+            selectedLabel = DisplayScale.display(state.uiScale),
+            summary = "应用内缩放，不改系统 DPI；小屏或系统字号偏大时调小一档",
+            options = DisplayScale.presets.map { preset ->
+                DisplayScale.display(preset.value) to when (preset.label) {
+                    "小" -> "0.85×：一屏放更多内容，适合小屏"
+                    "标准" -> "1.0×：跟随系统默认"
+                    "大" -> "1.15×：控件与文字整体放大"
+                    else -> "1.30×：最大档，适合远看"
+                }
+            },
+            onSelect = { idx -> actions.onUiScaleChange(DisplayScale.valueAt(idx)) },
+        )
+        Divider()
+        CouiPickerRow(
+            title = "字体大小",
+            selectedLabel = DisplayScale.display(state.fontScale),
+            summary = "在显示大小与系统字号之上再调文字；只影响文字，不放大控件",
+            options = DisplayScale.presets.map { preset ->
+                DisplayScale.display(preset.value) to "文字 ${preset.value}×"
+            },
+            onSelect = { idx -> actions.onFontScaleChange(DisplayScale.valueAt(idx)) },
         )
         Divider()
         CouiPickerRow(

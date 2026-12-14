@@ -53,6 +53,10 @@ data class OobeUiModel(
     val summary: List<Pair<OobeStep, OobeCheck>>,
     /** 仍未完成的必需项数量。 */
     val requiredMissing: Int,
+    /** 应用内界面缩放（dp）；欢迎页的显示大小入口实时预览。 */
+    val uiScale: Float = 1f,
+    /** 应用内字体缩放（sp）。 */
+    val fontScale: Float = 1f,
 )
 
 /** 引导页的全部交互入口；两套 UI 只负责摆按钮，不自己实现业务。 */
@@ -65,6 +69,10 @@ class OobeActions(
     val refresh: () -> Unit,
     /** Miuix 的分组式 OOBE 需要直接触发任意一步的动作，而不是只触发当前 step。 */
     val runAction: (OobeActionKind) -> Unit = {},
+    /** 欢迎页「显示大小」：应用内界面缩放（dp）。 */
+    val onUiScaleChange: (Float) -> Unit = {},
+    /** 欢迎页「字体大小」：应用内字体缩放（sp）。 */
+    val onFontScaleChange: (Float) -> Unit = {},
 )
 
 /**
@@ -91,6 +99,12 @@ fun OobeScreen(
     themeKeyColor: Int = 0,
     themePaletteStyle: String = "TonalSpot",
     themeColorSpec: String = "SPEC_2025",
+    /** 应用内界面缩放（dp）；欢迎页可调，调完立即生效。 */
+    uiScale: Float = 1f,
+    /** 应用内字体缩放（sp）。 */
+    fontScale: Float = 1f,
+    onUiScaleChange: (Float) -> Unit = {},
+    onFontScaleChange: (Float) -> Unit = {},
     onFinished: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -216,6 +230,8 @@ fun OobeScreen(
         refreshing = refreshing,
         summary = summary,
         requiredMissing = steps.count { it.required && checks[it.id]?.status != EnvStatus.OK },
+        uiScale = uiScale,
+        fontScale = fontScale,
     )
     val actions = OobeActions(
         primary = { run(step.primaryAction) },
@@ -225,6 +241,8 @@ fun OobeScreen(
         quit = onFinished,
         refresh = ::refresh,
         runAction = { kind -> run(kind) },
+        onUiScaleChange = onUiScaleChange,
+        onFontScaleChange = onFontScaleChange,
     )
 
     when (uiTheme) {

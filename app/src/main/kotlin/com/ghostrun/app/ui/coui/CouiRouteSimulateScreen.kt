@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -538,9 +539,12 @@ private fun CouiParamSlider(
 /** 速度页的常用配速胶囊。 */
 @Composable
 private fun CouiSpeedPresets(onPick: (Double) -> Unit) {
-    Row(
+    // 不按 1/3 等分：360dp 下每枚约 100dp，「轻松跑 6'00"」会被裁；
+    // FlowRow 让胶囊按文字宽度排布，窄屏 / 大字号自动换行。
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         listOf(
             "慢走" to 1.2,
@@ -550,7 +554,6 @@ private fun CouiSpeedPresets(onPick: (Double) -> Unit) {
             CouiSecondaryButton(
                 text = label,
                 onClick = { onPick(speed) },
-                modifier = Modifier.weight(1f),
             )
         }
     }

@@ -606,8 +606,23 @@ class LauncherController {
         notice = tr(lang, "语言已切换，打开编辑器时同步生效", "Language switched — applied when the editor opens")
     }
 
-    fun setCloseToTray(value: Boolean) {
+    /** 应用内显示大小：落盘后根组合重算 density，窗口按同一比例调整。 */
+    fun setUiScale(value: Float) {
         val before = settings
+        val next = before.copy(uiScale = DisplayScale.clamp(value))
+        if (next == before) return
+        persistOrRevert(before, next)
+    }
+
+    /** 应用内字体大小：只影响文字，不改控件与窗口尺寸。 */
+    fun setFontScale(value: Float) {
+        val before = settings
+        val next = before.copy(fontScale = DisplayScale.clamp(value))
+        if (next == before) return
+        persistOrRevert(before, next)
+    }
+
+    fun setCloseToTray(value: Boolean) {        val before = settings
         val next = before.copy(closeToTray = value)
         if (next == before) return
         persistOrRevert(before, next)

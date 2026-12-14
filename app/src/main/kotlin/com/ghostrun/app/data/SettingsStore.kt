@@ -310,6 +310,34 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_UI_THEME, value.name).apply()
         }
 
+    /**
+     * 界面缩放（dp 密度）：0.85 / 1.0 / 1.15 / 1.30，1.0 = 系统默认。
+     *
+     * 这是**应用内**缩放，不改系统 `density`：只影响 GhostRun 自己的组合，
+     * 不需要 `WRITE_SECURE_SETTINGS` / root，也不会把整机 UI 和其他 App 带偏。
+     * 系统字号仍然照常生效，两者是相乘关系。
+     */
+    var uiScale: Float
+        get() = prefs.getFloat(KEY_UI_SCALE, DEFAULT_UI_SCALE)
+            .takeIf { it.isFinite() && it in MIN_UI_SCALE..MAX_UI_SCALE }
+            ?: DEFAULT_UI_SCALE
+        set(value) {
+            prefs.edit().putFloat(KEY_UI_SCALE, value.coerceIn(MIN_UI_SCALE, MAX_UI_SCALE)).apply()
+        }
+
+    /**
+     * 字体缩放（sp）：在 [uiScale] 与系统字号之上再乘一层，0.85 / 1.0 / 1.15 / 1.30。
+     *
+     * 只影响文字，不影响控件尺寸；和 Android「字体大小」的语义一致。
+     */
+    var fontScale: Float
+        get() = prefs.getFloat(KEY_FONT_SCALE, DEFAULT_FONT_SCALE)
+            .takeIf { it.isFinite() && it in MIN_FONT_SCALE..MAX_FONT_SCALE }
+            ?: DEFAULT_FONT_SCALE
+        set(value) {
+            prefs.edit().putFloat(KEY_FONT_SCALE, value.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)).apply()
+        }
+
     /** 地图是否使用卫星底图（方便路线绘制）。 */
     var useSatelliteMap: Boolean
         get() = prefs.getBoolean(KEY_SATELLITE_MAP, false)
@@ -603,6 +631,8 @@ class SettingsStore(context: Context) {
         const val KEY_LAST_MAX_SPEED = "last_max_speed"
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_UI_THEME = "ui_theme"
+        const val KEY_UI_SCALE = "ui_scale"
+        const val KEY_FONT_SCALE = "font_scale"
         const val KEY_THEME_KEY_COLOR = "theme_key_color"
         const val KEY_THEME_PALETTE_STYLE = "theme_palette_style"
         const val KEY_THEME_COLOR_SPEC = "theme_color_spec"
@@ -626,6 +656,16 @@ class SettingsStore(context: Context) {
         const val KEY_LINK_STATUS = "link_status"
 
         const val DEFAULT_MAX_SPEED_MPS = 5.0f
+
+        /** 界面缩放的默认值与合法区间（与 UI 的四档预设一致）。 */
+        const val DEFAULT_UI_SCALE = 1.0f
+        const val MIN_UI_SCALE = 0.85f
+        const val MAX_UI_SCALE = 1.30f
+
+        /** 字体缩放的默认值与合法区间。 */
+        const val DEFAULT_FONT_SCALE = 1.0f
+        const val MIN_FONT_SCALE = 0.85f
+        const val MAX_FONT_SCALE = 1.30f
 
         /** [maxSpeedMps] 的合法区间，与 `SimulationConfig` 的 require 对齐。 */
         const val MIN_MAX_SPEED_MPS = 0.1f

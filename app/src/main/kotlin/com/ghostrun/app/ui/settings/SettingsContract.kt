@@ -20,6 +20,10 @@ data class SettingsState(
     val lastEnabledMaxSpeedMps: Float,
     val themeMode: AppThemeMode,
     val uiTheme: AppUiTheme,
+    /** 应用内界面缩放（dp）；1.0 = 系统默认。 */
+    val uiScale: Float = 1.0f,
+    /** 应用内字体缩放（sp）；1.0 = 系统默认。 */
+    val fontScale: Float = 1.0f,
     val monetEnabled: Boolean,
     val themeKeyColor: Int = 0,
     val themePaletteStyle: String = "TonalSpot",
@@ -43,6 +47,8 @@ class SettingsActions(
     val onHeartRateStrategyChange: (HeartRateStrategy) -> Unit,
     val onThemeModeChange: (AppThemeMode) -> Unit,
     val onUiThemeChange: (AppUiTheme) -> Unit,
+    val onUiScaleChange: (Float) -> Unit = {},
+    val onFontScaleChange: (Float) -> Unit = {},
     val onMonetChange: (Boolean) -> Unit,
     val onThemeKeyColorChange: (Int) -> Unit = {},
     val onThemePaletteStyleChange: (String) -> Unit = {},

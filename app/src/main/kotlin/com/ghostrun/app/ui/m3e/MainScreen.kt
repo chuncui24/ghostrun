@@ -150,6 +150,10 @@ fun MainScreen(
     themeKeyColor: Int = 0,
     themePaletteStyle: String = "TonalSpot",
     themeColorSpec: String = "SPEC_2025",
+    /** 应用内界面缩放（dp）；1.0 = 系统默认。 */
+    uiScale: Float = SettingsStore.DEFAULT_UI_SCALE,
+    /** 应用内字体缩放（sp）；1.0 = 系统默认。 */
+    fontScale: Float = SettingsStore.DEFAULT_FONT_SCALE,
     useSatelliteMap: Boolean = false,
     wifiBlockMode: com.ghostrun.app.data.WifiBlockMode = com.ghostrun.app.data.WifiBlockMode.OFF,
     /** 隐身：最近任务里是否隐藏本应用。 */
@@ -180,6 +184,8 @@ fun MainScreen(
     onThemeKeyColorChange: (Int) -> Unit = {},
     onThemePaletteStyleChange: (String) -> Unit = {},
     onThemeColorSpecChange: (String) -> Unit = {},
+    onUiScaleChange: (Float) -> Unit = {},
+    onFontScaleChange: (Float) -> Unit = {},
     onUseSatelliteMapChange: (Boolean) -> Unit = {},
     onWifiBlockModeChange: (com.ghostrun.app.data.WifiBlockMode) -> Unit = {},
     onHideInRecentsChange: (Boolean) -> Unit = {},
@@ -217,6 +223,8 @@ fun MainScreen(
         lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
         themeMode = themeMode,
         uiTheme = uiTheme,
+        uiScale = uiScale,
+        fontScale = fontScale,
         monetEnabled = monetEnabled,
         themeKeyColor = themeKeyColor,
         themePaletteStyle = themePaletteStyle,
@@ -231,6 +239,8 @@ fun MainScreen(
         onHeartRateStrategyChange = onHeartRateStrategyChange,
         onThemeModeChange = onThemeModeChange,
         onUiThemeChange = onUiThemeChange,
+        onUiScaleChange = onUiScaleChange,
+        onFontScaleChange = onFontScaleChange,
         onMonetChange = onMonetChange,
         onThemeKeyColorChange = onThemeKeyColorChange,
         onThemePaletteStyleChange = onThemePaletteStyleChange,

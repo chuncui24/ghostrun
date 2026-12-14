@@ -83,6 +83,7 @@ import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.home.ColorOsSettings
 import com.ghostrun.app.service.LiveUpdate
+import com.ghostrun.app.ui.common.DisplayScale
 import com.ghostrun.app.ui.settings.PairingState
 import com.ghostrun.app.ui.settings.rememberPairingGate
 import com.ghostrun.app.ui.settings.SettingsActions
@@ -207,12 +208,16 @@ internal fun MiuixSettingsScreen(
             AppearanceSection(
                 themeMode = themeMode,
                 uiTheme = uiTheme,
+                uiScale = state.uiScale,
+                fontScale = state.fontScale,
                 monetEnabled = monetEnabled,
                 keyColor = state.themeKeyColor,
                 paletteStyle = state.themePaletteStyle,
                 colorSpec = state.themeColorSpec,
                 onThemeModeChange = actions.onThemeModeChange,
                 onUiThemeChange = actions.onUiThemeChange,
+                onUiScaleChange = actions.onUiScaleChange,
+                onFontScaleChange = actions.onFontScaleChange,
                 onMonetChange = actions.onMonetChange,
                 onKeyColorChange = actions.onThemeKeyColorChange,
                 onPaletteStyleChange = actions.onThemePaletteStyleChange,
@@ -568,8 +573,8 @@ private fun SettingsHome(
             )
             SettingsCategoryRow(
                 icon = Icons.Filled.Palette,
-                title = "主题设置",
-                subtitle = "界面风格、主题色、配色风格与色彩标准",
+                title = "外观",
+                subtitle = "界面风格、显示大小、主题色与配色",
                 modifier = categoryRowModifier(5),
                 onClick = { onOpenCategory(5) },
             )
@@ -1499,12 +1504,16 @@ private fun PerformanceSection() {
 private fun AppearanceSection(
     themeMode: AppThemeMode,
     uiTheme: AppUiTheme,
+    uiScale: Float,
+    fontScale: Float,
     monetEnabled: Boolean,
     keyColor: Int,
     paletteStyle: String,
     colorSpec: String,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onUiThemeChange: (AppUiTheme) -> Unit,
+    onUiScaleChange: (Float) -> Unit,
+    onFontScaleChange: (Float) -> Unit,
     onMonetChange: (Boolean) -> Unit,
     onKeyColorChange: (Int) -> Unit,
     onPaletteStyleChange: (String) -> Unit,
@@ -1538,6 +1547,30 @@ private fun AppearanceSection(
                 },
             )
 
+            SettingsPickerRow(
+                title = "显示大小",
+                selectedLabel = DisplayScale.display(uiScale),
+                subtitle = "应用内缩放，不改系统 DPI；小屏或系统字号偏大时调小一档",
+                options = DisplayScale.presets.map { preset ->
+                    DisplayScale.display(preset.value) to when (preset.label) {
+                        "小" -> "0.85×：一屏放更多内容，适合小屏"
+                        "标准" -> "1.0×：跟随系统默认"
+                        "大" -> "1.15×：控件与文字整体放大"
+                        else -> "1.30×：最大档，适合远看"
+                    }
+                },
+                onSelect = { idx -> onUiScaleChange(DisplayScale.valueAt(idx)) },
+            )
+
+            SettingsPickerRow(
+                title = "字体大小",
+                selectedLabel = DisplayScale.display(fontScale),
+                subtitle = "在显示大小与系统字号之上再调文字；只影响文字，不放大控件",
+                options = DisplayScale.presets.map { preset ->
+                    DisplayScale.display(preset.value) to "文字 ${preset.value}×"
+                },
+                onSelect = { idx -> onFontScaleChange(DisplayScale.valueAt(idx)) },
+            )
 
             ThemeModeSection(
                 themeMode = themeMode,

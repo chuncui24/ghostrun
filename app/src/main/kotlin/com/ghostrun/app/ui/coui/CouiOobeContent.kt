@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.ghostrun.app.R
 import com.ghostrun.app.home.EnvStatus
+import com.ghostrun.app.ui.common.DisplayScale
 import com.ghostrun.app.ui.oobe.OobeActions
 import com.ghostrun.app.ui.oobe.OobeStep
 import com.ghostrun.app.ui.oobe.OobeStepId
@@ -133,7 +134,11 @@ internal fun CouiOobeContent(
             label = "coui_oobe_page",
         ) { current ->
             when (current) {
-                PAGE_WELCOME -> WelcomePage(onNext = { page = PAGE_PERMISSIONS })
+                PAGE_WELCOME -> WelcomePage(
+                    model = model,
+                    actions = actions,
+                    onNext = { page = PAGE_PERMISSIONS },
+                )
                 PAGE_PERMISSIONS -> PermissionPage(
                     model = model,
                     actions = actions,
@@ -167,7 +172,11 @@ private const val PAGE_NOTICE = 3
 private const val PAGE_FINISH = 4
 
 @Composable
-private fun WelcomePage(onNext: () -> Unit) {
+private fun WelcomePage(
+    model: OobeUiModel,
+    actions: OobeActions,
+    onNext: () -> Unit,
+) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -184,6 +193,8 @@ private fun WelcomePage(onNext: () -> Unit) {
                 .padding(horizontal = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            // 显示大小放顶部固定区：系统字号已经把页面撑坏时，这里仍然点得到。
+            OobeDisplayStepperPanel(model = model, actions = actions)
             Spacer(Modifier.weight(0.30f))
             BrandLogo(size = 104.dp)
             Spacer(Modifier.height(16.dp))
@@ -217,6 +228,88 @@ private fun WelcomePage(onNext: () -> Unit) {
             }
             Spacer(Modifier.weight(0.20f))
         }
+    }
+}
+
+/** 欢迎页的「显示大小 / 字体大小」步进入口；语义同 Miuix 版。 */
+@Composable
+private fun OobeDisplayStepperPanel(model: OobeUiModel, actions: OobeActions) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        OobeDisplayStepperRow(
+            label = "显示大小",
+            value = model.uiScale,
+            onChange = actions.onUiScaleChange,
+        )
+        OobeDisplayStepperRow(
+            label = "字体大小",
+            value = model.fontScale,
+            onChange = actions.onFontScaleChange,
+        )
+    }
+}
+
+@Composable
+private fun OobeDisplayStepperRow(
+    label: String,
+    value: Float,
+    onChange: (Float) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(30.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CouiText(
+            text = label,
+            kind = CouiTextKind.ItemSummary,
+            color = CouiTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.weight(1f))
+        OobeStepperButton(
+            glyph = "−",
+            enabled = !DisplayScale.isMin(value),
+            onClick = { onChange(DisplayScale.prev(value)) },
+        )
+        CouiText(
+            text = DisplayScale.display(value),
+            kind = CouiTextKind.ItemTitle,
+            color = CouiTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(min = 74.dp),
+        )
+        OobeStepperButton(
+            glyph = "+",
+            enabled = !DisplayScale.isMax(value),
+            onClick = { onChange(DisplayScale.next(value)) },
+        )
+    }
+}
+
+@Composable
+private fun OobeStepperButton(
+    glyph: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(CouiTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.06f else 0.03f))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        CouiText(
+            text = glyph,
+            kind = CouiTextKind.ItemTitle,
+            color = CouiTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.75f else 0.25f),
+        )
     }
 }
 

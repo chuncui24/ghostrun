@@ -41,6 +41,15 @@ data class MainUiState(
     val lastEnabledMaxSpeedMps: Float = SettingsStore.DEFAULT_MAX_SPEED_MPS,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val uiTheme: AppUiTheme = AppUiTheme.MIUIX,
+    /**
+     * 应用内界面缩放（dp）：1.0 = 系统默认。
+     *
+     * 只影响 GhostRun 的 Compose 组合，不改系统 density；
+     * 和 [fontScale] 一起由根组合的 `LocalDensity` 应用。
+     */
+    val uiScale: Float = SettingsStore.DEFAULT_UI_SCALE,
+    /** 应用内字体缩放（sp）：在系统字号与 [uiScale] 之上再乘一层。 */
+    val fontScale: Float = SettingsStore.DEFAULT_FONT_SCALE,
     val monetEnabled: Boolean = false,
     /** 主题色 ARGB；0 = 不指定（设计默认 / 跟随壁纸）。 */
     val themeKeyColor: Int = 0,
@@ -102,6 +111,8 @@ data class MainUiState(
         lastEnabledMaxSpeedMps = lastEnabledMaxSpeedMps,
         themeMode = themeMode,
         uiTheme = uiTheme,
+        uiScale = uiScale,
+        fontScale = fontScale,
         monetEnabled = monetEnabled,
         themeKeyColor = themeKeyColor,
         themePaletteStyle = themePaletteStyle,
@@ -141,6 +152,13 @@ interface MainUiActions {
     fun onHeartRateStrategyChange(strategy: HeartRateStrategy)
     fun onThemeModeChange(mode: AppThemeMode)
     fun onUiThemeChange(theme: AppUiTheme)
+
+    /** 应用内界面缩放（dp）。 */
+    fun onUiScaleChange(scale: Float)
+
+    /** 应用内字体缩放（sp）。 */
+    fun onFontScaleChange(scale: Float)
+
     fun onMonetChange(enabled: Boolean)
     fun onThemeKeyColorChange(color: Int)
     fun onThemePaletteStyleChange(style: String)

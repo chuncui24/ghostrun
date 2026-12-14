@@ -12,9 +12,9 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -605,11 +605,16 @@ internal fun MiuixRouteEditorScreen(
                                     append(" · ")
                                     append(track.points.size)
                                     append(" 点")
-                                    if (track.loop) append(" · 闭环")
+                                    // 闭环状态下面那枚胶囊已经在显示（闭环 / 已闭环），
+                                    // 副标题不再重复：窄屏上这 4 个字正好把「253 点」挤出屏幕
+                                    // （实机反馈「副标题被截断成 253…」）。
                                 },
                                 color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f),
                                 fontSize = 11.sp,
-                                maxLines = 1,
+                                lineHeight = 15.sp,
+                                // 名称较长时允许折成两行，不再一行省略号；右栏宽度由「保存」胶囊决定，
+                                // 360dp 设备只剩约 184dp，单行放不下「名称 · 距离 · 点数」。
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -701,7 +706,15 @@ internal fun MiuixRouteEditorScreen(
                             onClick = { clearTrack() },
                             active = false,
                         )
-                        Spacer(Modifier.weight(1f))
+                        // 三枚动作胶囊改用 FlowRow：窄屏或大字号放不下时换行，
+                        // 不再像之前那样把右侧「示例」挤出面板、只剩半个「例」
+                        // （实机反馈「示例被截断，只看到一个示字」）。
+                        // FlowRow 在剩余宽度里右对齐，单行时和原来的版式一致。
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                         MiuixOs4Pill(
                             text = if (freehand) "手绘中" else "手绘",
                             onClick = {
@@ -716,7 +729,6 @@ internal fun MiuixRouteEditorScreen(
                             },
                             primary = freehand,
                             active = false,
-                            minWidth = 64.dp,
                             contentColor = if (freehand) {
                                 MiuixTheme.colorScheme.onPrimary
                             } else {
@@ -736,7 +748,6 @@ internal fun MiuixRouteEditorScreen(
                             },
                             primary = track.loop,
                             active = false,
-                            minWidth = 76.dp,
                             contentColor = if (track.loop) {
                                 MiuixTheme.colorScheme.onPrimary
                             } else {
@@ -748,7 +759,6 @@ internal fun MiuixRouteEditorScreen(
                                 text = "示例",
                                 onClick = { sampleMenuOpen = true },
                                 active = false,
-                                minWidth = 68.dp,
                                 contentColor = MiuixTheme.colorScheme.onSurface,
                             )
                             OverlayListPopup(
@@ -794,6 +804,7 @@ internal fun MiuixRouteEditorScreen(
                                     }
                                 }
                             }
+                        }
                         }
                     }
 
@@ -854,6 +865,9 @@ internal fun MiuixRouteEditorScreen(
                                 modifier = Modifier.weight(1f),
                                 primary = selected,
                                 active = false,
+                                // 五枚两字胶囊等分一行，360dp 下每枚只有约 59dp；
+                                // 默认 16dp 内边距会把文字顶到边框上，这里收到 10dp。
+                                horizontalPadding = 10.dp,
                                 contentColor = if (selected) {
                                     MiuixTheme.colorScheme.onPrimary
                                 } else {

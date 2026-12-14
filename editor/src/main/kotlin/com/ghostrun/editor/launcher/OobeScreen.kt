@@ -82,6 +82,8 @@ private class FormState(initial: LauncherSettings) {
     var webPort by mutableStateOf(initial.webPort.toString())
     var amapKey by mutableStateOf(initial.amapKey)
     var amapSecurity by mutableStateOf(initial.amapSecurityJsCode)
+    var uiScale by mutableStateOf(initial.uiScale)
+    var fontScale by mutableStateOf(initial.fontScale)
     var notice by mutableStateOf<String?>(null)
     var pressed by mutableStateOf<String?>(null)
 }
@@ -210,6 +212,8 @@ fun OobeScreen(
                     2 -> "en"
                     else -> "system"
                 },
+                uiScale = DisplayScale.clamp(form.uiScale),
+                fontScale = DisplayScale.clamp(form.fontScale),
                 oobeDone = true,
             ).normalized(),
         )
@@ -284,6 +288,13 @@ fun OobeScreen(
                         )
                     ),
             )
+
+            // 显示大小 / 字体大小：放在欢迎页顶部固定区。
+            // 桌面窗口只有 420×640，放在中段会和品牌图标抢位置；顶部两行步进器
+            // 不改版式高度，也不会被系统字号撑出屏幕。
+            if (scene == Scene.Welcome) {
+                OobeScalePanel(form = form)
+            }
 
             if (page.value > 0.01f) {
                 Box(
@@ -857,6 +868,80 @@ private fun ColumnScope.AmapPage() {
                 textStyle = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
             )
         }
+    }
+}
+
+/** 欢迎页的显示大小 / 字体大小步进器；只改表单，完成引导后随设置一起落盘。 */
+@Composable
+private fun OobeScalePanel(form: FormState) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 24.dp, end = 24.dp, top = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        OobeScaleRow(
+            label = "显示大小",
+            value = form.uiScale,
+            onChange = { form.uiScale = it },
+        )
+        OobeScaleRow(
+            label = "字体大小",
+            value = form.fontScale,
+            onChange = { form.fontScale = it },
+        )
+    }
+}
+
+@Composable
+private fun OobeScaleRow(label: String, value: Float, onChange: (Float) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(30.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = OobePalette.Muted,
+            fontSize = 12.sp,
+        )
+        Spacer(Modifier.weight(1f))
+        OobeStepperButton(
+            glyph = "−",
+            enabled = !DisplayScale.isMin(value),
+            onClick = { onChange(DisplayScale.prev(value)) },
+        )
+        Text(
+            text = DisplayScale.display(value),
+            color = OobePalette.Text.copy(alpha = 0.85f),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.width(78.dp),
+        )
+        OobeStepperButton(
+            glyph = "+",
+            enabled = !DisplayScale.isMax(value),
+            onClick = { onChange(DisplayScale.next(value)) },
+        )
+    }
+}
+
+@Composable
+private fun OobeStepperButton(glyph: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = if (enabled) 0.08f else 0.03f))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = glyph,
+            color = OobePalette.Text.copy(alpha = if (enabled) 0.9f else 0.35f),
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 

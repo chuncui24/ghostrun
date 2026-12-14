@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -105,6 +106,23 @@ private val WindowHeight = 640.dp
 private val ContentPadding = 20.dp
 private val WindowCorner = 12.dp
 
+/**
+ * 应用内显示大小不能把窗口撑出屏幕：按当前系统密度把屏幕可用区折成逻辑像素，
+ * 取设置值与「窗口完整放得下」的上限中较小者。150% 缩放的 1080p 笔记本上，
+ * 1.15× / 1.30× 会被收敛到约 1.0×，但不会出现底部按钮在屏幕外。
+ */
+private fun effectiveUiScale(settingsScale: Float, systemDensity: Float): Float {
+    val scale = DisplayScale.clamp(settingsScale)
+    if (systemDensity <= 0f) return scale
+    return runCatching {
+        val screen = java.awt.Toolkit.getDefaultToolkit().screenSize
+        val maxW = screen.width / systemDensity * 0.92f
+        val maxH = screen.height / systemDensity * 0.92f
+        minOf(scale, maxW / WindowWidth.value, maxH / WindowHeight.value)
+            .coerceIn(DisplayScale.MIN, DisplayScale.MAX)
+    }.getOrDefault(scale)
+}
+
 /** Win11 Mica：透明窗口 + DWM 系统背景；非 Windows / 用户显式关闭时退回不透明暗色。 */
 private val MicaEnabled = System.getProperty("os.name").orEmpty().contains("Windows", ignoreCase = true) &&
     System.getProperty("ghostrun.launcher.mica", "1") != "0"
@@ -154,8 +172,18 @@ fun LauncherWindow(
     icon: Painter,
     onQuit: () -> Unit,
 ) {
+    val baseDensity = LocalDensity.current
+    val uiScale = effectiveUiScale(controller.settings.uiScale, baseDensity.density)
+    val fontScale = DisplayScale.clamp(controller.settings.fontScale)
+    val contentDensity = remember(baseDensity, uiScale, fontScale) {
+        if (uiScale == 1f && fontScale == 1f) {
+            baseDensity
+        } else {
+            Density(baseDensity.density * uiScale, baseDensity.fontScale * fontScale)
+        }
+    }
     val windowState = rememberWindowState(
-        size = DpSize(WindowWidth, WindowHeight),
+        size = DpSize(WindowWidth * uiScale, WindowHeight * uiScale),
         position = WindowPosition(Alignment.Center),
     )
     val lang = UiLang.resolve(controller.settings.language)
@@ -188,19 +216,20 @@ fun LauncherWindow(
     ) {
         var micaActive by remember { mutableStateOf(false) }
         // Compose Desktop 在 Windows 高 DPI 下把逻辑尺寸当成物理像素，150% 时 420×640
-        // 只显示左上角。按 Compose 实际密度把真实窗口放大到 630×960，内容才完整。
-        val uiDensity = androidx.compose.ui.platform.LocalDensity.current.density
-        LaunchedEffect(window, uiDensity) {
-            if (uiDensity > 1.05) {
-                delay(350)
-                // AWT 的 setSize 走逻辑像素：150% 下 420×640 正好落成 630×960 物理像素，再乘密度会变成 945×1440。
-                window.setSize(WindowWidth.value.toInt(), WindowHeight.value.toInt())
-                val screen = java.awt.Toolkit.getDefaultToolkit().screenSize
-                window.setLocation(
-                    ((screen.width - window.width) / 2).coerceAtLeast(0),
-                    ((screen.height - window.height) / 2).coerceAtLeast(0),
-                )
-            }
+        // 只显示左上角；应用内显示大小还要按 uiScale 同比放大窗口，否则 420dp 版式会挤。
+        LaunchedEffect(window, baseDensity.density, uiScale) {
+            if (baseDensity.density > 1.05f) delay(350)
+            // AWT 的 setSize 走逻辑像素：150% 下 420×640 落成 630×960 物理像素。
+            // uiScale 已按屏幕可用区收敛，这里直接乘，不会再超出屏幕。
+            window.setSize(
+                (WindowWidth.value * uiScale).toInt(),
+                (WindowHeight.value * uiScale).toInt(),
+            )
+            val screen = java.awt.Toolkit.getDefaultToolkit().screenSize
+            window.setLocation(
+                ((screen.width - window.width) / 2).coerceAtLeast(0),
+                ((screen.height - window.height) / 2).coerceAtLeast(0),
+            )
         }
         // Win11 21H2+ 给无边框窗口加系统圆角 / Mica；窗口刚创建时 HWND 可能还没准备好，重试几次。
         LaunchedEffect(window) {
@@ -241,7 +270,10 @@ fun LauncherWindow(
                 onError = Color.White,
             ),
         ) {
-            CompositionLocalProvider(LocalUiLang provides lang) {
+            CompositionLocalProvider(
+                LocalUiLang provides lang,
+                LocalDensity provides contentDensity,
+            ) {
                 LauncherContent(
                     controller = controller,
                     icon = icon,
@@ -844,6 +876,34 @@ private fun ColumnScope.SettingsScreen(controller: LauncherController, window: j
             }
 
             SmallTitle(
+                text = t("外观", "Appearance"),
+                textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
+            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                insideMargin = PaddingValues(0.dp),
+                colors = CardDefaults.defaultColors(),
+            ) {
+                ScaleStepperRow(
+                    label = t("显示大小", "Display size"),
+                    value = controller.settings.uiScale,
+                    onChange = controller::setUiScale,
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 16.dp),
+                    thickness = 1.dp,
+                    color = MiuixTheme.colorScheme.dividerLine,
+                )
+                ScaleStepperRow(
+                    label = t("字体大小", "Font size"),
+                    value = controller.settings.fontScale,
+                    onChange = controller::setFontScale,
+                )
+            }
+
+            SmallTitle(
                 text = t("服务端口", "Service ports"),
                 textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 insideMargin = PaddingValues(start = 4.dp, top = 16.dp, bottom = 6.dp),
@@ -1389,6 +1449,57 @@ private fun SettingRow(label: String, content: @Composable RowScope.() -> Unit) 
         )
         content()
     }
+}
+
+/**
+ * 显示大小 / 字体大小的步进行：两个 32dp 圆钮 + 当前档位。
+ *
+ * 不用四枚并排胶囊：窗口只有 420dp，四枚胶囊本身就会把中间的值挤没；
+ * 步进器在 0.85× 到 1.30× 之间都不会改变行高。
+ */
+@Composable
+private fun ScaleStepperRow(
+    label: String,
+    value: Float,
+    onChange: (Float) -> Unit,
+) {
+    SettingRow(label = label) {
+        StepperButton(
+            glyph = "−",
+            enabled = !DisplayScale.isMin(value),
+            onClick = { onChange(DisplayScale.prev(value)) },
+        )
+        Text(
+            text = DisplayScale.display(value),
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.width(78.dp),
+        )
+        StepperButton(
+            glyph = "+",
+            enabled = !DisplayScale.isMax(value),
+            onClick = { onChange(DisplayScale.next(value)) },
+        )
+    }
+}
+
+@Composable
+private fun StepperButton(glyph: String, enabled: Boolean, onClick: () -> Unit) {
+    TextButton(
+        text = glyph,
+        onClick = onClick,
+        enabled = enabled,
+        minWidth = 32.dp,
+        minHeight = 32.dp,
+        cornerRadius = 16.dp,
+        insideMargin = PaddingValues(0.dp),
+        colors = ButtonDefaults.textButtonColors(
+            color = if (enabled) Accent.copy(alpha = 0.16f) else Color.Transparent,
+            textColor = if (enabled) Accent else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.4f),
+        ),
+        textStyle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium),
+    )
 }
 
 @Composable

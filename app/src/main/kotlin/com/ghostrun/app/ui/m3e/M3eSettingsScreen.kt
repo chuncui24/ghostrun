@@ -102,6 +102,7 @@ import com.ghostrun.app.ui.settings.rememberPairingGate
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.app.ui.settings.SettingsState
 import com.ghostrun.app.ui.common.DeveloperAvatar
+import com.ghostrun.app.ui.common.DisplayScale
 import com.ghostrun.app.ui.common.GhostRunLegal
 import com.ghostrun.app.ui.common.LegalBlock
 import com.ghostrun.app.ui.common.LegalDocument
@@ -192,16 +193,20 @@ internal fun M3eSettingsScreen(
             M3eAntiDetectionSection(wifiBlockMode, actions.onWifiBlockModeChange)
         }
 
-        5 -> M3eSubPage(title = "主题设置", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
+        5 -> M3eSubPage(title = "外观", onBack = { onStageChange(0) }, scrollState = subPageScrollState) {
             M3eAppearanceSection(
                 themeMode = themeMode,
                 uiTheme = uiTheme,
+                uiScale = state.uiScale,
+                fontScale = state.fontScale,
                 monetEnabled = monetEnabled,
                 keyColor = state.themeKeyColor,
                 paletteStyle = state.themePaletteStyle,
                 colorSpec = state.themeColorSpec,
                 onThemeModeChange = actions.onThemeModeChange,
                 onUiThemeChange = actions.onUiThemeChange,
+                onUiScaleChange = actions.onUiScaleChange,
+                onFontScaleChange = actions.onFontScaleChange,
                 onMonetChange = actions.onMonetChange,
                 onKeyColorChange = actions.onThemeKeyColorChange,
                 onPaletteStyleChange = actions.onThemePaletteStyleChange,
@@ -391,8 +396,8 @@ private fun M3eSettingsHome(
             M3eSegment(index = 2, count = 6) {
                 M3eCategoryRow(
                     icon = Icons.Filled.Palette,
-                    title = "主题设置",
-                    subtitle = "界面风格、主题色、配色风格与色彩标准",
+                    title = "外观",
+                    subtitle = "界面风格、显示大小、主题色与配色",
                     onClick = { onOpenCategory(5) },
                 )
             }
@@ -1248,12 +1253,16 @@ private fun M3ePairingSection(onLibraryChanged: () -> Unit) {
 private fun M3eAppearanceSection(
     themeMode: AppThemeMode,
     uiTheme: AppUiTheme,
+    uiScale: Float,
+    fontScale: Float,
     monetEnabled: Boolean,
     keyColor: Int,
     paletteStyle: String,
     colorSpec: String,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onUiThemeChange: (AppUiTheme) -> Unit,
+    onUiScaleChange: (Float) -> Unit,
+    onFontScaleChange: (Float) -> Unit,
     onMonetChange: (Boolean) -> Unit,
     onKeyColorChange: (Int) -> Unit,
     onPaletteStyleChange: (String) -> Unit,
@@ -1272,6 +1281,67 @@ private fun M3eAppearanceSection(
         modeLabel = modeLabel,
         styleLabel = "$paletteStyle · Material $specLabel",
     )
+
+    M3eSectionLabel("显示")
+
+    M3eSegmentedGroup {
+        M3eSegment(index = 0, count = 1) {
+            var showUiScaleDialog by remember { mutableStateOf(false) }
+            M3eRow(
+                title = "显示大小",
+                subtitle = "应用内缩放，不改系统 DPI；小屏或系统字号偏大时调小一档",
+                onClick = { showUiScaleDialog = true },
+                trailing = {
+                    M3eRowEndText(DisplayScale.display(uiScale))
+                    M3eRowChevron()
+                },
+            )
+            if (showUiScaleDialog) {
+                M3eSingleChoiceDialog(
+                    title = "显示大小",
+                    options = DisplayScale.presets.map { preset ->
+                        preset.label to when (preset.label) {
+                            "小" -> "0.85×：一屏放更多内容，适合小屏"
+                            "标准" -> "1.0×：跟随系统默认"
+                            "大" -> "1.15×：控件与文字整体放大"
+                            else -> "1.30×：最大档，适合远看"
+                        }
+                    },
+                    selectedIndex = DisplayScale.indexOf(uiScale),
+                    onSelect = { index ->
+                        showUiScaleDialog = false
+                        onUiScaleChange(DisplayScale.valueAt(index))
+                    },
+                    onDismiss = { showUiScaleDialog = false },
+                )
+            }
+            M3eDivider()
+            var showFontScaleDialog by remember { mutableStateOf(false) }
+            M3eRow(
+                title = "字体大小",
+                subtitle = "在显示大小与系统字号之上再调文字；只影响文字，不放大控件",
+                onClick = { showFontScaleDialog = true },
+                trailing = {
+                    M3eRowEndText(DisplayScale.display(fontScale))
+                    M3eRowChevron()
+                },
+            )
+            if (showFontScaleDialog) {
+                M3eSingleChoiceDialog(
+                    title = "字体大小",
+                    options = DisplayScale.presets.map { preset ->
+                        preset.label to "文字 ${preset.value}×"
+                    },
+                    selectedIndex = DisplayScale.indexOf(fontScale),
+                    onSelect = { index ->
+                        showFontScaleDialog = false
+                        onFontScaleChange(DisplayScale.valueAt(index))
+                    },
+                    onDismiss = { showFontScaleDialog = false },
+                )
+            }
+        }
+    }
 
     M3eSectionLabel("颜色")
 
