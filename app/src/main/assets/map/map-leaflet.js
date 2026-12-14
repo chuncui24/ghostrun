@@ -310,6 +310,9 @@
       return gcj02ToWgs84(point[0], point[1]);
     }
 
+    // 底部面板避让由 core 统一折算（core 用引擎 view() 实测的米/像素），
+    // 这里不再各算一份，避免两套公式在高德/Leaflet 上给出不同结果。
+
     function toGcj(latlng) {
       return wgs84ToGcj02(latlng.lat, latlng.lng);
     }
@@ -482,6 +485,7 @@
 
       moveCamera: function (options) {
         if (!map) return;
+        // 底部面板的避让由 core 折进 center，这里只负责落点。
         var center = toWgs(options.center);
         markProgrammatic(Math.max(150, Number(options.duration || 0) + 150));
         var opts = {
@@ -490,22 +494,32 @@
         };
         if (options.zoom !== null && options.zoom !== undefined && isFinite(options.zoom)) {
           map.setView(center, options.zoom, opts);
-          return;
+        } else {
+          map.panTo(center, opts);
         }
-        map.panTo(center, opts);
       },
 
-      fitCamera: function (options) {
-        if (!map || !options.points || options.points.length === 0) return;
-        var bounds = L.latLngBounds(options.points.map(toWgs));
-        var padding = options.padding || [48, 48, 48, 48];
-        markProgrammatic(400);
-        map.fitBounds(bounds, {
-          paddingTopLeft: [padding[3], padding[0]],
-          paddingBottomRight: [padding[1], padding[2]],
-          maxZoom: 18,
-          animate: false
-        });
+      // 引擎无关的全览取景（core 的 fitCamera）只向引擎要容器尺寸，缩放与中心在 core 里算，
+      // 两个引擎的 padding 口径就不会打架。
+      size: function () {
+        if (!map) return null;
+        var s = map.getSize();
+        if (!s) return null;
+        return { width: s.x, height: s.y };
+      },
+
+      // 当前 zoom + 实测分辨率（米/CSS px）：取容器中心与下方 1px 的投影距离。
+      // Leaflet 的 zoom 是标准 Web Mercator，但统一走实测，和 core 里高德那条路一个口径。
+      view: function () {
+        if (!map) return null;
+        var s = map.getSize();
+        if (!s) return null;
+        var a = map.containerPointToLatLng([s.x / 2, s.y / 2]);
+        var b = map.containerPointToLatLng([s.x / 2, s.y / 2 + 1]);
+        if (!a || !b || typeof a.distanceTo !== 'function') return null;
+        var res = a.distanceTo(b);
+        if (!isFinite(res) || res <= 0) return null;
+        return { zoom: Number(map.getZoom()), resolution: res };
       },
 
       zoomBy: function (delta) {
