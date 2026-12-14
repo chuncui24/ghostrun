@@ -82,9 +82,9 @@ jobs:
       # artifact 存储是账号级配额（免费 500MB），一旦被别的仓库占满，发版会直接卡在
       # upload-artifact 的 "Artifact storage quota has been hit"。Release 资产不计入该配额。
       #
-      # 注意：draft Release 没有可查询的 tag（GET /releases/tags/{tag} 会 404），
-      # 所以 gh release upload/view/download 这类按 tag 操作的命令对 draft 全部失效，
-      # 这里统一把 release_id 往下传，用 gh api 按 id 操作。
+      # 注意：草稿 Release 不能用 `GET /releases/tags/{tag}` 查询（会 404），
+      # 所以 meta 这里用 release_id 往下传；上传资产则由 `gh release upload <tag>`
+      # 解析草稿（gh 内部会列出 releases 匹配 tag_name），不要再用 REST 直传。
       - name: Ensure draft release exists
         id: draft
         env:
@@ -215,17 +215,14 @@ jobs:
       - name: Upload APK to draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ needs.meta.outputs.release_id }}
+          TAG: ${{ needs.meta.outputs.tag }}
         run: |
-          REPO="${{ github.repository }}"
+          # 2026-12 起 REST 的 POST /releases/{id}/assets 对草稿一律 404（实测 api.github.com
+          # 新端点只走 uploads.github.com）。改用 gh release upload，它按 tag 解析草稿并走
+          # 上传域名；--clobber 覆盖重跑时残留的同名资产。
           for file in dist/*.apk; do
-            name=$(basename "$file")
-            old=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" \
-              --jq "[.[] | select(.name == \"$name\")][0].id // empty")
-            if [ -n "$old" ]; then gh api --method DELETE "repos/$REPO/releases/assets/$old" >/dev/null; fi
-            gh api --method POST "repos/$REPO/releases/$RELEASE_ID/assets?name=$name" \
-              -H "Content-Type: application/octet-stream" --input "$file" >/dev/null
-            echo "uploaded $name"
+            gh release upload "$TAG" "$file" --clobber
+            echo "uploaded $(basename "$file")"
           done
 
   windows:
@@ -291,19 +288,15 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ needs.meta.outputs.release_id }}
+          TAG: ${{ needs.meta.outputs.tag }}
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
-          $repo = "${{ github.repository }}"
-          $rid = $env:RELEASE_ID
           $file = "dist/GhostRunEditor-$env:VERSION-win-x64.zip"
           if (-not (Test-Path $file)) { throw "zip missing: $file" }
-          $name = Split-Path $file -Leaf
-          $jq = "[.[] | select(.name == ""$name"")][0].id // empty"
-          $old = gh api "repos/$repo/releases/$rid/assets?per_page=100" --jq $jq
-          if ($old) { gh api --method DELETE "repos/$repo/releases/assets/$old" | Out-Null }
-          gh api --method POST "repos/$repo/releases/$rid/assets?name=$name" -H "Content-Type: application/octet-stream" --input $file | Out-Null
-          Write-Host "uploaded $name"
+          # 与 Android 同理：REST 直传草稿已 404，改用 gh release upload（走上传域名）。
+          gh release upload $env:TAG $file --clobber
+          if ($LASTEXITCODE -ne 0) { throw "upload failed: $LASTEXITCODE" }
+          Write-Host "uploaded $(Split-Path $file -Leaf)"
 
   # Windows on ARM（Snapdragon X 系列 / Windows 11 26H1）必须用原生 ARM64 包：
   # x64 的 jpackage 启动器在纯 ARM64 系统上会直接弹「Failed to launch JVM」（issue #96）。
@@ -330,7 +323,15 @@ jobs:
           Invoke-WebRequest -Uri $url -OutFile $zip
           # 下载后必须校验 SHA-256：CI 里拉的是外部二进制，不校验等于把供应链风险
           # 直接放进发版产物。校验源用同域的官方 .sha256sum.txt。
-          $expectedLine = (Invoke-WebRequest -Uri "$url.sha256sum.txt").Content.Trim()
+          # PS7 的 Invoke-WebRequest.Content 对 application/octet-stream 返回 byte[]，
+          # 直接 .Trim() 会报「[System.Byte] does not contain a method named 'Trim'」。
+          $sumResp = Invoke-WebRequest -Uri "$url.sha256sum.txt"
+          $sumText = if ($sumResp.Content -is [byte[]]) {
+            [System.Text.Encoding]::UTF8.GetString($sumResp.Content)
+          } else {
+            [string]$sumResp.Content
+          }
+          $expectedLine = $sumText.Trim()
           $expectedHash = ($expectedLine -split '\s+')[0].ToLowerInvariant()
           if ($expectedHash -notmatch '^[0-9a-f]{64}$') {
             throw "Invalid SHA-256 checksum content: $expectedLine"
@@ -406,19 +407,15 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ needs.meta.outputs.release_id }}
+          TAG: ${{ needs.meta.outputs.tag }}
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
-          $repo = "${{ github.repository }}"
-          $rid = $env:RELEASE_ID
           $file = "dist/GhostRunEditor-$env:VERSION-win-arm64.zip"
           if (-not (Test-Path $file)) { throw "zip missing: $file" }
-          $name = Split-Path $file -Leaf
-          $jq = "[.[] | select(.name == ""$name"")][0].id // empty"
-          $old = gh api "repos/$repo/releases/$rid/assets?per_page=100" --jq $jq
-          if ($old) { gh api --method DELETE "repos/$repo/releases/assets/$old" | Out-Null }
-          gh api --method POST "repos/$repo/releases/$rid/assets?name=$name" -H "Content-Type: application/octet-stream" --input $file | Out-Null
-          Write-Host "uploaded $name"
+          # 与 Android 同理：REST 直传草稿已 404，改用 gh release upload（走上传域名）。
+          gh release upload $env:TAG $file --clobber
+          if ($LASTEXITCODE -ne 0) { throw "upload failed: $LASTEXITCODE" }
+          Write-Host "uploaded $(Split-Path $file -Leaf)"
 
   publish:
     name: Publish GitHub Release + sync README
@@ -455,20 +452,15 @@ jobs:
       - name: Checksums
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ needs.meta.outputs.release_id }}
+          TAG: ${{ needs.meta.outputs.tag }}
         run: |
-          REPO="${{ github.repository }}"
-          RID="$RELEASE_ID"
           cd dist
           ls -la
           sha256sum GhostRun-*.apk GhostRunEditor-*.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
           cd ..
-          old=$(gh api "repos/$REPO/releases/$RID/assets?per_page=100" \
-            --jq "[.[] | select(.name == \"SHA256SUMS.txt\")][0].id // empty")
-          if [ -n "$old" ]; then gh api --method DELETE "repos/$REPO/releases/assets/$old" >/dev/null; fi
-          gh api --method POST "repos/$REPO/releases/$RID/assets?name=SHA256SUMS.txt" \
-            -H "Content-Type: application/octet-stream" --input dist/SHA256SUMS.txt >/dev/null
+          # 与各 build job 相同：草稿资产上传走 gh release upload（REST 直传已 404）。
+          gh release upload "$TAG" dist/SHA256SUMS.txt --clobber
 
       - name: Generate release notes (Android / desktop split)
         env:
