@@ -344,6 +344,27 @@ jobs:
           "$jdkHome\bin" | Out-File -Encoding utf8 -Append $env:GITHUB_PATH
           & "$jdkHome\bin\java.exe" -version
 
+      # windows-11-arm runner 没预装 WiX，而 jpackage 出 exe 安装器必须有 WiX 3 的
+      # candle/light。这里下载官方 wix314-binaries.zip（x86 版，Windows 11 ARM64
+      # 通过 x86 仿真执行），供后面的 packageEditor 使用。
+      - name: Install WiX Toolset 3 (ARM64 runner)
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "wix314-binaries.zip"
+          $dir = Join-Path $env:RUNNER_TEMP "wix314"
+          $url = "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          if (-not (Test-Path (Join-Path $dir "candle.exe"))) {
+            throw "WiX extraction failed: candle.exe not found under $dir"
+          }
+          # 先确认这组 x86 的 candle 能在 ARM64 上跑起来（靠 x86 仿真），
+          # 否则等到 Gradle 深处才报错、日志更难定位。
+          & (Join-Path $dir "candle.exe") -? *> $null
+          if ($LASTEXITCODE -ne 0) { throw "candle.exe cannot run on ARM64 runner: $LASTEXITCODE" }
+          "GHOSTRUN_WIX_BIN=$dir" | Out-File -Encoding utf8 -Append $env:GITHUB_ENV
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
@@ -353,13 +374,14 @@ jobs:
           VERSION: ${{ needs.meta.outputs.version }}
           APP_VERSION: ${{ needs.meta.outputs.core }}
         run: |
-          # 与 x64 一致：出安装器。ARM64 runner 的 WiX 未必在默认位置，
-          # 找不到就直接失败，避免悄悄退回 zip 口径。
+          # 与 x64 一致：出安装器。优先用上一步下载的 WiX；找不到就直失败，
+          # 避免悄悄退回 zip 口径。
           $wixCandidates = @(
+            $env:GHOSTRUN_WIX_BIN,
             "C:\Program Files (x86)\WiX Toolset v3.14\bin",
             "C:\Program Files (x86)\WiX Toolset v3.11\bin"
-          )
-          $wix = $wixCandidates | Where-Object { Test-Path (Join-Path $_ "candle.exe") } | Select-Object -First 1
+          ) | Where-Object { $_ -and (Test-Path (Join-Path $_ "candle.exe")) }
+          $wix = $wixCandidates | Select-Object -First 1
           if (-not $wix) { throw "WiX Toolset (candle.exe) not found on windows-11-arm; jpackage cannot build the exe installer" }
 
           $gradleArgs = @(
