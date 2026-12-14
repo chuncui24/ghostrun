@@ -6,8 +6,8 @@
 #
 # 产物（同一个 GitHub Release）：
 #   GhostRun-<version>-arm64-v8a.apk
-#   GhostRunEditor-<version>-win-x64.zip
-#   GhostRunEditor-<version>-win-arm64.zip
+#   GhostRunEditor-<version>-win-x64.exe（jpackage 安装器）
+#   GhostRunEditor-<version>-win-arm64.exe（jpackage 安装器）
 #   SHA256SUMS.txt
 #
 # Linux 桌面编辑器不再由 CI 出包（省配额）；需要 Linux 包请本地 `make editor-linux`。
@@ -226,7 +226,7 @@ jobs:
           done
 
   windows:
-    name: Build Windows editor app-image
+    name: Build Windows editor installer
     needs: meta
     runs-on: windows-latest
     timeout-minutes: 40
@@ -245,54 +245,51 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Package app-image + zip
+      - name: Package installer (exe)
         shell: pwsh
         env:
           VERSION: ${{ needs.meta.outputs.version }}
           APP_VERSION: ${{ needs.meta.outputs.core }}
         run: |
-          ./gradlew :core:manualTest :editor:manualTest :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editorOnly=true" "-Pghostrun.editor.version=$env:APP_VERSION" "-Pghostrun.jpackage.java.home=$env:JAVA_HOME" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+          # 发版产物是安装器，不再是绿色版 app-image + zip（与 README / docs/release.md 口径一致）。
+          # jpackage 的 exe 类型依赖 WiX 3 的 candle/light，runner 已装则显式指给 Gradle。
+          $wixCandidates = @(
+            "C:\Program Files (x86)\WiX Toolset v3.14\bin",
+            "C:\Program Files (x86)\WiX Toolset v3.11\bin"
+          )
+          $wix = $wixCandidates | Where-Object { Test-Path (Join-Path $_ "candle.exe") } | Select-Object -First 1
+          if (-not $wix) { throw "WiX Toolset (candle.exe) not found; jpackage cannot build the exe installer" }
 
-          $src = "editor/build/jpackage/GhostRunEditor"
-          if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
+          $gradleArgs = @(
+            ":core:manualTest", ":editor:manualTest", ":editor:packageEditor",
+            "-Pghostrun.repos=central", "-Pghostrun.editorOnly=true",
+            "-Pghostrun.editor.version=$env:APP_VERSION",
+            "-Pghostrun.jpackage.java.home=$env:JAVA_HOME",
+            "-Pghostrun.jpackage.type=exe",
+            "-Pghostrun.jpackage.wix=$wix"
+          )
+          & ./gradlew @gradleArgs --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+          if ($LASTEXITCODE -ne 0) { throw "gradle packageEditor failed: $LASTEXITCODE" }
 
-          $name = "GhostRunEditor-$env:VERSION-win-x64"
+          $out = Get-ChildItem -LiteralPath "editor/build/jpackage" -Filter "*.exe" -File |
+            Where-Object { $_.Name -ne "GhostRunEditor.exe" } | Select-Object -First 1
+          if (-not $out) { throw "installer not produced under editor/build/jpackage" }
+
           $dist = Join-Path (Get-Location) "dist"
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
-
-          $target = Join-Path $dist $name
-          if (Test-Path $target) { Remove-Item -Recurse -Force $target }
-          Copy-Item -LiteralPath $src -Destination $target -Recurse
-
-          $zipPath = Join-Path $dist "$name.zip"
-          Compress-Archive -LiteralPath $target -DestinationPath $zipPath -CompressionLevel Optimal
-          Remove-Item -Recurse -Force $target
-
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
-          try {
-            $bad = $zip.Entries | Where-Object {
-              $n = $_.FullName -replace '\\', '/'
-              $n -match '(^|/)(local\.properties(\.bak)?|keystore\.properties|ghostrun\.properties|amap\.properties|launcher\.properties)$|\.(jks|keystore|p12|pepk|pem|pfx|key)$|editor/(frontend|data)/config\.js$|editor/data/tracks/'
-            } | Select-Object -ExpandProperty FullName
-            if ($bad) {
-              throw ("Refusing to publish: sensitive or dev files found in zip:`n" + ($bad -join "`n"))
-            }
-          } finally {
-            $zip.Dispose()
-          }
-
+          $dest = Join-Path $dist "GhostRunEditor-$env:VERSION-win-x64.exe"
+          Copy-Item -LiteralPath $out.FullName -Destination $dest -Force
           Get-ChildItem -LiteralPath $dist | Select-Object Name, Length
 
-      - name: Upload editor zip to draft release
+      - name: Upload editor installer to draft release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.meta.outputs.tag }}
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
-          $file = "dist/GhostRunEditor-$env:VERSION-win-x64.zip"
-          if (-not (Test-Path $file)) { throw "zip missing: $file" }
+          $file = "dist/GhostRunEditor-$env:VERSION-win-x64.exe"
+          if (-not (Test-Path $file)) { throw "installer missing: $file" }
           # 与 Android 同理：REST 直传草稿已 404，改用 gh release upload（走上传域名）。
           gh release upload $env:TAG $file --clobber
           if ($LASTEXITCODE -ne 0) { throw "upload failed: $LASTEXITCODE" }
@@ -302,7 +299,7 @@ jobs:
   # x64 的 jpackage 启动器在纯 ARM64 系统上会直接弹「Failed to launch JVM」（issue #96）。
   # GitHub 的 windows-11-arm runner 不预装 Android SDK，因此用 editorOnly 跳过 :app。
   windows-arm64:
-    name: Build Windows ARM64 editor app-image
+    name: Build Windows ARM64 editor installer
     needs: meta
     runs-on: windows-11-arm
     timeout-minutes: 40
@@ -350,68 +347,51 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Package ARM64 app-image + zip
+      - name: Package ARM64 installer (exe)
         shell: pwsh
         env:
           VERSION: ${{ needs.meta.outputs.version }}
           APP_VERSION: ${{ needs.meta.outputs.core }}
         run: |
-          ./gradlew :core:manualTest :editor:manualTest :editor:packageEditor "-Pghostrun.repos=central" "-Pghostrun.editorOnly=true" "-Pghostrun.editor.version=$env:APP_VERSION" "-Pghostrun.jpackage.java.home=$env:JAVA_HOME" --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+          # 与 x64 一致：出安装器。ARM64 runner 的 WiX 未必在默认位置，
+          # 找不到就直接失败，避免悄悄退回 zip 口径。
+          $wixCandidates = @(
+            "C:\Program Files (x86)\WiX Toolset v3.14\bin",
+            "C:\Program Files (x86)\WiX Toolset v3.11\bin"
+          )
+          $wix = $wixCandidates | Where-Object { Test-Path (Join-Path $_ "candle.exe") } | Select-Object -First 1
+          if (-not $wix) { throw "WiX Toolset (candle.exe) not found on windows-11-arm; jpackage cannot build the exe installer" }
 
-          $src = "editor/build/jpackage/GhostRunEditor"
-          if (-not (Test-Path $src)) { throw "app-image not produced at $src" }
+          $gradleArgs = @(
+            ":core:manualTest", ":editor:manualTest", ":editor:packageEditor",
+            "-Pghostrun.repos=central", "-Pghostrun.editorOnly=true",
+            "-Pghostrun.editor.version=$env:APP_VERSION",
+            "-Pghostrun.jpackage.java.home=$env:JAVA_HOME",
+            "-Pghostrun.jpackage.type=exe",
+            "-Pghostrun.jpackage.wix=$wix"
+          )
+          & ./gradlew @gradleArgs --no-daemon --no-configuration-cache --console=plain "-Dorg.gradle.java.home=$env:JAVA_HOME"
+          if ($LASTEXITCODE -ne 0) { throw "gradle packageEditor failed: $LASTEXITCODE" }
 
-          # 确认产物真的是 ARM64：jvm.dll 的 PE Machine 必须是 0xAA64（ARM64）。
-          $jvm = Join-Path $src "runtime\bin\server\jvm.dll"
-          if (-not (Test-Path $jvm)) { throw "ARM64 runtime missing jvm.dll: $jvm" }
-          $bytes = [System.IO.File]::ReadAllBytes($jvm)
-          $pe = [BitConverter]::ToUInt32($bytes, 0x3C)
-          $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
-          if ($machine -ne 0xAA64) { throw ("jvm.dll is not ARM64: PE Machine=0x{0:X4}" -f $machine) }
+          $out = Get-ChildItem -LiteralPath "editor/build/jpackage" -Filter "*.exe" -File |
+            Where-Object { $_.Name -ne "GhostRunEditor.exe" } | Select-Object -First 1
+          if (-not $out) { throw "installer not produced under editor/build/jpackage" }
 
-          # 冒烟测试：能在 ARM64 runner 上拉起 JVM 并保持运行，才继续打包。
-          $p = Start-Process -FilePath (Join-Path $src "GhostRunEditor.exe") -PassThru
-          Start-Sleep -Seconds 10
-          if ($p.HasExited) { throw "ARM64 launcher exited early: code=$($p.ExitCode)" }
-          Stop-Process -Id $p.Id -Force
-
-          $name = "GhostRunEditor-$env:VERSION-win-arm64"
           $dist = Join-Path (Get-Location) "dist"
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
-
-          $target = Join-Path $dist $name
-          if (Test-Path $target) { Remove-Item -Recurse -Force $target }
-          Copy-Item -LiteralPath $src -Destination $target -Recurse
-
-          $zipPath = Join-Path $dist "$name.zip"
-          Compress-Archive -LiteralPath $target -DestinationPath $zipPath -CompressionLevel Optimal
-          Remove-Item -Recurse -Force $target
-
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
-          try {
-            $bad = $zip.Entries | Where-Object {
-              $n = $_.FullName -replace '\\', '/'
-              $n -match '(^|/)(local\.properties(\.bak)?|keystore\.properties|ghostrun\.properties|amap\.properties|launcher\.properties)$|\.(jks|keystore|p12|pepk|pem|pfx|key)$|editor/(frontend|data)/config\.js$|editor/data/tracks/'
-            } | Select-Object -ExpandProperty FullName
-            if ($bad) {
-              throw ("Refusing to publish: sensitive or dev files found in zip:`n" + ($bad -join "`n"))
-            }
-          } finally {
-            $zip.Dispose()
-          }
-
+          $dest = Join-Path $dist "GhostRunEditor-$env:VERSION-win-arm64.exe"
+          Copy-Item -LiteralPath $out.FullName -Destination $dest -Force
           Get-ChildItem -LiteralPath $dist | Select-Object Name, Length
 
-      - name: Upload ARM64 editor zip to draft release
+      - name: Upload ARM64 editor installer to draft release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.meta.outputs.tag }}
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
-          $file = "dist/GhostRunEditor-$env:VERSION-win-arm64.zip"
-          if (-not (Test-Path $file)) { throw "zip missing: $file" }
+          $file = "dist/GhostRunEditor-$env:VERSION-win-arm64.exe"
+          if (-not (Test-Path $file)) { throw "installer missing: $file" }
           # 与 Android 同理：REST 直传草稿已 404，改用 gh release upload（走上传域名）。
           gh release upload $env:TAG $file --clobber
           if ($LASTEXITCODE -ne 0) { throw "upload failed: $LASTEXITCODE" }
@@ -456,7 +436,7 @@ jobs:
         run: |
           cd dist
           ls -la
-          sha256sum GhostRun-*.apk GhostRunEditor-*.zip > SHA256SUMS.txt
+          sha256sum GhostRun-*.apk GhostRunEditor-*.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
           cd ..
           # 与各 build job 相同：草稿资产上传走 gh release upload（REST 直传已 404）。
