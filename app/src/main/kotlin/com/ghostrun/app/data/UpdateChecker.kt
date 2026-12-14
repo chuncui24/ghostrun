@@ -58,6 +58,9 @@ object UpdateChecker {
 
     private const val TIMEOUT_MS = 10_000
 
+    /** 补更新日志用的短超时：这条链只在发布页兜底后跑，别让弹窗等太久。 */
+    private const val NOTES_FETCH_TIMEOUT_MS = 4_000
+
     sealed interface UpdateCheckResult {
         /** 已是最新（或远端版本不比本地新）。 */
         data class UpToDate(val currentVersion: String, val latestVersion: String) : UpdateCheckResult
@@ -95,12 +98,20 @@ object UpdateChecker {
             // 2. 发布页重定向（不经过 api.github.com，不吃 API 限流）。
             try {
                 val tag = fetchLatestTagFromReleasePage()
+                val version = tag.removePrefix("v")
                 Log.i(TAG, "update check via release page succeeded: $tag")
+                // 发布页只有版本号，没有正文；有新版本时去 update.json 补同一版本的
+                // 纯文本日志，否则弹窗只能显示「本次更新内容请前往 Releases 页面查看」。
+                val notes = if (compareVersion(version, normalizedCurrent) > 0) {
+                    updateJsonNotes(version)
+                } else {
+                    ""
+                }
                 return@withContext compareResult(
                     normalizedCurrent,
-                    tag.removePrefix("v"),
+                    version,
                     "$RELEASES_URL/tag/$tag",
-                    "",
+                    notes,
                 )
             } catch (t: Throwable) {
                 Log.w(TAG, "release page update check failed: ${t.message}")
@@ -194,6 +205,36 @@ object UpdateChecker {
         return compareResult(current, tag, url, notes)
     }
 
+    /**
+     * 依次尝试备用 update.json 源，取与 [version] 完全一致的那份 notes。
+     *
+     * 版本不一致宁可返回空串：宁可让弹窗提示去 Releases 看，也不能把旧版本的日志
+     * 挂到新版本号下面。全部源都失败同样返回空串，不影响「发现有新版本」这个结论。
+     */
+    private fun updateJsonNotes(version: String): String {
+        for (url in BACKUP_UPDATE_JSON_URLS) {
+            try {
+                val json = JSONObject(fetch(url, NOTES_FETCH_TIMEOUT_MS))
+                val notes = notesForVersion(
+                    remoteVersion = json.optString("version", ""),
+                    notes = json.optString("notes", ""),
+                    version = version,
+                )
+                if (notes.isNotEmpty()) {
+                    Log.i(TAG, "release notes fallback succeeded: $url")
+                    return notes
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "release notes fallback failed: $url (${t.message})")
+            }
+        }
+        return ""
+    }
+
+    /** 从 update.json 字段里取与 [version] 匹配的 notes；版本对不上返回空串。 */
+    internal fun notesForVersion(remoteVersion: String, notes: String, version: String): String =
+        if (remoteVersion.trim().removePrefix("v").trim() == version) notes.trim() else ""
+
     private fun compareResult(
         current: String,
         latest: String,
@@ -245,11 +286,11 @@ object UpdateChecker {
         }
     }
 
-    private fun fetch(url: String): String {
+    private fun fetch(url: String, timeoutMs: Int = TIMEOUT_MS): String {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = TIMEOUT_MS
-            readTimeout = TIMEOUT_MS
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
             setRequestProperty("Accept", "application/json")
             setRequestProperty("User-Agent", "GhostRun-UpdateCheck")
         }
