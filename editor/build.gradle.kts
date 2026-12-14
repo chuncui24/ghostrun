@@ -412,11 +412,18 @@ val packageEditor by tasks.registering(Exec::class) {
             wixResourceOut.deleteRecursively()
             wixResourceOut.mkdirs()
             val artAbs = wixResourceSrc.absolutePath.replace('\\', '/')
+            val iconAbs = iconFile.absolutePath.replace('\\', '/')
             wixResourceSrc.listFiles()?.forEach { f ->
                 when {
                     f.name == "ui.wxf" ->
                         File(wixResourceOut, "ui.wxf").writeText(
                             f.readText().replace("@@GR_WIX_ART@@", artAbs),
+                        )
+                    // main.wxs 覆盖 jpackage 默认模板：ARP（应用和功能）图标改成真正的 .ico。
+                    // 默认模板会把启动器 exe 塞进 Icon 表，Windows 取不出图标，卸载项就成了系统默认图标。
+                    f.name == "main.wxs" ->
+                        File(wixResourceOut, "main.wxs").writeText(
+                            f.readText().replace("@@GR_APP_ICON@@", iconAbs),
                         )
                     f.extension.lowercase() in setOf("bmp", "wxl", "wxi", "wxs") ->
                         f.copyTo(File(wixResourceOut, f.name), overwrite = true)
