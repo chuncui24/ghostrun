@@ -541,17 +541,29 @@ class EditorApiHandler(
         if (trimmed == "." || trimmed == ".." || trimmed.isEmpty()) {
             throw IllegalArgumentException("invalid track id")
         }
-        // 先按约定名找；找不到就扫目录按 track.id 定位真实文件。
-        // SyncTrackStore / EditorBackupStore 遇到重名会落成 <id>-2.json，
-        // 只按文件名猜的话，列表里列得出的路线点进去编辑 / 删除 / 导出全部 404。
+        // 约定名只是「提示」，不能直接采信：sanitizeFileName 是多对一映射，
+        // 例如 id `a b` 与 `a_b` 都会落成 a_b.json。备份恢复时前者占 a_b.json、
+        // 后者被挤到 a_b-2.json；若约定名存在就直接返回，删除/编辑 `a_b` 会误伤
+        // `a b` 的文件（返回 200 却删错路线）。所以约定名命中时也必须核对文件内
+        // 的真实 id，不符就按内容全目录查找；都找不到才退回约定名（新建场景）。
         val direct = File(tracksDir, sanitizeFileName(trimmed) + ".json")
-        val file = if (direct.isFile) direct else (findFileByTrackId(trimmed) ?: direct)
+        val file = if (direct.isFile && fileHasTrackId(direct, trimmed)) {
+            direct
+        } else {
+            findFileByTrackId(trimmed) ?: direct
+        }
         val basePath = tracksDir.canonicalFile.toPath()
         val targetPath = file.canonicalFile.toPath()
         if (!targetPath.startsWith(basePath)) {
             throw IllegalArgumentException("invalid track id")
         }
         return file
+    }
+
+    /** 文件存在且可解析，且文件内的路线 id 恰为 [id]（约定名快路径的真实性校验）。 */
+    private fun fileHasTrackId(file: File, id: String): Boolean {
+        val track = runCatching { TrackJsonCodec.decodeFile(file) }.getOrNull() ?: return false
+        return track.id == id
     }
 
     /**

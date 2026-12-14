@@ -18,6 +18,9 @@
     selected: -1,        // 选中点下标
     mode: 'draw',        // draw | move | erase
     dirty: false,
+    // 圈数（TrackProfile.loopCount）改过但还没保存：点操作的响应带的是落盘旧值，
+    // 不做保护会把面板上的新圈数改回去。
+    profileDirty: false,
     mapReady: false,
     // 模拟参数
     // jitterMeters / jitterSide 是「水平漂移（轨迹横向抖动）」：null / '' 表示路线不带这个字段，
@@ -51,6 +54,18 @@
     const run = opChain.then(fn);
     opChain = run.then(() => {}, () => {});
     return run;
+  }
+
+  // 点操作 / 几何处理返回的是落盘快照，profile 也是当时的旧值。
+  // 圈数刚改过还没保存时保留本地值，否则响应一回就把面板改回旧圈数，
+  // 用户随后点保存写进磁盘的仍是旧值（实测 1 圈改 5 圈后加点即复现）。
+  function adoptTrack(t) {
+    if (!state.profileDirty || !state.current || !state.current.profile) return t;
+    const loopCount = state.current.profile.loopCount;
+    if (loopCount == null) return t;
+    return Object.assign({}, t, {
+      profile: Object.assign({}, t.profile, { loopCount }),
+    });
   }
 
   // ---------- 工具 ----------
@@ -431,6 +446,7 @@
         state.current = null;
         state.selected = -1;
         state.dirty = false;
+        state.profileDirty = false;
         syncPanel();
         drawTrack();
       }
@@ -452,6 +468,7 @@
       state.current = t;
       state.selected = -1;
       state.dirty = false;
+      state.profileDirty = false;
       syncPanel();
       drawTrack();
       // 选中路线后把地图带到这条路线：首次加载时地图可能还没就绪，
@@ -600,16 +617,19 @@
       const c = marker.getCenter();
       const lat = c.getLat();
       const lng = c.getLng();
+      const targetId = state.current && state.current.id;
+      if (!targetId) return;
       enqueueOp(async () => {
-        if (!state.current || index >= state.current.points.length) {
-          msg('点序已变化，请重新拖动', 'err');
+        if (!state.current || state.current.id !== targetId || index >= state.current.points.length) {
+          msg('路线或点序已变化，请重新拖动', 'err');
           return;
         }
         const orig = state.current.points[index] || {};
         const p = { lat, lng, alt: orig.alt != null ? orig.alt : 0 };
         try {
-          const t = await api('PUT', '/tracks/' + encodeURIComponent(state.current.id) + '/points/' + index, p);
-          state.current = t;
+          const t = await api('PUT', '/tracks/' + encodeURIComponent(targetId) + '/points/' + index, p);
+          if (!state.current || state.current.id !== targetId) return;
+          state.current = adoptTrack(t);
           state.selected = index;
           drawTrack();
           msg('点 ' + (index + 1) + ' 已移动');
@@ -631,12 +651,17 @@
 
   function addPoint(lat, lng) {
     if (!state.current) { msg('先新建或载入一条路线', 'err'); return Promise.resolve(); }
+    const targetId = state.current.id;
     return enqueueOp(async () => {
-      if (!state.current) { msg('先新建或载入一条路线', 'err'); return; }
+      if (!state.current || state.current.id !== targetId) {
+        msg('路线已切换，请重新添加点', 'err');
+        return;
+      }
       try {
-        const t = await api('POST', '/tracks/' + encodeURIComponent(state.current.id) + '/points',
+        const t = await api('POST', '/tracks/' + encodeURIComponent(targetId) + '/points',
                             { lat, lng, alt: 0 });
-        state.current = t;
+        if (!state.current || state.current.id !== targetId) return;
+        state.current = adoptTrack(t);
         state.selected = t.points.length - 1;
         drawTrack();
         // 左侧列表的点数 / 长度要跟着刷新：以前只重画地图，
@@ -649,8 +674,12 @@
 
   function deletePoint(i) {
     if (!state.current) return Promise.resolve();
+    const targetId = state.current.id;
     return enqueueOp(async () => {
-      if (!state.current) return;
+      if (!state.current || state.current.id !== targetId) {
+        msg('路线已切换，请重新选择要删除的点', 'err');
+        return;
+      }
       // 排队期间前面的操作可能已经改了点序：下标越界就放弃，
       // 否则会把「删第 N 个点」变成「删另一个点」。
       if (i < 0 || i >= state.current.points.length) {
@@ -658,8 +687,9 @@
         return;
       }
       try {
-        const t = await api('DELETE', '/tracks/' + encodeURIComponent(state.current.id) + '/points/' + i);
-        state.current = t;
+        const t = await api('DELETE', '/tracks/' + encodeURIComponent(targetId) + '/points/' + i);
+        if (!state.current || state.current.id !== targetId) return;
+        state.current = adoptTrack(t);
         state.selected = -1;
         drawTrack();
         refreshTracks();
@@ -677,16 +707,18 @@
     const lng = parseFloat($('pLng').value);
     if (!isFinite(lat) || !isFinite(lng)) { msg('经纬度格式不对', 'err'); return; }
     if (Math.abs(lat) > 85 || Math.abs(lng) > 180) { msg('经纬度超出范围', 'err'); return; }
+    const targetId = state.current.id;
     return enqueueOp(async () => {
-      if (!state.current || i >= state.current.points.length) {
-        msg('点序已变化，请重新选择', 'err');
+      if (!state.current || state.current.id !== targetId || i >= state.current.points.length) {
+        msg('路线或点序已变化，请重新选择', 'err');
         return;
       }
       try {
         const orig = state.current.points[i] || { alt: 0 };
-        const t = await api('PUT', '/tracks/' + encodeURIComponent(state.current.id) + '/points/' + i,
+        const t = await api('PUT', '/tracks/' + encodeURIComponent(targetId) + '/points/' + i,
                             { lat, lng, alt: orig.alt != null ? orig.alt : 0 });
-        state.current = t;
+        if (!state.current || state.current.id !== targetId) return;
+        state.current = adoptTrack(t);
         state.selected = i;
         drawTrack();
         msg('已更新第 ' + (i + 1) + ' 个点坐标');
@@ -722,7 +754,7 @@
       try {
         const t = await api('POST', '/tracks/' + encodeURIComponent(state.current.id) + '/points/' + (i + 1),
                             { lat, lng, alt });
-        state.current = t;
+        state.current = adoptTrack(t);
         state.selected = i + 1;
         drawTrack();
         msg('已在第 ' + (i + 1) + ' 个点后插入新点');
@@ -803,6 +835,7 @@
           Object.assign({}, state.current, { id: created.id, name: name.trim() }));
         state.current = saved;
         state.dirty = false;
+        state.profileDirty = false;
         await refreshTracks();
         syncPanel();
         drawTrack();
@@ -821,6 +854,7 @@
         const t = await api('PUT', '/tracks/' + encodeURIComponent(state.current.id), state.current);
         state.current = t;
         state.dirty = false;
+        state.profileDirty = false;
         refreshTracks();
         msg('已保存 ' + t.name);
       } catch (e) { msg('保存失败：' + e.message, 'err'); }
@@ -890,6 +924,8 @@
       const body = Object.assign({}, state.current, { loop: !state.current.loop });
       try {
         state.current = await api('PUT', '/tracks/' + encodeURIComponent(body.id), body);
+        // body 里带着当前 profile，服务端已把圈数落盘，本地待保存标记可以清掉
+        state.profileDirty = false;
         drawTrack();
         refreshTracks();
         msg(state.current.loop ? '已设为闭环' : '已设为开放路线');
@@ -1127,14 +1163,19 @@
     });
     $('btnClear').addEventListener('click', () => {
       if (!state.current) return;
+      const targetId = state.current.id;
       if (!confirm('清空所有点？')) return;
       // 一次调用清空：以前是逐点 DELETE（几千点 = 几千次全量读写），
       // 既会卡界面几分钟，中途失败又会被吞掉、留下半清空状态还提示「已清空」。
       enqueueOp(async () => {
-        if (!state.current) return;
+        if (!state.current || state.current.id !== targetId) {
+          msg('路线已切换，请重新执行清空', 'err');
+          return;
+        }
         try {
-          const t = await api('DELETE', '/tracks/' + encodeURIComponent(state.current.id) + '/points');
-          state.current = t;
+          const t = await api('DELETE', '/tracks/' + encodeURIComponent(targetId) + '/points');
+          if (!state.current || state.current.id !== targetId) return;
+          state.current = adoptTrack(t);
           state.selected = -1;
           drawTrack();
           await refreshTracks();
@@ -1152,6 +1193,8 @@
         const body = Object.assign({}, state.current, { name });
         try {
           state.current = await api('PUT', '/tracks/' + encodeURIComponent(body.id), body);
+          // body 里带着当前 profile，名称与圈数一起落盘
+          state.profileDirty = false;
           refreshTracks();
           msg('名称已更新');
         } catch (e) { msg('保存失败：' + e.message, 'err'); }
@@ -1211,6 +1254,8 @@
           loopCount: state.sim.loops,
         });
         state.dirty = true;
+        // 标记「圈数待保存」：期间的点操作响应不能把 profile 覆盖回旧值
+        state.profileDirty = true;
       }
     });
 
@@ -1593,7 +1638,7 @@
         const t = await api('POST',
           '/tracks/' + encodeURIComponent(state.current.id) + '/' + op, body);
         const meta = t._meta || {};
-        state.current = t;
+        state.current = adoptTrack(t);
         state.selected = -1;
         drawTrack();
         refreshTracks();
@@ -1656,6 +1701,7 @@
         // 示例的 id 是 "demo"，磁盘上没有这个文件。必须先落成真实路线，
         // 否则用户一加 / 改 / 平滑 / 保存就会吃 404「track demo not found」。
         state.current = await materializeTrack(demo);
+        state.profileDirty = false;
         await refreshTracks();
         syncPanel();
         msg('已载入示例路线');

@@ -220,4 +220,48 @@ class BackupCodecTest {
         assertTrue(json.contains("\"library\""))
         assertFalse(json.contains("frame_lat_bits\", \"string\""))
     }
+
+    // ---------- 导出/恢复前的可恢复性校验（报告第 7 项） ----------
+
+    @Test
+    fun `normal backup passes restore validation`() {
+        val json = BackupCodec.encode(sampleBackup())
+        val bytes = json.toByteArray(Charsets.UTF_8).size.toLong()
+        assertEquals(null, BackupCodec.validateForRestore(sampleBackup(), bytes))
+        assertEquals(null, BackupCodec.validateForRestore(sampleBackup(), null))
+    }
+
+    @Test
+    fun `oversized byte count is rejected`() {
+        val reason = BackupCodec.validateForRestore(
+            sampleBackup(),
+            BackupCodec.MAX_BACKUP_BYTES + 1,
+        )
+        assertTrue(reason != null && reason.contains("MB"), "应拒绝超过 16 MB 的备份")
+    }
+
+    @Test
+    fun `exactly at byte limit passes`() {
+        assertEquals(
+            null,
+            BackupCodec.validateForRestore(sampleBackup(), BackupCodec.MAX_BACKUP_BYTES),
+        )
+    }
+
+    @Test
+    fun `too many tracks is rejected even if bytes small`() {
+        val tracks = (0..BackupCodec.MAX_TRACKS).map { sampleTrack("t$it", "T$it") }
+        val backup = GhostRunBackup(library = TrackLibrary(tracks))
+        // 传 null 字节数，确保是「条数」这条规则拦下的
+        val reason = BackupCodec.validateForRestore(backup, null)
+        assertTrue(reason != null && reason.contains("路线过多"), "应拒绝超过 4096 条")
+        assertTrue(reason.contains("${BackupCodec.MAX_TRACKS + 1} 条"))
+    }
+
+    @Test
+    fun `exactly at track limit passes`() {
+        val tracks = (0 until BackupCodec.MAX_TRACKS).map { sampleTrack("t$it", "T$it") }
+        val backup = GhostRunBackup(library = TrackLibrary(tracks))
+        assertEquals(null, BackupCodec.validateForRestore(backup, null))
+    }
 }

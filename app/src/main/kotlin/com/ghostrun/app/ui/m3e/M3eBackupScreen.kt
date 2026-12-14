@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +43,9 @@ import com.ghostrun.core.io.toPreview
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 设置 → 备份与恢复（MD3E 皮肤）。
@@ -53,6 +57,7 @@ import java.util.Locale
 internal fun M3eBackupSection(actions: SettingsActions) {
     val context = LocalContext.current
     val store = remember { BackupStore(context) }
+    val scope = rememberCoroutineScope()
 
     var pendingBackup by remember { mutableStateOf<GhostRunBackup?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
@@ -66,34 +71,45 @@ internal fun M3eBackupSection(actions: SettingsActions) {
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val backup = store.createBackup(BuildConfig.VERSION_NAME)
-        store.exportBackup(uri, backup)
-            .onSuccess {
-                toast("备份已导出：${backup.library.tracks.size} 条路线 · ${backup.settings.size} 项设置")
-            }
-            .onFailure { toast("导出失败：${it.message ?: "无法写入文件"}") }
+        // 整库编码 + 写盘可能是几十 MB，放在主线程会卡住界面；这里只切线程，UI 仍由主线程更新。
+        scope.launch {
+            val backup = withContext(Dispatchers.IO) { store.createBackup(BuildConfig.VERSION_NAME) }
+            withContext(Dispatchers.IO) { store.exportBackup(uri, backup) }
+                .onSuccess {
+                    toast("备份已导出：${backup.library.tracks.size} 条路线 · ${backup.settings.size} 项设置")
+                }
+                .onFailure { toast("导出失败：${it.message ?: "无法写入文件"}") }
+        }
     }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        store.readBackup(uri)
-            .onSuccess { pendingBackup = it }
-            .onFailure { toast("读取失败：${it.message ?: "不是有效的备份文件"}") }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { store.readBackup(uri) }
+            result
+                .onSuccess { pendingBackup = it }
+                .onFailure { toast("读取失败：${it.message ?: "不是有效的备份文件"}") }
+        }
     }
 
     fun applyRestore(backup: GhostRunBackup, restoreSettings: Boolean, restoreTracks: Boolean) {
-        store.restore(backup, restoreSettings, restoreTracks)
-            .onSuccess {
-                pendingBackup = null
-                actions.onReloadFromPreferences()
-                toast("已恢复备份")
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                store.restore(backup, restoreSettings, restoreTracks)
             }
-            .onFailure {
-                pendingBackup = null
-                toast("恢复失败：${it.message ?: "写入设置失败"}")
-            }
+            result
+                .onSuccess {
+                    pendingBackup = null
+                    actions.onReloadFromPreferences()
+                    toast("已恢复备份")
+                }
+                .onFailure {
+                    pendingBackup = null
+                    toast("恢复失败：${it.message ?: "写入设置失败"}")
+                }
+        }
     }
 
     M3eCard(modifier = Modifier.fillMaxWidth()) {
@@ -136,7 +152,7 @@ internal fun M3eBackupSection(actions: SettingsActions) {
         M3eDivider()
         M3eRow(
             title = "清除全部本地数据",
-            subtitle = "设置、路线库与模拟状态都清除",
+            subtitle = "设置、路线库、模拟状态与电脑配对都清除",
             icon = Icons.Filled.DeleteOutline,
             onClick = { showClearConfirm = true },
         )
@@ -165,7 +181,7 @@ internal fun M3eBackupSection(actions: SettingsActions) {
     if (showClearConfirm) {
         M3eConfirmDialog(
             title = "清除全部本地数据？",
-            text = "设置、路线库与模拟状态都会被清除，此操作不可撤销。建议先停止模拟再清除。",
+            text = "设置、路线库、模拟状态与电脑配对（含同步基线）都会被清除，此操作不可撤销。建议先停止模拟再清除。",
             confirmLabel = "清除",
             destructive = true,
             onConfirm = {
@@ -184,6 +200,7 @@ internal fun M3eBackupSection(actions: SettingsActions) {
     pendingBackup?.let { backup ->
         M3eRestorePreviewDialog(
             backup = backup,
+            recognizableSettingCount = BackupStore.recognizableSettingCount(backup),
             onDismiss = { pendingBackup = null },
             onConfirm = { restoreSettings, restoreTracks ->
                 applyRestore(backup, restoreSettings, restoreTracks)
@@ -214,11 +231,12 @@ private fun M3eBackupFootnote(text: String) {
 @Composable
 private fun M3eRestorePreviewDialog(
     backup: GhostRunBackup,
+    recognizableSettingCount: Int,
     onDismiss: () -> Unit,
     onConfirm: (restoreSettings: Boolean, restoreTracks: Boolean) -> Unit,
 ) {
     val preview = backup.toPreview()
-    var restoreSettings by remember(backup) { mutableStateOf(!backup.settings.isEmpty()) }
+    var restoreSettings by remember(backup) { mutableStateOf(recognizableSettingCount > 0) }
     var restoreTracks by remember(backup) { mutableStateOf(backup.library.tracks.isNotEmpty()) }
 
     AlertDialog(
@@ -238,13 +256,13 @@ private fun M3eRestorePreviewDialog(
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    text = "包含：${preview.trackCount} 条路线 · ${preview.settingCount} 项设置",
+                    text = "包含：${preview.trackCount} 条路线 · $recognizableSettingCount 项可恢复设置",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(bottom = M3eSpace.d4),
                 )
 
-                if (!backup.settings.isEmpty()) {
+                if (recognizableSettingCount > 0) {
                     M3eBackupToggleRow(
                         title = "恢复设置",
                         subtitle = "配速、心率、定位拟真、外观与目标应用设置",
@@ -253,7 +271,7 @@ private fun M3eRestorePreviewDialog(
                     )
                 } else {
                     Text(
-                        text = "备份里没有设置",
+                        text = "备份里没有本机可恢复的设置",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )

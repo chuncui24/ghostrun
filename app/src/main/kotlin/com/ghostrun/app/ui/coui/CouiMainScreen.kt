@@ -160,6 +160,10 @@ fun CouiMainScreen(
     onTrackToggleLoop: (Boolean) -> Unit,
     onTrackLoadSample: (GeoPoint, Int) -> Unit,
     onTrackReplace: (Track) -> Unit,
+    onTrackReplaceIfUnchanged: (Track, Track) -> Boolean = { _, replacement ->
+        onTrackReplace(replacement)
+        true
+    },
     onSelectTrack: (String) -> Unit = {},
     onRenameTrack: (String, String) -> Unit = { _, _ -> },
     onDeleteTrack: (String) -> Unit = {},
@@ -493,6 +497,7 @@ fun CouiMainScreen(
                                     onTrackToggleLoop = onTrackToggleLoop,
                                     onTrackLoadSample = onTrackLoadSample,
                                     onTrackReplace = onTrackReplace,
+                                    onTrackReplaceIfUnchanged = onTrackReplaceIfUnchanged,
                                 )
     
                                 path == 2 -> CouiRouteSimulateScreen(

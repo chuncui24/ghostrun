@@ -51,15 +51,19 @@ cd /d "%~dp0"
 REM 构建时间戳：作为显式 -P 传给 Gradle，而不是让 app/build.gradle.kts 在配置阶段
 REM 调 Date()（那会破坏 configuration cache，也让 APK 不可复现）。
 for /f %%a in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmm"') do set "GR_BUILD_STAMP=%%a"
-for /f %%a in ('powershell -NoProfile -Command "Get-Date -Format 'yyyy-MM-dd HH:mm:ss'"') do set "GR_BUILD_TIME=%%a"
-set "GR_STAMP_ARGS=-Pghostrun.buildStamp=%GR_BUILD_STAMP% -Pghostrun.buildTime=%GR_BUILD_TIME%"
+REM 构建时间含空格（yyyy-MM-dd HH:mm:ss）：for /f 默认按空格分词，%%a 只会取到
+REM 日期部分，时分秒丢失（BuildConfig.BUILD_TIME 于是只剩日期）。
+REM 用 usebackq + 反引号执行 PowerShell，PowerShell 内部用单引号格式串互不冲突；
+REM tokens=* delims= 抓整行，保留中间的空格。
+for /f "usebackq tokens=* delims=" %%a in (`powershell -NoProfile -Command "Get-Date -Format 'yyyy-MM-dd HH:mm:ss'"`) do set "GR_BUILD_TIME=%%a"
+REM 带空格的属性值要整体加引号，否则 cmd 展开时会把 "21:09:54" 当成另一个参数，
+REM Gradle 只收到 -Pghostrun.buildTime=2026-12-14（同样丢时分秒）。
+set "GR_STAMP_ARGS=-Pghostrun.buildStamp=%GR_BUILD_STAMP% -Pghostrun.buildTime="%GR_BUILD_TIME%""
 
 set "ARG=%~1"
-if "%ARG%"=="" (
-    echo Task = check
-    call gradlew.bat check --console=plain %GR_STAMP_ARGS%
-    exit /b %ERRORLEVEL%
-)
+REM 无参数入口必须 goto 到独立标签：写在括号块里的 %ERRORLEVEL% 会在进入块之前
+REM 就被展开，拿到的总是启动前的 0，Gradle 失败也返回成功。
+if "%ARG%"=="" goto CHECK
 if /I "%ARG%"=="apk" goto APK
 if /I "%ARG%"=="apk-v7a" goto APK_V7A
 if /I "%ARG%"=="apk-v8a" goto APK_V8A
@@ -69,6 +73,11 @@ if /I "%ARG%"=="release-v8a" goto RELEASE_V8A
 echo Task = %*
 REM 打包任务显式带上 JDK 21 的 jpackage，避免 Gradle daemon 的 java.home 与之不一致
 call gradlew.bat %* --console=plain %GR_STAMP_ARGS% -Pghostrun.jpackage.java.home=%JDK%
+exit /b %ERRORLEVEL%
+
+:CHECK
+echo Task = check
+call gradlew.bat check --console=plain %GR_STAMP_ARGS%
 exit /b %ERRORLEVEL%
 
 :APK

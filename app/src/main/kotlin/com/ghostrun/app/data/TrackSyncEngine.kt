@@ -216,7 +216,12 @@ class TrackSyncEngine(
 
         // 只有真的拉到了路线才写回：只推送时本地库根本没变，写回等于用「同步开始时
         // 读到的旧快照」覆盖用户在这期间做的编辑。
-        if (pulled > 0) persist(library)
+        if (pulled > 0) {
+            persist(library)
+            // 整库刚被同步改写：递增 merge 世代，让此前捕获旧快照、仍在排队的用户保存
+            // 任务在落盘前改为「合并进磁盘当前库」，避免抹掉这里新拉入的路线。
+            LibraryWriteCoordinator.notePulledLocked()
+        }
         // 基线即使这次没传输也要落盘：首次同步时「两端一致」的路线靠它建立基线
         sync.saveLastSynced(endpoint, baselines)
 

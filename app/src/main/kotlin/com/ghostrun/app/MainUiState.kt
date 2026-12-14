@@ -135,6 +135,12 @@ interface MainUiActions {
      */
     fun onTrackLoadSample(center: GeoPoint, laps: Int)
     fun onTrackReplace(track: Track)
+
+    /**
+     * 仅当异步操作开始时的路线仍是当前路线且内容未变化时替换。
+     * 用于贴路等后台计算，避免旧结果覆盖用户后来选择或编辑的路线。
+     */
+    fun onTrackReplaceIfUnchanged(expected: Track, replacement: Track): Boolean
     fun onTrackPointDelete(index: Int)
     fun onSelectTrack(id: String)
     fun onRenameTrack(id: String, name: String)

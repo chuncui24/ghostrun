@@ -1,0 +1,81 @@
+package com.ghostrun.app.data
+
+import com.ghostrun.core.route.Track
+import com.ghostrun.core.route.TrackLibrary
+import com.ghostrun.core.route.TrackPoint
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class LibraryWriteCoordinatorTest {
+
+    private fun track(id: String, points: Int = 2) = Track(
+        id = id,
+        name = id,
+        points = (0 until points).map { TrackPoint(30.0 + it * 0.001, 120.0) },
+        loop = false,
+    )
+
+    @Test
+    fun `decide keeps snapshot when generations unchanged`() {
+        val g = LibraryWriteCoordinator.Generations(merge = 3, invalidate = 1)
+        assertEquals(
+            LibraryWriteCoordinator.Decision.WRITE_SNAPSHOT,
+            LibraryWriteCoordinator.decide(g, g.copy()),
+        )
+    }
+
+    @Test
+    fun `decide merges when sync generation advanced`() {
+        val captured = LibraryWriteCoordinator.Generations(merge = 3, invalidate = 1)
+        val current = LibraryWriteCoordinator.Generations(merge = 4, invalidate = 1)
+        assertEquals(
+            LibraryWriteCoordinator.Decision.MERGE_INTO_DISK,
+            LibraryWriteCoordinator.decide(captured, current),
+        )
+    }
+
+    @Test
+    fun `decide drops when invalidate generation advanced`() {
+        val captured = LibraryWriteCoordinator.Generations(merge = 3, invalidate = 1)
+        val current = LibraryWriteCoordinator.Generations(merge = 4, invalidate = 2)
+        // invalidate 变化优先于 merge：恢复/清空后旧快照一律作废
+        assertEquals(
+            LibraryWriteCoordinator.Decision.DROP,
+            LibraryWriteCoordinator.decide(captured, current),
+        )
+    }
+
+    @Test
+    fun `merge keeps freshly pulled route from disk`() {
+        // 磁盘已含用户编辑后的 A 与同步刚拉入的 B；旧快照只有编辑前的 A'。
+        val disk = TrackLibrary(listOf(track("A"), track("B")), "A")
+        val staleSnapshot = TrackLibrary(listOf(track("A", points = 5)), "A")
+
+        val merged = LibraryWriteCoordinator.merge(disk, staleSnapshot)
+
+        // B 必须保留 —— 这是「同步拉入的新路线消失」的核心回归点。
+        assertTrue(merged.tracks.any { it.id == "B" }, "同步拉入的 B 不应被过期快照抹掉")
+        // 用户对 A 的编辑（快照里的版本）应当胜出。
+        assertEquals(5, merged.tracks.first { it.id == "A" }.points.size)
+    }
+
+    @Test
+    fun `merge does not resurrect route deleted from disk snapshot`() {
+        // 磁盘已被同步/恢复更新为只有 A；旧快照仍记得已删除的 C。
+        // merge 以后者为覆盖源，不会把磁盘上不存在的 C 重新加进来。
+        val disk = TrackLibrary(listOf(track("A")), "A")
+        val snapshot = TrackLibrary(listOf(track("A", points = 3)), "A")
+        val merged = LibraryWriteCoordinator.merge(disk, snapshot)
+        assertEquals(listOf("A"), merged.tracks.map { it.id })
+    }
+
+    @Test
+    fun `merge falls back active id to disk when snapshot active missing`() {
+        val disk = TrackLibrary(listOf(track("A"), track("B")), "B")
+        val snapshot = TrackLibrary(listOf(track("A")), "GONE")
+        val merged = LibraryWriteCoordinator.merge(disk, snapshot)
+        // 快照的 active 不存在，回退到磁盘的选中项
+        assertEquals("B", merged.activeTrackId)
+    }
+}

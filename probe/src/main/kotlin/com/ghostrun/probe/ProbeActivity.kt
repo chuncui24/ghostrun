@@ -44,6 +44,10 @@ class ProbeActivity : Activity(), LocationListener, SensorEventListener {
     private var lastNmea: String = "-"
     private var stepCounter: Float = 0f
     private var azimuthDeg: Float = 0f
+    // 分别记录两类监听是否已注册：首次启动时没权限，定位订阅要等授权回调再补，
+    // 而传感器不依赖权限，重复注册会收到多份回调。
+    private var locationRegistered = false
+    private var sensorsRegistered = false
 
     private val gnssCallback = object : GnssStatus.Callback() {
         override fun onSatelliteStatusChanged(status: GnssStatus) {
@@ -73,7 +77,10 @@ class ProbeActivity : Activity(), LocationListener, SensorEventListener {
         }
         val btn = Button(this).apply {
             text = "刷新并请求权限"
-            setOnClickListener { startProbing() }
+            // 按钮文案承诺了「请求权限」，以前只重新读取；补齐缺失权限的申请。
+            setOnClickListener {
+                if (requestNeededPermissions()) startProbing()
+            }
         }
         outputView = TextView(this).apply {
             typeface = Typeface.MONOSPACE
@@ -87,7 +94,8 @@ class ProbeActivity : Activity(), LocationListener, SensorEventListener {
         startProbing()
     }
 
-    private fun requestNeededPermissions() {
+    /** 申请缺失权限；返回 true 表示当前已无缺失、可以直接开始探测。 */
+    private fun requestNeededPermissions(): Boolean {
         val perms = mutableListOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -98,12 +106,26 @@ class ProbeActivity : Activity(), LocationListener, SensorEventListener {
         val missing = perms.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) {
             requestPermissions(missing.toTypedArray(), 100)
+            return false
         }
+        return true
+    }
+
+    /** 首次授权完成后再订阅定位：此前 startProbing 会因无权限跳过，界面一直停在 null。 */
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 100) startProbing()
     }
 
     @SuppressLint("MissingPermission")
     private fun startProbing() {
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+        if (!locationRegistered &&
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        ) {
             runCatching {
                 lastGps = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                 lastNet = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
@@ -111,14 +133,17 @@ class ProbeActivity : Activity(), LocationListener, SensorEventListener {
                 lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
                 lm.registerGnssStatusCallback(gnssCallback, mainHandler)
                 lm.addNmeaListener(nmeaListener, mainHandler)
+            }.onSuccess { locationRegistered = true }
+        }
+        if (!sensorsRegistered) {
+            sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)?.let {
+                sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
             }
-        }
-        sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)?.let {
-            sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
-        }
-        sm.getDefaultSensor(Sensor.TYPE_ORIENTATION)?.let {
-            @Suppress("DEPRECATION")
-            sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+            sm.getDefaultSensor(Sensor.TYPE_ORIENTATION)?.let {
+                @Suppress("DEPRECATION")
+                sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+            }
+            sensorsRegistered = true
         }
         render()
     }

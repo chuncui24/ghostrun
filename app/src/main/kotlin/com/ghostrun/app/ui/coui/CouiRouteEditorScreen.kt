@@ -72,6 +72,10 @@ internal fun CouiRouteEditorScreen(
     onTrackToggleLoop: (Boolean) -> Unit,
     onTrackLoadSample: (GeoPoint, Int) -> Unit,
     onTrackReplace: (Track) -> Unit,
+    onTrackReplaceIfUnchanged: (Track, Track) -> Boolean = { _, replacement ->
+        onTrackReplace(replacement)
+        true
+    },
     onConfirm: (() -> Unit)? = null,
 ) {
     var undoStack by remember { mutableStateOf(listOf<Track>()) }
@@ -137,9 +141,13 @@ internal fun CouiRouteEditorScreen(
                 processingNote = error ?: "贴路失败"
                 return@snap
             }
+            val replacement = track.copy(points = snapped.points.map { TrackPoint.of(it) })
+            if (!onTrackReplaceIfUnchanged(track, replacement)) {
+                processingNote = "路线已切换或已被修改，贴路结果已丢弃，请重新操作"
+                return@snap
+            }
             rememberCurrent()
             selectedProcess = -1
-            onTrackReplace(track.copy(points = snapped.points.map { TrackPoint.of(it) }))
             processingNote = String.format(
                 Locale.US,
                 "已贴路：%d 点 · %.0f m，可撤销",
