@@ -141,7 +141,7 @@ import androidx.compose.foundation.layout.width
  * - stage 1..5 = 分类子页（返回箭头 + 分类标题 + 该分类原分组内容）
  * - stage 6 = 关于（应用名称、版本、说明与相关入口）
  * - stage 7 = 注入作用域（LSPosed 预设勾选 + 自定义包名，#41）
- * - stage 8 = 应用隐身（最近任务里隐藏本应用 + 桌面图标伪装）
+ * - stage 8 = 应用隐身（最近任务里隐藏本应用）
  * - stage 9 = 通知（实况通知 / 小米超级岛二选一）
  * - stage 10 = 地图与高德 Key（Web Key / securityJsCode 配置，不显示完整 Key）
  * - stage 11 = 备份与恢复（导出 / 恢复 / 重置设置 / 清除全部本地数据）
@@ -535,7 +535,7 @@ private fun SettingsHome(
             SettingsCategoryRow(
                 icon = Icons.Filled.VisibilityOff,
                 title = "应用隐身",
-                subtitle = "最近任务不显示、桌面图标伪装",
+                subtitle = "最近任务不显示",
                 modifier = categoryRowModifier(8),
                 onClick = { onOpenCategory(8) },
             )
@@ -1285,7 +1285,7 @@ private fun NotificationSection(
 // ---------------------------------------------------------------------------
 
 /**
- * 应用隐身：最近任务是否留卡片 + 桌面图标伪装。
+ * 应用隐身：最近任务是否留卡片。
  *
  * 最近任务隐藏是 Activity 级的 `setExcludeFromRecents`（见 MainActivity），不需要额外权限；
  * 通知栏、前台服务、模拟定位与计步都不受影响。
@@ -1295,7 +1295,6 @@ private fun StealthSection(
     hideInRecents: Boolean,
     onHideInRecentsChange: (Boolean) -> Unit,
 ) {
-    val context = LocalContext.current
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -1305,23 +1304,6 @@ private fun StealthSection(
                 subtitle = "多任务界面里看不到本应用；需要时从桌面图标重新打开",
                 checked = hideInRecents,
                 onCheckedChange = onHideInRecentsChange,
-            )
-            var iconStyle by remember {
-                mutableStateOf(
-                    com.ghostrun.app.util.AppIconStyle.fromKey(
-                        com.ghostrun.app.data.SettingsStore(context).appIconStyle,
-                    ),
-                )
-            }
-            BasicComponent(
-                title = "应用图标伪装",
-                summary = "当前：${iconStyle.label}（点击切换）",
-                onClick = {
-                    val entries = com.ghostrun.app.util.AppIconStyle.entries
-                    val next = entries[(entries.indexOf(iconStyle) + 1) % entries.size]
-                    iconStyle = next
-                    com.ghostrun.app.util.AppIconSwitcher.apply(context, next)
-                },
             )
             BasicComponent(
                 title = "说明",
@@ -1349,18 +1331,25 @@ private fun AntiDetectionSection(
         WifiSection(wifiBlockMode = wifiBlockMode, onWifiBlockModeChange = onWifiBlockModeChange)
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                BasicComponent(
+                SettingsPickerRow(
                     title = "Wi-Fi / 基站环境伪装",
-                    summary = when (envMode) {
-                        com.ghostrun.app.data.EnvSpoofMode.OFF -> "当前：关闭（透传真实扫描）"
-                        com.ghostrun.app.data.EnvSpoofMode.BLIND -> "当前：清空致盲（点击切换）"
-                        com.ghostrun.app.data.EnvSpoofMode.PLAYBACK -> "当前：真实快照回放（点击切换）"
+                    selectedLabel = when (envMode) {
+                        com.ghostrun.app.data.EnvSpoofMode.OFF -> "关闭"
+                        com.ghostrun.app.data.EnvSpoofMode.BLIND -> "清空致盲"
+                        com.ghostrun.app.data.EnvSpoofMode.PLAYBACK -> "真实快照回放"
                     },
-                    onClick = {
-                        val next = when (envMode) {
-                            com.ghostrun.app.data.EnvSpoofMode.OFF -> com.ghostrun.app.data.EnvSpoofMode.BLIND
-                            com.ghostrun.app.data.EnvSpoofMode.BLIND -> com.ghostrun.app.data.EnvSpoofMode.PLAYBACK
-                            com.ghostrun.app.data.EnvSpoofMode.PLAYBACK -> com.ghostrun.app.data.EnvSpoofMode.OFF
+                    subtitle = "目标 App 扫描周边 Wi-Fi / 基站时看到的内容：清空致盲不返回任何结果，" +
+                        "快照回放用「一键采集」到的真实环境原样喂过去",
+                    options = listOf(
+                        "关闭" to "透传真实扫描结果",
+                        "清空致盲" to "让目标 App 看不到任何周边 Wi-Fi / 基站",
+                        "真实快照回放" to "把采集到的真实环境原样喂给目标 App",
+                    ),
+                    onSelect = { idx ->
+                        val next = when (idx) {
+                            0 -> com.ghostrun.app.data.EnvSpoofMode.OFF
+                            1 -> com.ghostrun.app.data.EnvSpoofMode.BLIND
+                            else -> com.ghostrun.app.data.EnvSpoofMode.PLAYBACK
                         }
                         envMode = next
                         com.ghostrun.app.data.SettingsStore(context).envSpoofMode = next

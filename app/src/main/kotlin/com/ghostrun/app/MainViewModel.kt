@@ -427,7 +427,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         _uiState.update { current ->
             current.copy(tracks = current.tracks.map { if (it.id == id) transform(it) else it })
         }
-        saveLibraryState()
+        commitOrDeferLibrary()
+    }
+
+    // ---------- 路线编辑会话 ----------
+
+    /** 进入编辑页时的路线库快照；null = 当前不在编辑会话里。 */
+    private var routeEditSnapshot: List<Track>? = null
+    private var routeEditSnapshotActiveId: String? = null
+    private var routeEditDirty = false
+
+    override fun beginRouteEdit() {
+        val state = _uiState.value
+        routeEditSnapshot = state.tracks
+        routeEditSnapshotActiveId = state.activeTrackId
+        routeEditDirty = false
+    }
+
+    override fun endRouteEdit(commit: Boolean) {
+        val snapshot = routeEditSnapshot
+        val snapshotActiveId = routeEditSnapshotActiveId
+        val dirty = routeEditDirty
+        routeEditSnapshot = null
+        routeEditSnapshotActiveId = null
+        routeEditDirty = false
+        if (!commit) {
+            // 丢弃：把内存里的路线库整体退回进入编辑页之前的样子（新建的草稿随之消失），
+            // 再落盘一次，保证磁盘上也不会残留这次未确认的改动。
+            if (snapshot != null) {
+                _uiState.update { it.copy(tracks = snapshot, activeTrackId = snapshotActiveId) }
+            }
+            saveLibraryState()
+            return
+        }
+        if (dirty) saveLibraryState()
+    }
+
+    /**
+     * 编辑会话内只标脏、不写盘；会话外保持原来的「每次改动即落盘」。
+     *
+     * 走这条通道的都是编辑页自己的动作（加点、处理、贴路、载入示例、清空），
+     * 用户没点「保存」之前不应该产生任何持久化副作用。
+     */
+    private fun commitOrDeferLibrary() {
+        if (routeEditSnapshot != null) {
+            routeEditDirty = true
+        } else {
+            saveLibraryState()
+        }
     }
 
     override fun onCreateTrack() {
@@ -441,7 +488,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         )
         val lib = TrackLibrary(state.tracks, state.activeTrackId).add(track, select = true).normalized()
         _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
-        saveLibraryState()
+        commitOrDeferLibrary()
     }
 
     override fun onSelectTrack(id: String) {
@@ -519,7 +566,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
                 },
             )
         }
-        saveLibraryState()
+        commitOrDeferLibrary()
         return true
     }
 

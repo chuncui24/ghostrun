@@ -149,6 +149,23 @@ interface MainUiActions {
     /** 长按拖拽排序：把第 [fromIndex] 条路线移到 [toIndex]（移动后的下标）。 */
     fun onMoveTrack(fromIndex: Int, toIndex: Int)
     fun onCreateTrack()
+
+    /**
+     * 进入路线编辑会话。
+     *
+     * 编辑页里的加点 / 处理 / 贴路全部只改内存中的路线库，不写盘；
+     * 只有点「保存」调到 [endRouteEdit]（commit = true）才真正落盘。
+     */
+    fun beginRouteEdit()
+
+    /**
+     * 结束编辑会话。
+     *
+     * @param commit true = 保存（把编辑结果写盘）；false = 丢弃（回滚到 [beginRouteEdit]
+     *   时的路线库，新建的草稿路线也随之消失）。
+     */
+    fun endRouteEdit(commit: Boolean)
+
     fun onSaveRecordedTrack(track: Track)
 
     /** 导入 GPX / TCX：追加为新路线并选中（issue #72）。 */

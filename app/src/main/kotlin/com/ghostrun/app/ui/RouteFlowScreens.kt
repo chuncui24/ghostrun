@@ -42,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -115,8 +116,26 @@ fun RouteEditorScreen(
         true
     },
     onConfirm: (() -> Unit)? = null,
+    /** 外层返回键（含系统手势）递增：变化过一次就弹「保存 / 不保存」。 */
+    exitPromptTick: Int = 0,
 ) {
     var undoStack by remember { mutableStateOf(listOf<Track>()) }
+    // 进入编辑页时的路线：判断「有没有未保存的改动」，也是返回时的对比基准。
+    val initialTrack = remember(track.id) { track }
+    val hasUnsavedChanges = track != initialTrack
+    var exitDialogOpen by remember { mutableStateOf(false) }
+    // 只对计数变化作出反应：外层 tick 退出后不归零，只看 > 0 会第二次进页面就弹窗。
+    var lastPromptTick by remember { mutableStateOf(exitPromptTick) }
+    LaunchedEffect(exitPromptTick) {
+        if (exitPromptTick != lastPromptTick && exitPromptTick > 0) {
+            lastPromptTick = exitPromptTick
+            if (hasUnsavedChanges) exitDialogOpen = true else onBack()
+        }
+    }
+
+    fun handleBackClick() {
+        if (hasUnsavedChanges) exitDialogOpen = true else onBack()
+    }
     var processingNote by remember { mutableStateOf<String?>(null) }
     // 底部面板实测高度：地图提示条贴它上方，不悬在屏幕中间挡轨迹。
     var mapPanelHeight by remember { mutableStateOf(0.dp) }
@@ -300,7 +319,7 @@ fun RouteEditorScreen(
                 M3eIconButton(
                     icon = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "返回",
-                    onClick = onBack,
+                    onClick = ::handleBackClick,
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -551,6 +570,39 @@ fun RouteEditorScreen(
                 processingNote = "已生成 ${params.lapLengthMeters.toInt()}m 跑道，可撤销"
             },
         )
+
+        // 未保存就返回：保存 / 不保存 / 继续编辑三选一，未确认前不落盘。
+        if (exitDialogOpen) {
+            val saveAction = onConfirm
+            M3eConfirmDialog(
+                title = "还没有保存",
+                text = buildString {
+                    if (initialTrack.points.isEmpty()) {
+                        append("这条新路线还没有保存")
+                    } else {
+                        append("「").append(track.name.ifBlank { "未命名路线" }).append("」有未保存的修改")
+                    }
+                    if (track.points.size >= 2) {
+                        append("：").append(track.points.size).append(" 点 · ")
+                        append(String.format(Locale.US, "%.0f m", track.lengthMeters()))
+                    }
+                    append("。")
+                },
+                confirmLabel = "保存",
+                confirmEnabled = saveAction != null && track.points.size >= 2,
+                onConfirm = {
+                    exitDialogOpen = false
+                    saveAction?.invoke()
+                },
+                dismissLabel = "继续编辑",
+                onDismiss = { exitDialogOpen = false },
+                extraActionLabel = "不保存",
+                onExtraAction = {
+                    exitDialogOpen = false
+                    onBack()
+                },
+            )
+        }
     }
 }
 

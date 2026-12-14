@@ -63,7 +63,7 @@ export const TRANSLATIONS = Object.freeze({
       '可选目标进程直注定位并支持停止时原位回滚（摆脱系统模拟位置限制）；接管高德/百度/腾讯/GMS 四大定位 SDK，支持 Wi-Fi / 基站环境采集与动态回放、Mock 痕迹抹除、调用栈清洗、加固壳延迟补装、API 102 自动热重载与出口 IP 跨城提醒。',
     feat8Title: '应用伪装、悬浮球、省电与外部控制',
     feat8Body:
-      '支持桌面图标伪装（计算器 / 便签）与最近任务隐身；提供跟随服务的悬浮迷你控制球、关闭毛玻璃与 30Hz 限帧的低性能省电模式（不降模拟精度）、默认关闭的 ADB / Tasker 外部广播控制，以及诊断日志敏感信息自动脱敏。',
+      '支持最近任务隐身；提供跟随服务的悬浮迷你控制球、关闭毛玻璃与 30Hz 限帧的低性能省电模式（不降模拟精度）、默认关闭的 ADB / Tasker 外部广播控制，以及诊断日志敏感信息自动脱敏。',
     feat9Title: '真机验证探针、多源更新与宽 Root 兼容',
     feat9Body:
       '独立 :probe 探针模块勾入作用域即可一屏核验定位、isMock、GNSS、NMEA、步频、罗盘、Wi-Fi 与基站链路；环境检查新增 15 秒定位残留自检，支持 GitHub / update.json 多源手动查更，并自动适配 Magisk / KernelSU / APatch 与自定义 su 路径。',
@@ -205,7 +205,7 @@ export const TRANSLATIONS = Object.freeze({
     bentoMapFallback: '免 Key Leaflet / 高德',
     bentoDirectInject: '目标直注 + 原位回滚',
     bentoVendorSdk: '高德/百度/腾讯/GMS',
-    bentoDisguise: '计算器/便签伪装 + 悬浮球',
+    bentoDisguise: '最近任务隐身 + 悬浮球',
     bentoRecentsHide: 'excludeFromRecents 即时生效',
     skinMiuixDesc: '小米 HyperOS 4 风格（默认）：20dp 圆角卡片、实况通知与超级岛二选一、系统级流畅转场。',
     skinMd3eDesc: 'Material 3 Expressive：24dp 柔和大圆角、动态取色（Material You）、Android 16+ 实况通知与可选 AMOLED 纯黑模式。',
@@ -284,7 +284,7 @@ export const TRANSLATIONS = Object.freeze({
       'Optional in-process location injection with in-place rollback (no Developer Options TestProvider needed); intercepts AMap/Baidu/Tencent/GMS SDKs, plays back captured Wi-Fi/Cell snapshots with RSSI jitter, strips Mock traces & stack frames, supports delayed re-hooking, API 102 hot reload, and exit-IP city checks.',
     feat8Title: 'App Disguise, Floating Ball, Eco Mode & External Control',
     feat8Body:
-      'Switch launcher icon disguise (Calculator / Notes) and instant excludeFromRecents; includes a service-bound mini floating control ball, 30Hz low-power mode without reducing simulation fidelity, opt-in ADB / Tasker broadcast control, and auto-redacted diagnostic logs.',
+      'Instant excludeFromRecents from the task switcher; includes a service-bound mini floating control ball, 30Hz low-power mode without reducing simulation fidelity, opt-in ADB / Tasker broadcast control, and auto-redacted diagnostic logs.',
     feat9Title: 'On-Device Probe, Multi-Source Updates & Broad Root Support',
     feat9Body:
       'Standalone :probe module verifies location, isMock, GNSS, NMEA, cadence, compass, Wi-Fi, and Cell chains on one screen; adds 15s mock-leak detection, manual multi-source update checks (GitHub + update.json fallback), and Magisk / KernelSU / APatch / custom su detection.',
@@ -430,7 +430,7 @@ export const TRANSLATIONS = Object.freeze({
     bentoMapFallback: 'Keyless Leaflet / AMap',
     bentoDirectInject: 'Direct Inject + Rollback',
     bentoVendorSdk: 'AMap/Baidu/Tencent/GMS',
-    bentoDisguise: 'Icon Disguise + Float Ball',
+    bentoDisguise: 'Recents Hiding + Float Ball',
     bentoRecentsHide: 'Instant excludeFromRecents',
     skinMiuixDesc: 'Xiaomi HyperOS 4 style (default): 20dp rounded cards, Live Notification / Super Island, fluid transitions.',
     skinMd3eDesc: 'Material 3 Expressive: 24dp pill-tonal cards, Material You dynamic color, Android 16+ Live Updates, and optional AMOLED pure black.',

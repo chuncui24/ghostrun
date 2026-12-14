@@ -353,7 +353,7 @@ private fun M3eSettingsHome(
                 M3eCategoryRow(
                     icon = Icons.Filled.VisibilityOff,
                     title = "应用隐身",
-                    subtitle = "最近任务不显示、桌面图标伪装",
+                    subtitle = "最近任务不显示",
                     onClick = { onOpenCategory(8) },
                 )
             }
@@ -927,37 +927,14 @@ private fun M3eStealthSection(
     hideInRecents: Boolean,
     onHideInRecentsChange: (Boolean) -> Unit,
 ) {
-    val context = LocalContext.current
-    var iconStyle by remember {
-        mutableStateOf(
-            com.ghostrun.app.util.AppIconStyle.fromKey(
-                com.ghostrun.app.data.SettingsStore(context).appIconStyle,
-            ),
+    M3eCard {
+        M3eSwitchRow(
+            title = "最近任务不显示",
+            subtitle = "多任务界面里看不到本应用；需要时从桌面图标重新打开" +
+                "（通知栏、模拟定位与计步不受影响）",
+            checked = hideInRecents,
+            onCheckedChange = onHideInRecentsChange,
         )
-    }
-    M3eSegmentedGroup {
-        M3eSegment(index = 0, count = 2) {
-            M3eSwitchRow(
-                title = "最近任务不显示",
-                subtitle = "多任务界面里看不到本应用；需要时从桌面图标重新打开" +
-                    "（通知栏、模拟定位与计步不受影响）",
-                checked = hideInRecents,
-                onCheckedChange = onHideInRecentsChange,
-            )
-        }
-        M3eSegment(index = 1, count = 2) {
-            M3eRow(
-                title = "应用图标伪装",
-                subtitle = "当前：${iconStyle.label}（点击切换）",
-                onClick = {
-                    val entries = com.ghostrun.app.util.AppIconStyle.entries
-                    val next = entries[(entries.indexOf(iconStyle) + 1) % entries.size]
-                    iconStyle = next
-                    com.ghostrun.app.util.AppIconSwitcher.apply(context, next)
-                },
-                trailing = { M3eRowChevron() },
-            )
-        }
     }
     Text(
         text = "只隐藏「最近任务」里的卡片：通知栏、模拟定位与计步都不受影响；" +
@@ -985,23 +962,29 @@ private fun M3eAntiDetectionSection(
         M3eWifiSection(wifiBlockMode, onWifiBlockModeChange)
         M3eSegmentedGroup {
             M3eSegment(index = 0, count = 3) {
-                M3eRow(
+                M3ePickerRow(
                     title = "Wi-Fi / 基站环境伪装",
-                    subtitle = when (envMode) {
-                        com.ghostrun.app.data.EnvSpoofMode.OFF -> "当前：关闭（透传真实扫描）"
-                        com.ghostrun.app.data.EnvSpoofMode.BLIND -> "当前：清空致盲（点击切换）"
-                        com.ghostrun.app.data.EnvSpoofMode.PLAYBACK -> "当前：真实快照回放（点击切换）"
+                    selectedLabel = when (envMode) {
+                        com.ghostrun.app.data.EnvSpoofMode.OFF -> "关闭"
+                        com.ghostrun.app.data.EnvSpoofMode.BLIND -> "清空致盲"
+                        com.ghostrun.app.data.EnvSpoofMode.PLAYBACK -> "真实快照回放"
                     },
-                    onClick = {
-                        val next = when (envMode) {
-                            com.ghostrun.app.data.EnvSpoofMode.OFF -> com.ghostrun.app.data.EnvSpoofMode.BLIND
-                            com.ghostrun.app.data.EnvSpoofMode.BLIND -> com.ghostrun.app.data.EnvSpoofMode.PLAYBACK
-                            com.ghostrun.app.data.EnvSpoofMode.PLAYBACK -> com.ghostrun.app.data.EnvSpoofMode.OFF
+                    subtitle = "目标 App 扫描周边 Wi-Fi / 基站时看到的内容：清空致盲不返回任何结果，" +
+                        "快照回放用「一键采集」到的真实环境原样喂过去",
+                    options = listOf(
+                        "关闭" to "透传真实扫描结果",
+                        "清空致盲" to "让目标 App 看不到任何周边 Wi-Fi / 基站",
+                        "真实快照回放" to "把采集到的真实环境原样喂给目标 App",
+                    ),
+                    onSelect = { idx ->
+                        val next = when (idx) {
+                            0 -> com.ghostrun.app.data.EnvSpoofMode.OFF
+                            1 -> com.ghostrun.app.data.EnvSpoofMode.BLIND
+                            else -> com.ghostrun.app.data.EnvSpoofMode.PLAYBACK
                         }
                         envMode = next
                         com.ghostrun.app.data.SettingsStore(context).envSpoofMode = next
                     },
-                    trailing = { M3eRowChevron() },
                 )
             }
             M3eSegment(index = 1, count = 3) {

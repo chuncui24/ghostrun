@@ -22,9 +22,13 @@
 
   // 标记样式是渲染层唯一真源：两个引擎共用同一份 HTML/CSS（见 android-map.html）。
   var MARKER_SPECS = {
-    start: { html: '<div class="gr-badge gr-start">起</div>', size: 10, zIndex: 100 },
-    end: { html: '<div class="gr-badge gr-end">终</div>', size: 10, zIndex: 100 },
+    // size 必须与 .gr-badge 的 CSS 尺寸（20x20px）一致，否则居中偏移会错位。
+    start: { html: '<div class="gr-badge gr-start">起</div>', size: 20, zIndex: 100 },
+    end: { html: '<div class="gr-badge gr-end">终</div>', size: 20, zIndex: 100 },
     waypoint: { html: '<div class="gr-waypoint"></div>', size: 6, zIndex: 80 },
+    // 方向箭头只给「往哪走」用：压在路线上（zIndex 20）之上、起终点之下。
+    // html 随朝向动态生成，见 arrowHtml；size 与 .gr-arrow 的 CSS 尺寸一致。
+    arrow: { size: 16, zIndex: 40 },
     // size 必须与 .gr-current 的 CSS 尺寸（24x24px）一致，否则偏移算错、蓝点不居中。
     // zIndex 高于路线（20）与起终点（100）：蓝点压在 8px 宽的路线上也要看得见。
     current: { html: '<div class="gr-current"></div>', size: 24, zIndex: 200 },
@@ -53,7 +57,8 @@
       end: null,
       current: null,
       center: null,
-      waypoints: []
+      waypoints: [],
+      arrows: []
     },
     satellite: false,
     clickEnabled: false,
@@ -190,10 +195,12 @@
     clearOverlay(state.overlays.start);
     clearOverlay(state.overlays.end);
     state.overlays.waypoints.forEach(clearOverlay);
+    state.overlays.arrows.forEach(clearOverlay);
     state.overlays.line = null;
     state.overlays.start = null;
     state.overlays.end = null;
     state.overlays.waypoints = [];
+    state.overlays.arrows = [];
   }
 
   function linePoints() {
@@ -239,11 +246,84 @@
     }
     var position = points[points.length - 1];
     if (!state.overlays.end) {
-      // size 必须与 .gr-badge 的 CSS 尺寸（10x10px）一致：传 30 会让高德按 30x30
-      // 的包围盒居中，实际 10px 的图标就整体偏到左上方 10px。
+      // size 必须与 .gr-badge 的 CSS 尺寸（20x20px）一致：传 30 会让高德按 30x30
+      // 的包围盒居中，实际 20px 的图标就整体偏到左上方 10px。
       state.overlays.end = state.engine.createMarker('end', position, MARKER_SPECS.end);
     } else {
       state.engine.setMarkerPosition(state.overlays.end, position);
+    }
+  }
+
+  // ---------- 方向箭头 ----------
+
+  /** 单段方位角（度，正北 = 0，顺时针为正），用于把箭头转到前进方向。 */
+  function bearingDegrees(a, b) {
+    var toRad = Math.PI / 180;
+    var lat1 = a[0] * toRad;
+    var lat2 = b[0] * toRad;
+    var dLon = (b[1] - a[1]) * toRad;
+    var y = Math.sin(dLon) * Math.cos(lat2);
+    var x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+    return Math.atan2(y, x) / toRad;
+  }
+
+  /** 箭头 HTML：白色 V 形 + 深色描边，压在地图深色底与路线亮色上都看得清。 */
+  function arrowHtml(bearing) {
+    return '<div class="gr-arrow" style="transform: rotate(' + bearing.toFixed(1) + 'deg)">' +
+      '<svg viewBox="0 0 16 16" width="16" height="16">' +
+      '<path d="M4.4 11.4 L8 6.8 L11.6 11.4" fill="none" stroke="#16233d" ' +
+      'stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<path d="M4.4 11.4 L8 6.8 L11.6 11.4" fill="none" stroke="#ffffff" ' +
+      'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg></div>';
+  }
+
+  function clearArrows() {
+    state.overlays.arrows.forEach(clearOverlay);
+    state.overlays.arrows = [];
+  }
+
+  /**
+   * 沿路线按里程等距重绘方向箭头。
+   *
+   * 采样走 linePoints()（含闭环补的那一段），间距按总长的 1/(n+1) 取，
+   * 数量按每 140m 一个估算并夹在 5~10 个：镜头通常 fit 到整条路线，
+   * 固定比例的数量才能让屏幕上的箭头疏密稳定，不会长路线糊成虚线、短路线只剩一个。
+   * 箭头本身不参与命中，只是视觉提示（往哪走、走了几段）。
+   */
+  function rebuildDirectionArrows() {
+    clearArrows();
+    if (!state.engine) return;
+    var path = linePoints();
+    if (path.length < 2) return;
+    var total = 0;
+    var i;
+    for (i = 1; i < path.length; i++) total += freehandDistanceMeters(path[i - 1], path[i]);
+    if (!(total > 0)) return;
+
+    var count = Math.max(5, Math.min(10, Math.round(total / 140)));
+    var step = total / (count + 1);
+    var target = step;
+    var acc = 0;
+    for (i = 1; i < path.length && state.overlays.arrows.length < count; i++) {
+      var seg = freehandDistanceMeters(path[i - 1], path[i]);
+      if (seg <= 0) continue;
+      while (acc + seg >= target && state.overlays.arrows.length < count) {
+        var t = (target - acc) / seg;
+        var position = [
+          path[i - 1][0] + (path[i][0] - path[i - 1][0]) * t,
+          path[i - 1][1] + (path[i][1] - path[i - 1][1]) * t
+        ];
+        state.overlays.arrows.push(
+          state.engine.createMarker('arrow', position, {
+            html: arrowHtml(bearingDegrees(path[i - 1], path[i])),
+            size: MARKER_SPECS.arrow.size,
+            zIndex: MARKER_SPECS.arrow.zIndex
+          })
+        );
+        target += step;
+      }
+      acc += seg;
     }
   }
 
@@ -283,7 +363,10 @@
     var points = state.track.points;
     if (points.length > 0) {
       addStartMarker();
-      if (points.length >= 2) createLine();
+      if (points.length >= 2) {
+        createLine();
+        rebuildDirectionArrows();
+      }
       rebuildWaypoints();
       updateEndMarker();
     }
@@ -305,6 +388,7 @@
     }
 
     updateLine();
+    rebuildDirectionArrows();
     var points = state.track.points;
     if (points.length <= 80) {
       // 新点成为终点时，把原终点降级为途经点；闭环时新点本身是途经点。
@@ -344,7 +428,7 @@
 
   // ---------- 自由手绘 ----------
 
-  /** 手绘采样的两点间距离（米，等距圆柱近似，只用于 4m 抽稀阈值）。 */
+  /** 两点间距离（米，等距圆柱近似）：手绘 4m 抽稀与方向箭头等距采样共用。 */
   function freehandDistanceMeters(a, b) {
     var midLat = (a[0] + b[0]) / 2 * Math.PI / 180;
     var dy = (b[0] - a[0]) * 111320;
