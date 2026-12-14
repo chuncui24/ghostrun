@@ -75,6 +75,9 @@ class GhostRunModule : XposedModule() {
             // 每次热重载都会泄漏一条 GhostRun-Gnss 调度线程，且旧代理继续挂在
             // LocationManager 上与新代叠加回调。
             val gnssState = runCatching { GnssHub.snapshotForHotReload() }.getOrNull()
+            // 定位监听代理没法跨代注销：旧代退场前先降级为透传，
+            // 避免旧代继续用旧坐标改写回调、和新代叠加。
+            runCatching { LocationInjectionHook.prepareForHotReload() }
             val savedState = SensorHub.snapshotForHotReload(hookTargetPackage)
             param.setSavedInstanceState(arrayListOf<Any?>(savedState, gnssState))
             Log.i(TAG, "onHotReloading accepted, savedState prepared")
@@ -630,8 +633,16 @@ internal object SensorHub {
     @Volatile var currentLngBits: Long = 0L
     @Volatile var currentAltitude: Float = 0f
 
-    /** 罗盘伪装是否生效：运行或暂停期间都保持航向，避免暂停瞬间罗盘跳回真实北。 */
-    val isCompassActive: Boolean get() = isRunning || isPaused
+    /**
+     * 伪装是否仍然生效：运行或暂停都算「会话还在」。
+     *
+     * 暂停只冻结进度；只按 [isRunning] 判定会在用户点暂停的瞬间把真实定位、
+     * Wi-Fi / 基站环境、`Location.isMock()` 全部透给目标 App。
+     */
+    val isSpoofActive: Boolean get() = isRunning || isPaused
+
+    /** 旧命名（罗盘、Wi-Fi 等入口的历史调用名）：语义与 [isSpoofActive] 相同。 */
+    val isCompassActive: Boolean get() = isSpoofActive
     @Volatile var currentHeartRateStrategy: String = "SMART_PROTECT"
     @Volatile var currentHeartRateProfile: String = "STANDARD"
     @Volatile var currentWifiBlockMode: String = "OFF"
