@@ -16,7 +16,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
+import com.ghostrun.app.data.ConfigPersistThrottle
 import com.ghostrun.app.data.HeartRateStrategy
+import com.ghostrun.app.data.LibraryWriteCoordinator
 import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.data.SyncClient
@@ -98,8 +100,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
 
     /** 配置落盘/推送的节流（滑条每帧回调，不能每帧落盘 + 起前台服务）。 */
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var pendingConfigPersist: Runnable? = null
-    private var lastConfigPersistAt = 0L
+    private val configPersistThrottle = ConfigPersistThrottle<SimulationConfig>(
+        intervalMs = CONFIG_PERSIST_INTERVAL_MS,
+        now = { SystemClock.elapsedRealtime() },
+        postDelayed = { task, delay -> mainHandler.postDelayed(task, delay) },
+        removeCallbacks = { task -> mainHandler.removeCallbacks(task) },
+        persist = { cfg -> persistAndPushConfig(cfg) },
+    )
 
     /**
      * 路线库落盘用的单线程执行器。
@@ -245,7 +252,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
 
     override fun onCleared() {
         stopSyncCommandListener()
-        pendingConfigPersist?.let { mainHandler.removeCallbacks(it) }
+        configPersistThrottle.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         runCatching { getApplication<Application>().unregisterReceiver(serviceReceiver) }
         super.onCleared()
@@ -315,18 +322,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         val state = _uiState.value
         val lib = TrackLibrary(state.tracks, state.activeTrackId).normalized()
         _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
+        // 捕获世代：快照是在锁外构造的，期间同步/恢复可能已经改写磁盘库。
+        val captured = LibraryWriteCoordinator.current()
         persistExecutor.execute {
             // 必须拿同步用的同一把锁：否则「同步读库 → 用户改路线 → 同步写回旧快照」
             // 会静默丢掉用户刚做的编辑（两条链路各自持锁等于没锁）。
             synchronized(com.ghostrun.app.data.SYNC_LOCK) {
-                settings.tracksJson = TrackJsonCodec.encodeLibrary(lib)
-                settings.activeTrackId = lib.activeTrackId
-                // 归一化后的库可能是空的（用户删掉最后一条）。这里必须同时清掉兼容字段，
-                // 否则下次启动会走「空库 → 回退 track_json」的迁移分支，把已删路线复活。
-                val active = lib.activeTrack
-                settings.trackJson = active?.let { TrackJsonCodec.encode(it) }
+                when (LibraryWriteCoordinator.decide(captured, LibraryWriteCoordinator.current())) {
+                    LibraryWriteCoordinator.Decision.DROP -> {
+                        // 期间发生备份恢复/清除数据：这份旧快照会覆盖整库替换结果，直接丢弃。
+                    }
+                    LibraryWriteCoordinator.Decision.MERGE_INTO_DISK -> {
+                        // 期间同步拉入了新路线：以磁盘当前库为底按 id 合并，
+                        // 既保住新路线，也不丢用户刚才的编辑。
+                        val disk = runCatching {
+                            TrackJsonCodec.decodeLibrary(settings.tracksJson.orEmpty())
+                        }.getOrElse { TrackLibrary() }.normalized()
+                        writeLibraryLocked(LibraryWriteCoordinator.merge(disk, lib))
+                    }
+                    LibraryWriteCoordinator.Decision.WRITE_SNAPSHOT -> {
+                        writeLibraryLocked(lib)
+                    }
+                }
             }
         }
+    }
+
+    /** 把一份路线库写盘；调用方须持有 SYNC_LOCK。含旧字段兼容处理。 */
+    private fun writeLibraryLocked(lib: TrackLibrary) {
+        val normalized = lib.normalized()
+        settings.tracksJson = TrackJsonCodec.encodeLibrary(normalized)
+        settings.activeTrackId = normalized.activeTrackId
+        // 归一化后的库可能是空的（用户删掉最后一条）。这里必须同时清掉兼容字段，
+        // 否则下次启动会走「空库 → 回退 track_json」的迁移分支，把已删路线复活。
+        val active = normalized.activeTrack
+        settings.trackJson = active?.let { TrackJsonCodec.encode(it) }
     }
 
     /** 首次启动加载路线库；旧版单条 track_json 自动迁移。 */
@@ -470,7 +500,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     }
 
     override fun onTrackReplace(track: Track) {
-        updateActiveTrack { it.copy(points = track.points, loop = track.loop) }
+        // 撤销与「载入示例/生成跑道」共用这条通道：后两者会改 name，
+        // 撤销时若只还原点集和闭环，名称会停在上一次载入的示例名上。
+        updateActiveTrack {
+            it.copy(points = track.points, loop = track.loop, name = track.name)
+        }
+    }
+
+    override fun onTrackReplaceIfUnchanged(expected: Track, replacement: Track): Boolean {
+        val state = _uiState.value
+        val current = state.tracks.firstOrNull { it.id == state.activeTrackId }
+        if (current == null || current != expected || replacement.id != expected.id) return false
+        _uiState.update { currentState ->
+            currentState.copy(
+                tracks = currentState.tracks.map {
+                    if (it.id == expected.id) it.copy(points = replacement.points, loop = replacement.loop)
+                    else it
+                },
+            )
+        }
+        saveLibraryState()
+        return true
     }
 
     override fun onTrackLoadSample(center: GeoPoint, laps: Int) {
@@ -572,12 +622,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
             return
         }
         if (RouteRecordingService.isServiceActive.value) {
-            stopRouteRecording()
-            // 必须等录制真正退出再起模拟，否则新服务会因 isServiceActive 仍为 true
-            // 而拒绝启动并自杀，UI 却已显示「运行中」。
-            viewModelScope.launch { awaitRecordingStopped() }
+            // 必须等录制真正退出再起模拟：两个服务共用同一套 TestProvider，
+            // 谁后注册谁失败并 stopSelf()，而 UI 会先显示「运行中」。
+            // 以前的写法在等待协程之外继续 startForegroundService，等于没等。
+            viewModelScope.launch {
+                stopRouteRecording()
+                if (!awaitRecordingStopped()) {
+                    Toast.makeText(context, "录制服务仍在退出，请稍后重试", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                startMockLocationService()
+            }
+            return
         }
+        startMockLocationService()
+    }
 
+    /** 真正下发 ACTION_START；等待切换时也回到这里，配置与路线取最新状态。 */
+    private fun startMockLocationService() {
+        val context = getApplication<Application>()
+        val state = _uiState.value
+        val track = state.activeTrack
+        if (!track.isUsable()) return
+        if (!MockLocationPermission.isGranted(context)) return
         val intent = Intent(context, MockLocationService::class.java).apply {
             action = MockLocationService.ACTION_START
             putExtra(MockLocationService.EXTRA_TRACK_JSON, TrackJsonCodec.encode(track))
@@ -640,22 +707,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
      * `ACTION_STOP` 是异步的：立刻起 MockLocationService 时 `isServiceActive` 可能
      * 还是 true，新服务会直接拒绝启动并 `stopSelf()`，UI 却已经显示「运行中」。
      */
-    private suspend fun awaitRecordingStopped(timeoutMs: Long = 1_000L) {
-        if (!RouteRecordingService.isServiceActive.value) return
-        kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+    private suspend fun awaitRecordingStopped(timeoutMs: Long = 1_000L): Boolean {
+        if (!RouteRecordingService.isServiceActive.value) return true
+        return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
             RouteRecordingService.isServiceActive.first { active: Boolean -> !active }
-        }
+        } != null
     }
 
     /** 等模拟服务真正停止（最多 [timeoutMs]），理由同 [awaitRecordingStopped]。 */
-    private suspend fun awaitSimulationStopped(timeoutMs: Long = 1_000L) {
+    private suspend fun awaitSimulationStopped(timeoutMs: Long = 1_000L): Boolean {
         val p = MockLocationService.progress.value
-        if (!p.running && !p.paused) return
-        kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+        if (!p.running && !p.paused) return true
+        return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
             MockLocationService.progress.first { p: com.ghostrun.app.service.SimProgress ->
                 !p.running && !p.paused
             }
-        }
+        } != null
     }
 
     // ---------- 路径录制 ----------
@@ -673,29 +740,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         ) == PackageManager.PERMISSION_GRANTED
 
     override fun onPrepareRecording() {
-        if (!hasLocationPermission()) return
-        if (_uiState.value.running || _uiState.value.paused) {
-            onStop()
-            // 同上：等模拟真正停掉再起录制，避免两边互相拒绝启动。
-            viewModelScope.launch { awaitSimulationStopped() }
-        }
-        val context = getApplication<Application>()
-        context.startForegroundService(Intent(context, RouteRecordingService::class.java).apply {
-            action = RouteRecordingService.ACTION_PREPARE
-        })
+        startRecordingService(RouteRecordingService.ACTION_PREPARE)
     }
 
     override fun onStartRecording() {
-        if (!hasLocationPermission()) return
-        if (_uiState.value.running || _uiState.value.paused) {
-            onStop()
-            // 同上：等模拟真正停掉再起录制，避免两边互相拒绝启动。
-            viewModelScope.launch { awaitSimulationStopped() }
-        }
-        val context = getApplication<Application>()
-        context.startForegroundService(Intent(context, RouteRecordingService::class.java).apply {
-            action = RouteRecordingService.ACTION_START
-        })
+        startRecordingService(RouteRecordingService.ACTION_START)
     }
 
     override fun onPauseRecording() {
@@ -706,15 +755,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     }
 
     override fun onResumeRecording() {
+        startRecordingService(RouteRecordingService.ACTION_RESUME)
+    }
+
+    /**
+     * 起录制服务；模拟还活着时先停、等它真正退出再下发。
+     *
+     * 以前「等停止」的协程与 startForegroundService 并行执行：模拟的 TestProvider
+     * 尚未注销时录制就会注册，可能被拒而界面已显示录制中。
+     */
+    private fun startRecordingService(serviceAction: String) {
         if (!hasLocationPermission()) return
-        if (_uiState.value.running || _uiState.value.paused) {
-            onStop()
-            // 同上：等模拟真正停掉再起录制，避免两边互相拒绝启动。
-            viewModelScope.launch { awaitSimulationStopped() }
-        }
         val context = getApplication<Application>()
+        if (_uiState.value.running || _uiState.value.paused) {
+            viewModelScope.launch {
+                onStop()
+                if (!awaitSimulationStopped()) {
+                    Toast.makeText(context, "模拟服务仍在退出，请稍后重试", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                context.startForegroundService(Intent(context, RouteRecordingService::class.java).apply {
+                    action = serviceAction
+                })
+            }
+            return
+        }
         context.startForegroundService(Intent(context, RouteRecordingService::class.java).apply {
-            action = RouteRecordingService.ACTION_RESUME
+            action = serviceAction
         })
     }
 
@@ -748,23 +815,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     override fun onConfigChange(config: SimulationConfig) {
         // 内存态立刻更新（UI 跟手），落盘与推给 Service 做节流 + 尾部补发。
         _uiState.update { it.copy(config = config) }
-        scheduleConfigPersist(config)
-    }
-
-    private fun scheduleConfigPersist(cfg: SimulationConfig) {
-        val now = SystemClock.elapsedRealtime()
-        pendingConfigPersist?.let { mainHandler.removeCallbacks(it) }
-        if (now - lastConfigPersistAt >= CONFIG_PERSIST_INTERVAL_MS) {
-            lastConfigPersistAt = now
-            persistAndPushConfig(cfg)
-        } else {
-            val runnable = Runnable {
-                lastConfigPersistAt = SystemClock.elapsedRealtime()
-                persistAndPushConfig(cfg)
-            }
-            pendingConfigPersist = runnable
-            mainHandler.postDelayed(runnable, CONFIG_PERSIST_INTERVAL_MS)
-        }
+        configPersistThrottle.onValueChanged(config)
     }
 
     private fun persistAndPushConfig(cfg: SimulationConfig) {
@@ -783,10 +834,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
 
     /** 把还挂在节流队列里的最后一次配置立刻落盘/推送，避免丢最终值。 */
     fun flushPendingConfig() {
-        val pending = pendingConfigPersist ?: return
-        pendingConfigPersist = null
-        mainHandler.removeCallbacks(pending)
-        pending.run()
+        configPersistThrottle.flush()
     }
 
     /** 设置页改 WiFi 反检测策略：落盘 + 推给运行中的 Service。 */

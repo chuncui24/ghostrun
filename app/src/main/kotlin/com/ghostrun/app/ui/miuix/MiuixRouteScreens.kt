@@ -357,6 +357,10 @@ internal fun MiuixRouteEditorScreen(
     onTrackToggleLoop: (Boolean) -> Unit,
     onTrackLoadSample: (GeoPoint, Int) -> Unit,
     onTrackReplace: (Track) -> Unit,
+    onTrackReplaceIfUnchanged: (Track, Track) -> Boolean = { _, replacement ->
+        onTrackReplace(replacement)
+        true
+    },
     onSaveRoute: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -463,9 +467,13 @@ internal fun MiuixRouteEditorScreen(
                 notice = EditorNotice(error ?: "贴路失败")
                 return@snap
             }
+            val replacement = track.copy(points = snapped.points.map { TrackPoint.of(it) })
+            if (!onTrackReplaceIfUnchanged(track, replacement)) {
+                notice = EditorNotice("路线已切换或已被修改，贴路结果已丢弃，请重新操作")
+                return@snap
+            }
             rememberCurrent()
             pendingProcess = -1
-            onTrackReplace(track.copy(points = snapped.points.map { TrackPoint.of(it) }))
             notice = EditorNotice(
                 "已贴路：" + snapped.points.size + " 点 · " +
                     String.format(java.util.Locale.US, "%.0f m", snapped.distanceMeters),

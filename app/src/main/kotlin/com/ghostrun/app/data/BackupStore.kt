@@ -40,7 +40,10 @@ class BackupStore(context: Context) {
 
         val builder = SettingsBuilder()
         for ((key, value) in prefs.all) {
-            if (key in RUNTIME_KEYS || key in LIBRARY_KEYS || key in CREDENTIAL_KEYS) continue
+            // 导出与预览/恢复共用同一套过滤（运行态、路线库、凭证、设备级显示偏好），
+            // 否则 ui_theme / ui_scale / font_scale 会进备份，而恢复时又被跳过，
+            // 预览里还会把它们算成「可恢复设置」。
+            if (isProtectedKey(key)) continue
             when (value) {
                 is String -> builder.strings[key] = value
                 is Int -> builder.ints[key] = value
@@ -63,6 +66,12 @@ class BackupStore(context: Context) {
     /** 把备份写到 SAF 目标文件。UTF-8 纯文本 JSON，覆盖已有内容。 */
     fun exportBackup(uri: Uri, backup: GhostRunBackup): Result<Unit> = runCatching {
         val bytes = BackupCodec.encode(backup).toByteArray(StandardCharsets.UTF_8)
+        // 导出前校验：否则会产出「能导出却读不回来」的备份 —— 读取端限制 16 MB、
+        // 恢复端限制 4096 条（见 BackupCodec.validateForRestore）。bytes 就是要写盘的
+        // 内容，校验的就是它本身。
+        BackupCodec.validateForRestore(backup, bytes.size.toLong())?.let {
+            throw IOException(it)
+        }
         val stream = context.contentResolver.openOutputStream(uri, "wt")
             ?: throw IOException("无法打开备份文件写入流")
         stream.use { it.write(bytes) }
@@ -74,12 +83,12 @@ class BackupStore(context: Context) {
     fun readBackup(uri: Uri): Result<GhostRunBackup> = runCatching {
         val stream = context.contentResolver.openInputStream(uri)
             ?: throw IOException("无法打开备份文件")
+        var total = 0L
         val text = stream.use { input ->
             // 备份是纯文本设置 + 路线，正常几十 KB；挡掉误选的大文件，避免 OOM。
             // 不用 InputStream.readNBytes：它到 Android 33 才进系统 API，minSdk 31 会崩。
             val out = java.io.ByteArrayOutputStream()
             val buffer = ByteArray(8 * 1024)
-            var total = 0
             while (true) {
                 val n = input.read(buffer)
                 if (n < 0) break
@@ -91,7 +100,13 @@ class BackupStore(context: Context) {
             }
             String(out.toByteArray(), StandardCharsets.UTF_8)
         }
-        BackupCodec.decode(text)
+        val backup = BackupCodec.decode(text)
+        // 读回后整体校验（含条数）：在恢复预览阶段就拦下超限备份，
+        // 而不是等用户勾好设置、开始恢复才在中途失败。
+        BackupCodec.validateForRestore(backup, total)?.let {
+            throw IOException(it)
+        }
+        backup
     }
 
     /**
@@ -110,30 +125,40 @@ class BackupStore(context: Context) {
         runCatching {
             if (!restoreSettings && !restoreTracks) return@runCatching
 
-            val editor = prefs.edit()
-            if (restoreSettings) {
-                for (key in userSettingKeys()) {
-                    editor.remove(key)
+            // 与保存任务、同步共享同一把锁：整库替换不能在它们写盘的中途插入。
+            synchronized(SYNC_LOCK) {
+                val editor = prefs.edit()
+                // 只有备份里真有本平台认识的设置时才替换。桌面备份只含端口/语言等
+                // 安卓不认识的键：若照样「先清空再写入」，本机步频/步幅/主题会被清空，
+                // 而那些桌面键安卓又读不到，等于白白重置用户设置。
+                val hasRecognizable = recognizableSettingCount(backup) > 0
+                if (restoreSettings && hasRecognizable) {
+                    for (key in userSettingKeys()) {
+                        editor.remove(key)
+                    }
+                    writeSettings(editor, backup.settings)
                 }
-                writeSettings(editor, backup.settings)
+                if (restoreTracks) {
+                    val lib = backup.library.normalized()
+                    editor.putString(SettingsStore.KEY_TRACKS_JSON, TrackJsonCodec.encodeLibrary(lib))
+                    val active = lib.activeTrackId
+                    if (active != null) {
+                        editor.putString(SettingsStore.KEY_ACTIVE_TRACK_ID, active)
+                    } else {
+                        editor.remove(SettingsStore.KEY_ACTIVE_TRACK_ID)
+                    }
+                    val activeTrack = lib.activeTrack
+                    if (activeTrack != null) {
+                        editor.putString(SettingsStore.KEY_TRACK_JSON, TrackJsonCodec.encode(activeTrack))
+                    } else {
+                        editor.remove(SettingsStore.KEY_TRACK_JSON)
+                    }
+                }
+                if (!editor.commit()) throw IOException("设置写入失败")
+                // 路线库被整库替换：递增 invalidate 世代，让此前捕获旧快照、仍在排队的
+                // 保存任务落盘前直接作废，避免把恢复前的库覆盖回来。
+                if (restoreTracks) LibraryWriteCoordinator.noteReplacedLocked()
             }
-            if (restoreTracks) {
-                val lib = backup.library.normalized()
-                editor.putString(SettingsStore.KEY_TRACKS_JSON, TrackJsonCodec.encodeLibrary(lib))
-                val active = lib.activeTrackId
-                if (active != null) {
-                    editor.putString(SettingsStore.KEY_ACTIVE_TRACK_ID, active)
-                } else {
-                    editor.remove(SettingsStore.KEY_ACTIVE_TRACK_ID)
-                }
-                val activeTrack = lib.activeTrack
-                if (activeTrack != null) {
-                    editor.putString(SettingsStore.KEY_TRACK_JSON, TrackJsonCodec.encode(activeTrack))
-                } else {
-                    editor.remove(SettingsStore.KEY_TRACK_JSON)
-                }
-            }
-            if (!editor.commit()) throw IOException("设置写入失败")
         }
 
     // ---------- 重置 ----------
@@ -153,18 +178,26 @@ class BackupStore(context: Context) {
         if (!editor.commit()) throw IOException("设置重置失败")
     }
 
-    /** 「清除全部本地数据」：设置 + 路线库 + 运行态一起清空（等同于首次安装后的状态）。 */
+    /** 「清除全部本地数据」：设置 + 路线库 + 运行态 + 电脑配对一起清空（等同于首次安装后的状态）。 */
     fun clearAllData(): Result<Unit> = runCatching {
-        // 高德凭证属于本机环境配置，与本类「不随恢复覆盖、不随重置清除」的约定一致：
-        // 清空后必须原样写回，否则用户还得重新申请 / 填写 Key。
-        val credentials = CREDENTIAL_KEYS.mapNotNull { key ->
-            prefs.getString(key, null)?.let { key to it }
-        }
-        if (!prefs.edit().clear().commit()) throw IOException("本地数据清除失败")
-        if (credentials.isNotEmpty()) {
-            val editor = prefs.edit()
-            for ((key, value) in credentials) editor.putString(key, value)
-            if (!editor.commit()) throw IOException("本地数据清除失败")
+        synchronized(SYNC_LOCK) {
+            // 高德凭证属于本机环境配置，与本类「不随恢复覆盖、不随重置清除」的约定一致：
+            // 清空后必须原样写回，否则用户还得重新申请 / 填写 Key。
+            val credentials = CREDENTIAL_KEYS.mapNotNull { key ->
+                prefs.getString(key, null)?.let { key to it }
+            }
+            if (!prefs.edit().clear().commit()) throw IOException("本地数据清除失败")
+            if (credentials.isNotEmpty()) {
+                val editor = prefs.edit()
+                for ((key, value) in credentials) editor.putString(key, value)
+                if (!editor.commit()) throw IOException("本地数据清除失败")
+            }
+            // 配对信息与同步基线在另一个 prefs（ghostrun_sync）：只清本 prefs 的话，
+            // 界面显示「已解绑/全新状态」，磁盘里却还留着旧基线与令牌，
+            // 清空后再次拉取会把电脑端未变化的旧路线当成「已同步」跳过。
+            SyncStore(context).clearAll()
+            // 路线库已清空：作废旧快照，避免排队中的保存任务把已清空的库写回来。
+            LibraryWriteCoordinator.noteReplacedLocked()
         }
     }
 
@@ -178,12 +211,12 @@ class BackupStore(context: Context) {
         // 备份文件是外部输入：只放行真正的「用户设置」键。
         // 以前无条件写回所有键，一份构造过的备份可以覆写本机高德 Key、注入
         // running=true 脏状态、篡改路线库，或把断网标记带到别的设备上。
-        for ((key, value) in settings.strings) if (!isProtectedKey(key)) editor.putString(key, value)
-        for ((key, value) in settings.ints) if (!isProtectedKey(key)) editor.putInt(key, value)
-        for ((key, value) in settings.longs) if (!isProtectedKey(key)) editor.putLong(key, value)
-        for ((key, value) in settings.floats) if (!isProtectedKey(key)) editor.putFloat(key, value)
-        for ((key, value) in settings.booleans) if (!isProtectedKey(key)) editor.putBoolean(key, value)
-        for ((key, value) in settings.stringSets) if (!isProtectedKey(key)) editor.putStringSet(key, value.toSet())
+        for ((key, value) in settings.strings) if (isRecognizable(key)) editor.putString(key, value)
+        for ((key, value) in settings.ints) if (isRecognizable(key)) editor.putInt(key, value)
+        for ((key, value) in settings.longs) if (isRecognizable(key)) editor.putLong(key, value)
+        for ((key, value) in settings.floats) if (isRecognizable(key)) editor.putFloat(key, value)
+        for ((key, value) in settings.booleans) if (isRecognizable(key)) editor.putBoolean(key, value)
+        for ((key, value) in settings.stringSets) if (isRecognizable(key)) editor.putStringSet(key, value.toSet())
     }
 
     /** 收集过程中的可变容器；[build] 时拷贝成不可变 Map 交给 [BackupSettings]。 */
@@ -206,8 +239,8 @@ class BackupStore(context: Context) {
     }
 
     companion object {
-        /** 备份文件读取上限：16 MB。正常备份几十 KB，超过这个量级一定是误选。 */
-        private const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
+        /** 备份文件读取上限：16 MB。与桌面端共用 core 常量，避免两端漂移。 */
+        private const val MAX_BACKUP_BYTES = BackupCodec.MAX_BACKUP_BYTES
 
         /**
          * 运行态键：属于 Service / 定位帧的瞬时数据，备份没有意义。
@@ -292,6 +325,39 @@ class BackupStore(context: Context) {
             "amap_web_key",
             "amap_web_security_code",
         )
+
+        /**
+         * 桌面端专属设置键（端口、托盘、界面语言等）。
+         *
+         * 桌面备份 `EditorBackupStore.createBackup()` 会写入这些键，但安卓端根本没有
+         * 同名设置。若把它们当成「本机可恢复设置」，跨端导入时会先清空手机上的
+         * 步频 / 步幅 / 主题等用户设置，再把这 6 个安卓不认识的键写进去 —— 结果本机
+         * 设置全部回到默认值。这些键对本平台既不可读也不可写，必须排除。
+         * 与桌面端写入键一一对应；桌面新增设置键时要同步这里。
+         */
+        private val DESKTOP_ONLY_KEYS = setOf(
+            "apiPort", "webPort", "syncPort", "autoStart", "closeToTray", "language",
+        )
+
+        /**
+         * 备份里「本平台可识别、可恢复」的设置项数量。
+         *
+         * 预览（是否显示 / 默认勾选「恢复设置」）与执行（restore 是否真的替换设置）
+         * 必须共用这一份判断，否则会出现「界面说有设置、恢复却清空本机」的不一致。
+         * 只统计既不属于受保护键、也不是桌面专属键的项。
+         */
+        fun recognizableSettingCount(backup: GhostRunBackup): Int {
+            val s = backup.settings
+            return s.strings.keys.count { isRecognizable(it) } +
+                s.ints.keys.count { isRecognizable(it) } +
+                s.longs.keys.count { isRecognizable(it) } +
+                s.floats.keys.count { isRecognizable(it) } +
+                s.booleans.keys.count { isRecognizable(it) } +
+                s.stringSets.keys.count { isRecognizable(it) }
+        }
+
+        private fun isRecognizable(key: String): Boolean =
+            !isProtectedKey(key) && key !in DESKTOP_ONLY_KEYS
 
         /**
          * 绝不允许从外部备份文件写入、也不该进备份快照的键。

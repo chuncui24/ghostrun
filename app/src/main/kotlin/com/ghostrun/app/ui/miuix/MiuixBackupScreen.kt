@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -33,6 +34,9 @@ import com.ghostrun.core.io.toPreview
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -57,6 +61,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun MiuixBackupSection(actions: SettingsActions) {
     val context = LocalContext.current
     val store = remember { BackupStore(context) }
+    val scope = rememberCoroutineScope()
 
     var pendingBackup by remember { mutableStateOf<GhostRunBackup?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
@@ -70,36 +75,47 @@ internal fun MiuixBackupSection(actions: SettingsActions) {
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val backup = store.createBackup(BuildConfig.VERSION_NAME)
-        store.exportBackup(uri, backup)
-            .onSuccess {
-                toast(
-                    "备份已导出：${backup.library.tracks.size} 条路线 · ${backup.settings.size} 项设置",
-                )
-            }
-            .onFailure { toast("导出失败：${it.message ?: "无法写入文件"}") }
+        // 整库编码 + 写盘可能是几十 MB，放在主线程会卡住界面；这里只切线程，UI 仍由主线程更新。
+        scope.launch {
+            val backup = withContext(Dispatchers.IO) { store.createBackup(BuildConfig.VERSION_NAME) }
+            withContext(Dispatchers.IO) { store.exportBackup(uri, backup) }
+                .onSuccess {
+                    toast(
+                        "备份已导出：${backup.library.tracks.size} 条路线 · ${backup.settings.size} 项设置",
+                    )
+                }
+                .onFailure { toast("导出失败：${it.message ?: "无法写入文件"}") }
+        }
     }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        store.readBackup(uri)
-            .onSuccess { pendingBackup = it }
-            .onFailure { toast("读取失败：${it.message ?: "不是有效的备份文件"}") }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { store.readBackup(uri) }
+            result
+                .onSuccess { pendingBackup = it }
+                .onFailure { toast("读取失败：${it.message ?: "不是有效的备份文件"}") }
+        }
     }
 
     fun applyRestore(backup: GhostRunBackup, restoreSettings: Boolean, restoreTracks: Boolean) {
-        store.restore(backup, restoreSettings, restoreTracks)
-            .onSuccess {
-                pendingBackup = null
-                actions.onReloadFromPreferences()
-                toast("已恢复备份")
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                store.restore(backup, restoreSettings, restoreTracks)
             }
-            .onFailure {
-                pendingBackup = null
-                toast("恢复失败：${it.message ?: "写入设置失败"}")
-            }
+            result
+                .onSuccess {
+                    pendingBackup = null
+                    actions.onReloadFromPreferences()
+                    toast("已恢复备份")
+                }
+                .onFailure {
+                    pendingBackup = null
+                    toast("恢复失败：${it.message ?: "写入设置失败"}")
+                }
+        }
     }
 
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -143,7 +159,7 @@ internal fun MiuixBackupSection(actions: SettingsActions) {
             BackupRow(
                 icon = Icons.Filled.DeleteOutline,
                 title = "清除全部本地数据",
-                subtitle = "设置、路线库与模拟状态都清除",
+                subtitle = "设置、路线库、模拟状态与电脑配对都清除",
                 destructive = true,
                 onClick = { showClearConfirm = true },
             )
@@ -172,7 +188,7 @@ internal fun MiuixBackupSection(actions: SettingsActions) {
     MiuixConfirmDialog(
         show = showClearConfirm,
         title = "清除全部本地数据？",
-        message = "设置、路线库与模拟状态都会被清除，此操作不可撤销。建议先停止模拟再清除。",
+        message = "设置、路线库、模拟状态与电脑配对（含同步基线）都会被清除，此操作不可撤销。建议先停止模拟再清除。",
         confirmText = "清除",
         destructive = true,
         onDismissRequest = { showClearConfirm = false },
@@ -190,6 +206,7 @@ internal fun MiuixBackupSection(actions: SettingsActions) {
     pendingBackup?.let { backup ->
         MiuixRestorePreviewDialog(
             backup = backup,
+            recognizableSettingCount = BackupStore.recognizableSettingCount(backup),
             onDismiss = { pendingBackup = null },
             onConfirm = { restoreSettings, restoreTracks ->
                 applyRestore(backup, restoreSettings, restoreTracks)
@@ -254,12 +271,13 @@ private fun BackupFootnote(text: String) {
 @Composable
 private fun MiuixRestorePreviewDialog(
     backup: GhostRunBackup,
+    recognizableSettingCount: Int,
     onDismiss: () -> Unit,
     onConfirm: (restoreSettings: Boolean, restoreTracks: Boolean) -> Unit,
 ) {
     val preview = backup.toPreview()
     var restoreSettings by remember(backup) {
-        mutableStateOf(!backup.settings.isEmpty())
+        mutableStateOf(recognizableSettingCount > 0)
     }
     var restoreTracks by remember(backup) {
         mutableStateOf(backup.library.tracks.isNotEmpty())
@@ -286,13 +304,13 @@ private fun MiuixRestorePreviewDialog(
                 fontSize = 14.sp,
             )
             Text(
-                text = "包含：${preview.trackCount} 条路线 · ${preview.settingCount} 项设置",
+                text = "包含：${preview.trackCount} 条路线 · $recognizableSettingCount 项可恢复设置",
                 color = MiuixTheme.colorScheme.onSurfaceSecondary,
                 fontSize = 14.sp,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
 
-            if (!backup.settings.isEmpty()) {
+            if (recognizableSettingCount > 0) {
                 SwitchPreference(
                     checked = restoreSettings,
                     onCheckedChange = { restoreSettings = it },
@@ -301,7 +319,7 @@ private fun MiuixRestorePreviewDialog(
                 )
             } else {
                 Text(
-                    text = "备份里没有设置",
+                    text = "备份里没有本机可恢复的设置",
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     fontSize = 14.sp,
                 )
