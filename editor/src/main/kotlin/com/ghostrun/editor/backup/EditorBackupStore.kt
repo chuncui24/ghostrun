@@ -66,8 +66,16 @@ class EditorBackupStore(
     /** 导出到 [target]（UTF-8 / 缩进 2 空格），返回本次写入的快照供 UI 提示。 */
     fun exportBackup(target: File): GhostRunBackup {
         val backup = createBackup()
+        val json = BackupCodec.encode(backup)
+        // 导出前校验：否则会产出「能导出却读不回来」的备份 —— 读取端限制 16 MB、
+        // 恢复端限制 4096 条（见 BackupCodec.validateForRestore）。用同一份编码结果
+        // 计算字节数，既避免二次编码，也保证校验的就是真正要写盘的内容。
+        val bytes = json.toByteArray(Charsets.UTF_8).size.toLong()
+        BackupCodec.validateForRestore(backup, bytes)?.let {
+            throw IllegalArgumentException(it)
+        }
         target.parentFile?.mkdirs()
-        target.writeText(BackupCodec.encode(backup), Charsets.UTF_8)
+        target.writeBytes(json.toByteArray(Charsets.UTF_8))
         return backup
     }
 
@@ -81,11 +89,22 @@ class EditorBackupStore(
         if (source.length() > MAX_BACKUP_BYTES) {
             throw IllegalArgumentException("备份文件超过 16 MB，可能不是 GhostRun 备份")
         }
-        return BackupCodec.decode(source.readText(Charsets.UTF_8))
+        val backup = BackupCodec.decode(source.readText(Charsets.UTF_8))
+        // 读回后整体校验（含条数）：在恢复预览阶段就拦下超限备份，
+        // 而不是等用户勾好设置、开始恢复才在中途抛错。
+        BackupCodec.validateForRestore(backup, source.length())?.let {
+            throw IllegalArgumentException(it)
+        }
+        return backup
     }
 
     /** 按用户勾选恢复设置 / 路线库；未勾选的部分保持原样。 */
     fun restore(backup: GhostRunBackup, restoreSettings: Boolean, restoreTracks: Boolean) {
+        // 先整体校验再写任何东西：以前是「先 applySettings 写设置，再 replaceLibrary
+        // 校验条数」，若路线超限抛错，设置已被改、库却没换，留下不一致的半状态。
+        BackupCodec.validateForRestore(backup, null)?.let {
+            throw IllegalArgumentException(it)
+        }
         if (restoreSettings) applySettings(backup.settings)
         if (restoreTracks) replaceLibrary(backup.library)
     }
@@ -199,8 +218,9 @@ class EditorBackupStore(
         s.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64).ifBlank { "track" }
 
     companion object {
-        const val MAX_BACKUP_BYTES = 16L * 1024 * 1024
-        const val MAX_TRACKS = 4096
+        // 与手机端共用的上限（定义在 core，避免两端各写一份漂移）。
+        const val MAX_BACKUP_BYTES = BackupCodec.MAX_BACKUP_BYTES
+        const val MAX_TRACKS = BackupCodec.MAX_TRACKS
 
         /** 局域网配对令牌文件（与 LauncherController 构造 SyncPairing 时用的同一路径）。 */
         private const val PAIRED_DEVICES_FILE = "paired-devices.properties"

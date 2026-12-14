@@ -149,6 +149,68 @@ class EditorApiHandlerTest {
     }
 
     @Test
+    fun `delete by id targets real file when sanitized names collide`() {
+        // 复现备份恢复后的文件名冲突：id `a b` 与 `a_b` 经 sanitize 都成 a_b，
+        // 恢复端把二者分别落成 a_b.json、a_b-2.json。删除 `a_b` 时必须删后者，
+        // 不能因为约定名 a_b.json 存在就误删里面的 `a b`。
+        val handler = EditorApiHandler(dataDir)
+        val tracksDir = File(dataDir, "tracks").apply { mkdirs() }
+
+        fun writeTrack(fileName: String, id: String) {
+            val t = com.ghostrun.core.route.Track(
+                id = id,
+                name = id,
+                points = listOf(
+                    com.ghostrun.core.route.TrackPoint(36.6, 117.0),
+                    com.ghostrun.core.route.TrackPoint(36.7, 117.1),
+                ),
+                loop = false,
+            )
+            TrackJsonCodec.encodeToFile(t, File(tracksDir, fileName))
+        }
+
+        writeTrack("a_b.json", "a b")
+        writeTrack("a_b-2.json", "a_b")
+
+        val res = handler.handle("DELETE", "tracks/a_b", "")
+        assertEquals(200, res.status)
+
+        // 真正被删的是 id 为 a_b 的那条（a_b-2.json），a b 必须还在。
+        assertFalse(File(tracksDir, "a_b-2.json").exists(), "id=a_b 的文件应被删除")
+        assertTrue(File(tracksDir, "a_b.json").exists(), "id=a b 的文件不应被误删")
+        val survivor = TrackJsonCodec.decodeFile(File(tracksDir, "a_b.json"))
+        assertEquals("a b", survivor.id)
+    }
+
+    @Test
+    fun `load by id reads real file when sanitized names collide`() {
+        // 同一冲突下，GET / PUT / export 也要定位到内容 id 匹配的文件，
+        // 不能把 a_b-2.json 的内容读成 a_b.json 里的 `a b`。
+        val handler = EditorApiHandler(dataDir)
+        val tracksDir = File(dataDir, "tracks").apply { mkdirs() }
+
+        fun writeTrack(fileName: String, id: String, name: String) {
+            val t = com.ghostrun.core.route.Track(
+                id = id,
+                name = name,
+                points = listOf(
+                    com.ghostrun.core.route.TrackPoint(36.6, 117.0),
+                    com.ghostrun.core.route.TrackPoint(36.7, 117.1),
+                ),
+                loop = false,
+            )
+            TrackJsonCodec.encodeToFile(t, File(tracksDir, fileName))
+        }
+
+        writeTrack("a_b.json", "a b", "带空格")
+        writeTrack("a_b-2.json", "a_b", "下划线")
+
+        val res = handler.handle("GET", "tracks/a_b", "")
+        assertEquals(200, res.status)
+        assertEquals("下划线", JSONObject(res.body).getString("name"))
+    }
+
+    @Test
     fun `amap config reports configured flags without leaking secrets`() {
         val handler = EditorApiHandler(
             dataDir = dataDir,
