@@ -99,6 +99,12 @@ private val MARKDOWN_HEADING_RE = Regex("^#{1,6}\\s*")
 private val MARKDOWN_BULLET_RE = Regex("^[-*+]\\s+")
 private val MARKDOWN_LINK_RE = Regex("\\[([^\\]]+)]\\([^)]*\\)")
 private val MARKDOWN_BARE_URL_RE = Regex("<https?://[^>]+>")
+/** 条目尾部的 `（[68c38f6](commit 链接)）`：整段丢掉，不留 sha。 */
+private val TRAILING_COMMIT_LINK_RE = Regex("[（(]\\[[^\\]]*]\\([^)]*\\)[）)]\\s*$")
+/** 「完整对比：链接」这类行在弹窗里没有意义，整行丢弃。 */
+private val COMPARE_LINE_RE = Regex("^\\**完整对比\\**")
+/** 兜底：正文里剩下的裸 URL 一律清掉，弹窗只显示文字。 */
+private val RAW_URL_RE = Regex("https?://\\S+")
 private val HORIZONTAL_RULE_RE = Regex("^(?:-{3,}|\\*{3,}|_{3,})$")
 
 /**
@@ -106,6 +112,8 @@ private val HORIZONTAL_RULE_RE = Regex("^(?:-{3,}|\\*{3,}|_{3,})$")
  * 弹窗只能画纯文本，这里做一次轻量降级：
  * - 只保留 Android 那一节，桌面端日志和 APK 用户无关；
  * - 去掉 `**` / 反引号 / 行内链接，列表项换成「· 」；
+ * - 条目尾部的 commit 链接 `（[sha](链接)）` 整段丢掉（不留 sha），「完整对比」行整行丢弃，
+ *   其余裸 URL 也清掉，弹窗里不出现 GitHub 链接；
  * - 丢掉 `---` 分隔线和 `>` 引用（发版说明末尾的产物清单，弹窗里没意义）。
  *
  * 备用源 `update.json` 的 `notes` 已经是纯文本，过一遍这个函数结果不变（幂等）。
@@ -129,6 +137,7 @@ internal fun plainReleaseNotes(raw: String): String {
             trimmed.isEmpty() -> ""
             trimmed.startsWith(">") -> null
             HORIZONTAL_RULE_RE.matches(trimmed) -> null
+            COMPARE_LINE_RE.containsMatchIn(trimmed) -> null
             MARKDOWN_HEADING_RE.containsMatchIn(trimmed) ->
                 plainInline(trimmed.replaceFirst(MARKDOWN_HEADING_RE, ""))
             else -> {
@@ -153,8 +162,10 @@ internal fun plainReleaseNotes(raw: String): String {
 
 /** 行内 Markdown 去标记：链接留文字、裸 URL 丢掉、`**` / 反引号 / 删除线去掉。 */
 private fun plainInline(text: String): String = text
+    .replace(TRAILING_COMMIT_LINK_RE, "")
     .replace(MARKDOWN_LINK_RE, "${'$'}1")
     .replace(MARKDOWN_BARE_URL_RE, "")
+    .replace(RAW_URL_RE, "")
     .replace("**", "")
     .replace("__", "")
     .replace("~~", "")
