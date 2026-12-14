@@ -1,5 +1,6 @@
 package com.ghostrun.app.ui.common
 
+import com.ghostrun.app.data.UpdateChecker
 import com.ghostrun.app.data.UpdateChecker.UpdateCheckResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -95,5 +96,16 @@ class PlainReleaseNotesTest {
 
         assertTrue(copy.message.contains("当前版本 v0.7.4。"))
         assertTrue(copy.message.contains("前往 Releases 页面查看"))
+    }
+
+    @Test
+    fun updateJsonNotesOnlyUsedForMatchingVersion() {
+        val notes = "· 环境伪装改下拉单选\n· 贴路按里程等距采样"
+
+        assertEquals(notes, UpdateChecker.notesForVersion("0.9.0", notes, "0.9.0"))
+        // update.json 里带 v 前缀 / 首尾空白也要认
+        assertEquals(notes, UpdateChecker.notesForVersion(" v0.9.0 ", " $notes ", "0.9.0"))
+        // 版本对不上宁可不显示，也不能把旧日志挂到新版本号下面
+        assertEquals("", UpdateChecker.notesForVersion("0.8.0", "· 旧日志", "0.9.0"))
     }
 }
