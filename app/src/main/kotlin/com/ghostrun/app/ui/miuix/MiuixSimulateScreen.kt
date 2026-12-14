@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -938,9 +939,13 @@ private fun FloatingParam(
 /** 速度页的常用配速胶囊。 */
 @Composable
 private fun MiuixSpeedPresets(onPick: (Double) -> Unit) {
-    Row(
+    // 三枚胶囊按内容宽度排布，不再等分：360dp 设备等分后每枚只有约 100dp，
+    // 「轻松跑 6'00"」实际需要约 120dp，会被硬裁成「轻松跑 6'0」（实机反馈）。
+    // FlowRow + 6dp 间距：宽屏时三枚并排（左侧留白），窄屏 / 大字号放不下自动换行。
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         listOf(
             "慢走" to 1.2,
@@ -950,7 +955,6 @@ private fun MiuixSpeedPresets(onPick: (Double) -> Unit) {
             MiuixOs4Pill(
                 text = label,
                 onClick = { onPick(speed) },
-                modifier = Modifier.weight(1f),
                 active = false,
                 minWidth = 0.dp,
                 contentColor = MiuixTheme.colorScheme.onBackground,

@@ -374,6 +374,9 @@ internal fun MiuixOs4Pill(
     enabled: Boolean = true,
     height: Dp = 40.dp,
     minWidth: Dp = 0.dp,
+    // 胶囊左右内边距：默认 16dp。窄屏上并排 5 枚两字胶囊时，16dp 会把文字挤到只剩
+    // 半个字（实机反馈「加密 / 圆角」贴边），这类密集行显式传 10dp 换回呼吸空间。
+    horizontalPadding: Dp = 16.dp,
     containerColor: Color? = null,
     contentColor: Color? = null,
 ) {
@@ -412,7 +415,7 @@ internal fun MiuixOs4Pill(
             contentColor = content,
             disabledContentColor = disabledContent,
         ),
-        insideMargin = PaddingValues(horizontal = 16.dp),
+        insideMargin = PaddingValues(horizontal = horizontalPadding),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

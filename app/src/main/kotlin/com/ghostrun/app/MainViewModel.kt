@@ -77,6 +77,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
             lastEnabledMaxSpeedMps = settings.lastEnabledMaxSpeedMps,
             themeMode = settings.themeMode,
             uiTheme = settings.uiTheme,
+            uiScale = settings.uiScale,
+            fontScale = settings.fontScale,
             monetEnabled = settings.monetEnabled,
             themeKeyColor = settings.themeKeyColor,
             themePaletteStyle = settings.themePaletteStyle,
@@ -369,6 +371,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
                 lastEnabledMaxSpeedMps = s.lastEnabledMaxSpeedMps,
                 themeMode = s.themeMode,
                 uiTheme = s.uiTheme,
+                uiScale = s.uiScale,
+                fontScale = s.fontScale,
                 monetEnabled = s.monetEnabled,
                 themeKeyColor = s.themeKeyColor,
                 themePaletteStyle = s.themePaletteStyle,
@@ -822,6 +826,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     override fun onUiThemeChange(theme: AppUiTheme) {
         _uiState.update { it.copy(uiTheme = theme) }
         settings.uiTheme = theme
+    }
+
+    override fun onUiScaleChange(scale: Float) {
+        val clamped = scale.coerceIn(SettingsStore.MIN_UI_SCALE, SettingsStore.MAX_UI_SCALE)
+        _uiState.update { it.copy(uiScale = clamped) }
+        settings.uiScale = clamped
+    }
+
+    override fun onFontScaleChange(scale: Float) {
+        val clamped = scale.coerceIn(SettingsStore.MIN_FONT_SCALE, SettingsStore.MAX_FONT_SCALE)
+        _uiState.update { it.copy(fontScale = clamped) }
+        settings.fontScale = clamped
     }
 
     override fun onMonetChange(enabled: Boolean) {

@@ -27,6 +27,10 @@ data class LauncherSettings(
     val amapSecurityJsCode: String = "",
     /** 界面语言：system / zh / en。启动器、托盘、OOBE 与编辑器前端共用这一个值。 */
     val language: String = "system",
+    /** 应用内显示大小（density）：只影响启动器自身，不改 Windows 系统缩放。 */
+    val uiScale: Float = DisplayScale.DEFAULT,
+    /** 应用内字体大小（fontScale）：在系统字号之上再乘一层。 */
+    val fontScale: Float = DisplayScale.DEFAULT,
     /** 首次启动引导是否已完成；false 时 Launcher 先展示五页 OOBE。 */
     val oobeDone: Boolean = false,
 ) {
@@ -40,7 +44,14 @@ data class LauncherSettings(
             sync = if (sync >= PORT_RANGE.last) sync - 1 else sync + 1
         }
         val lang = language.takeIf { it == "system" || it == "zh" || it == "en" } ?: "system"
-        return copy(apiPort = api, webPort = web, syncPort = sync, language = lang)
+        return copy(
+            apiPort = api,
+            webPort = web,
+            syncPort = sync,
+            language = lang,
+            uiScale = DisplayScale.clamp(uiScale),
+            fontScale = DisplayScale.clamp(fontScale),
+        )
     }
 
     private companion object {
@@ -82,6 +93,8 @@ object LauncherSettingsStore {
                 amapKey = p.getProperty("amapKey").orEmpty(),
                 amapSecurityJsCode = p.getProperty("amapSecurityJsCode").orEmpty(),
                 language = p.getProperty("language") ?: "system",
+                uiScale = p.getProperty("uiScale")?.toFloatOrNull() ?: DisplayScale.DEFAULT,
+                fontScale = p.getProperty("fontScale")?.toFloatOrNull() ?: DisplayScale.DEFAULT,
                 oobeDone = p.getProperty("oobeDone")?.toBooleanStrictOrNull() ?: false,
             ).normalized()
         } catch (_: Throwable) {
@@ -109,6 +122,8 @@ object LauncherSettingsStore {
             p.setProperty("amapKey", settings.amapKey)
             p.setProperty("amapSecurityJsCode", settings.amapSecurityJsCode)
             p.setProperty("language", settings.language)
+            p.setProperty("uiScale", settings.uiScale.toString())
+            p.setProperty("fontScale", settings.fontScale.toString())
             p.setProperty("oobeDone", settings.oobeDone.toString())
             // 先写临时文件再原子替换：写到一半崩溃 / 断电不会把配置和高德 Key 一起弄丢
             val tmp = File(f.absoluteFile.parentFile, f.name + ".tmp")

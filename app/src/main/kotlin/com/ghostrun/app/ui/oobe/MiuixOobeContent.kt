@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ghostrun.app.R
 import com.ghostrun.app.home.EnvStatus
+import com.ghostrun.app.ui.common.DisplayScale
 import com.ghostrun.app.ui.miuix.MiuixOs4Button
 import com.ghostrun.app.ui.miuix.miuixStatusAccent
 import com.ghostrun.app.ui.miuix.miuixStatusGlyph
@@ -152,7 +153,11 @@ internal fun MiuixOobeContent(model: OobeUiModel, actions: OobeActions) {
             label = "miuixOobePage",
         ) { current ->
             when (current) {
-                PAGE_WELCOME -> StartupPage(onNext = { page = PAGE_PERMISSIONS })
+                PAGE_WELCOME -> StartupPage(
+                    model = model,
+                    actions = actions,
+                    onNext = { page = PAGE_PERMISSIONS },
+                )
                 PAGE_PERMISSIONS -> PermissionPage(
                     model = model,
                     actions = actions,
@@ -186,7 +191,11 @@ private const val PAGE_NOTICE = 3
 private const val PAGE_FINISH = 4
 
 @Composable
-private fun StartupPage(onNext: () -> Unit) {
+private fun StartupPage(
+    model: OobeUiModel,
+    actions: OobeActions,
+    onNext: () -> Unit,
+) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -203,6 +212,8 @@ private fun StartupPage(onNext: () -> Unit) {
                 .padding(horizontal = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            // 显示大小放顶部固定区：系统字号已经把页面撑坏时，这里仍然点得到。
+            OobeDisplayStepperPanel(model = model, actions = actions)
             // 对齐 provision_startup_layout：上 30% 空白 → 90dp 图标 → 字标 →
             // 中段 40%（下一步按钮贴这段底部）→ 下 20% 空白。没有顶栏和说明。
             Spacer(modifier = Modifier.weight(0.30f))
@@ -240,6 +251,95 @@ private fun StartupPage(onNext: () -> Unit) {
             }
             Spacer(modifier = Modifier.weight(0.20f))
         }
+    }
+}
+
+/**
+ * 欢迎页的「显示大小 / 字体大小」入口。
+ *
+ * 用加减步进而不是四枚并排胶囊：窄屏 + 系统特大字号下，四枚胶囊本身就会挤爆；
+ * 步进行只有两个 30dp 圆钮，任何字号下都点得到。改动即时写回 ViewModel，
+ * 根组合的 `LocalDensity` 会立刻重算，所以调整时看到的就是最终效果。
+ */
+@Composable
+private fun OobeDisplayStepperPanel(model: OobeUiModel, actions: OobeActions) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        OobeDisplayStepperRow(
+            label = "显示大小",
+            value = model.uiScale,
+            onChange = actions.onUiScaleChange,
+        )
+        OobeDisplayStepperRow(
+            label = "字体大小",
+            value = model.fontScale,
+            onChange = actions.onFontScaleChange,
+        )
+    }
+}
+
+@Composable
+private fun OobeDisplayStepperRow(
+    label: String,
+    value: Float,
+    onChange: (Float) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(30.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = Color(0xFF1A1A1A).copy(alpha = 0.55f),
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        OobeStepperButton(
+            glyph = "−",
+            enabled = !DisplayScale.isMin(value),
+            onClick = { onChange(DisplayScale.prev(value)) },
+        )
+        Text(
+            text = DisplayScale.display(value),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color(0xFF1A1A1A).copy(alpha = 0.78f),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(min = 74.dp),
+        )
+        OobeStepperButton(
+            glyph = "+",
+            enabled = !DisplayScale.isMax(value),
+            onClick = { onChange(DisplayScale.next(value)) },
+        )
+    }
+}
+
+@Composable
+private fun OobeStepperButton(
+    glyph: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = if (enabled) 0.06f else 0.03f))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = glyph,
+            fontSize = 16.sp,
+            color = Color(0xFF1A1A1A).copy(alpha = if (enabled) 0.75f else 0.25f),
+        )
     }
 }
 

@@ -2336,3 +2336,16 @@ issue #33：模拟页退出时弹窗选择是否杀掉 LSPosed 作用域进程�
 - **涉及文件**：`ui/RouteFlowScreens.kt`、`ui/coui/CouiRouteSimulateScreen.kt`。
 - **验收**：360dp 设备在标准档、1.15×、1.30× 下，MD3E / COUI 模拟页三枚预设均完整显示「慢走」「轻松跑 6'00"」「体测 4'30"」；换行后不压住速度滑条。
 - **范围备注**：MD3E / COUI 编辑页底部动作行仍按权重分配，本轮未动；如再遇截断，按同一原则改 `FlowRow`。
+
+## 81. 设置分类统一「外观」+ 电脑端同语义缩放（2026-12-14）
+
+- **背景**：§79 把显示 / 字体大小放进了设置，但 Miuix、MD3E 的分类实际仍叫「主题设置」，只有 COUI 叫「外观」；回复与文档写成「设置 → 外观」，用户按字面找不到。电脑端此前没有这组设置，OOBE 也没有入口。
+- **命名统一**：三套主题的设置分类一律叫「外观」，副标题统一为「界面风格、显示大小、主题色与配色」（COUI 按自身文案略作「主题明暗配色」）。MD3E 的子页标题同步改「外观」。功能位置不变，不改 `AppearanceSection` 内部结构。
+- **电脑端语义对齐**：
+  - 新增 `editor/.../launcher/DisplayScale.kt`，与 Android 共用四档 `0.85 / 1.0 / 1.15 / 1.30` 与同一套文案。
+  - `LauncherSettings` 持久化 `uiScale` / `fontScale`，`LauncherController` 提供 setter；与 Android 一样属于设备级偏好，不进桌面备份。
+  - 根组合套 `LocalDensity(density * uiScale, fontScale * fontScale)`，窗口尺寸按 `420×640 × uiScale` 同比放大并居中；`effectiveUiScale` 会把档位收敛到当前屏幕放得下的上限，避免 150% 缩放的 1080p 笔记本上把底部按钮推出屏幕。
+  - 设置页在「界面语言」之后新增「外观」段，两行步进器；OOBE 欢迎页顶部同样两行步进器，选择值在完成引导时落盘，**不在 OOBE 内实时缩放**——OOBE 是固定 420×640 的绝对定位版式，实时缩放会裁切。
+- **手机端 OOBE 的入口事实**：三套 Android OOBE 欢迎页顶部都已有这组步进器（Miuix `StartupPage`、MD3E `WelcomePage`、COUI `WelcomePage`）。OOBE 默认只在首次启动出现；已完成的设备要从「设置 → 其他 → 首次启动引导」重入，才能看到欢迎页顶部这两行。
+- **涉及文件**：`ui/miuix/MiuixSettingsScreen.kt`、`ui/m3e/M3eSettingsScreen.kt`、`ui/coui/CouiSettingsScreen.kt`；`editor/.../launcher/{DisplayScale,LauncherSettings,LauncherController,LauncherUi,OobeScreen}.kt`。
+- **验收**：三套主题设置首屏都能看到「外观」；Windows 安装版设置页改档位后窗口与内容同步缩放、重启保留；OOBE 欢迎页在 420×640 窗口内两行步进器不被裁切。

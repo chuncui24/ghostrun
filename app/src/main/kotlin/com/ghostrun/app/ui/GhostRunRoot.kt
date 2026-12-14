@@ -13,19 +13,24 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
 import com.ghostrun.app.MainUiActions
 import com.ghostrun.app.MainUiState
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
+import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.ui.coui.CouiMainScreen as CouiMainScreen
 import com.ghostrun.app.ui.m3e.MainScreen as M3eMainScreen
 import com.ghostrun.app.ui.miuix.MainScreen as MiuixMainScreen
@@ -61,6 +66,23 @@ fun GhostRunRoot(
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
+            // 应用内「显示大小 / 字体大小」：只改 GhostRun 自己的 LocalDensity，
+            // 不动系统 DPI（系统 DPI 需要 WRITE_SECURE_SETTINGS / root，会影响整机）。
+            // 先读系统 density 再乘系数，保证系统字号 / 屏幕密度变化仍然生效。
+            val baseDensity = LocalDensity.current
+            val uiScale = state.uiScale.coerceIn(SettingsStore.MIN_UI_SCALE, SettingsStore.MAX_UI_SCALE)
+            val fontScale = state.fontScale.coerceIn(SettingsStore.MIN_FONT_SCALE, SettingsStore.MAX_FONT_SCALE)
+            val contentDensity = remember(baseDensity, uiScale, fontScale) {
+                if (uiScale == 1f && fontScale == 1f) {
+                    baseDensity
+                } else {
+                    Density(
+                        density = baseDensity.density * uiScale,
+                        fontScale = baseDensity.fontScale * fontScale,
+                    )
+                }
+            }
+            CompositionLocalProvider(LocalDensity provides contentDensity) {
             // OOBE 与主壳之间用「淡入 + 旧屏保持不透明」的转场：
             // 两页都是不透明整屏，旧屏不能跟着 fadeOut——两页同时半透明时窗口黑底会透上来，
             // 整屏先变暗再亮回来，实机观感就是「OOBE 背景会闪烁」。
@@ -86,6 +108,10 @@ fun GhostRunRoot(
                     themeKeyColor = state.themeKeyColor,
                     themePaletteStyle = state.themePaletteStyle,
                     themeColorSpec = state.themeColorSpec,
+                    uiScale = state.uiScale,
+                    fontScale = state.fontScale,
+                    onUiScaleChange = actions::onUiScaleChange,
+                    onFontScaleChange = actions::onFontScaleChange,
                     onFinished = actions::onFinishOobe,
                 )
             } else {
@@ -122,6 +148,10 @@ fun GhostRunRoot(
                 themeKeyColor = state.themeKeyColor,
                 themePaletteStyle = state.themePaletteStyle,
                 themeColorSpec = state.themeColorSpec,
+                uiScale = state.uiScale,
+                fontScale = state.fontScale,
+                onUiScaleChange = actions::onUiScaleChange,
+                onFontScaleChange = actions::onFontScaleChange,
                 useSatelliteMap = state.useSatelliteMap,
                 wifiBlockMode = state.wifiBlockMode,
                 hideInRecents = state.hideInRecents,
@@ -194,6 +224,10 @@ fun GhostRunRoot(
                 themeKeyColor = state.themeKeyColor,
                 themePaletteStyle = state.themePaletteStyle,
                 themeColorSpec = state.themeColorSpec,
+                uiScale = state.uiScale,
+                fontScale = state.fontScale,
+                onUiScaleChange = actions::onUiScaleChange,
+                onFontScaleChange = actions::onFontScaleChange,
                 useSatelliteMap = state.useSatelliteMap,
                 wifiBlockMode = state.wifiBlockMode,
                 hideInRecents = state.hideInRecents,
@@ -266,6 +300,10 @@ fun GhostRunRoot(
                 themeKeyColor = state.themeKeyColor,
                 themePaletteStyle = state.themePaletteStyle,
                 themeColorSpec = state.themeColorSpec,
+                uiScale = state.uiScale,
+                fontScale = state.fontScale,
+                onUiScaleChange = actions::onUiScaleChange,
+                onFontScaleChange = actions::onFontScaleChange,
                 useSatelliteMap = state.useSatelliteMap,
                 wifiBlockMode = state.wifiBlockMode,
                 hideInRecents = state.hideInRecents,
@@ -315,6 +353,7 @@ fun GhostRunRoot(
             )
                     }
                 }
+            }
             }
         }
 
