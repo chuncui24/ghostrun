@@ -180,6 +180,10 @@ fun MainScreen(
     /** 长按拖拽排序：把第 from 条移到第 to 条（移动后的下标）。 */
     onMoveTrack: (Int, Int) -> Unit = { _, _ -> },
     onCreateTrack: () -> Unit = {},
+    /** 进入路线编辑会话：编辑期的改动只留在内存里，保存时才落盘。 */
+    beginRouteEdit: () -> Unit = {},
+    /** 结束编辑会话：true = 保存落盘；false = 丢弃并回滚。 */
+    endRouteEdit: (Boolean) -> Unit = {},
     onConfigChange: (SimulationConfig) -> Unit,
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit = {},
     onThemeModeChange: (AppThemeMode) -> Unit = {},
@@ -296,39 +300,23 @@ fun MainScreen(
     val trackImport = rememberTrackImportController(onImportTrack = onImportTrack)
     val launchTrackImport = trackImport::launch
 
-    // 新建路线是「草稿」：点了新建只是进编辑页，必须点「确定」才算真的建好；
-    // 直接返回时把空草稿删掉，路线列表里不会留下一条「新路线」。
-    var pendingDraft by remember { mutableStateOf(false) }
-    var draftTrackId by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(activeTrackId, pendingDraft) {
-        if (pendingDraft) {
-            draftTrackId = activeTrackId
-            pendingDraft = false
-        }
-    }
+    // 路线编辑页的退出确认：返回只弹窗，弹窗里选「保存 / 不保存」才真正退出。
+    var editorExitPromptTick by remember { mutableIntStateOf(0) }
 
     fun startNewRoute() {
+        // 先开会话再建草稿：丢弃时快照里没有这条草稿路线，回滚即等于「删掉」。
+        beginRouteEdit()
         onCreateTrack()
-        pendingDraft = true
         pathStage = 1
     }
 
     fun confirmNewRoute() {
-        draftTrackId = null
+        endRouteEdit(true)
         pathStage = 0
     }
 
     fun cancelNewRoute() {
-        val id = draftTrackId
-        if (id != null && id == activeTrackId) {
-            val draft = tracks.firstOrNull { it.id == id }
-            // 只在草稿还没画点时丢弃：已经画了轨迹却误触返回，不删用户的数据。
-            if (draft == null || draft.points.isEmpty()) {
-                onDeleteTrack(id)
-            }
-        }
-        draftTrackId = null
+        endRouteEdit(false)
         pathStage = 0
     }
 
@@ -402,7 +390,8 @@ fun MainScreen(
             showPermissionGuide -> showPermissionGuide = false
             pathStage == 1 -> {
                 if (running || paused) onStop()
-                cancelNewRoute()
+                // 编辑页返回只弹「保存 / 不保存」，未确认前不落盘。
+                editorExitPromptTick++
             }
             pathStage == 3 -> {
                 // 有进度时只弹确认（录制页自己监听 recordExitPromptTick）；没进度直接退。
@@ -551,6 +540,7 @@ fun MainScreen(
                             onTrackLoadSample = onTrackLoadSample,
                             onTrackReplace = onTrackReplace,
                             onTrackReplaceIfUnchanged = onTrackReplaceIfUnchanged,
+                            exitPromptTick = editorExitPromptTick,
                         )
 
                         path == 2 -> RouteSimulateScreen(
@@ -595,6 +585,8 @@ fun MainScreen(
                                 // m3e 的页面状态是单个 pathStage 整数，不存在 Miuix 那边
                                 // 「同帧 pop+push 被判成 replace」的问题，直接落到目标页即可：
                                 // 保存后进编辑页（1），否则回列表（0）。
+                                // 编辑页要开会话：录制结果已入库，再改只是内存里的草稿。
+                                if (goToEditor) beginRouteEdit()
                                 pathStage = if (goToEditor) 1 else 0
                             },
                             onDiscardAndBack = ::exitRecording,
@@ -624,6 +616,8 @@ fun MainScreen(
                             onSelectTrack = onSelectTrack,
                             onOpenEditor = { id ->
                                 onSelectTrack(id)
+                                // 编辑已有路线同样进会话：改动只有点「保存」才落盘。
+                                beginRouteEdit()
                                 pathStage = 1
                             },
                             onOpenSimulate = { id ->

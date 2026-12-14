@@ -322,6 +322,10 @@ fun MainScreen(
     /** 长按拖拽排序：把第 from 条移到第 to 条（移动后的下标）。 */
     onMoveTrack: (Int, Int) -> Unit = { _, _ -> },
     onCreateTrack: () -> Unit = {},
+    /** 进入路线编辑会话：编辑期的改动只留在内存里，保存时才落盘。 */
+    beginRouteEdit: () -> Unit = {},
+    /** 结束编辑会话：true = 保存落盘；false = 丢弃并回滚。 */
+    endRouteEdit: (Boolean) -> Unit = {},
     onConfigChange: (SimulationConfig) -> Unit,
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit = {},
     onThemeModeChange: (AppThemeMode) -> Unit = {},
@@ -402,6 +406,8 @@ fun MainScreen(
     }
 
     var recordExitPromptTick by remember { mutableIntStateOf(0) }
+    // 路线编辑页的退出确认：返回时只弹窗，不在弹窗里确认就不落盘。
+    var editorExitPromptTick by remember { mutableIntStateOf(0) }
     // 退出模拟的「是否结束作用域进程」确认（issue #33）。
     // 真实定位在 onStop 后立即恢复；目标 App 若还活着，会看到坐标从模拟点跳回真实点，
     // 这正是要避免的“瞬移”。所以先杀进程、再停模拟，并在弹窗里把选择权交给用户。
@@ -422,18 +428,8 @@ fun MainScreen(
     /** 三个一级 tab 的选中项：不再进 backStack，由 [MiuixRoute.Tabs] 这一条自己持有。 */
     var selectedTopTab by remember { mutableIntStateOf(0) }
 
-    // 新建路线是草稿：进编辑页只是开始，点「保存」才算建好；直接返回时丢掉空草稿。
-    var pendingDraft by remember { mutableStateOf(false) }
-    var draftTrackId by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(activeTrackId, pendingDraft) {
-        if (pendingDraft) {
-            draftTrackId = activeTrackId
-            pendingDraft = false
-        }
-    }
-
-    /** 进二级页：push 前判重，重复的 contentKey 会被 NavDisplay 拒绝。 */
+    // 新建路线是草稿：进编辑页只是开始，点「保存」才把它落进路线库；
+    // 直接返回由编辑会话快照回滚，不需要再单独记草稿 id。
     fun pushRoute(key: MiuixRoute) {
         if (key !in backStack) {
             nav.push(key)
@@ -495,26 +491,25 @@ fun MainScreen(
     }
 
     fun startNewRoute() {
+        // 先开会话再建草稿：丢弃时快照里没有这条草稿路线，回滚即等于「删掉」。
+        beginRouteEdit()
         onCreateTrack()
-        pendingDraft = true
         pushRoute(MiuixRoute.RouteEditor)
     }
 
     fun confirmNewRoute() {
-        draftTrackId = null
+        endRouteEdit(true)
         nav.pop()
     }
 
     fun cancelNewRoute() {
-        val id = draftTrackId
-        if (id != null && id == activeTrackId) {
-            val draft = tracks.firstOrNull { it.id == id }
-            if (draft == null || draft.points.isEmpty()) {
-                onDeleteTrack(id)
-            }
-        }
-        draftTrackId = null
+        endRouteEdit(false)
         nav.pop()
+    }
+
+    /** 编辑页返回：一律先问，弹窗里选「保存 / 不保存」才真正退出。 */
+    fun promptEditorExit() {
+        editorExitPromptTick++
     }
 
     // 一级页的滚动状态提升到这里：二级页盖上来时一级页仍被 NavDisplay 保持在合成里，
@@ -649,7 +644,7 @@ fun MainScreen(
             is MiuixRoute.Tabs -> if (selectedTopTab != 0) selectTopTab(0)
             is MiuixRoute.SettingsPage -> nav.popUntil { it is MiuixRoute.Tabs }
             is MiuixRoute.PermissionGuide -> nav.pop()
-            is MiuixRoute.RouteEditor -> cancelNewRoute()
+            is MiuixRoute.RouteEditor -> promptEditorExit()
             is MiuixRoute.Simulate -> exitSimulation()
             is MiuixRoute.RouteRecord -> {
                 if (hasUnsavedRecording) recordExitPromptTick++ else exitRecording()
@@ -829,6 +824,8 @@ fun MainScreen(
                         onSelectTrack = onSelectTrack,
                         onOpenEditor = { id ->
                             onSelectTrack(id)
+                            // 编辑已有路线同样进会话：改动只有点「保存」才落盘。
+                            beginRouteEdit()
                             pushRoute(MiuixRoute.RouteEditor)
                         },
                         onOpenSimulate = { id ->
@@ -943,6 +940,7 @@ fun MainScreen(
                 onTrackReplace = onTrackReplace,
                 onTrackReplaceIfUnchanged = onTrackReplaceIfUnchanged,
                 onSaveRoute = ::confirmNewRoute,
+                exitPromptTick = editorExitPromptTick,
             )
 
             MiuixRoute.Simulate -> MiuixSimulateScreen(
@@ -987,7 +985,11 @@ fun MainScreen(
                     // 退出录制页；选择「去编辑」时下一帧再进编辑页。
                     // 同帧 pop + push 会被 NavDisplay 判成替换（lastIndex 不变 → 无转场），分两帧才真正触发转场。
                     nav.pop()
-                    if (goToEditor) pendingPush = MiuixRoute.RouteEditor
+                    if (goToEditor) {
+                        // 录制结果已入库，这里同样进编辑会话：再改也只是内存里的草稿。
+                        beginRouteEdit()
+                        pendingPush = MiuixRoute.RouteEditor
+                    }
                 },
                 onDiscardAndBack = ::exitRecording,
             )
@@ -1128,6 +1130,8 @@ fun MainScreen(
                 // 组合在 NavDisplay 之后 → 后注册 → 在共享 dispatcher 的 LIFO 仲裁里优先。
                 val blockBackForRecord =
                     currentRoute == MiuixRoute.RouteRecord && hasUnsavedRecording
+                // 编辑页同理：返回只弹「保存 / 不保存」，未确认前不落盘，页面也不跟手。
+                val blockBackForEditor = currentRoute == MiuixRoute.RouteEditor
                 val blockBackForSimulate =
                     currentRoute == MiuixRoute.Simulate && (running || paused || distanceMeters > 0.0)
                 val backToHomeTab =
@@ -1141,6 +1145,10 @@ fun MainScreen(
                 }
                 // 模拟页同理：没跑过的时候（running/paused/distance 都是 0）拦截是关的，
                 // 返回手势仍然由 NavDisplay 正常跟手滑回首页。
+                PredictiveBackHandler(enabled = blockBackForEditor) { progress ->
+                    progress.collect { }
+                    promptEditorExit()
+                }
                 PredictiveBackHandler(enabled = blockBackForSimulate) { progress ->
                     progress.collect { }
                     exitSimulation()

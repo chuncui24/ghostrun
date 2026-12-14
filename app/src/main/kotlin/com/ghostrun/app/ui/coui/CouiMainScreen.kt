@@ -170,6 +170,10 @@ fun CouiMainScreen(
     /** 长按拖拽排序：把第 from 条移到第 to 条（移动后的下标）。 */
     onMoveTrack: (Int, Int) -> Unit = { _, _ -> },
     onCreateTrack: () -> Unit = {},
+    /** 进入路线编辑会话：编辑期的改动只留在内存里，保存时才落盘。 */
+    beginRouteEdit: () -> Unit = {},
+    /** 结束编辑会话：true = 保存落盘；false = 丢弃并回滚。 */
+    endRouteEdit: (Boolean) -> Unit = {},
     onConfigChange: (SimulationConfig) -> Unit,
     onHeartRateStrategyChange: (HeartRateStrategy) -> Unit = {},
     onThemeModeChange: (AppThemeMode) -> Unit = {},
@@ -274,36 +278,23 @@ fun CouiMainScreen(
     val trackImport = rememberTrackImportController(onImportTrack = onImportTrack)
     val launchTrackImport = trackImport::launch
 
-    var pendingDraft by remember { mutableStateOf(false) }
-    var draftTrackId by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(activeTrackId, pendingDraft) {
-        if (pendingDraft) {
-            draftTrackId = activeTrackId
-            pendingDraft = false
-        }
-    }
+    // 路线编辑页的退出确认：返回只弹窗，弹窗里选「保存 / 不保存」才真正退出。
+    var editorExitPromptTick by remember { mutableIntStateOf(0) }
 
     fun startNewRoute() {
+        // 先开会话再建草稿：丢弃时快照里没有这条草稿路线，回滚即等于「删掉」。
+        beginRouteEdit()
         onCreateTrack()
-        pendingDraft = true
         pathStage = 1
     }
 
     fun confirmNewRoute() {
-        draftTrackId = null
+        endRouteEdit(true)
         pathStage = 0
     }
 
     fun cancelNewRoute() {
-        val id = draftTrackId
-        if (id != null && id == activeTrackId) {
-            val draft = tracks.firstOrNull { it.id == id }
-            if (draft == null || draft.points.isEmpty()) {
-                onDeleteTrack(id)
-            }
-        }
-        draftTrackId = null
+        endRouteEdit(false)
         pathStage = 0
     }
 
@@ -376,7 +367,8 @@ fun CouiMainScreen(
                 if (settingsStage in COUI_LEGAL_DOC_STAGES) COUI_SETTINGS_STAGE_ABOUT else 0
             pathStage == 1 -> {
                 if (running || paused) onStop()
-                cancelNewRoute()
+                // 编辑页返回只弹「保存 / 不保存」，未确认前不落盘。
+                editorExitPromptTick++
             }
             pathStage == 3 -> {
                 if (hasUnsavedRecording) recordExitPromptTick++ else exitRecording()
@@ -498,6 +490,7 @@ fun CouiMainScreen(
                                     onTrackLoadSample = onTrackLoadSample,
                                     onTrackReplace = onTrackReplace,
                                     onTrackReplaceIfUnchanged = onTrackReplaceIfUnchanged,
+                                    exitPromptTick = editorExitPromptTick,
                                 )
     
                                 path == 2 -> CouiRouteSimulateScreen(
@@ -539,6 +532,8 @@ fun CouiMainScreen(
                                     onResetRecording = onResetRecording,
                                     onSaveTrack = { recordedTrack, goToEditor ->
                                         onSaveRecordedTrack(recordedTrack)
+                                        // 录制结果已入库；进编辑页同样开会话，再改只是内存草稿。
+                                        if (goToEditor) beginRouteEdit()
                                         pathStage = if (goToEditor) 1 else 0
                                     },
                                     onDiscardAndBack = ::exitRecording,
@@ -568,6 +563,8 @@ fun CouiMainScreen(
                                     onSelectTrack = onSelectTrack,
                                     onOpenEditor = { id ->
                                         onSelectTrack(id)
+                                        // 编辑已有路线同样进会话：改动只有点「保存」才落盘。
+                                        beginRouteEdit()
                                         pathStage = 1
                                     },
                                     onOpenSimulate = { id ->

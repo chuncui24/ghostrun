@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,8 +78,26 @@ internal fun CouiRouteEditorScreen(
         true
     },
     onConfirm: (() -> Unit)? = null,
+    /** 外层返回键（含系统手势）递增：变化过一次就弹「保存 / 不保存」。 */
+    exitPromptTick: Int = 0,
 ) {
     var undoStack by remember { mutableStateOf(listOf<Track>()) }
+    // 进入编辑页时的路线：判断「有没有未保存的改动」，也是返回时的对比基准。
+    val initialTrack = remember(track.id) { track }
+    val hasUnsavedChanges = track != initialTrack
+    val exitSheetVisible = remember { mutableStateOf(false) }
+    // 只对计数变化作出反应：外层 tick 退出后不归零，只看 > 0 会第二次进页面就弹窗。
+    var lastPromptTick by remember { mutableStateOf(exitPromptTick) }
+    LaunchedEffect(exitPromptTick) {
+        if (exitPromptTick != lastPromptTick && exitPromptTick > 0) {
+            lastPromptTick = exitPromptTick
+            if (hasUnsavedChanges) exitSheetVisible.value = true else onBack()
+        }
+    }
+
+    fun handleBackClick() {
+        if (hasUnsavedChanges) exitSheetVisible.value = true else onBack()
+    }
     var processingNote by remember { mutableStateOf<String?>(null) }
     var selectedProcess by remember { mutableIntStateOf(-1) }
     val sampleSheetVisible = remember { mutableStateOf(false) }
@@ -267,7 +286,7 @@ internal fun CouiRouteEditorScreen(
                     if (track.loop) append(" · 闭环")
                 },
                 subtitleColor = CouiTheme.colorScheme.onSurfaceVariant,
-                onBack = onBack,
+                onBack = ::handleBackClick,
                 trailing = {
                     CouiIconButton(
                         icon = CouiIcons.Outlined.Search,
@@ -559,5 +578,49 @@ internal fun CouiRouteEditorScreen(
             onCheckedChange = { onToggleSatelliteMap() },
             modifier = Modifier.padding(top = 8.dp),
         )
+    }
+
+    // 未保存就返回：给「保存并退出 / 不保存」两个明确选项，取消即留在编辑页。
+    val saveAction = onConfirm
+    CouiActionSheet(
+        visible = exitSheetVisible,
+        title = "还没有保存",
+    ) {
+        CouiText(
+            text = buildString {
+                if (initialTrack.points.isEmpty()) {
+                    append("这条新路线还没有保存")
+                } else {
+                    append("「").append(track.name.ifBlank { "未命名路线" }).append("」有未保存的修改")
+                }
+                if (track.points.size >= 2) {
+                    append("：").append(track.points.size).append(" 点 · ")
+                    append(String.format(Locale.US, "%.0f m", track.lengthMeters()))
+                }
+                append("。")
+            },
+            kind = CouiTextKind.ItemSummary,
+            color = CouiTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        Group {
+            if (saveAction != null && track.points.size >= 2) {
+                Item(
+                    onClick = {
+                        exitSheetVisible.value = false
+                        saveAction()
+                    },
+                    title = { CouiText(text = "保存并退出", kind = CouiTextKind.ItemTitle) },
+                )
+                Divider()
+            }
+            Item(
+                onClick = {
+                    exitSheetVisible.value = false
+                    onBack()
+                },
+                title = { CouiText(text = "不保存", kind = CouiTextKind.ItemTitle) },
+            )
+        }
     }
 }

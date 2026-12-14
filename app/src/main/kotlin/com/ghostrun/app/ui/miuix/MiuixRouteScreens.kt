@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +45,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -68,6 +70,7 @@ import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Rename
@@ -362,9 +365,27 @@ internal fun MiuixRouteEditorScreen(
         true
     },
     onSaveRoute: (() -> Unit)? = null,
+    /** 外层返回键（含系统手势）递增：> 变化过一次就弹「保存 / 不保存」。 */
+    exitPromptTick: Int = 0,
 ) {
     val context = LocalContext.current
     var undoStack by remember { mutableStateOf(listOf<Track>()) }
+    // 进入编辑页时的路线：用来判断「有没有未保存的改动」，也是返回时的对比基准。
+    val initialTrack = remember(track.id) { track }
+    val hasUnsavedChanges = track != initialTrack
+    var showExitDialog by remember { mutableStateOf(false) }
+    // 只对计数变化作出反应：外层 tick 退出后不归零，只看 > 0 会第二次进页面就弹窗。
+    var lastPromptTick by remember { mutableStateOf(exitPromptTick) }
+    LaunchedEffect(exitPromptTick) {
+        if (exitPromptTick != lastPromptTick && exitPromptTick > 0) {
+            lastPromptTick = exitPromptTick
+            if (hasUnsavedChanges) showExitDialog = true else onBack()
+        }
+    }
+
+    fun handleBackClick() {
+        if (hasUnsavedChanges) showExitDialog = true else onBack()
+    }
     // 底部操作面板实测高度：地图提示条贴它上方，不悬在屏幕中间挡轨迹。
     var mapPanelHeight by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
@@ -597,7 +618,7 @@ internal fun MiuixRouteEditorScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    MiuixCircularBackButton(onClick = onBack)
+                    MiuixCircularBackButton(onClick = ::handleBackClick)
                     Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "路线编辑",
@@ -962,6 +983,71 @@ internal fun MiuixRouteEditorScreen(
                     )
                 }
             }
+        }
+    }
+
+    // 未保存就返回时只问不做：三个动作都由用户显式选择，未经确认不会落盘。
+    val canSave = onSaveRoute != null && track.points.size >= 2
+    EditorExitDialog(
+        show = showExitDialog,
+        message = buildString {
+            if (initialTrack.points.isEmpty()) {
+                append("这条新路线还没有保存")
+            } else {
+                append("「").append(track.name.ifBlank { "未命名路线" }).append("」有未保存的修改")
+            }
+            if (track.points.size >= 2) {
+                append("：").append(track.points.size).append(" 点 · ")
+                append(String.format(Locale.US, "%.0f m", track.lengthMeters()))
+            }
+            append("。")
+            if (!canSave) append("当前点数不足 2 个，无法保存。")
+        },
+        canSave = canSave,
+        onContinue = { showExitDialog = false },
+        onDiscard = {
+            showExitDialog = false
+            onBack()
+        },
+        onSave = {
+            showExitDialog = false
+            onSaveRoute?.invoke()
+        },
+    )
+}
+
+/** 路线编辑页「未保存就退出」的三选一确认。[canSave] = false 时不给「保存」。 */
+@Composable
+private fun EditorExitDialog(
+    show: Boolean,
+    message: String,
+    canSave: Boolean,
+    onContinue: () -> Unit,
+    onDiscard: () -> Unit,
+    onSave: () -> Unit,
+) {
+    GlassDialog(
+        show = show,
+        title = "还没有保存",
+        // 页面内弹窗不能复用页面 layerBackdrop，避免玻璃自采样导致 RenderThread 栈溢出。
+        backdrop = null,
+        onDismissRequest = onContinue,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = message,
+                color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                fontSize = MiuixTheme.textStyles.body1.fontSize,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            )
+            MiuixDialogActionStack(
+                actions = buildList {
+                    add("继续编辑" to onContinue)
+                    if (canSave) add("保存" to onSave)
+                    add("不保存" to onDiscard)
+                },
+            )
         }
     }
 }
