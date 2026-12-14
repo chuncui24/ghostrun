@@ -149,8 +149,8 @@ def main() -> int:
     lines: list[str] = []
     lines.append(
         f"同一个 GitHub Release：Android APK（`GhostRun-{version}-arm64-v8a.apk`）、"
-        f"Windows x64 / ARM64 编辑器（`GhostRunEditor-{version}-win-x64.zip`、"
-        f"`GhostRunEditor-{version}-win-arm64.zip`）。"
+        f"Windows x64 / ARM64 桌面编辑器安装器（`GhostRunEditor-{version}-win-x64.exe`、"
+        f"`GhostRunEditor-{version}-win-arm64.exe`）。"
         f"Linux 桌面编辑器请本地 `make editor-linux` 构建。"
     )
     lines.append("")

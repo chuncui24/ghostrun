@@ -74,9 +74,9 @@ export function parseReleasePayload(payload) {
 
       if (/^GhostRun-.*-arm64-v8a\.apk$/i.test(item.name)) {
         assets.androidApk = entry;
-      } else if (/^GhostRunEditor-.*-win-x64\.zip$/i.test(item.name)) {
+      } else if (/^GhostRunEditor-.*-win-x64\.exe$/i.test(item.name)) {
         assets.winX64 = entry;
-      } else if (/^GhostRunEditor-.*-win-arm64\.zip$/i.test(item.name)) {
+      } else if (/^GhostRunEditor-.*-win-arm64\.exe$/i.test(item.name)) {
         assets.winArm64 = entry;
       } else if (/^SHA256SUMS\.txt$/i.test(item.name)) {
         assets.checksums = entry;

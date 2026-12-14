@@ -5,8 +5,8 @@ GhostRun 是单仓库、单 Gradle 多模块工程，但发版只走**一条版�
 | 模块 | 端 | 构建产物 | 进哪个 Release |
 |---|---|---|---|
 | `app` | Android | `GhostRun-X.Y.Z-arm64-v8a.apk` | `vX.Y.Z` |
-| `editor` | Windows x64 桌面编辑器 | `GhostRunEditor-X.Y.Z-win-x64.zip`（解压即用） | 同一个 `vX.Y.Z` |
-| `editor` | Windows ARM64 桌面编辑器 | `GhostRunEditor-X.Y.Z-win-arm64.zip`（解压即用） | 同一个 `vX.Y.Z` |
+| `editor` | Windows x64 桌面编辑器 | `GhostRunEditor-X.Y.Z-win-x64.exe`（jpackage 安装器） | 同一个 `vX.Y.Z` |
+| `editor` | Windows ARM64 桌面编辑器 | `GhostRunEditor-X.Y.Z-win-arm64.exe`（jpackage 安装器） | 同一个 `vX.Y.Z` |
 | `core` | 各端共用 | 无独立产物 | — |
 
 不拆成两个仓库的原因：`editor` 直接依赖 `:core`（路线、坐标系、TrackLibrary 都在这里）。拆仓库要么复制一份 core 造成漂移，要么上 composite build / 私有 Maven，维护成本比收益高。**隔离放在 CI 编译任务上，发布通道合并成一条。**
@@ -50,7 +50,7 @@ Windows 编辑器不再单独发版：版本号从统一线起跟随项目版本
 2. 按选择的版本位算出下一个 `X.Y.Z`；
 3. 创建并推送 `vX.Y.Z` tag；
 4. 显式 dispatch `release.yml`；
-5. `release.yml` 的 android / windows / windows-arm64 三个 job 分别构建，publish job 生成 **Android / 桌面端分开的更新日志**，合成**一个** GitHub Release（APK + 编辑器 x64/ARM64 zip + `SHA256SUMS.txt`）；README 顶部是动态版本徽章，会自动跟随最新 Release，无需回写。
+5. `release.yml` 的 android / windows / windows-arm64 三个 job 分别构建，publish job 生成 **Android / 桌面端分开的更新日志**，合成**一个** GitHub Release（APK + 编辑器 x64/ARM64 安装器 exe + `SHA256SUMS.txt`）；README 顶部是动态版本徽章，会自动跟随最新 Release，无需回写。
 
 版本位由人决定，不再按改动路径自动判断；纯文档、纯 CI 的 PR 不会产生 Release。连续手动触发时 `auto-release` 排队执行，后一个 run 能读到前一个刚推的 tag，不会撞版本。
 
@@ -111,11 +111,11 @@ git push origin v0.6.6
 同一次 Release 的四个附件：
 
 - `GhostRun-0.6.5-arm64-v8a.apk`
-- `GhostRunEditor-0.6.5-win-x64.zip`（解压得到 `GhostRunEditor.exe` 和裁剪 JRE）
-- `GhostRunEditor-0.6.5-win-arm64.zip`（Windows on ARM / Snapdragon X 系列用这个，解压即用）
+- `GhostRunEditor-0.6.5-win-x64.exe`（jpackage 安装器：每用户安装，含裁剪 JRE，带开始菜单 / 桌面快捷方式）
+- `GhostRunEditor-0.6.5-win-arm64.exe`（Windows on ARM / Snapdragon X 系列用这个，同为安装器）
 - `SHA256SUMS.txt`
 
-Windows 默认只出绿色版 app-image。要 exe/msi 安装包，本机跑：
+CI 用 `-Pghostrun.jpackage.type=exe` 出安装器（依赖 WiX 3 的 candle/light，runner 上会自动探测并传给 Gradle）。本机要出安装器：
 
 ```powershell
 build.cmd :editor:packageEditor -Pghostrun.jpackage.type=exe -Pghostrun.jpackage.wix="C:\Program Files (x86)\WiX Toolset v3.14\bin"

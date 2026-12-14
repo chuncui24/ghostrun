@@ -75,13 +75,13 @@ test('releases: formatBytes, parseReleasePayload, detectPlatform, and fetchLates
         size: 14_680_064,
       },
       {
-        name: 'GhostRunEditor-0.7.0-win-x64.zip',
-        browser_download_url: 'https://github.com/chuncui24/ghostrun/releases/download/v0.7.0/GhostRunEditor-0.7.0-win-x64.zip',
+        name: 'GhostRunEditor-0.7.0-win-x64.exe',
+        browser_download_url: 'https://github.com/chuncui24/ghostrun/releases/download/v0.7.0/GhostRunEditor-0.7.0-win-x64.exe',
         size: 42_000_000,
       },
       {
-        name: 'GhostRunEditor-0.7.0-win-arm64.zip',
-        browser_download_url: 'https://github.com/chuncui24/ghostrun/releases/download/v0.7.0/GhostRunEditor-0.7.0-win-arm64.zip',
+        name: 'GhostRunEditor-0.7.0-win-arm64.exe',
+        browser_download_url: 'https://github.com/chuncui24/ghostrun/releases/download/v0.7.0/GhostRunEditor-0.7.0-win-arm64.exe',
         size: 41_000_000,
       },
       {
@@ -98,8 +98,8 @@ test('releases: formatBytes, parseReleasePayload, detectPlatform, and fetchLates
   });
   assert.equal(parsed.version, '0.7.0');
   assert.equal(parsed.assets.androidApk?.name, 'GhostRun-0.7.0-arm64-v8a.apk');
-  assert.equal(parsed.assets.winX64?.name, 'GhostRunEditor-0.7.0-win-x64.zip');
-  assert.equal(parsed.assets.winArm64?.name, 'GhostRunEditor-0.7.0-win-arm64.zip');
+  assert.equal(parsed.assets.winX64?.name, 'GhostRunEditor-0.7.0-win-x64.exe');
+  assert.equal(parsed.assets.winArm64?.name, 'GhostRunEditor-0.7.0-win-arm64.exe');
   assert.equal(parsed.assets.checksums?.name, 'SHA256SUMS.txt');
 
   assert.equal(parseReleasePayload(null), FALLBACK_RELEASE);

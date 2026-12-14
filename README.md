@@ -70,7 +70,8 @@
 | 平台 | 产物 / 获取方式 | 说明 |
 |---|---|---|
 | **Android (12+)** | `GhostRun-<版本>-arm64-v8a.apk` | 仅发 arm64-v8a Release 包 |
-| **Windows x64** | `GhostRunEditor-<版本>.exe` | jpackage 安装器（每用户安装，含裁剪 JRE，带开始菜单 / 桌面快捷方式） |
+| **Windows x64** | `GhostRunEditor-<版本>-win-x64.exe` | jpackage 安装器（每用户安装，含裁剪 JRE，带开始菜单 / 桌面快捷方式） |
+| **Windows ARM64** | `GhostRunEditor-<版本>-win-arm64.exe` | 同为 jpackage 安装器；Snapdragon X / Windows 11 ARM64 设备用这个 |
 | **Linux x64** | 本地运行 `make editor-linux` | 不进 Release，请在 Linux 上本地打包 |
 
 > [!IMPORTANT]
@@ -89,7 +90,7 @@
 ## 常见问题与限制
 
 - **系统与环境**：仅支持 **Android 12+**（`minSdk 31`）；步频、心率、GNSS 与罗盘注入依赖 **Root / LSPosed**；真实跑步联动（`PacingMode.LINKED`）需要授予 `ACTIVITY_RECOGNITION` 权限。
-- **Windows on ARM64**：Release 目前只提供 x64 安装器；Snapdragon X 系列、Windows 11 26H1 ARM64 设备需在本地自行构建，误用 x64 包会在启动器阶段报 `Failed to launch JVM`（issue #96）。
+- **Windows on ARM64**：Release 同时提供 x64 与 ARM64 两个安装器；ARM64 设备（Snapdragon X 系列、Windows 11 26H1）请下 `-win-arm64.exe`，误用 x64 包会在启动器阶段报 `Failed to launch JVM`（issue #96）。
 - **地图白屏 / 不可用**：高德底图需同时填写 Web JS API Key 与 `securityJsCode`（历史遗留的 `AMAP_KEY` 已不再使用）；未配置或加载失败时会自动回退到 Leaflet 免 Key 底图，仍可画线与导入路线。换签名无需重新申请。
 - **局域网同步安全边界**：配对与同步使用局域网 8790 端口明文 HTTP + 6 位 PIN 与令牌校验，请仅在可信局域网内使用（详见 [SECURITY.md](./SECURITY.md)）。
 - **桌面端打包与 Linux 限制**：`jpackage` 不支持跨平台打包；Linux 包依赖 X11 / XWayland 与 `libGL`，在没有传统托盘的 GNOME 环境下「关窗收进托盘」会置灰（属预期降级）。

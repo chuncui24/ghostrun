@@ -91,7 +91,7 @@ jobs:
         run: |
           $src = "editor/build/jpackage/GhostRunEditor"
           $zipPath = "ghostrun-editor-windows-x64.zip"
-          # zip 根目录保留 GhostRunEditor，解压即用，和 Release 的 Windows 包结构一致。
+          # 这里出绿色包供人工验证（不进 Release）；Release 通道走 jpackage 安装器。
           Compress-Archive -LiteralPath $src -DestinationPath $zipPath -CompressionLevel Optimal
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zipPath).Path)
