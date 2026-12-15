@@ -64,18 +64,32 @@ internal object LibraryWriteCoordinator {
     }
 
     /**
-     * 以 [disk] 为底，把 [snapshot] 的路线按 id 覆盖进去。
+     * 以 [disk] 为底，只把用户本次真正动过的路线按 id 覆盖进去。
      *
-     * 只增改、不删：磁盘上存在而快照里没有的路线（同步刚拉入的）得以保留。
-     * 这是「generation 变化窗口内用户又删了路线」时宁可保留也不误删的取舍。
+     * 不能整份快照覆盖：[snapshot] 是用户在锁外捕获的整库副本，里面没改过的路线
+     * 是同步发生前的旧版本。如果全量覆盖，就会出现「用户只改了 A，却把同步刚拉入的
+     * 新版 B 写回旧 B」——下一次同步再把旧 B 当成手机本地修改反向推给电脑。
+     *
+     * - [changedIds]：会话/本次改动涉及、需要写回快照版本的路线 id（含新建）；
+     * - [deletedIds]：本次删掉的路线 id，合并时一并去掉（删除同样是用户意图）。
+     *
+     * 磁盘上存在、快照里没有、也不在 [deletedIds] 里的路线（同步刚拉入的）得以保留。
      * 选中项以用户快照为准（快照里的 active id 在合并结果中存在时）。
      */
-    fun merge(disk: TrackLibrary, snapshot: TrackLibrary): TrackLibrary {
+    fun merge(
+        disk: TrackLibrary,
+        snapshot: TrackLibrary,
+        changedIds: Set<String>,
+        deletedIds: Set<String> = emptySet(),
+    ): TrackLibrary {
         var merged = disk
-        for (track in snapshot.tracks) merged = merged.replace(track)
+        for (id in deletedIds) merged = merged.remove(id)
+        for (track in snapshot.tracks) {
+            if (track.id in changedIds) merged = merged.replace(track)
+        }
         val active = snapshot.activeTrackId
             ?.takeIf { id -> merged.tracks.any { it.id == id } }
-            ?: disk.activeTrackId
+            ?: merged.activeTrackId
         return merged.copy(activeTrackId = active).normalized()
     }
 }
