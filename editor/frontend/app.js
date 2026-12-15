@@ -57,15 +57,13 @@
   }
 
   // 点操作 / 几何处理返回的是落盘快照，profile 也是当时的旧值。
-  // 圈数刚改过还没保存时保留本地值，否则响应一回就把面板改回旧圈数，
+  // 圈数、水平漂移等参数刚改过还没保存时保留本地值，否则响应一回就把面板改回旧值，
   // 用户随后点保存写进磁盘的仍是旧值（实测 1 圈改 5 圈后加点即复现）。
+  // 用本地 profile 整体覆盖：包括「把字段删掉表示回退全局」的情况，
+  // 只在对象上 Object.assign 合并会让服务端返回的旧字段重新冒出来。
   function adoptTrack(t) {
     if (!state.profileDirty || !state.current || !state.current.profile) return t;
-    const loopCount = state.current.profile.loopCount;
-    if (loopCount == null) return t;
-    return Object.assign({}, t, {
-      profile: Object.assign({}, t.profile, { loopCount }),
-    });
+    return Object.assign({}, t, { profile: state.current.profile });
   }
 
   // ---------- 工具 ----------
@@ -1270,6 +1268,9 @@
       else profile.pathJitterSide = state.sim.jitterSide;
       state.current.profile = profile;
       state.dirty = true;
+      // 与圈数同理：漂移参数也要标记「待保存」，否则随后加点返回的落盘快照
+      // 会把 state.current.profile 整个换回旧值，保存时写进磁盘的就是旧参数。
+      state.profileDirty = true;
     };
 
     $('fJitter').addEventListener('input', () => {
