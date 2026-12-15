@@ -40,9 +40,15 @@ class BackupStore(context: Context) {
         val library = if (raw.isBlank()) {
             TrackLibrary()
         } else {
-            runCatching { TrackJsonCodec.decodeLibrary(raw) }.getOrElse { e ->
+            val checked = runCatching { TrackJsonCodec.decodeLibraryChecked(raw) }.getOrElse { e ->
                 throw IOException("路线库解析失败，已中止导出：${e.message ?: e.javaClass.simpleName}")
             }
+            if (checked.invalidEntries > 0 || checked.parsedEntries != checked.totalEntries) {
+                throw IOException(
+                    "路线库不完整，已中止导出：共 ${checked.totalEntries} 条，成功 ${checked.parsedEntries} 条，损坏 ${checked.invalidEntries} 条",
+                )
+            }
+            checked.library
         }
 
         val builder = SettingsBuilder()
@@ -131,6 +137,9 @@ class BackupStore(context: Context) {
     fun restore(backup: GhostRunBackup, restoreSettings: Boolean, restoreTracks: Boolean): Result<Unit> =
         runCatching {
             if (!restoreSettings && !restoreTracks) return@runCatching
+            if (restoreTracks) {
+                BackupCodec.validateLibraryForRestore(backup)?.let { throw IllegalArgumentException(it) }
+            }
 
             // 与保存任务、同步共享同一把锁：整库替换不能在它们写盘的中途插入。
             synchronized(SYNC_LOCK) {

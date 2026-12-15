@@ -22,6 +22,11 @@ data class GhostRunBackup(
     val createdAt: Long = 0L,
     val settings: BackupSettings = BackupSettings(),
     val library: TrackLibrary = TrackLibrary(),
+    /**
+     * 解码器对路线库完整性的记录。默认值表示「调用方直接构造，未经过备份解析」；
+     * [BackupCodec.decode] 会按 JSON 实际内容填写。绝不能把缺失、损坏与合法空库混为一谈。
+     */
+    val libraryIntegrity: BackupLibraryIntegrity = BackupLibraryIntegrity(),
 ) {
     /** 一份完全没有内容的备份（用于识别空文件 / 读到别人的 JSON）。 */
     fun isEmpty(): Boolean = settings.isEmpty() && library.tracks.isEmpty()
@@ -33,6 +38,18 @@ data class GhostRunBackup(
         /** 文件内的应用标识，解码时用来挡住「把别的 JSON 当备份导入」。 */
         const val APP_TAG = "GhostRun"
     }
+}
+
+/** 一份备份里路线库的原始条目统计（P1-11）。 */
+data class BackupLibraryIntegrity(
+    val present: Boolean = true,
+    val declaredEntries: Int = 0,
+    val parsedEntries: Int = 0,
+    val invalidEntries: Int = 0,
+) {
+    /** 条目数与成功解码数吻合才可整体恢复。 */
+    val complete: Boolean
+        get() = present && invalidEntries == 0 && parsedEntries == declaredEntries
 }
 
 /**
@@ -169,12 +186,31 @@ object BackupCodec {
         val settings = if (settingsRoot == null) BackupSettings() else decodeSettings(settingsRoot)
 
         val libraryRoot = root.optJSONObject("library")
+        var integrity = BackupLibraryIntegrity(present = false)
         val library = if (libraryRoot == null || (!libraryRoot.has("tracks") && !libraryRoot.has("points"))) {
             // 空对象 / 缺字段的 library 当空库：不要掉进 TrackJsonCodec 的「单条路线」兼容分支，
             // 那条分支对空对象会抛 missing points（旧备份或手工删字段都可能出现）。
+            // 但这里同时记 present=false：缺失的路线库绝不能当成用户真的空库去整体恢复。
+            integrity = BackupLibraryIntegrity(present = false)
             TrackLibrary()
         } else {
-            TrackJsonCodec.decodeLibrary(libraryRoot.toString())
+            val checked = try {
+                TrackJsonCodec.decodeLibraryChecked(libraryRoot.toString())
+            } catch (e: Throwable) {
+                integrity = BackupLibraryIntegrity(present = true, invalidEntries = 1)
+                null
+            }
+            if (checked == null) {
+                TrackLibrary()
+            } else {
+                integrity = BackupLibraryIntegrity(
+                    present = true,
+                    declaredEntries = checked.totalEntries,
+                    parsedEntries = checked.parsedEntries,
+                    invalidEntries = checked.invalidEntries,
+                )
+                checked.library
+            }
         }
 
         return GhostRunBackup(
@@ -183,7 +219,21 @@ object BackupCodec {
             createdAt = root.optLong("createdAt", 0L),
             settings = settings,
             library = library,
+            libraryIntegrity = integrity,
         )
+    }
+
+    /**
+     * 仅当用户要恢复路线库时使用：缺失路线库或存在损坏条目都直接给出原因。
+     * 合法空库返回 null（是否清空由用户明确勾选并提示）。
+     */
+    fun validateLibraryForRestore(backup: GhostRunBackup): String? {
+        val i = backup.libraryIntegrity
+        if (!i.present) return "备份里没有路线库，不能恢复路线"
+        if (i.invalidEntries > 0 || i.parsedEntries != i.declaredEntries) {
+            return "备份里的路线库不完整：共 ${i.declaredEntries} 条，成功 ${i.parsedEntries} 条，损坏 ${i.invalidEntries} 条，不能整体恢复"
+        }
+        return null
     }
 
     private fun decodeSettings(root: JSONObject): BackupSettings {

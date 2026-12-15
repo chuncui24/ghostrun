@@ -86,6 +86,7 @@ internal fun MiuixRouteRecordScreen(
     var initialCameraTarget by remember { mutableStateOf<GeoPoint?>(null) }
     var initialCentered by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
+    var saveSnapshot by remember { mutableStateOf<TrackRecorderState?>(null) }
     var showDiscardDialog by remember { mutableStateOf(false) }
     // 底部玻璃卡实测高度：地图提示条贴它上方，不悬在屏幕中间挡轨迹。
     var mapPanelHeight by remember { mutableStateOf(0.dp) }
@@ -124,6 +125,11 @@ internal fun MiuixRouteRecordScreen(
         } else {
             onDiscardAndBack()
         }
+    }
+
+    fun openSaveDialog() {
+        saveSnapshot = recordingState
+        showSaveDialog = true
     }
 
     val previewTrack = remember(recordingState.points) {
@@ -351,7 +357,7 @@ internal fun MiuixRouteRecordScreen(
                                     text = "完成保存",
                                     onClick = {
                                         onPauseRecording()
-                                        showSaveDialog = true
+                                        openSaveDialog()
                                     },
                                     enabled = recordingState.points.size >= 2,
                                     modifier = Modifier.weight(1f),
@@ -379,7 +385,27 @@ internal fun MiuixRouteRecordScreen(
                                 )
                                 MiuixOs4Button(
                                     text = "保存",
-                                    onClick = { showSaveDialog = true },
+                                    onClick = { openSaveDialog() },
+                                    enabled = recordingState.points.size >= 2,
+                                    modifier = Modifier.weight(1f),
+                                    role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
+                                )
+                            }
+                        }
+
+                        RecordingPhase.STOPPED -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                MiuixOs4Button(
+                                    text = "丢弃",
+                                    onClick = onDiscardAndBack,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MiuixOs4Button(
+                                    text = "保存",
+                                    onClick = { openSaveDialog() },
                                     enabled = recordingState.points.size >= 2,
                                     modifier = Modifier.weight(1f),
                                     role = top.yukonga.miuix.kmp.glass.GlassDialogButtonRole.Primary,
@@ -394,15 +420,16 @@ internal fun MiuixRouteRecordScreen(
 
     // 常驻组合 + show 开关：这样关闭时 OverlayDialog 能播完退场动画，
     // 而不是被直接从组合里移除（会「啪」地消失）。
+    val saveState = saveSnapshot ?: recordingState
     SaveRecordedTrackDialog(
         show = showSaveDialog,
-        recordingState = recordingState,
+        recordingState = saveState,
         onDismiss = { showSaveDialog = false },
         onSave = { name, loop, goToEditor ->
             val track = Track(
                 id = Track.defaultId(),
                 name = name.ifBlank { defaultRecordedTrackName() },
-                points = recordingState.points,
+                points = saveState.points,
                 loop = loop,
                 createdAt = System.currentTimeMillis(),
             )
@@ -420,7 +447,7 @@ internal fun MiuixRouteRecordScreen(
             if (recordingState.phase == RecordingPhase.RECORDING) {
                 onPauseRecording()
             }
-            showSaveDialog = true
+            openSaveDialog()
         },
         onDiscard = {
             showDiscardDialog = false

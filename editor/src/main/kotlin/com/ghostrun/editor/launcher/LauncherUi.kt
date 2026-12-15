@@ -68,6 +68,7 @@ import androidx.compose.ui.window.WindowDecoration
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.rememberWindowState
+import com.ghostrun.core.io.BackupCodec
 import com.ghostrun.editor.backup.EditorBackupStore
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -1792,6 +1793,8 @@ private fun ColumnScope.RestorePreviewContent(
         lineHeight = 17.sp,
     )
 
+    val libraryProblem = BackupCodec.validateLibraryForRestore(preview.backup)
+    val libraryWillBeCleared = libraryProblem == null && preview.backup.library.tracks.isEmpty()
     Spacer(Modifier.height(12.dp))
     SwitchRow(
         title = t("设置", "Settings"),
@@ -1802,9 +1805,16 @@ private fun ColumnScope.RestorePreviewContent(
     )
     SwitchRow(
         title = t("路线库", "Routes"),
-        description = t("整体替换本机 tracks 目录里的路线", "Replace every route in the local tracks folder"),
+        description = when {
+            libraryProblem != null -> libraryProblem
+            libraryWillBeCleared -> t(
+                "备份路线库为空：勾选会用空库清空本机全部路线",
+                "Backup routes are empty: selecting this will clear all local routes",
+            )
+            else -> t("整体替换本机 tracks 目录里的路线", "Replace every route in the local tracks folder")
+        },
         checked = preview.restoreTracks,
-        enabled = true,
+        enabled = libraryProblem == null,
         onCheckedChange = controller::setRestoreTracks,
     )
 

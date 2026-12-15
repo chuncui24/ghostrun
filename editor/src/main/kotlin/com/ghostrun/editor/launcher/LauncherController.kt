@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.ghostrun.core.io.BackupCodec
 import com.ghostrun.core.io.GhostRunBackup
 import com.ghostrun.editor.backup.EditorBackupStore
 import com.ghostrun.editor.server.EditorLogStore
@@ -32,7 +33,8 @@ sealed interface BackupDialog {
         val backup: GhostRunBackup,
         val fileName: String,
         val restoreSettings: Boolean = true,
-        val restoreTracks: Boolean = true,
+        /** 默认不勾：只有完整且非空的路线库才预选，缺失/损坏永远不能勾。 */
+        val restoreTracks: Boolean = false,
     ) : BackupDialog
 
     /** 重置 / 清除的二次确认。 */
@@ -719,7 +721,15 @@ class LauncherController {
         // 解码要读整个文件并校验，丢给后台线程，别卡界面。
         thread(name = "ghostrun-backup-read") {
             runCatching { backupStore.readBackup(source) }
-                .onSuccess { backup -> backupDialog = BackupDialog.RestorePreview(backup, source.name) }
+                .onSuccess { backup ->
+                    // 只有完整且非空的路线库才默认勾选；合法空库要用户自己确认清空。
+                    val preselectTracks = backup.libraryIntegrity.complete && backup.library.tracks.isNotEmpty()
+                    backupDialog = BackupDialog.RestorePreview(
+                        backup,
+                        source.name,
+                        restoreTracks = preselectTracks,
+                    )
+                }
                 .onFailure {
                     log(tr(lang, "读取备份失败：${it.message ?: it.javaClass.simpleName}", "Read backup failed: ${it.message ?: it.javaClass.simpleName}"))
                     backupDialog = BackupDialog.Message(
@@ -737,6 +747,12 @@ class LauncherController {
 
     fun setRestoreTracks(value: Boolean) {
         val current = backupDialog as? BackupDialog.RestorePreview ?: return
+        if (value) {
+            BackupCodec.validateLibraryForRestore(current.backup)?.let {
+                notice = it
+                return
+            }
+        }
         backupDialog = current.copy(restoreTracks = value)
     }
 

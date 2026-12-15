@@ -106,6 +106,11 @@ class EditorBackupStore(
         BackupCodec.validateForRestore(backup, null)?.let {
             throw IllegalArgumentException(it)
         }
+        if (restoreTracks) {
+            BackupCodec.validateLibraryForRestore(backup)?.let {
+                throw IllegalArgumentException(it)
+            }
+        }
         if (!restoreSettings && !restoreTracks) return
 
         // 路线库先写进暂存目录（不改动现有库），设置也先记住旧值；
@@ -231,11 +236,12 @@ class EditorBackupStore(
                 val base = sanitizeFileName(track.id.ifBlank { "track-${index + 1}" })
                 var name = base
                 var suffix = 2
-                while (name in used || File(staging, "$name.json").exists()) {
+                // Windows 磁盘不区分大小写：RunA / runa 都是同一个文件（P1-12）。
+                while (name.lowercase() in used || File(staging, "$name.json").exists()) {
                     name = "$base-$suffix"
                     suffix++
                 }
-                used += name
+                used += name.lowercase()
                 TrackJsonCodec.encodeToFile(track, File(staging, "$name.json"))
             }
         } catch (t: Throwable) {

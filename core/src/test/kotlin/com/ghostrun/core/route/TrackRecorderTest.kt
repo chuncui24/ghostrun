@@ -147,4 +147,21 @@ class TrackRecorderTest {
         val openBuilt = recorder.buildTrack(name = "开放测试", loop = false)
         assertFalse(openBuilt.loop)
     }
+    @Test
+    fun stopKeepsPointsInStoppedStateUntilReset() {
+        val recorder = TrackRecorder()
+        recorder.start(nowMs = 1_000L)
+        val p0 = GeoPoint(39.9087, 116.3975)
+        val p1 = Geo.offset(p0, 30.0, 0.0)
+        assertEquals(SampleDecision.ACCEPTED, recorder.onSample(RecordedLocationSample(p0.lat, p0.lng, accuracyMeters = 5.0, timestampMs = 1_000L)))
+        assertEquals(SampleDecision.ACCEPTED, recorder.onSample(RecordedLocationSample(p1.lat, p1.lng, accuracyMeters = 5.0, timestampMs = 10_000L)))
+        recorder.stop(nowMs = 20_000L)
+        val snap = recorder.snapshot(nowMs = 30_000L)
+        assertEquals(RecordingPhase.STOPPED, snap.phase)
+        assertEquals(2, snap.points.size)
+        recorder.reset()
+        assertEquals(RecordingPhase.IDLE, recorder.snapshot().phase)
+        assertEquals(0, recorder.snapshot().points.size)
+    }
+
 }

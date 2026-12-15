@@ -39,6 +39,7 @@ import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.data.BackupStore
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.core.io.GhostRunBackup
+import com.ghostrun.core.io.BackupCodec
 import com.ghostrun.core.io.toPreview
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -243,8 +244,9 @@ private fun M3eRestorePreviewDialog(
     onConfirm: (restoreSettings: Boolean, restoreTracks: Boolean) -> Unit,
 ) {
     val preview = backup.toPreview()
+    val libraryProblem = BackupCodec.validateLibraryForRestore(backup)
     var restoreSettings by remember(backup) { mutableStateOf(recognizableSettingCount > 0) }
-    var restoreTracks by remember(backup) { mutableStateOf(backup.library.tracks.isNotEmpty()) }
+    var restoreTracks by remember(backup) { mutableStateOf(libraryProblem == null && backup.library.tracks.isNotEmpty()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -284,16 +286,20 @@ private fun M3eRestorePreviewDialog(
                     )
                 }
 
-                if (preview.trackCount > 0) {
+                if (libraryProblem == null) {
                     M3eBackupToggleRow(
                         title = "恢复路线库",
-                        subtitle = "共 ${preview.trackCount} 条路线（整体替换当前路线库）",
+                        subtitle = if (preview.trackCount == 0) {
+                            "备份路线库为空——勾选后将清空本机全部路线"
+                        } else {
+                            "共 ${preview.trackCount} 条路线（整体替换当前路线库）"
+                        },
                         checked = restoreTracks,
                         onCheckedChange = { restoreTracks = it },
                     )
                 } else {
                     Text(
-                        text = "备份里没有路线",
+                        text = libraryProblem,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )

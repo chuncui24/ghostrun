@@ -82,6 +82,7 @@ internal fun M3eRouteRecordScreen(
     var initialCameraTarget by remember { mutableStateOf<GeoPoint?>(null) }
     var initialCentered by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
+    var saveSnapshot by remember { mutableStateOf<TrackRecorderState?>(null) }
     var showDiscardDialog by remember { mutableStateOf(false) }
     // 底部卡片实测高度：地图提示条贴它上方，不悬在屏幕中间挡轨迹。
     var mapPanelHeight by remember { mutableStateOf(0.dp) }
@@ -122,11 +123,18 @@ internal fun M3eRouteRecordScreen(
         }
     }
 
+    fun openSaveDialog() {
+        saveSnapshot = recordingState
+        showSaveDialog = true
+    }
+
     fun saveWith(name: String, loop: Boolean, goToEditor: Boolean) {
+        val snapshot = saveSnapshot ?: return
+        if (snapshot.points.size < 2) return
         val track = Track(
             id = Track.defaultId(),
             name = name.trim().ifBlank { defaultRecordedTrackName() },
-            points = recordingState.points,
+            points = snapshot.points,
             loop = loop,
             createdAt = System.currentTimeMillis(),
         )
@@ -342,7 +350,7 @@ internal fun M3eRouteRecordScreen(
                                     text = "完成保存",
                                     onClick = {
                                         onPauseRecording()
-                                        showSaveDialog = true
+                                        openSaveDialog()
                                     },
                                     enabled = recordingState.points.size >= 2,
                                     primary = true,
@@ -370,7 +378,27 @@ internal fun M3eRouteRecordScreen(
                                 )
                                 M3ePillButton(
                                     text = "保存",
-                                    onClick = { showSaveDialog = true },
+                                    onClick = { openSaveDialog() },
+                                    enabled = recordingState.points.size >= 2,
+                                    primary = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+
+                        RecordingPhase.STOPPED -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(M3eSpace.d8),
+                            ) {
+                                M3ePillButton(
+                                    text = "丢弃",
+                                    onClick = onDiscardAndBack,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                M3ePillButton(
+                                    text = "保存",
+                                    onClick = { openSaveDialog() },
                                     enabled = recordingState.points.size >= 2,
                                     primary = true,
                                     modifier = Modifier.weight(1f),
@@ -384,7 +412,8 @@ internal fun M3eRouteRecordScreen(
     }
 
     if (showSaveDialog) {
-        var loop by remember(recordingState.suggestLoop) { mutableStateOf(recordingState.suggestLoop) }
+        val saveState = saveSnapshot ?: recordingState
+        var loop by remember(saveState.suggestLoop) { mutableStateOf(saveState.suggestLoop) }
         M3eInputDialog(
             title = "保存录制路径",
             initialValue = defaultRecordedTrackName(),
@@ -392,9 +421,9 @@ internal fun M3eRouteRecordScreen(
             summary = String.format(
                 Locale.US,
                 "已采集 %d 个航点 · %.1f m · 用时 %s",
-                recordingState.points.size,
-                recordingState.totalDistanceMeters,
-                formatDuration(recordingState.activeElapsedMillis),
+                saveState.points.size,
+                saveState.totalDistanceMeters,
+                formatDuration(saveState.activeElapsedMillis),
             ),
             confirmLabel = "保存",
             extraActionLabel = "存并编辑",
@@ -404,7 +433,7 @@ internal fun M3eRouteRecordScreen(
             extraContent = {
                 M3eRow(
                     title = "闭环路线",
-                    subtitle = if (recordingState.suggestLoop) {
+                    subtitle = if (saveState.suggestLoop) {
                         "起终点接近，建议作为操场/环线闭环"
                     } else {
                         "关闭则按起终点往返或单向开环保存"
@@ -436,7 +465,7 @@ internal fun M3eRouteRecordScreen(
                 if (recordingState.phase == RecordingPhase.RECORDING) {
                     onPauseRecording()
                 }
-                showSaveDialog = true
+                openSaveDialog()
             },
             onConfirm = {
                 showDiscardDialog = false
@@ -513,4 +542,3 @@ private fun M3eRecordStatCell(label: String, value: String, modifier: Modifier =
         )
     }
 }
-

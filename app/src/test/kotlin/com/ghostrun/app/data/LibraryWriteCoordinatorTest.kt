@@ -119,4 +119,14 @@ class LibraryWriteCoordinatorTest {
         // 快照的 active 不存在，回退到磁盘的选中项
         assertEquals("B", merged.activeTrackId)
     }
+    @Test
+    fun `merge applies dragged order and appends newly pulled routes`() {
+        val disk = TrackLibrary(listOf(track("A"), track("B"), track("C"), track("D")), "A")
+        val snapshot = TrackLibrary(listOf(track("C"), track("A"), track("B")), "C")
+        val merged = LibraryWriteCoordinator.merge(
+            disk, snapshot, changedIds = emptySet(), preferredOrder = listOf("C", "A", "B"),
+        )
+        assertEquals(listOf("C", "A", "B", "D"), merged.tracks.map { it.id })
+    }
+
 }

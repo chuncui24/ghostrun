@@ -95,10 +95,12 @@ class RouteRecordingService : Service() {
             if (provider == LocationManager.GPS_PROVIDER) {
                 startGpsUpdates()
             }
+            refreshGpsNotification()
         }
 
         override fun onProviderDisabled(provider: String) {
             _gpsProviderEnabled.value = isGpsEnabled()
+            refreshGpsNotification()
         }
     }
 
@@ -158,6 +160,11 @@ class RouteRecordingService : Service() {
                 ensureNoMockInjection()
                 _gpsProviderEnabled.value = isGpsEnabled()
                 startGpsUpdates()
+                if (!_gpsProviderEnabled.value) {
+                    publishState()
+                    updateNotification("位置服务未开启 · 无法开始录制")
+                    return START_NOT_STICKY
+                }
                 // 已在录制 / 暂停中再收到 START：TrackRecorder.start() 会无条件清空已录点，
                 // 等于把用户刚录的轨迹直接丢掉。重复指令直接忽略。
                 val phase = recorder.snapshot().phase
@@ -185,6 +192,11 @@ class RouteRecordingService : Service() {
                 ensureNoMockInjection()
                 _gpsProviderEnabled.value = isGpsEnabled()
                 startGpsUpdates()
+                if (!_gpsProviderEnabled.value) {
+                    publishState()
+                    updateNotification("位置服务未开启 · 无法继续录制")
+                    return START_NOT_STICKY
+                }
                 recorder.resume()
                 publishState()
                 handler.removeCallbacks(elapsedTicker)
@@ -215,6 +227,16 @@ class RouteRecordingService : Service() {
             }
 
             ACTION_STOP -> {
+                // 通知栏 / 超级岛的「停止」= 停止采集，但轨迹保留在 recorder 里等界面保存，
+                // 不能在用户点保存前 reset 掉（P1-15）。
+                recorder.stop()
+                shutdownRecording(preservePending = true)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
+            ACTION_DISCARD -> {
+                // 用户明确放弃/离开录制页：才真正清空。
                 shutdownRecording()
                 stopSelf()
                 return START_NOT_STICKY
@@ -237,13 +259,21 @@ class RouteRecordingService : Service() {
      * 第二次执行会把用户随后启动的模拟服务强杀。
      */
     @Synchronized
-    private fun shutdownRecording() {
+    private fun shutdownRecording(preservePending: Boolean = false) {
         if (shutDown) return
         shutDown = true
 
         handler.removeCallbacks(elapsedTicker)
         stopGpsUpdates()
-        recorder.reset()
+        if (preservePending) {
+            if (recorder.snapshot().phase == RecordingPhase.RECORDING ||
+                recorder.snapshot().phase == RecordingPhase.PAUSED
+            ) {
+                recorder.stop()
+            }
+        } else {
+            recorder.reset()
+        }
         lastPublishedPointCount = -1
         _isServiceActive.value = false
         publishState()
@@ -310,6 +340,20 @@ class RouteRecordingService : Service() {
         } catch (_: Throwable) {
             false
         }
+    }
+
+    /** GPS 总开关变化后刷新通知和超级岛文案（不重新注册监听器）。 */
+    private fun refreshGpsNotification() {
+        if (!isServiceActive.value) return
+        publishState()
+        val phase = _state.value.phase
+        val text = when (phase) {
+            RecordingPhase.IDLE -> if (_gpsProviderEnabled.value) "等待开始录制 · 仅真实定位" else "位置服务未开启 · 无法开始录制"
+            RecordingPhase.RECORDING -> "正在录制真实路径 · ${formatDistance(_state.value.totalDistanceMeters)}"
+            RecordingPhase.PAUSED -> "录制已暂停"
+            RecordingPhase.STOPPED -> "录制已停止 · 待保存"
+        }
+        updateNotification(text)
     }
 
     private fun hasLocationPermission(): Boolean {
@@ -555,12 +599,19 @@ class RouteRecordingService : Service() {
             HyperIsland.cancel(this)
             return
         }
+        // GPS 总开关关闭时根本不发可点的超级岛：它之前只按 phase 判 startable，
+        // 会让超级岛的「开始」在页面按钮已禁用时仍能拉起 recorder（P1-16）。
+        if (phase == RecordingPhase.IDLE && !_gpsProviderEnabled.value) {
+            HyperIsland.cancel(this)
+            return
+        }
         val snap = _state.value
         val paused = phase == RecordingPhase.PAUSED
         val preparing = phase == RecordingPhase.IDLE
         val state = when (phase) {
             RecordingPhase.PAUSED -> "已暂停"
             RecordingPhase.IDLE -> "准备中"
+            RecordingPhase.STOPPED -> "待保存"
             else -> "录制中"
         }
         val distance = formatDistance(snap.totalDistanceMeters)
@@ -580,7 +631,7 @@ class RouteRecordingService : Service() {
             aodTitle = state,
             paused = paused,
             shadeText = shadeText,
-            startable = preparing,
+            startable = preparing && _gpsProviderEnabled.value,
         )
     }
 
@@ -649,5 +700,6 @@ class RouteRecordingService : Service() {
         const val ACTION_RESUME = "com.ghostrun.app.RECORD_RESUME"
         const val ACTION_RESET = "com.ghostrun.app.RECORD_RESET"
         const val ACTION_STOP = "com.ghostrun.app.RECORD_STOP"
+        const val ACTION_DISCARD = "com.ghostrun.app.RECORD_DISCARD"
     }
 }

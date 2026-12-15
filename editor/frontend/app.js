@@ -22,6 +22,9 @@
     // 不做保护会把面板上的新圈数改回去。
     profileDirty: false,
     mapReady: false,
+    // 路线加载代次 / 点序代次：异步操作在发起时记下，回包和出队时都要仍然相等（P1-13/P1-14）。
+    loadVersion: 0,
+    pointVersion: 0,
     // 模拟参数
     // jitterMeters / jitterSide 是「水平漂移（轨迹横向抖动）」：null / '' 表示路线不带这个字段，
     // App 端回退全局设置（与 core 的 TrackProfile 逐字段可空语义一致）。
@@ -54,6 +57,14 @@
     const run = opChain.then(fn);
     opChain = run.then(() => {}, () => {});
     return run;
+  }
+
+  function targetStillCurrent(targetId, loadVersion, pointVersion) {
+    return targetRouteStillCurrent(targetId, loadVersion) && state.pointVersion === pointVersion;
+  }
+
+  function targetRouteStillCurrent(targetId, loadVersion) {
+    return !!(state.current && state.current.id === targetId && state.loadVersion === loadVersion);
   }
 
   // 点操作 / 几何处理返回的是落盘快照，profile 也是当时的旧值。
@@ -461,12 +472,15 @@
   }
 
   async function loadTrack(id) {
+    const thisLoad = ++state.loadVersion;
     try {
       const t = await api('GET', '/tracks/' + encodeURIComponent(id));
+      if (thisLoad !== state.loadVersion) return; // 更新的一次加载已经发出，旧响应作废
       state.current = t;
       state.selected = -1;
       state.dirty = false;
       state.profileDirty = false;
+      state.pointVersion++;
       syncPanel();
       drawTrack();
       // 选中路线后把地图带到这条路线：首次加载时地图可能还没就绪，
@@ -617,8 +631,10 @@
       const lng = c.getLng();
       const targetId = state.current && state.current.id;
       if (!targetId) return;
+      const loadVersion = state.loadVersion;
+      const pointVersion = state.pointVersion;
       enqueueOp(async () => {
-        if (!state.current || state.current.id !== targetId || index >= state.current.points.length) {
+        if (!targetStillCurrent(targetId, loadVersion, pointVersion) || index >= state.current.points.length) {
           msg('路线或点序已变化，请重新拖动', 'err');
           return;
         }
@@ -626,7 +642,7 @@
         const p = { lat, lng, alt: orig.alt != null ? orig.alt : 0 };
         try {
           const t = await api('PUT', '/tracks/' + encodeURIComponent(targetId) + '/points/' + index, p);
-          if (!state.current || state.current.id !== targetId) return;
+          if (!targetStillCurrent(targetId, loadVersion, pointVersion)) return;
           state.current = adoptTrack(t);
           state.selected = index;
           drawTrack();
@@ -650,16 +666,18 @@
   function addPoint(lat, lng) {
     if (!state.current) { msg('先新建或载入一条路线', 'err'); return Promise.resolve(); }
     const targetId = state.current.id;
+    const loadVersion = state.loadVersion;
     return enqueueOp(async () => {
-      if (!state.current || state.current.id !== targetId) {
+      if (!targetRouteStillCurrent(targetId, loadVersion)) {
         msg('路线已切换，请重新添加点', 'err');
         return;
       }
       try {
         const t = await api('POST', '/tracks/' + encodeURIComponent(targetId) + '/points',
                             { lat, lng, alt: 0 });
-        if (!state.current || state.current.id !== targetId) return;
+        if (!targetRouteStillCurrent(targetId, loadVersion)) return;
         state.current = adoptTrack(t);
+        state.pointVersion++;
         state.selected = t.points.length - 1;
         drawTrack();
         // 左侧列表的点数 / 长度要跟着刷新：以前只重画地图，
@@ -673,8 +691,10 @@
   function deletePoint(i) {
     if (!state.current) return Promise.resolve();
     const targetId = state.current.id;
+    const loadVersion = state.loadVersion;
+    const pointVersion = state.pointVersion;
     return enqueueOp(async () => {
-      if (!state.current || state.current.id !== targetId) {
+      if (!targetStillCurrent(targetId, loadVersion, pointVersion)) {
         msg('路线已切换，请重新选择要删除的点', 'err');
         return;
       }
@@ -686,8 +706,9 @@
       }
       try {
         const t = await api('DELETE', '/tracks/' + encodeURIComponent(targetId) + '/points/' + i);
-        if (!state.current || state.current.id !== targetId) return;
+        if (!targetStillCurrent(targetId, loadVersion, pointVersion)) return;
         state.current = adoptTrack(t);
+        state.pointVersion++;
         state.selected = -1;
         drawTrack();
         refreshTracks();
@@ -706,8 +727,10 @@
     if (!isFinite(lat) || !isFinite(lng)) { msg('经纬度格式不对', 'err'); return; }
     if (Math.abs(lat) > 85 || Math.abs(lng) > 180) { msg('经纬度超出范围', 'err'); return; }
     const targetId = state.current.id;
+    const loadVersion = state.loadVersion;
+    const pointVersion = state.pointVersion;
     return enqueueOp(async () => {
-      if (!state.current || state.current.id !== targetId || i >= state.current.points.length) {
+      if (!targetStillCurrent(targetId, loadVersion, pointVersion) || i >= state.current.points.length) {
         msg('路线或点序已变化，请重新选择', 'err');
         return;
       }
@@ -715,7 +738,7 @@
         const orig = state.current.points[i] || { alt: 0 };
         const t = await api('PUT', '/tracks/' + encodeURIComponent(targetId) + '/points/' + i,
                             { lat, lng, alt: orig.alt != null ? orig.alt : 0 });
-        if (!state.current || state.current.id !== targetId) return;
+        if (!targetStillCurrent(targetId, loadVersion, pointVersion)) return;
         state.current = adoptTrack(t);
         state.selected = i;
         drawTrack();
@@ -729,8 +752,11 @@
     if (!state.current) { msg('先选中一条路线', 'err'); return; }
     const i = state.selected;
     if (i < 0) { msg('先在图上选中一个点', 'err'); return; }
+    const targetId = state.current.id;
+    const loadVersion = state.loadVersion;
+    const pointVersion = state.pointVersion;
     return enqueueOp(async () => {
-      if (!state.current || i >= state.current.points.length) {
+      if (!targetStillCurrent(targetId, loadVersion, pointVersion) || i >= state.current.points.length) {
         msg('点序已变化，请重新选择', 'err');
         return;
       }
@@ -750,9 +776,11 @@
         alt = a.alt || 0;
       }
       try {
-        const t = await api('POST', '/tracks/' + encodeURIComponent(state.current.id) + '/points/' + (i + 1),
+        const t = await api('POST', '/tracks/' + encodeURIComponent(targetId) + '/points/' + (i + 1),
                             { lat, lng, alt });
+        if (!targetStillCurrent(targetId, loadVersion, pointVersion)) return;
         state.current = adoptTrack(t);
+        state.pointVersion++;
         state.selected = i + 1;
         drawTrack();
         msg('已在第 ' + (i + 1) + ' 个点后插入新点');
@@ -1162,18 +1190,20 @@
     $('btnClear').addEventListener('click', () => {
       if (!state.current) return;
       const targetId = state.current.id;
+      const loadVersion = state.loadVersion;
       if (!confirm('清空所有点？')) return;
       // 一次调用清空：以前是逐点 DELETE（几千点 = 几千次全量读写），
       // 既会卡界面几分钟，中途失败又会被吞掉、留下半清空状态还提示「已清空」。
       enqueueOp(async () => {
-        if (!state.current || state.current.id !== targetId) {
+        if (!targetRouteStillCurrent(targetId, loadVersion)) {
           msg('路线已切换，请重新执行清空', 'err');
           return;
         }
         try {
           const t = await api('DELETE', '/tracks/' + encodeURIComponent(targetId) + '/points');
-          if (!state.current || state.current.id !== targetId) return;
+          if (!targetRouteStillCurrent(targetId, loadVersion)) return;
           state.current = adoptTrack(t);
+          state.pointVersion++;
           state.selected = -1;
           drawTrack();
           await refreshTracks();
@@ -1618,6 +1648,9 @@
       msg('至少 3 个点才能处理拐角', 'err');
       return;
     }
+    // 在用户点击时就绑定目标：排队/await 期间可能切到别的路线（P1-14）。
+    const targetId = state.current.id;
+    const loadVersion = state.loadVersion;
 
     const g = state.geo;
     let body;
@@ -1634,12 +1667,18 @@
     btn.textContent = '处理中…';
 
     return enqueueOp(async () => {
-      if (!state.current) { btn.disabled = false; btn.textContent = orig; return; }
+      if (!targetRouteStillCurrent(targetId, loadVersion)) {
+        btn.disabled = false; btn.textContent = orig
+        msg('路线或点序已变化，请重新执行' + label, 'err')
+        return
+      }
       try {
         const t = await api('POST',
-          '/tracks/' + encodeURIComponent(state.current.id) + '/' + op, body);
+          '/tracks/' + encodeURIComponent(targetId) + '/' + op, body);
+        if (!targetRouteStillCurrent(targetId, loadVersion)) return;
         const meta = t._meta || {};
         state.current = adoptTrack(t);
+        state.pointVersion++;
         state.selected = -1;
         drawTrack();
         refreshTracks();

@@ -132,4 +132,18 @@ class TrackLibraryTest {
         assertTrue(lib.tracks.isEmpty())
         assertNull(lib.activeTrack)
     }
+    @Test
+    fun `replace new route keeps current selection`() {
+        val lib = TrackLibrary(listOf(t("a"), t("b")), "a")
+        val next = lib.replace(t("c"))
+        assertEquals(listOf("a", "b", "c"), next.tracks.map { it.id })
+        assertEquals("a", next.activeTrackId)
+    }
+
+    @Test
+    fun `replace into empty library selects the new route`() {
+        val next = TrackLibrary().replace(t("a"))
+        assertEquals("a", next.activeTrackId)
+    }
+
 }
