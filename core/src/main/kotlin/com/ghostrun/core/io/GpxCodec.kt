@@ -32,13 +32,18 @@ object GpxCodec {
             id = Track.defaultId(),
             name = name,
             points = points,
-            createdAt = handler.firstTimeMillis,
+            // 时间必须跟着「被选中的那个容器」走：以前用文件级 firstTime，
+            // 文件里先出现 <rte> 再出现 <trk> 时，导入的路线会拿到另一条路线的时间。
+            createdAt = if (usingRoute) handler.routeTimeMillis else handler.trackTimeMillis,
         )
     }
 
     private class SegmentBuffer {
         val points = ArrayList<TrackPoint>()
         var name: String? = null
+
+        /** 本容器里第一个有效点的时间；不与文件内其它容器共享。 */
+        var firstTimeMillis: Long? = null
     }
 
     private class GpxHandler : DefaultHandler() {
@@ -57,7 +62,11 @@ object GpxCodec {
             private set
         var metadataName: String? = null
             private set
-        var firstTimeMillis: Long? = null
+
+        /** 被选中的 <trk> / <rte> 容器各自的创建时间。 */
+        var trackTimeMillis: Long? = null
+            private set
+        var routeTimeMillis: Long? = null
             private set
 
         private var inPoint = false
@@ -132,6 +141,7 @@ object GpxCodec {
                     if (trackPoints.isEmpty() && buffer.points.isNotEmpty()) {
                         trackPoints = buffer.points
                         trackName = buffer.name
+                        trackTimeMillis = buffer.firstTimeMillis
                     }
                 }
 
@@ -140,6 +150,7 @@ object GpxCodec {
                     if (routePoints.isEmpty() && buffer.points.isNotEmpty()) {
                         routePoints = buffer.points
                         routeName = buffer.name
+                        routeTimeMillis = buffer.firstTimeMillis
                     }
                 }
             }
@@ -168,13 +179,12 @@ object GpxCodec {
         private fun finishPoint() {
             val point = TrackImportXml.createPoint(curLat, curLng, curAlt)
             if (point != null) {
-                if (pointIsRoute) {
-                    rteBuffers.lastOrNull()?.points?.add(point)
-                } else {
-                    trkBuffers.lastOrNull()?.points?.add(point)
+                val buffer = if (pointIsRoute) rteBuffers.lastOrNull() else trkBuffers.lastOrNull()
+                buffer?.points?.add(point)
+                // 只记本容器里第一个「有效点」的时间，作为这条路线的创建时间。
+                if (buffer != null && buffer.firstTimeMillis == null) {
+                    buffer.firstTimeMillis = TrackImportXml.parseTimeMillis(curTime)
                 }
-                // 只记第一个「有效点」的时间，作为整条路线的创建时间。
-                if (firstTimeMillis == null) firstTimeMillis = TrackImportXml.parseTimeMillis(curTime)
             }
             inPoint = false
             curLat = null

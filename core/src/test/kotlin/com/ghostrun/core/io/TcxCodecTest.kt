@@ -249,4 +249,32 @@ class TcxCodecTest {
         assertEquals(2, track.points.size)
         assertEquals(36.667662, track.points[0].lat, 0.0)
     }
+
+    @Test
+    fun `created time is not taken from another activity`() {
+        // 被选中的第一个 Activity 没有 <Time>，第二个有；创建时间不能借用第二个活动的时间。
+        val track = TcxCodec.parse(
+            tcx(
+                """
+                <Activities>
+                  <Activity Sport="Running"><Lap><Track>
+                    <Trackpoint><Position><LatitudeDegrees>36.0</LatitudeDegrees><LongitudeDegrees>117.0</LongitudeDegrees></Position></Trackpoint>
+                    <Trackpoint><Position><LatitudeDegrees>36.001</LatitudeDegrees><LongitudeDegrees>117.001</LongitudeDegrees></Position></Trackpoint>
+                  </Track></Lap></Activity>
+                  <Activity Sport="Running"><Lap><Track>
+                    <Trackpoint><Time>2023-11-14T22:13:20Z</Time><Position><LatitudeDegrees>35.0</LatitudeDegrees><LongitudeDegrees>116.0</LongitudeDegrees></Position></Trackpoint>
+                    <Trackpoint><Position><LatitudeDegrees>35.001</LatitudeDegrees><LongitudeDegrees>116.001</LongitudeDegrees></Position></Trackpoint>
+                  </Track></Lap></Activity>
+                </Activities>
+                """
+            )
+        )
+        assertEquals(2, track.points.size)
+        assertEquals(36.0, track.points[0].lat, 1e-9)
+        // 选中容器没有时间 → 回退到「当前时间」，不能是第二个活动里的 2023-11-14。
+        assertTrue(
+            track.createdAt >= 1_767_225_600_000L,
+            "创建时间不应取自其它活动：${track.createdAt}",
+        )
+    }
 }
