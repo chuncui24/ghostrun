@@ -163,6 +163,37 @@ class EditorBackupStoreTest {
     }
 
     @Test
+    fun `export aborts when a route file cannot be decoded`() {
+        writeTrack("ok")
+        File(File(dataDir, "tracks"), "broken.json").writeText("{not json", Charsets.UTF_8)
+        val target = File(root, "broken-export.json")
+
+        val error = assertFailsWith<IllegalStateException> { store.exportBackup(target) }
+
+        assertTrue(error.message.orEmpty().contains("读取失败"), "应提示是哪条路线读不出来")
+        assertFalse(target.exists(), "导出失败时不能留下缺数据的备份文件")
+    }
+
+    @Test
+    fun `restore does not apply settings when route library cannot be replaced`() {
+        saveSettings(LauncherSettings(apiPort = 9001))
+        // 用一个「同名文件」挡住数据目录创建，让路线库恢复必定失败。
+        val blockedData = File(root, "blocked-data").apply { writeText("not a directory") }
+        val failingStore = EditorBackupStore(blockedData, settingsFile = settingsFile)
+        val backup = GhostRunBackup(
+            settings = BackupSettings(ints = mapOf("apiPort" to 9222)),
+            library = TrackLibrary(tracks = listOf(track("x", "X"))),
+        )
+
+        assertFailsWith<Throwable> {
+            failingStore.restore(backup, restoreSettings = true, restoreTracks = true)
+        }
+
+        // 路线库没换成，设置也不能生效：不能留下「端口已改、路线还是旧的」的半恢复状态。
+        assertEquals(9001, LauncherSettingsStore.load(settingsFile).apiPort)
+    }
+
+    @Test
     fun `restore only settings leaves track files untouched`() {
         writeTrack("keep")
         val backup = GhostRunBackup(

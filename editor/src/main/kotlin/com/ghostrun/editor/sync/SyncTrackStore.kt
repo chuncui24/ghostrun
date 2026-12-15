@@ -11,9 +11,11 @@ import java.nio.file.StandardCopyOption
 /**
  * 手机同步用的路线库读写（PR-C2）。
  *
- * 数据面与编辑器共用同一个 `dataDir/tracks` 目录（一条路线一个 JSON 文件），
- * 所以这里不另建索引：每次按 id 扫一遍文件，路线库最多几千条、请求频率是人手点击级别，
- * 扫盘比维护一份可能与编辑器不同步的索引更不容易出错。
+ * 数据面与编辑器共用同一个 `dataDir/tracks` 目录（一条路线一个 JSON 文件）。
+ * 不维护跨请求的长生命周期索引（编辑器也会直接动这些文件，索引容易失效），
+ * 但按 id 读取时先按「文件名 = 净化后的 id」直接定位单条文件：
+ * 这正是 [allocateFile] 与编辑器落盘的命名规则。只有命中不了（同名冲突加了后缀、
+ * 或文件被外部改名）才退回全目录扫描，避免全量拉取时每条路线都重新解码整个库（O(N²)）。
  *
  * 写入带乐观锁：手机 push 时带上「我看到的远端指纹」[baseHash]，
  * 与磁盘当前内容不一致就返回 [WriteResult.Conflict]，由手机重新规划，避免静默覆盖
@@ -46,7 +48,7 @@ class SyncTrackStore(private val dataDir: File) {
     }
 
     fun read(id: String): Track? = synchronized(lock) {
-        readAll().firstOrNull { it.track.id == id }?.track
+        findEntry(id)?.track
     }
 
     fun write(id: String, track: Track, baseHash: String?): WriteResult = synchronized(lock) {
@@ -58,8 +60,7 @@ class SyncTrackStore(private val dataDir: File) {
             return SyncTrackStore.WriteResult.Invalid("路线名过长（上限 $MAX_NAME_LENGTH 字符）")
         }
 
-        val entries = readAll()
-        val existing = entries.firstOrNull { it.track.id == id }
+        val existing = findEntry(id)
         val currentHash = existing?.let { TrackFingerprint.of(it.track) }
         if (currentHash != null) {
             if (baseHash.isNullOrBlank()) {
@@ -77,7 +78,12 @@ class SyncTrackStore(private val dataDir: File) {
             return SyncTrackStore.WriteResult.Conflict(currentHash = "")
         }
 
-        val target = existing?.file ?: allocateFile(id, entries.map { it.file.name }.toSet())
+        // 只列举文件名即可，不需要为「分配新文件名」解码整个库。
+        val usedNames = tracksDir.listFiles()
+            ?.map { it.name }
+            ?.toSet()
+            .orEmpty()
+        val target = existing?.file ?: allocateFile(id, usedNames)
         val hash = TrackFingerprint.of(track)
         return try {
             writeAtomically(track, target)
@@ -85,6 +91,16 @@ class SyncTrackStore(private val dataDir: File) {
         } catch (t: Throwable) {
             SyncTrackStore.WriteResult.Invalid("写盘失败：${t.message ?: t.javaClass.simpleName}")
         }
+    }
+
+    /** 按 id 找一条路线：先按文件命名规则直接定位，失败再退回全目录扫描。 */
+    private fun findEntry(id: String): Entry? {
+        val direct = File(tracksDir, "${sanitizeFileName(id)}.json")
+        if (direct.isFile) {
+            val track = runCatching { TrackJsonCodec.decodeFile(direct) }.getOrNull()
+            if (track?.id == id) return Entry(direct, track)
+        }
+        return readAll().firstOrNull { it.track.id == id }
     }
 
     private fun readAll(): List<Entry> {
@@ -102,7 +118,7 @@ class SyncTrackStore(private val dataDir: File) {
 
     /** 文件名规则与 [com.ghostrun.editor.backup.EditorBackupStore] 的落盘逻辑保持一致。 */
     private fun allocateFile(id: String, usedNames: Set<String>): File {
-        val base = id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64).ifBlank { "track" }
+        val base = sanitizeFileName(id)
         var name = base
         var suffix = 2
         while ("$name.json" in usedNames) {
@@ -112,6 +128,9 @@ class SyncTrackStore(private val dataDir: File) {
         tracksDir.mkdirs()
         return File(tracksDir, "$name.json")
     }
+
+    private fun sanitizeFileName(id: String): String =
+        id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64).ifBlank { "track" }
 
     /** 先写临时文件再替换：中途崩掉也不会留下半截 JSON 让编辑器读不出来。 */
     private fun writeAtomically(track: Track, target: File) {
