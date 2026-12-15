@@ -52,7 +52,7 @@ class LibraryWriteCoordinatorTest {
         val disk = TrackLibrary(listOf(track("A"), track("B")), "A")
         val staleSnapshot = TrackLibrary(listOf(track("A", points = 5)), "A")
 
-        val merged = LibraryWriteCoordinator.merge(disk, staleSnapshot)
+        val merged = LibraryWriteCoordinator.merge(disk, staleSnapshot, changedIds = setOf("A"))
 
         // B 必须保留 —— 这是「同步拉入的新路线消失」的核心回归点。
         assertTrue(merged.tracks.any { it.id == "B" }, "同步拉入的 B 不应被过期快照抹掉")
@@ -61,12 +61,53 @@ class LibraryWriteCoordinatorTest {
     }
 
     @Test
+    fun `merge only writes back routes the user actually changed`() {
+        // 手机只改了 A；快照里的 B 是同步发生前的旧副本。
+        // 磁盘上的 B' 是电脑端刚改完、同步拉进来的新版本，不能被旧 B 覆盖。
+        val disk = TrackLibrary(listOf(track("A"), track("B", points = 7)), "A")
+        val snapshot = TrackLibrary(listOf(track("A", points = 5), track("B", points = 2)), "A")
+
+        val merged = LibraryWriteCoordinator.merge(disk, snapshot, changedIds = setOf("A"))
+
+        assertEquals(5, merged.tracks.first { it.id == "A" }.points.size)
+        assertEquals(7, merged.tracks.first { it.id == "B" }.points.size)
+    }
+
+    @Test
+    fun `merge applies deletion recorded during sync window`() {
+        // 用户在同步窗口里删掉了 B：合并时不能因为磁盘里还有 B 就让它复活。
+        val disk = TrackLibrary(listOf(track("A"), track("B")), "A")
+        val snapshot = TrackLibrary(listOf(track("A")), "A")
+
+        val merged = LibraryWriteCoordinator.merge(
+            disk,
+            snapshot,
+            changedIds = emptySet(),
+            deletedIds = setOf("B"),
+        )
+
+        assertEquals(listOf("A"), merged.tracks.map { it.id })
+    }
+
+    @Test
+    fun `merge adds route created during sync window`() {
+        // 用户在同步窗口里新建了 C：磁盘没有，快照有且标记为改动，应写回。
+        val disk = TrackLibrary(listOf(track("A"), track("B")), "A")
+        val snapshot = TrackLibrary(listOf(track("A"), track("B"), track("C")), "C")
+
+        val merged = LibraryWriteCoordinator.merge(disk, snapshot, changedIds = setOf("C"))
+
+        assertEquals(setOf("A", "B", "C"), merged.tracks.map { it.id }.toSet())
+        assertEquals("C", merged.activeTrackId)
+    }
+
+    @Test
     fun `merge does not resurrect route deleted from disk snapshot`() {
         // 磁盘已被同步/恢复更新为只有 A；旧快照仍记得已删除的 C。
         // merge 以后者为覆盖源，不会把磁盘上不存在的 C 重新加进来。
         val disk = TrackLibrary(listOf(track("A")), "A")
         val snapshot = TrackLibrary(listOf(track("A", points = 3)), "A")
-        val merged = LibraryWriteCoordinator.merge(disk, snapshot)
+        val merged = LibraryWriteCoordinator.merge(disk, snapshot, changedIds = setOf("A"))
         assertEquals(listOf("A"), merged.tracks.map { it.id })
     }
 
@@ -74,7 +115,7 @@ class LibraryWriteCoordinatorTest {
     fun `merge falls back active id to disk when snapshot active missing`() {
         val disk = TrackLibrary(listOf(track("A"), track("B")), "B")
         val snapshot = TrackLibrary(listOf(track("A")), "GONE")
-        val merged = LibraryWriteCoordinator.merge(disk, snapshot)
+        val merged = LibraryWriteCoordinator.merge(disk, snapshot, changedIds = setOf("A"))
         // 快照的 active 不存在，回退到磁盘的选中项
         assertEquals("B", merged.activeTrackId)
     }

@@ -326,10 +326,10 @@ class RouteRecordingService : Service() {
             return
         }
         try {
-            if (!isGpsEnabled()) {
-                Log.w(TAG, "GPS_PROVIDER disabled")
-                return
-            }
+            // 即使 GPS 总开关当前是关的也要注册监听器：requestLocationUpdates 对
+            // 「已关闭的 provider」不会失败，但只有注册过才能在用户重新打开定位时
+            // 收到 onProviderEnabled 回调。以前在这里提前 return，用户从快捷设置里
+            // 打开 GPS 后页面一直停在「系统 GPS 未开启」、开始按钮永远不可点。
             locationManager.requestLocationUpdates(
                 LocationManager.GPS_PROVIDER,
                 1000L,
@@ -393,6 +393,11 @@ class RouteRecordingService : Service() {
                     )
                 }
             }
+        } else if (_state.value.phase != RecordingPhase.RECORDING) {
+            // 准备 / 暂停阶段点数不变，但当前位置、精度、GPS 就绪状态需要跟着刷新，
+            // 否则第一次低精度点被拒后，界面会一直停在「搜星定位中」，暂停时蓝点也不动。
+            // 录制阶段由 elapsedTicker 每秒兜底，不需要在这里重复发布。
+            publishState()
         }
     }
 

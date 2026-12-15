@@ -4,6 +4,7 @@ import com.ghostrun.core.io.BackupCodec
 import com.ghostrun.core.io.BackupSettings
 import com.ghostrun.core.io.GhostRunBackup
 import com.ghostrun.core.io.TrackJsonCodec
+import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackLibrary
 import com.ghostrun.editor.launcher.LauncherSettings
 import com.ghostrun.editor.launcher.LauncherSettingsStore
@@ -59,7 +60,7 @@ class EditorBackupStore(
                     "language" to settings.language,
                 ),
             ),
-            library = readLibrary(),
+            library = readLibraryStrict(),
         )
     }
 
@@ -105,8 +106,26 @@ class EditorBackupStore(
         BackupCodec.validateForRestore(backup, null)?.let {
             throw IllegalArgumentException(it)
         }
-        if (restoreSettings) applySettings(backup.settings)
-        if (restoreTracks) replaceLibrary(backup.library)
+        if (!restoreSettings && !restoreTracks) return
+
+        // 路线库先写进暂存目录（不改动现有库），设置也先记住旧值；
+        // 任何一步失败都整体回滚，避免出现「设置已生效、路线库还是旧的」这种半恢复状态。
+        val staging = if (restoreTracks) prepareLibrary(backup.library) else null
+        val previousSettings = if (restoreSettings) {
+            runCatching { LauncherSettingsStore.load(settingsFile) }.getOrNull()
+        } else {
+            null
+        }
+        try {
+            if (restoreSettings) applySettings(backup.settings)
+            if (staging != null) commitLibrary(staging)
+        } catch (t: Throwable) {
+            if (previousSettings != null) {
+                runCatching { LauncherSettingsStore.save(settingsFile, previousSettings) }
+            }
+            if (staging != null) runCatching { staging.deleteRecursively() }
+            throw t
+        }
     }
 
     /** 只恢复默认设置：路线库与高德凭证都不动。 */
@@ -147,6 +166,31 @@ class EditorBackupStore(
         return TrackLibrary(tracks = tracks).normalized()
     }
 
+    /**
+     * 备份导出专用的严格读取：任何一条路线读不出来就中止。
+     *
+     * [readLibrary] 为编辑器的「坏文件不影响列表」而静默跳过坏路线；备份不能这样——
+     * 否则用户拿到一份提示成功、实际少了几条路线的备份，恢复时才发现数据缺口。
+     */
+    private fun readLibraryStrict(): TrackLibrary {
+        val files = tracksDir.listFiles { f -> f.isFile && f.extension.equals("json", ignoreCase = true) }
+            ?: emptyArray<File>()
+        val tracks = ArrayList<Track>(files.size)
+        val failed = ArrayList<String>()
+        for (file in files.sortedBy { it.name }) {
+            val track = runCatching { TrackJsonCodec.decodeFile(file) }.getOrNull()
+            if (track == null) failed += file.name else tracks += track
+        }
+        if (failed.isNotEmpty()) {
+            throw IllegalStateException(
+                "有 ${failed.size} 条路线读取失败，已中止导出（避免备份缺数据）：" +
+                    failed.take(3).joinToString("、") +
+                    if (failed.size > 3) " 等" else "",
+            )
+        }
+        return TrackLibrary(tracks = tracks).normalized()
+    }
+
     // ---------------- 内部 ----------------
 
     private fun applySettings(settings: BackupSettings) {
@@ -165,22 +209,20 @@ class EditorBackupStore(
     }
 
     /**
-     * 路线库整体替换：先在暂存目录写完全部新文件，成功后再整体换上去。
+     * 把新库写进暂存目录，**不动现有路线库**。
      *
      * 以前是「先删旧 json，再逐个写新 json」：中途磁盘满 / 某条路线编码抛异常 / 进程被杀，
      * 旧库已经没了、新库只写了一半 —— 用户原有路线全部丢失且无法回滚。
-     * 现在失败时旧库原封不动。
+     * 现在任何写文件失败都只删暂存目录，旧库原封不动。
      */
-    private fun replaceLibrary(library: TrackLibrary) {
+    private fun prepareLibrary(library: TrackLibrary): File {
         val tracks = library.tracks
         if (tracks.size > MAX_TRACKS) {
             throw IllegalArgumentException("备份里的路线过多（${tracks.size} 条，上限 $MAX_TRACKS）")
         }
         val parent = tracksDir.parentFile ?: throw IllegalStateException("数据目录不可用：$dataDir")
         parent.mkdirs()
-        val stamp = System.currentTimeMillis()
-        val staging = File(parent, "tracks.restore-$stamp")
-        val previous = File(parent, "tracks.old-$stamp")
+        val staging = File(parent, "tracks.restore-${System.currentTimeMillis()}")
         staging.mkdirs()
 
         try {
@@ -196,21 +238,27 @@ class EditorBackupStore(
                 used += name
                 TrackJsonCodec.encodeToFile(track, File(staging, "$name.json"))
             }
-
-            // 旧目录挪走 → 新目录上位 → 成功后才删旧目录；任何一步失败都回滚
-            val hadOld = tracksDir.exists()
-            if (hadOld && !tracksDir.renameTo(previous)) {
-                throw IllegalStateException("无法移开现有路线库：${tracksDir.absolutePath}")
-            }
-            if (!staging.renameTo(tracksDir)) {
-                if (hadOld) runCatching { previous.renameTo(tracksDir) }
-                throw IllegalStateException("无法替换路线库：${tracksDir.absolutePath}")
-            }
-            runCatching { previous.deleteRecursively() }
         } catch (t: Throwable) {
             runCatching { staging.deleteRecursively() }
             throw t
         }
+        return staging
+    }
+
+    /** 把已写好的暂存目录换上去；旧目录先挪走，失败时挪回来。 */
+    private fun commitLibrary(staging: File) {
+        val parent = staging.parentFile ?: throw IllegalStateException("数据目录不可用：$dataDir")
+        val previous = File(parent, "tracks.old-${System.currentTimeMillis()}")
+        // 旧目录挪走 → 新目录上位 → 成功后才删旧目录；任何一步失败都回滚
+        val hadOld = tracksDir.exists()
+        if (hadOld && !tracksDir.renameTo(previous)) {
+            throw IllegalStateException("无法移开现有路线库：${tracksDir.absolutePath}")
+        }
+        if (!staging.renameTo(tracksDir)) {
+            if (hadOld) runCatching { previous.renameTo(tracksDir) }
+            throw IllegalStateException("无法替换路线库：${tracksDir.absolutePath}")
+        }
+        runCatching { previous.deleteRecursively() }
     }
 
     /** 与 EditorApiHandler 的规则一致：只留字母数字与 . _ -，最多 64 字符。 */

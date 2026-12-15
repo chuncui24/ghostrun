@@ -180,6 +180,30 @@ class GpxCodecTest {
     }
 
     @Test
+    fun `created time comes from the selected trk not an earlier rte`() {
+        // 文件里先出现 <rte>（2026-12-01）再出现 <trk>（2026-12-10）：
+        // 导入的是 <trk>，创建时间也必须是 <trk> 自己的，不能取文件里第一个时间。
+        val track = GpxCodec.parse(
+            gpx(
+                """
+                <rte>
+                  <name>路线 A</name>
+                  <rtept lat="36.0" lon="117.0"><time>2026-12-01T00:00:00Z</time></rtept>
+                  <rtept lat="36.001" lon="117.001"/>
+                </rte>
+                <trk>
+                  <name>路线 B</name>
+                  <trkseg><trkpt lat="36.5" lon="117.5"><time>2026-12-10T00:00:00Z</time></trkpt>
+                    <trkpt lat="36.501" lon="117.501"/></trkseg>
+                </trk>
+                """
+            )
+        )
+        assertEquals("路线 B", track.name)
+        assertEquals(1_796_860_800_000L, track.createdAt)
+    }
+
+    @Test
     fun `coordinates are stored without any transform`() {
         val lat = 36.667662
         val lng = 117.027707

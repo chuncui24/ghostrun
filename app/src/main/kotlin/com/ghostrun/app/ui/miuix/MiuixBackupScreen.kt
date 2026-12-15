@@ -77,9 +77,16 @@ internal fun MiuixBackupSection(actions: SettingsActions) {
         if (uri == null) return@rememberLauncherForActivityResult
         // 整库编码 + 写盘可能是几十 MB，放在主线程会卡住界面；这里只切线程，UI 仍由主线程更新。
         scope.launch {
-            val backup = withContext(Dispatchers.IO) { store.createBackup(BuildConfig.VERSION_NAME) }
-            withContext(Dispatchers.IO) { store.exportBackup(uri, backup) }
-                .onSuccess {
+            // createBackup 在路线库解析失败时会抛错：必须一起包住，否则导出界面直接崩。
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val backup = store.createBackup(BuildConfig.VERSION_NAME)
+                    store.exportBackup(uri, backup).getOrThrow()
+                    backup
+                }
+            }
+            result
+                .onSuccess { backup ->
                     toast(
                         "备份已导出：${backup.library.tracks.size} 条路线 · ${backup.settings.size} 项设置",
                     )

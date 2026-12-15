@@ -26,6 +26,7 @@ object TcxCodec {
 
         // 没有 <Lap>/<Course> 容器时，点是直接挂在根下的（looseBuffer）。
         // 以前只读 handler.points，这种 TCX 会解析成空路线。
+        val usingLoose = handler.points.isEmpty()
         val points = handler.points.ifEmpty { handler.loosePoints }
         val name = handler.name ?: fallbackName
 
@@ -33,13 +34,18 @@ object TcxCodec {
             id = Track.defaultId(),
             name = name,
             points = points,
-            createdAt = handler.firstTimeMillis,
+            // 时间跟着「被选中的容器」走：多个 Activity/Course 时不能拿文件里
+            // 另一条活动的时间当本路线的创建时间。
+            createdAt = if (usingLoose) handler.looseTimeMillis else handler.timeMillis,
         )
     }
 
     private class SegmentBuffer {
         val points = ArrayList<TrackPoint>()
         var name: String? = null
+
+        /** 本容器里第一个有效点的时间；不与文件内其它容器共享。 */
+        var firstTimeMillis: Long? = null
     }
 
     private class TcxHandler : DefaultHandler() {
@@ -54,7 +60,11 @@ object TcxCodec {
         val loosePoints: List<TrackPoint> get() = looseBuffer.points
         var name: String? = null
             private set
-        var firstTimeMillis: Long? = null
+
+        /** 被选中的容器 / 游离点缓冲各自的创建时间。 */
+        var timeMillis: Long? = null
+            private set
+        var looseTimeMillis: Long? = null
             private set
 
         private var inPoint = false
@@ -129,6 +139,7 @@ object TcxCodec {
                     if (points.isEmpty() && buffer.points.isNotEmpty()) {
                         points = buffer.points
                         name = buffer.name
+                        timeMillis = buffer.firstTimeMillis
                     }
                 }
             }
@@ -161,7 +172,13 @@ object TcxCodec {
             if (point != null) {
                 val target = containers.lastOrNull() ?: looseBuffer
                 target.points.add(point)
-                if (firstTimeMillis == null) firstTimeMillis = TrackImportXml.parseTimeMillis(curTime)
+                // 只记本容器里第一个有效点的时间，作为这条路线的创建时间。
+                if (target.firstTimeMillis == null) {
+                    target.firstTimeMillis = TrackImportXml.parseTimeMillis(curTime)
+                }
+                if (target === looseBuffer) {
+                    looseTimeMillis = looseBuffer.firstTimeMillis
+                }
             }
             inPoint = false
             curLat = null
