@@ -34,9 +34,16 @@ class BackupStore(context: Context) {
 
     /** 生成一份当前快照。路线库直接从 `tracks_json` 读，避免与 ViewModel 的内存态脱节。 */
     fun createBackup(appVersion: String): GhostRunBackup {
-        val library = runCatching {
-            TrackJsonCodec.decodeLibrary(prefs.getString(SettingsStore.KEY_TRACKS_JSON, null).orEmpty())
-        }.getOrElse { TrackLibrary() }
+        val raw = prefs.getString(SettingsStore.KEY_TRACKS_JSON, null).orEmpty()
+        // 区分「合法的空库」和「解析失败」：以前解析失败会静默降级成空库，
+        // 导出的备份显示成功、实际一条路线都没有，恢复后用户以为数据被吞了。
+        val library = if (raw.isBlank()) {
+            TrackLibrary()
+        } else {
+            runCatching { TrackJsonCodec.decodeLibrary(raw) }.getOrElse { e ->
+                throw IOException("路线库解析失败，已中止导出：${e.message ?: e.javaClass.simpleName}")
+            }
+        }
 
         val builder = SettingsBuilder()
         for ((key, value) in prefs.all) {
