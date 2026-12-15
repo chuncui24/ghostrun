@@ -27,6 +27,10 @@ class SyncTrackStore(private val dataDir: File) {
 
     private val lock = Any()
 
+    /** id -> 文件/路线索引。批量新增时不再每条重扫全库解码（P2-03）。 */
+    private var index: MutableMap<String, Entry>? = null
+    private var indexSignature: String = ""
+
     sealed interface WriteResult {
         data class Ok(val hash: String) : WriteResult
         data class Conflict(val currentHash: String) : WriteResult
@@ -37,7 +41,8 @@ class SyncTrackStore(private val dataDir: File) {
 
     /** 列表只回元数据：手机据此判断该拉、该推还是冲突，不传点序列。 */
     fun list(): List<SyncTrackMeta> = synchronized(lock) {
-        readAll().map { (_, track) ->
+        ensureIndex().values.map { entry ->
+            val track = entry.track
             SyncTrackMeta(
                 id = track.id,
                 name = track.name,
@@ -78,55 +83,86 @@ class SyncTrackStore(private val dataDir: File) {
             return SyncTrackStore.WriteResult.Conflict(currentHash = "")
         }
 
-        // 只列举文件名即可，不需要为「分配新文件名」解码整个库。
-        val usedNames = tracksDir.listFiles()
-            ?.map { it.name }
-            ?.toSet()
-            .orEmpty()
-        val target = existing?.file ?: allocateFile(id, usedNames)
+        val target = try {
+            existing?.file ?: allocateFile(id)
+        } catch (t: Throwable) {
+            return SyncTrackStore.WriteResult.Invalid("分配路线文件失败：${t.message ?: t.javaClass.simpleName}")
+        }
+        val isNewFile = existing == null
         val hash = TrackFingerprint.of(track)
         return try {
             writeAtomically(track, target)
+            index?.set(id, Entry(target, track))
+            indexSignature = directorySignature()
             SyncTrackStore.WriteResult.Ok(hash)
         } catch (t: Throwable) {
+            if (isNewFile) runCatching { target.delete() }
             SyncTrackStore.WriteResult.Invalid("写盘失败：${t.message ?: t.javaClass.simpleName}")
         }
     }
 
-    /** 按 id 找一条路线：先按文件命名规则直接定位，失败再退回全目录扫描。 */
-    private fun findEntry(id: String): Entry? {
-        val direct = File(tracksDir, "${sanitizeFileName(id)}.json")
-        if (direct.isFile) {
-            val track = runCatching { TrackJsonCodec.decodeFile(direct) }.getOrNull()
-            if (track?.id == id) return Entry(direct, track)
-        }
-        return readAll().firstOrNull { it.track.id == id }
-    }
+    private fun directorySignature(): String =
+        tracksDir.listFiles()
+            ?.filter { it.isFile && it.extension.equals("json", ignoreCase = true) }
+            ?.sortedBy { it.name }
+            ?.joinToString("|") { "${it.name}:${it.length()}:${it.lastModified()}" }
+            .orEmpty()
 
-    private fun readAll(): List<Entry> {
+    /**
+     * 取当前索引；目录列表的特征（文件名/大小/mtime）变了就整索引重建。
+     * 编辑器会在本类之外直接改文件，不能永久相信旧缓存。
+     */
+    private fun ensureIndex(): MutableMap<String, Entry> {
+        val signature = directorySignature()
+        val cached = index
+        if (cached != null && signature == indexSignature) return cached
+        val fresh = LinkedHashMap<String, Entry>()
         val files = tracksDir.listFiles { f -> f.isFile && f.extension.equals("json", ignoreCase = true) }
-            ?: return emptyList()
-        val out = ArrayList<Entry>(files.size)
-        val seen = HashSet<String>(files.size)
+            ?: emptyArray<File>()
         for (file in files.sortedBy { it.name }) {
             val track = runCatching { TrackJsonCodec.decodeFile(file) }.getOrNull() ?: continue
             // 同一 id 出现在多个文件里时只认排序最前的那份，与编辑器列表行为一致
-            if (seen.add(track.id)) out += Entry(file, track)
+            if (!fresh.containsKey(track.id)) fresh[track.id] = Entry(file, track)
         }
-        return out
+        index = fresh
+        indexSignature = signature
+        return fresh
     }
 
-    /** 文件名规则与 [com.ghostrun.editor.backup.EditorBackupStore] 的落盘逻辑保持一致。 */
-    private fun allocateFile(id: String, usedNames: Set<String>): File {
+    /** 按 id 找一条路线：走内存索引；不用为每条新路线重读整库。 */
+    private fun findEntry(id: String): Entry? = ensureIndex()[id]
+
+    /**
+     * 文件名规则与 [com.ghostrun.editor.backup.EditorBackupStore] 的落盘逻辑保持一致。
+     *
+     * Windows 文件名不分大小写：只用区分大小写的 Set 会把 runa.json 写到 RunA.json 上。
+     * 这里用 lowercase 比较，并落到 [Files.createFile] 的排他创建——真有并发抢同一名时
+     * 只有一方成功，失败方继续加后缀，绝不覆盖原文件（P1-12）。
+     */
+    private fun allocateFile(id: String): File {
+        tracksDir.mkdirs()
         val base = sanitizeFileName(id)
+        val usedLower = tracksDir.listFiles()
+            ?.filter { it.isFile }
+            ?.mapTo(HashSet()) { it.name.lowercase() }
+            ?: HashSet()
         var name = base
         var suffix = 2
-        while ("$name.json" in usedNames) {
+        while (true) {
+            val candidate = File(tracksDir, "$name.json")
+            if (candidate.name.lowercase() !in usedLower) {
+                try {
+                    Files.createFile(candidate.toPath())
+                    return candidate
+                } catch (_: java.nio.file.FileAlreadyExistsException) {
+                    // 并发创建的同名文件：继续试下一个后缀。
+                } catch (t: Throwable) {
+                    throw t
+                }
+            }
             name = "$base-$suffix"
             suffix++
         }
-        tracksDir.mkdirs()
-        return File(tracksDir, "$name.json")
     }
 
     private fun sanitizeFileName(id: String): String =

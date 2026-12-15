@@ -35,6 +35,7 @@ import com.ghostrun.core.io.TrackJsonCodec
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackLibrary
 import com.ghostrun.core.route.TrackPoint
+import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.TrackPresets
 import com.ghostrun.core.sim.PacingMode
 import com.ghostrun.core.sim.SimulationConfig
@@ -131,6 +132,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     /** 本次尚未落盘、已删除的路线 id；合并时必须一并删掉，避免被同步拉入的旧副本复活。 */
     private val deletedTrackIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    /**
+     * 当前内存路线库对应的加载世代：加载/重载时记录，保存快照必须用它而不是
+     * 保存动作发生时的 current()。否则同步已写盘、界面还没刷新时捕获到的
+     * 恰好是新世代，协调器会判成 WRITE_SNAPSHOT，把刚拉入的新路线整库覆盖掉。
+     */
+    @Volatile
+    private var librarySnapshotGeneration: LibraryWriteCoordinator.Generations =
+        LibraryWriteCoordinator.current()
+
+    /** 拖拽排序后尚未落盘的完整 id 顺序；null = 本次快照没有改过顺序。 */
+    @Volatile
+    private var pendingTrackOrder: List<String>? = null
+
     /** Service 的进度落在同一份 SharedPreferences 里，冷启动时先读它补齐状态。 */
     private val progressPrefs: android.content.SharedPreferences by lazy {
         application.getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
@@ -221,6 +235,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
      * 不做常驻后台服务：局域网同步是「人坐在电脑前」的场景，没必要为它常驻通知。
      */
     fun startSyncCommandListener() {
+        // 切后台会取消监听，刷新也可能被跳过；回到前台先核对磁盘世代，
+        // 内存快照落后就重新加载（P1-08）。
+        if (librarySnapshotGeneration != LibraryWriteCoordinator.current()) reloadFromPreferences()
         if (syncCommandJob?.isActive == true) return
         syncCommandJob = viewModelScope.launch {
             val app = getApplication<Application>()
@@ -240,6 +257,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
                         val outcome = withContext(Dispatchers.IO) {
                             TrackSyncEngine(settings, syncStore).run(cmd.mode)
                         }
+                        // 先刷新界面路线库，再回报结果：回报是网络请求，可能被切后台
+                        // 取消，不能把刷新放在它后面（P1-08）。
+                        if (outcome.pulled > 0 || outcome.pushed > 0) reloadFromPreferences()
                         withContext(Dispatchers.IO) {
                             SyncClient.reportCommand(
                                 host = syncStore.host,
@@ -250,7 +270,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
                                 outcome = outcome,
                             )
                         }
-                        if (outcome.pulled > 0 || outcome.pushed > 0) reloadFromPreferences()
                         // 401 说明配对已失效；慢一点重试，让设置页的提示先被看到
                         if (outcome.failures.any { it.contains("配对已失效") }) delay(30_000)
                     }
@@ -343,9 +362,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         val lib = TrackLibrary(state.tracks, state.activeTrackId).normalized()
         _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
         // 捕获世代 + 本次改过的路线：快照是在锁外构造的，期间同步/恢复可能已经改写磁盘库。
-        val captured = LibraryWriteCoordinator.current()
+        val captured = librarySnapshotGeneration
         val changed = dirtyTrackIds.toSet()
         val deleted = deletedTrackIds.toSet()
+        val order = pendingTrackOrder
         persistExecutor.execute {
             // 必须拿同步用的同一把锁：否则「同步读库 → 用户改路线 → 同步写回旧快照」
             // 会静默丢掉用户刚做的编辑（两条链路各自持锁等于没锁）。
@@ -361,7 +381,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
                             TrackJsonCodec.decodeLibrary(settings.tracksJson.orEmpty())
                         }.getOrElse { TrackLibrary() }.normalized()
                         writeLibraryLocked(
-                            LibraryWriteCoordinator.merge(disk, lib, changed, deleted),
+                            LibraryWriteCoordinator.merge(
+                                disk, lib, changed, deleted, preferredOrder = order.orEmpty(),
+                            ),
                         )
                     }
                     LibraryWriteCoordinator.Decision.WRITE_SNAPSHOT -> {
@@ -371,6 +393,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
                 // 本次快照已落盘（或被丢弃）：清掉对应标记；期间新产生的改动不在 captured 里，保留。
                 dirtyTrackIds.removeAll(changed)
                 deletedTrackIds.removeAll(deleted)
+                if (order != null && pendingTrackOrder == order) pendingTrackOrder = null
             }
         }
     }
@@ -388,6 +411,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
 
     /** 首次启动加载路线库；旧版单条 track_json 自动迁移。 */
     private fun loadTrackLibrary() {
+        librarySnapshotGeneration = LibraryWriteCoordinator.current()
         val libJson = settings.tracksJson
         var lib: TrackLibrary? = null
         if (!libJson.isNullOrBlank()) {
@@ -441,14 +465,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
                 notificationStyle = s.notificationStyle,
             )
         }
-        val lib = runCatching {
-            TrackJsonCodec.decodeLibrary(s.tracksJson.orEmpty())
-        }.getOrElse { TrackLibrary() }.normalized()
+        val (lib, snapshotGeneration) = synchronized(com.ghostrun.app.data.SYNC_LOCK) {
+            val loaded = runCatching {
+                TrackJsonCodec.decodeLibrary(s.tracksJson.orEmpty())
+            }.getOrElse { TrackLibrary() }.normalized()
+            loaded to LibraryWriteCoordinator.current()
+        }
         // 编辑会话期间发生同步刷新：把本会话改过（含新建）的路线盖回去，
         // 否则 reload 会整体替换路线库，正在编辑但尚未保存的草稿直接消失。
-        val editingIds = if (routeEditSnapshot != null) routeEditDirtyIds.toSet() else emptySet()
+        val editing = routeEditSnapshot != null
+        val editingIds = if (editing) routeEditDirtyIds.toSet() else emptySet()
         _uiState.update { current ->
-            if (editingIds.isEmpty()) {
+            if (!editing) {
                 current.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId)
             } else {
                 var merged = lib
@@ -457,18 +485,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
                 }
                 // 会话里刚删掉的路线不能因为这次刷新又冒出来（磁盘上可能还没删）。
                 for (id in routeEditDeletedIds.keys) merged = merged.remove(id)
-                val active = current.activeTrackId
+                // 编辑会话从进入页面起绑定目标 id：即使还没动过路线（editingIds 为空），
+                // reload 也不能把 active 换成同步刚拉入的路线 B（P1-10）。
+                val active = routeEditTargetId
+                    ?.takeIf { id -> merged.tracks.any { it.id == id } }
+                    ?: current.activeTrackId
                     ?.takeIf { id -> merged.tracks.any { it.id == id } }
                     ?: merged.activeTrackId
                 current.copy(tracks = merged.tracks, activeTrackId = active)
             }
         }
+        librarySnapshotGeneration = snapshotGeneration
     }
 
     /** 对当前选中路线做变换并落盘；无选中则不操作。 */
     private fun updateActiveTrack(transform: (Track) -> Track) {
         val state = _uiState.value
-        val id = state.activeTrackId ?: return
+        val id = (if (routeEditSnapshot != null) routeEditTargetId else state.activeTrackId) ?: return
         if (state.tracks.none { it.id == id }) return
         _uiState.update { current ->
             current.copy(tracks = current.tracks.map { if (it.id == id) transform(it) else it })
@@ -483,6 +516,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     /** 进入编辑页时的路线库快照；null = 当前不在编辑会话里。 */
     private var routeEditSnapshot: List<Track>? = null
     private var routeEditSnapshotActiveId: String? = null
+    private var routeEditTargetId: String? = null
     private var routeEditDirty = false
 
     /** 本次编辑会话真正动过的路线 id：取消时只回滚这些，不再整库回退。 */
@@ -495,68 +529,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         val state = _uiState.value
         routeEditSnapshot = state.tracks
         routeEditSnapshotActiveId = state.activeTrackId
+        routeEditTargetId = state.activeTrackId
         routeEditDirty = false
         routeEditDirtyIds.clear()
         routeEditDeletedIds.clear()
     }
 
     override fun endRouteEdit(commit: Boolean) {
-        val snapshot = routeEditSnapshot
-        val snapshotActiveId = routeEditSnapshotActiveId
         val dirty = routeEditDirty
         val editedIds = routeEditDirtyIds.toSet()
-        val deletedInSession = routeEditDeletedIds.toMap()
+        val deletedInSession = routeEditDeletedIds.keys.toSet()
         routeEditSnapshot = null
         routeEditSnapshotActiveId = null
+        routeEditTargetId = null
         routeEditDirty = false
         routeEditDirtyIds.clear()
         routeEditDeletedIds.clear()
         if (!commit) {
-            // 只把本次会话动过的路线退回进入编辑页之前的版本，并把会话里删掉的路线放回来；
-            // 会话里新建的草稿丢弃。不能整库回退：编辑期间同步/恢复可能刚往库里加过新路线。
-            if (snapshot != null && (editedIds.isNotEmpty() || deletedInSession.isNotEmpty())) {
-                val original = snapshot.associateBy { it.id }
-                val removed = mutableSetOf<String>()
-                _uiState.update { current ->
-                    var restored = current.tracks.mapNotNull { track ->
-                        if (track.id !in editedIds) {
-                            track
-                        } else {
-                            original[track.id] ?: run {
-                                removed += track.id
-                                null
-                            }
-                        }
-                    }
-                    // 会话内删除的路线按快照下标升序插回；本会话新建又删掉的草稿不在快照里，直接忽略。
-                    val presentIds = restored.mapTo(HashSet()) { it.id }
-                    for ((id, index) in deletedInSession.entries.sortedBy { it.value }) {
-                        val track = original[id] ?: continue
-                        if (!presentIds.add(id)) continue
-                        val at = index.coerceIn(0, restored.size)
-                        restored = restored.toMutableList().also { it.add(at, track) }
-                    }
-                    current.copy(tracks = restored, activeTrackId = snapshotActiveId)
-                }
-                for (id in editedIds) {
-                    if (id in original) {
-                        markTrackDirty(id)
-                    } else {
-                        removed += id
-                    }
-                }
-                // 取消后删掉的路线回到库里：撤销「待删除」并写回，避免合并落盘时又被删一次。
-                for (id in deletedInSession.keys) {
-                    if (id !in original) continue
-                    deletedTrackIds.remove(id)
-                    markTrackDirty(id)
-                }
-                for (id in removed) {
-                    dirtyTrackIds.remove(id)
-                    deletedTrackIds.add(id)
-                }
+            // 取消 = 丢弃未提交草稿，不是把进入编辑页时的旧快照写回磁盘。
+            // 编辑期间同步可能已把同一路线更新为新的已提交版本 A3；写回 A1 会覆盖它。
+            // 只清本会话留下的脏标记，再重新读取磁盘上的当前已提交版本（P1-09）。
+            for (id in editedIds + deletedInSession) {
+                dirtyTrackIds.remove(id)
+                deletedTrackIds.remove(id)
             }
-            saveLibraryState()
+            reloadFromPreferences()
             return
         }
         if (dirty) saveLibraryState()
@@ -603,7 +600,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
             state.copy(tracks = TrackLibrary(state.tracks, state.activeTrackId).rename(id, name).tracks)
         }
         markTrackDirty(id)
-        saveLibraryState()
+        if (routeEditSnapshot != null) {
+            routeEditDirtyIds.add(id)
+            routeEditDirty = true
+        } else {
+            saveLibraryState()
+        }
     }
 
     override fun onDeleteTrack(id: String) {
@@ -630,6 +632,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         val lib = TrackLibrary(state.tracks, state.activeTrackId).move(fromIndex, toIndex)
         if (lib.tracks == state.tracks) return
         _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
+        pendingTrackOrder = lib.tracks.map { it.id }
         saveLibraryState()
     }
 
@@ -669,7 +672,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
 
     override fun onTrackReplaceIfUnchanged(expected: Track, replacement: Track): Boolean {
         val state = _uiState.value
-        val current = state.tracks.firstOrNull { it.id == state.activeTrackId }
+        val targetId = if (routeEditSnapshot != null) routeEditTargetId else state.activeTrackId
+        val current = state.tracks.firstOrNull { it.id == targetId }
         if (current == null || current != expected || replacement.id != expected.id) return false
         _uiState.update { currentState ->
             currentState.copy(
@@ -698,13 +702,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     }
 
     override fun onSaveRecordedTrack(recorded: Track) {
+        // 实际入库前再验一次：过期的保存弹窗可能只带来空轨迹。
+        if (!recorded.isUsable()) return
         // 追加到路线库并选中，不再覆盖旧路线
         val state = _uiState.value
         val lib = TrackLibrary(state.tracks, state.activeTrackId).add(recorded, select = true).normalized()
         _uiState.update { it.copy(tracks = lib.tracks, activeTrackId = lib.activeTrackId) }
         markTrackDirty(recorded.id)
         saveLibraryState()
-        stopRouteRecording()
+        discardRouteRecording()
     }
 
     /**
@@ -790,7 +796,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
             // 谁后注册谁失败并 stopSelf()，而 UI 会先显示「运行中」。
             // 以前的写法在等待协程之外继续 startForegroundService，等于没等。
             viewModelScope.launch {
-                stopRouteRecording()
+                discardRouteRecording()
                 if (!awaitRecordingStopped()) {
                     Toast.makeText(context, "录制服务仍在退出，请稍后重试", Toast.LENGTH_LONG).show()
                     return@launch
@@ -957,14 +963,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
     }
 
     override fun onStopRecording() {
-        stopRouteRecording()
+        discardRouteRecording()
     }
 
-    private fun stopRouteRecording() {
-        if (RouteRecordingService.isServiceActive.value) {
+    /** 明确丢弃：退出录制页 / 放弃草稿时用，会清空录制器。 */
+    private fun discardRouteRecording() {
+        if (RouteRecordingService.isServiceActive.value ||
+            RouteRecordingService.state.value.phase == RecordingPhase.STOPPED
+        ) {
             val context = getApplication<Application>()
             context.startService(Intent(context, RouteRecordingService::class.java).apply {
-                action = RouteRecordingService.ACTION_STOP
+                action = RouteRecordingService.ACTION_DISCARD
             })
         }
     }

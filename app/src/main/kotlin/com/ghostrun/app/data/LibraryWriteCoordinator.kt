@@ -75,17 +75,28 @@ internal object LibraryWriteCoordinator {
      *
      * 磁盘上存在、快照里没有、也不在 [deletedIds] 里的路线（同步刚拉入的）得以保留。
      * 选中项以用户快照为准（快照里的 active id 在合并结果中存在时）。
+     *
+     * [preferredOrder] 是拖拽后的路线 id 顺序（仅当用户本轮改过顺序时传）。先按它
+     * 重排仍在的路线，磁盘新拉入的路线按原顺序追加在后面：否则合并会把拖拽结果
+     * 悄悄退回磁盘旧顺序。
      */
     fun merge(
         disk: TrackLibrary,
         snapshot: TrackLibrary,
         changedIds: Set<String>,
         deletedIds: Set<String> = emptySet(),
+        preferredOrder: List<String> = emptyList(),
     ): TrackLibrary {
         var merged = disk
         for (id in deletedIds) merged = merged.remove(id)
         for (track in snapshot.tracks) {
             if (track.id in changedIds) merged = merged.replace(track)
+        }
+        if (preferredOrder.isNotEmpty()) {
+            val byId = merged.tracks.associateBy { it.id }
+            val ordered = preferredOrder.distinct().mapNotNull { byId[it] }
+            val orderedIds = ordered.mapTo(HashSet()) { it.id }
+            merged = merged.copy(tracks = ordered + merged.tracks.filterNot { it.id in orderedIds })
         }
         val active = snapshot.activeTrackId
             ?.takeIf { id -> merged.tracks.any { it.id == id } }

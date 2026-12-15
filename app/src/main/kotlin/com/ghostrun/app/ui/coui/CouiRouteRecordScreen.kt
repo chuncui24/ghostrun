@@ -68,6 +68,7 @@ internal fun CouiRouteRecordScreen(
     var initialCameraTarget by remember { mutableStateOf<GeoPoint?>(null) }
     var initialCentered by remember { mutableStateOf(false) }
     val saveSheetVisible = remember { mutableStateOf(false) }
+    var saveSnapshot by remember { mutableStateOf<TrackRecorderState?>(null) }
     val discardSheetVisible = remember { mutableStateOf(false) }
     var draftName by remember { mutableStateOf("") }
     var draftLoop by remember { mutableStateOf(false) }
@@ -101,16 +102,19 @@ internal fun CouiRouteRecordScreen(
     }
 
     fun openSaveSheet() {
+        saveSnapshot = recordingState
         draftName = defaultRecordedTrackName()
         draftLoop = recordingState.suggestLoop
         saveSheetVisible.value = true
     }
 
     fun saveWith(name: String, loop: Boolean, goToEditor: Boolean) {
+        val snapshot = saveSnapshot ?: return
+        if (snapshot.points.size < 2) return
         val track = Track(
             id = Track.defaultId(),
             name = name.trim().ifBlank { defaultRecordedTrackName() },
-            points = recordingState.points,
+            points = snapshot.points,
             loop = loop,
             createdAt = System.currentTimeMillis(),
         )
@@ -305,11 +309,31 @@ internal fun CouiRouteRecordScreen(
                             )
                         }
                     }
+
+                    RecordingPhase.STOPPED -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CouiSecondaryButton(
+                                text = "丢弃",
+                                onClick = onDiscardAndBack,
+                                modifier = Modifier.weight(1f),
+                            )
+                            CouiPrimaryButton(
+                                text = "保存",
+                                onClick = { openSaveSheet() },
+                                enabled = recordingState.points.size >= 2,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 
+    val saveState = saveSnapshot ?: recordingState
     CouiActionSheet(
         visible = saveSheetVisible,
         title = "保存录制路径",
@@ -338,7 +362,7 @@ internal fun CouiRouteRecordScreen(
                     color = CouiTheme.colorScheme.onSurface,
                 )
                 CouiText(
-                    text = if (recordingState.suggestLoop) {
+                    text = if (saveState.suggestLoop) {
                         "起终点接近，建议作为操场/环线闭环"
                     } else {
                         "关闭则按起终点往返或单向开环保存"

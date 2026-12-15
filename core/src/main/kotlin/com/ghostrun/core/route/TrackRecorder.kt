@@ -11,6 +11,8 @@ enum class RecordingPhase {
     IDLE,
     RECORDING,
     PAUSED,
+    /** 已停止采集但轨迹还在内存里等用户保存（通知栏停止，P1-15）。 */
+    STOPPED,
 }
 
 /**
@@ -136,7 +138,8 @@ class TrackRecorder(
             accumulatedElapsedMillis += (nowMs - segmentStartMillis).coerceAtLeast(0L)
         }
         currentSpeedMps = 0.0
-        phase = RecordingPhase.IDLE
+        // 有轨迹时进入 STOPPED 等用户保存；空录停掉就回 IDLE，别凭空弹保存弹窗。
+        phase = if (points.isNotEmpty()) RecordingPhase.STOPPED else RecordingPhase.IDLE
     }
 
     @Synchronized

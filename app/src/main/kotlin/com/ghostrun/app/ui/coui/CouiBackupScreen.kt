@@ -32,6 +32,7 @@ import com.ghostrun.app.BuildConfig
 import com.ghostrun.app.data.BackupStore
 import com.ghostrun.app.ui.settings.SettingsActions
 import com.ghostrun.core.io.GhostRunBackup
+import com.ghostrun.core.io.BackupCodec
 import com.ghostrun.core.io.toPreview
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Divider
@@ -268,8 +269,9 @@ private fun CouiRestorePreviewDialog(
     onConfirm: (restoreSettings: Boolean, restoreTracks: Boolean) -> Unit,
 ) {
     val preview = backup.toPreview()
+    val libraryProblem = BackupCodec.validateLibraryForRestore(backup)
     var restoreSettings by remember(backup) { mutableStateOf(recognizableSettingCount > 0) }
-    var restoreTracks by remember(backup) { mutableStateOf(backup.library.tracks.isNotEmpty()) }
+    var restoreTracks by remember(backup) { mutableStateOf(libraryProblem == null && backup.library.tracks.isNotEmpty()) }
 
     CouiContentDialog(
         visible = true,
@@ -297,16 +299,20 @@ private fun CouiRestorePreviewDialog(
                     color = CouiTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (preview.trackCount > 0) {
+            if (libraryProblem == null) {
                 CouiSwitchRow(
                     title = "恢复路线库",
                     checked = restoreTracks,
                     onCheckedChange = { restoreTracks = it },
-                    summary = "共 ${preview.trackCount} 条路线（整体替换当前路线库）",
+                    summary = if (preview.trackCount == 0) {
+                        "备份路线库为空——勾选后将清空本机全部路线"
+                    } else {
+                        "共 ${preview.trackCount} 条路线（整体替换当前路线库）"
+                    },
                 )
             } else {
                 CouiText(
-                    text = "备份里没有路线",
+                    text = libraryProblem,
                     kind = CouiTextKind.ItemSummary,
                     color = CouiTheme.colorScheme.onSurfaceVariant,
                 )

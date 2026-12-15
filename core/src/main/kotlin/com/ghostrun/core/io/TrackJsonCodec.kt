@@ -18,6 +18,13 @@ import java.io.File
  * 坐标字段刻意写成双份（bd09 + wgs84）：手机端注入必须用 WGS-84，
  * 地图展示用 BD-09。只存一份会在转换时引入误差。
  */
+data class TrackLibraryDecodeResult(
+    val library: TrackLibrary,
+    val totalEntries: Int,
+    val parsedEntries: Int,
+    val invalidEntries: Int,
+)
+
 object TrackJsonCodec {
 
     const val FORMAT_VERSION = 1
@@ -152,29 +159,50 @@ object TrackJsonCodec {
      * - 否则若像单条路线（含 `points`）：包成只含一条的库（兼容旧版 `track_json` 迁移）；
      * - 空白输入返回空库。
      */
-    fun decodeLibrary(json: String): TrackLibrary {
-        if (json.isBlank()) return TrackLibrary()
+    fun decodeLibrary(json: String): TrackLibrary = decodeLibraryChecked(json).library
+
+    /**
+     * 与 [decodeLibrary] 同一套宽松解析，但把原始条目数、成功数与失败数交回调用方。
+     *
+     * 备份必须用这个入口：普通路线列表可以跳过一条坏路线，但备份若静默少一条，
+     * 恢复时就会把本地整库换成残缺副本（P1-11）。调用方按 [invalidEntries] 决定拒绝。
+     */
+    fun decodeLibraryChecked(json: String): TrackLibraryDecodeResult {
+        if (json.isBlank()) return TrackLibraryDecodeResult(TrackLibrary(), 0, 0, 0)
         val root = JSONObject(json.stripBom())
 
         val tracksArr = root.optJSONArray("tracks")
         if (tracksArr != null) {
             val tracks = ArrayList<Track>(tracksArr.length())
+            var parsed = 0
+            var invalid = 0
             for (i in 0 until tracksArr.length()) {
-                val o = tracksArr.optJSONObject(i) ?: continue
+                val o = tracksArr.optJSONObject(i)
+                if (o == null) {
+                    invalid++
+                    continue
+                }
                 try {
                     tracks.add(decodeObject(o))
+                    parsed++
                 } catch (_: Throwable) {
-                    // 跳过损坏条目，保留其余路线
+                    // 普通列表仍跳过损坏条目；计数交给严格调用方判断。
+                    invalid++
                 }
             }
             // 缺失或 JSONObject.NULL 都视为未选中；Android 的 optString 会把 NULL 读成 "null"。
             val active = root.optStringOrNull("activeTrackId")?.takeIf { it.isNotBlank() }
-            return TrackLibrary(tracks, active).normalized()
+            return TrackLibraryDecodeResult(
+                TrackLibrary(tracks, active).normalized(),
+                totalEntries = tracksArr.length(),
+                parsedEntries = parsed,
+                invalidEntries = invalid,
+            )
         }
 
         // 兼容：整体就是一个单条路线对象
         val single = decodeObject(root)
-        return TrackLibrary(listOf(single), single.id)
+        return TrackLibraryDecodeResult(TrackLibrary(listOf(single), single.id), 1, 1, 0)
     }
 
     private fun decodePoints(arr: JSONArray): List<TrackPoint> {

@@ -36,12 +36,18 @@ data class TrackLibrary(
         )
     }
 
-    /** 按 id 替换；不存在则追加。 */
-    fun replace(track: Track): TrackLibrary =
+    /**
+     * 按 id 替换；不存在则追加。
+     *
+     * 默认不改变当前选中项：同步拉取和合并写回都走这里，不能因为后台追加了一条
+     * 新路线就把用户正在看的路线切走。空库（本来没有选中项）首次追加时才默认选中它。
+     */
+    fun replace(track: Track, select: Boolean = false): TrackLibrary =
         if (tracks.any { it.id == track.id }) {
             copy(tracks = tracks.map { if (it.id == track.id) track else it })
         } else {
-            add(track)
+            val added = add(track, select = select)
+            if (added.activeTrackId == null) added.select(track.id) else added
         }
 
     /** 删除一条路线；若删的是当前选中项，回退到剩余首条（没有则 null）。 */
