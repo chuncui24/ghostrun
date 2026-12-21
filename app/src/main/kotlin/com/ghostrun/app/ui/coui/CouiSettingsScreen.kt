@@ -683,6 +683,26 @@ private fun CouiPacingSection(state: SettingsState, actions: SettingsActions) {
                 },
             )
         }
+        Divider()
+        CouiSwitchRow(
+            title = "弯道与起停减速",
+            summary = "过弯按曲率自动减速并平滑起步/终点，关闭则全程严格按设定配速",
+            checked = config.speedProfileEnabled,
+            onCheckedChange = { enabled ->
+                actions.onConfigChange(config.copy(speedProfileEnabled = enabled))
+            },
+        )
+        if (config.speedProfileEnabled) {
+            Divider()
+            CouiSwitchRow(
+                title = "直道均速补偿",
+                summary = "在直道略微提速，使多弯道路线全圈平均速度与步频接近设定值",
+                checked = config.speedProfileCompensate,
+                onCheckedChange = { comp ->
+                    actions.onConfigChange(config.copy(speedProfileCompensate = comp))
+                },
+            )
+        }
     }
 }
 

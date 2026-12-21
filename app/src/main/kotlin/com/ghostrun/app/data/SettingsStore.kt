@@ -490,6 +490,8 @@ class SettingsStore(context: Context) {
             linkRatio = linkRatio.safeDouble(1.0).coerceIn(0.5, 3.0),
             linkIdleTimeoutSec = linkIdleTimeoutSec.safeDouble(3.0).coerceIn(1.0, 10.0),
             linkFallbackToConfig = linkFallbackToConfig,
+            speedProfileEnabled = prefs.getBoolean(KEY_SPEED_PROFILE_ENABLED, true),
+            speedProfileCompensate = prefs.getBoolean(KEY_SPEED_PROFILE_COMPENSATE, true),
         )
     }
 
@@ -517,6 +519,8 @@ class SettingsStore(context: Context) {
             .putFloat(KEY_LINK_RATIO, cfg.linkRatio.toFloat().coerceIn(0.5f, 3.0f))
             .putFloat(KEY_LINK_IDLE_TIMEOUT_SEC, cfg.linkIdleTimeoutSec.toFloat().coerceIn(1f, 10f))
             .putBoolean(KEY_LINK_FALLBACK, cfg.linkFallbackToConfig)
+            .putBoolean(KEY_SPEED_PROFILE_ENABLED, cfg.speedProfileEnabled)
+            .putBoolean(KEY_SPEED_PROFILE_COMPENSATE, cfg.speedProfileCompensate)
         // 与 maxSpeedMps setter 保持一致：开启限速时顺手记下最后一次有效上限
         if (cfg.maxSpeedMps > 0.0) {
             editor.putFloat(KEY_LAST_MAX_SPEED, cfg.maxSpeedMps.toFloat().coerceIn(1f, 12f))
@@ -653,6 +657,8 @@ class SettingsStore(context: Context) {
         const val KEY_LINK_RATIO = "link_ratio"
         const val KEY_LINK_IDLE_TIMEOUT_SEC = "link_idle_timeout_sec"
         const val KEY_LINK_FALLBACK = "link_fallback"
+        const val KEY_SPEED_PROFILE_ENABLED = "speed_profile_enabled"
+        const val KEY_SPEED_PROFILE_COMPENSATE = "speed_profile_compensate"
         const val KEY_LINK_STATUS = "link_status"
 
         const val DEFAULT_MAX_SPEED_MPS = 5.0f

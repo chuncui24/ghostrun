@@ -80,6 +80,10 @@ data class SimulationConfig(
     val linkIdleTimeoutSec: Double = 3.0,
     /** [PacingMode.LINKED] 下外部步频不可用时是否回退到 [pacingMode] 自身推导。 */
     val linkFallbackToConfig: Boolean = true,
+    /** 是否启用弯道减速与起停加减速拟真速度剖面。 */
+    val speedProfileEnabled: Boolean = true,
+    /** 开启速度拟真时，是否在直道略微补偿以使全圈均速接近设定目标。 */
+    val speedProfileCompensate: Boolean = true,
 ) {
     init {
         require(targetSpeedMps > 0.0) { "targetSpeedMps must be positive" }

@@ -26,6 +26,7 @@ class SpeedProfile private constructor(
     private val totalLength: Double,
     private val loop: Boolean,
     private val loopCount: Int,
+    private val maxFactor: Double,
 ) {
 
     /**
@@ -57,7 +58,7 @@ class SpeedProfile private constructor(
                 factor *= rampFactor(remaining / END_RAMP_METERS)
             }
         }
-        return factor.coerceIn(MIN_FACTOR, 1.0)
+        return factor.coerceIn(MIN_FACTOR, maxFactor)
     }
 
     private fun interpolate(d: Double): Double {
@@ -76,6 +77,9 @@ class SpeedProfile private constructor(
         /** 最低速度系数：再慢也不至于让配速看起来像走路。 */
         const val MIN_FACTOR = 0.45
 
+        /** 直道补偿上限：防止多弯小圈直道补偿过多导致速度失真。 */
+        const val MAX_COMPENSATED_FACTOR = 1.35
+
         /** 起步坡道长度（米）。 */
         const val START_RAMP_METERS = 12.0
 
@@ -92,11 +96,16 @@ class SpeedProfile private constructor(
          * 为一条路线建立速度剖面。
          *
          * @param loopCount 模拟圈数，只影响「最后一圈才减速到终点」的判断。
+         * @param compensateAverage 是否做直道均速补偿，使多弯道路线全圈均速接近设定值。
          */
-        fun forTrack(track: Track, loopCount: Int = 1): SpeedProfile {
+        fun forTrack(
+            track: Track,
+            loopCount: Int = 1,
+            compensateAverage: Boolean = false,
+        ): SpeedProfile {
             val pts = track.simulationPoints()
             if (pts.size < 2) {
-                return SpeedProfile(DoubleArray(0), DoubleArray(0), 0.0, track.loop, loopCount)
+                return SpeedProfile(DoubleArray(0), DoubleArray(0), 0.0, track.loop, loopCount, 1.0)
             }
             val n = pts.size
             val cumulative = DoubleArray(n)
@@ -139,7 +148,35 @@ class SpeedProfile private constructor(
             val factors = DoubleArray(n) { i ->
                 (1.0 / (1.0 + CURVATURE_GAIN * smoothed[i])).coerceIn(MIN_FACTOR, 1.0)
             }
-            return SpeedProfile(cumulative, factors, total, track.loop, loopCount)
+            val maxFactor = if (compensateAverage) MAX_COMPENSATED_FACTOR else 1.0
+            if (compensateAverage && total > 0.0) {
+                // 3) 直道均速补偿：按路程加权迭代两次，使全圈曲率均值的倒数贴近 1.0，
+                // 避免直道触顶封死时未补偿到位，同时保持弯道依然慢于直道。
+                repeat(2) {
+                    var weightedSum = 0.0
+                    var freeWeightedSum = 0.0
+                    var cappedLen = 0.0
+                    for (i in 1 until n) {
+                        val segLen = cumulative[i] - cumulative[i - 1]
+                        if (segLen <= 0.0) continue
+                        val mid = (factors[i - 1] + factors[i]) * 0.5
+                        weightedSum += mid * segLen
+                        if (factors[i - 1] >= maxFactor - 1e-6 && factors[i] >= maxFactor - 1e-6) {
+                            cappedLen += segLen
+                        } else {
+                            freeWeightedSum += mid * segLen
+                        }
+                    }
+                    if (weightedSum > 0.0 && weightedSum < total - 1e-6 && freeWeightedSum > 0.0) {
+                        val targetFreeSum = total - cappedLen * maxFactor
+                        val scale = (targetFreeSum / freeWeightedSum).coerceAtLeast(1.0)
+                        for (i in 0 until n) {
+                            factors[i] = (factors[i] * scale).coerceIn(MIN_FACTOR, maxFactor)
+                        }
+                    }
+                }
+            }
+            return SpeedProfile(cumulative, factors, total, track.loop, loopCount, maxFactor)
         }
 
         /** 航向差的绝对值，归一到 0..180 度。 */
