@@ -158,6 +158,6 @@ git tag -d v0.6.5                    # 删本地 tag
 
 本地默认版本号 = 当前提交可达的最新 `v*` tag（`gradle/version.gradle.kts`），App 与桌面端共用；没有 `.git` / tag 时回退到该文件的 `ghostrunFallbackVersion`。build.cmd 每次都会带新的 `-Pghostrun.buildStamp`，配置缓存随之失效并重新读取 tag。
 
-> Windows ARM64 必须用原生 ARM64 JDK 打包；用 x64 JDK 打出来的包在 ARM64 系统上仍会报 `Failed to launch JVM`。`editorOnly=true` 用于跳过 `:app`（ARM64 runner 通常没装 Android SDK）。
+> Windows ARM64 原生包须在 ARM64 环境下使用原生 ARM64 JDK 打包以获得最佳性能（Windows 11 26H1 起系统已支持 x64/amd64 编译与转译运行）。若本地打包或运行阶段在启动器弹窗报 `Failed to launch JVM`（issue #96），优先排查所在目录是否被设置了低完整性级别（Low Mandatory Level）或沙箱 DENY ACL 导致 Skiko 原生 DLL 加载失败，换到普通权限目录即可。`editorOnly=true` 用于跳过 `:app`（ARM64 runner 通常没装 Android SDK）。
 
 CI 与本地走同一套 Gradle 任务，区别只是 CI 用 `-P` 注入 tag 版本、用 `-Dorg.gradle.java.home` 覆盖 `gradle.properties` 里钉死的本机 JDK 路径。
