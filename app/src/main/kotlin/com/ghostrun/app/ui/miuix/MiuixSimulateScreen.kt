@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -128,8 +129,14 @@ internal fun MiuixSimulateScreen(
         null
     }
 
+    val context = LocalContext.current
+
     fun handleStartClick() {
-        val report = SimulationPrecheck.inspect(track, config)
+        val report = SimulationPrecheck.inspect(
+            track,
+            config,
+            envSpoofMode = com.ghostrun.app.data.SettingsStore(context).envSpoofMode,
+        )
         if (report.isClean) {
             onStart()
         } else {

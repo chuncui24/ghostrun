@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -101,6 +102,7 @@ internal fun CouiRouteEditorScreen(
     var processingNote by remember { mutableStateOf<String?>(null) }
     var selectedProcess by remember { mutableIntStateOf(-1) }
     val sampleSheetVisible = remember { mutableStateOf(false) }
+    val envSheetVisible = remember { mutableStateOf(false) }
     var customTrackDialogVisible by remember { mutableStateOf(false) }
     // 示例 / 自定义跑道的场地中心：null = 尚未手动放置，退回当前路线质心。
     var sampleCenter by remember { mutableStateOf<GeoPoint?>(null) }
@@ -160,7 +162,9 @@ internal fun CouiRouteEditorScreen(
                 processingNote = error ?: "贴路失败"
                 return@snap
             }
-            val replacement = track.copy(points = snapped.points.map { TrackPoint.of(it) })
+            val newPoints = snapped.points.map { TrackPoint.of(it) }
+            // #161：贴路重建点位时迁移环境锚点，避免整条路线锚点丢失。
+            val replacement = track.copy(points = com.ghostrun.core.env.EnvAnchorTransfer.transferAnchors(track.points, newPoints))
             if (!onTrackReplaceIfUnchanged(track, replacement)) {
                 processingNote = "路线已切换或已被修改，贴路结果已丢弃，请重新操作"
                 return@snap
@@ -284,10 +288,16 @@ internal fun CouiRouteEditorScreen(
                         append(String.format(Locale.US, "%.0f m", track.lengthMeters()))
                     }
                     if (track.loop) append(" · 闭环")
+                    if (track.envAnchorCount() > 0) append(" · 锚点").append(track.envAnchorCount())
                 },
                 subtitleColor = CouiTheme.colorScheme.onSurfaceVariant,
                 onBack = ::handleBackClick,
                 trailing = {
+                    CouiIconButton(
+                        icon = Icons.Filled.Wifi,
+                        contentDescription = "环境锚点",
+                        onClick = { envSheetVisible.value = true },
+                    )
                     CouiIconButton(
                         icon = CouiIcons.Outlined.Search,
                         contentDescription = "搜索地点",
@@ -405,6 +415,73 @@ internal fun CouiRouteEditorScreen(
                     enabled = !snapping &&
                         (previewTrack != null || selectedProcess == processingModes.lastIndex),
                     modifier = Modifier.width(84.dp),
+                )
+            }
+        }
+    }
+
+    CouiActionSheet(
+        visible = envSheetVisible,
+        title = "路线环境锚点",
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CouiText(
+                text = com.ghostrun.app.data.EnvAnchorOps.summary(track),
+                kind = CouiTextKind.ItemSummary,
+                color = CouiTheme.colorScheme.onSurface,
+            )
+            CouiText(
+                text = com.ghostrun.app.data.EnvAnchorOps.PRIVACY_HINT,
+                kind = CouiTextKind.ItemSummary,
+                color = CouiTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Divider()
+        Group {
+            Item(
+                onClick = {
+                    envSheetVisible.value = false
+                    val result = com.ghostrun.app.data.EnvAnchorOps.recaptureNearest(context, track)
+                    val updated = result.track
+                    if (updated != null) {
+                        rememberCurrent()
+                        selectedProcess = -1
+                        onTrackReplace(updated)
+                        processingNote = result.message + "，可撤销"
+                    } else {
+                        processingNote = result.message
+                    }
+                },
+                title = { CouiText(text = "重采当前环境", kind = CouiTextKind.ItemTitle) },
+                summary = {
+                    CouiText(
+                        text = "定位到最近的航点并覆盖该点的 Wi-Fi / 基站锚点",
+                        kind = CouiTextKind.ItemSummary,
+                        color = CouiTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+            if (track.envAnchorCount() > 0) {
+                Divider()
+                Item(
+                    onClick = {
+                        envSheetVisible.value = false
+                        rememberCurrent()
+                        selectedProcess = -1
+                        onTrackReplace(track.stripEnvAnchors())
+                        processingNote = "已清除全部环境锚点，可撤销"
+                    },
+                    title = { CouiText(text = "清除全部锚点", kind = CouiTextKind.ItemTitle) },
+                    summary = {
+                        CouiText(
+                            text = "路线将不再携带环境锚点，模拟回退为致盲模式",
+                            kind = CouiTextKind.ItemSummary,
+                            color = CouiTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
                 )
             }
         }

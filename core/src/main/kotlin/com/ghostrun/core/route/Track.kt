@@ -1,15 +1,20 @@
 package com.ghostrun.core.route
 
+import com.ghostrun.core.env.EnvAnchor
 import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 
 /**
  * 路线上的一点。存 WGS-84 原始坐标，展示时再转成地图坐标系。
+ *
+ * [env] 是绑在该点上的实采环境锚点（Wi-Fi / 基站快照，稀疏存储，默认 null）：
+ * 随路线一起序列化与同步，删点 / 反转 / 裁剪时不会与点位错位。
  */
 data class TrackPoint(
     val lat: Double,
     val lng: Double,
     val alt: Double = 0.0,
+    val env: EnvAnchor? = null,
 ) {
     fun toGeo(): GeoPoint = GeoPoint(lat, lng, alt)
 
@@ -90,6 +95,19 @@ data class Track(
         }
         kept.add(points.last())
         return copy(points = kept)
+    }
+
+    /** 路线上的环境锚点数量（仅统计非空环境快照）。 */
+    fun envAnchorCount(): Int = cachedEnvAnchorCount
+
+    private val cachedEnvAnchorCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        points.count { it.env != null && !it.env.isEmpty() }
+    }
+
+    /** 剥离全部环境锚点（导出 / 分享时的隐私选项）；没有锚点时原样返回。 */
+    fun stripEnvAnchors(): Track {
+        if (points.none { it.env != null }) return this
+        return copy(points = points.map { if (it.env != null) it.copy(env = null) else it })
     }
 
     /**

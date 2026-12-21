@@ -25,11 +25,17 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.ghostrun.app.MainActivity
 import com.ghostrun.app.R
+import com.ghostrun.app.data.EnvSnapshotStore
 import com.ghostrun.app.data.NotificationStyle
 import com.ghostrun.app.data.SettingsStore
 import com.ghostrun.app.location.TestProviderManager
 import com.ghostrun.app.xposed.XposedManager
+import com.ghostrun.core.env.EnvSamplingPolicy
+import com.ghostrun.core.env.EnvWire
+import com.ghostrun.core.geo.Geo
+import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.route.RecordedLocationSample
+import com.ghostrun.core.route.SampleDecision
 import com.ghostrun.core.route.RecordingPhase
 import com.ghostrun.core.route.TrackRecorder
 import com.ghostrun.core.route.TrackRecorderState
@@ -70,6 +76,10 @@ class RouteRecordingService : Service() {
     private lateinit var settingsStore: SettingsStore
     /** 当前通知样式：实况通知 / 小米超级岛二选一，录制期间跟随设置。 */
     private var notificationStyle = NotificationStyle.LIVE_UPDATE
+
+    /** #161：上次环境锚点采样的时间与位置（100 m / 30 s 节流）。 */
+    private var lastEnvCaptureAtMs = 0L
+    private var lastEnvAnchorGeo: GeoPoint? = null
 
     /**
      * 收尾是否已执行过。
@@ -174,6 +184,8 @@ class RouteRecordingService : Service() {
                     return START_NOT_STICKY
                 }
                 recorder.start()
+                lastEnvCaptureAtMs = 0L
+                lastEnvAnchorGeo = null
                 lastPublishedPointCount = -1
                 publishState()
                 handler.removeCallbacks(elapsedTicker)
@@ -210,6 +222,8 @@ class RouteRecordingService : Service() {
                 val currentLoc = recorder.snapshot().currentLocation
                 val currentAcc = recorder.snapshot().lastAccuracyMeters
                 recorder.reset()
+                lastEnvCaptureAtMs = 0L
+                lastEnvAnchorGeo = null
                 lastPublishedPointCount = -1
                 if (currentLoc != null) {
                     recorder.onSample(
@@ -294,11 +308,13 @@ class RouteRecordingService : Service() {
                 .putBoolean(SettingsStore.KEY_PAUSED, false)
                 .putFloat(SettingsStore.KEY_DISTANCE, 0f)
                 .putLong(SettingsStore.KEY_STEPS, 0L)
+                .remove(SettingsStore.KEY_ENV_WIRE)
                 .apply()
         } catch (_: Throwable) {
         }
         val emptyEncoded = SimStateProtocol.encode(SimStateSnapshot())
         XposedManager.writeRemoteSimState(emptyEncoded)
+        XposedManager.writeRemoteEnvState(EnvWire.off().encode())
         try {
             // 必须走 SimStateProtocol 编码：以前这里写死 7 字段旧串，
             // latBits/lngBits 会变成 (0,0)、其余尾部字段全部回默认值。
@@ -416,7 +432,10 @@ class RouteRecordingService : Service() {
             timestampMs = if (location.time > 0L) location.time else System.currentTimeMillis(),
             isMock = isMock,
         )
-        recorder.onSample(sample)
+        val decision = recorder.onSample(sample)
+        if (decision == SampleDecision.ACCEPTED) {
+            maybeCaptureEnvAnchor(location.latitude, location.longitude)
+        }
         // snapshot() 会把整份点列表拷出来（长距离录制时是几千个对象）。
         // 只有点数真的变了才重发快照；其余情况交给 1Hz 的 elapsedTicker。
         val count = recorder.pointCount()
@@ -442,6 +461,24 @@ class RouteRecordingService : Service() {
             // 否则第一次低精度点被拒后，界面会一直停在「搜星定位中」，暂停时蓝点也不动。
             // 录制阶段由 elapsedTicker 每秒兜底，不需要在这里重复发布。
             publishState()
+        }
+    }
+
+    /**
+     * #161：按 100 m / 30 s 节流采集当前周边 Wi-Fi / 基站环境锚点，并挂到刚采纳的航点上。
+     * 只在录音设置开启「录制时采集环境锚点」且拿到定位权限时执行；采集失败不更新节流状态，下一个点重试。
+     */
+    private fun maybeCaptureEnvAnchor(lat: Double, lng: Double) {
+        if (!settingsStore.envCaptureEnabled) return
+        val now = System.currentTimeMillis()
+        val current = GeoPoint(lat, lng)
+        val distance = lastEnvAnchorGeo?.let { Geo.distanceMeters(it, current) }
+        val elapsed = if (lastEnvCaptureAtMs > 0L) now - lastEnvCaptureAtMs else null
+        if (!EnvSamplingPolicy.shouldCapture(distance, elapsed)) return
+        val anchor = EnvSnapshotStore.captureCurrentEnvironment(this) ?: return
+        if (recorder.attachEnvToLastPoint(anchor)) {
+            lastEnvCaptureAtMs = now
+            lastEnvAnchorGeo = current
         }
     }
 

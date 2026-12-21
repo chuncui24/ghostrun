@@ -976,11 +976,11 @@ private fun CouiStealthSection(state: SettingsState, actions: SettingsActions) {
 private fun CouiAntiDetectionSection(state: SettingsState, actions: SettingsActions) {
     val context = LocalContext.current
     var envMode by remember { mutableStateOf(com.ghostrun.app.data.SettingsStore(context).envSpoofMode) }
-    var envCaptureNote by remember { mutableStateOf("采集当前周边 Wi-Fi 与基站，供回放模式使用") }
+    var envCapture by remember { mutableStateOf(com.ghostrun.app.data.SettingsStore(context).envCaptureEnabled) }
     var ipNote by remember { mutableStateOf("点击手动检查当前公网 IP 所在城市") }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         CouiWifiSection(state, actions)
-        Group(footer = "环境伪装由 Xposed 在目标进程内生效：清空致盲让扫描结果为空，快照回放把采集到的周边 Wi-Fi / 基站原样喂给目标 App；出口 IP 只做一致性检查，不改变网络出口。") {
+        Group(footer = "环境伪装由 Xposed 在目标进程内生效：清空致盲让扫描结果为空，快照回放按当前路线位置回放实采锚点；出口 IP 只做一致性检查，不改变网络出口。" + com.ghostrun.app.data.EnvAnchorOps.PRIVACY_HINT) {
             CouiPickerRow(
                 title = "Wi-Fi / 基站环境伪装",
                 selectedLabel = when (envMode) {
@@ -991,7 +991,7 @@ private fun CouiAntiDetectionSection(state: SettingsState, actions: SettingsActi
                 options = listOf(
                     "关闭" to "透传真实扫描结果",
                     "清空致盲" to "让目标 App 看不到任何周边 Wi-Fi / 基站",
-                    "真实快照回放" to "把采集到的真实环境原样喂给目标 App",
+                    "真实快照回放" to "按路线环境锚点回放沿途 Wi-Fi / 基站（无锚点回退致盲）",
                 ),
                 onSelect = { idx ->
                     val next = when (idx) {
@@ -1003,19 +1003,14 @@ private fun CouiAntiDetectionSection(state: SettingsState, actions: SettingsActi
                     com.ghostrun.app.data.SettingsStore(context).envSpoofMode = next
                 },
             )
-            Item(
-                icon = { CouiIcon(Icons.Filled.Refresh) },
-                onClick = {
-                    val snap = com.ghostrun.app.data.EnvSnapshotStore.captureCurrentEnvironment(context)
-                    envCaptureNote = if (snap == null) {
-                        "采集失败：请先授予定位权限"
-                    } else {
-                        "已采集 Wi-Fi ${snap.wifis.size} 个、基站 ${snap.cells.size} 个"
-                    }
+            CouiSwitchRow(
+                title = "录制时采集环境锚点",
+                summary = "实地录制路线时自动采样 Wi-Fi / 基站快照并绑定到航点",
+                checked = envCapture,
+                onCheckedChange = {
+                    envCapture = it
+                    com.ghostrun.app.data.SettingsStore(context).envCaptureEnabled = it
                 },
-                title = { CouiText(text = "一键采集当前环境", kind = CouiTextKind.ItemTitle) },
-                summary = { CouiText(text = envCaptureNote, kind = CouiTextKind.ItemSummary, color = CouiTheme.colorScheme.onSurfaceVariant) },
-                trailing = { CouiChevron() },
             )
             Item(
                 icon = { CouiIcon(Icons.Filled.Wifi) },

@@ -471,6 +471,9 @@
   <button id="btnSaveAs" title="另存为">另存为</button>
   <button id="btnExportAll" title="导出全部路线为 GhostRun JSON（可与 App 互通）">导出全部</button>
   <button id="btnExportOne" title="导出当前路线为 GhostRun JSON">导出当前</button>
+  <label title="导出时剥离路线上的 Wi-Fi / 基站环境锚点（保护隐私）" style="font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:4px;cursor:pointer">
+    <input type="checkbox" id="chkStripEnv" style="margin:0">剥离锚点
+  </label>
   <div class="sep"></div>
   <button id="btnFit" title="把轨迹装进视野">适应窗口</button>
   <button id="btnLoop" class="on" title="闭合/开放路线">闭环</button>
@@ -543,6 +546,7 @@
         <div class="stat"><div class="k">点数</div><div class="v" id="sPoints">0</div></div>
         <div class="stat"><div class="k">长度</div><div class="v" id="sLen">0<small>m</small></div></div>
         <div class="stat"><div class="k">选中点</div><div class="v" id="sSel">—</div></div>
+        <div class="stat"><div class="k">环境锚点</div><div class="v" id="sEnv">0</div></div>
         <div class="stat"><div class="k">缩放</div><div class="v" id="sZoom">—</div></div>
       </div>
     </div>

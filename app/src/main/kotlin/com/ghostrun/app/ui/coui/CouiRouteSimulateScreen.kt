@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -93,8 +94,14 @@ internal fun CouiRouteSimulateScreen(
     val tabs = listOf("速度", "步频", "步幅", "联动")
     val scopeActions = rememberScopeProcessActions()
 
+    val context = LocalContext.current
+
     fun requestStart() {
-        val report = SimulationPrecheck.inspect(track, config)
+        val report = SimulationPrecheck.inspect(
+            track,
+            config,
+            envSpoofMode = com.ghostrun.app.data.SettingsStore(context).envSpoofMode,
+        )
         if (report.isClean) {
             onStart()
         } else {

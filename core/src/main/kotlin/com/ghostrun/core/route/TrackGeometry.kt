@@ -1,5 +1,6 @@
 package com.ghostrun.core.route
 
+import com.ghostrun.core.env.EnvAnchorTransfer
 import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 import kotlin.math.abs
@@ -107,7 +108,7 @@ object TrackGeometry {
             out.add(last)
         }
 
-        return track.copy(points = dedupe(out))
+        return track.copy(points = EnvAnchorTransfer.transferAnchors(pts, dedupe(out)))
     }
 
     // ---------- 圆角化 ----------
@@ -153,7 +154,8 @@ object TrackGeometry {
         }
 
         out.add(pts.last())
-        return track.copy(points = dedupe(out))
+        // 圆角弧替换了拐点：把拐点上的环境锚点迁到最近的新弧点上，避免一次圆角就清空锚点。
+        return track.copy(points = EnvAnchorTransfer.transferAnchors(pts, dedupe(out)))
     }
 
     /**

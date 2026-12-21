@@ -424,7 +424,11 @@ internal fun M3eRouteRecordScreen(
                 saveState.points.size,
                 saveState.totalDistanceMeters,
                 formatDuration(saveState.activeElapsedMillis),
-            ),
+            ) + if (saveState.envAnchorCount > 0) {
+                "\n含 ${saveState.envAnchorCount} 个环境锚点（Wi-Fi / 基站快照仅存本机，导出/分享时可剥离）"
+            } else {
+                ""
+            },
             confirmLabel = "保存",
             extraActionLabel = "存并编辑",
             onConfirm = { name -> saveWith(name, loop, goToEditor = false) },

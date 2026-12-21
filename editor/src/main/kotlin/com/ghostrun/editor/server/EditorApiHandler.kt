@@ -1,5 +1,6 @@
 package com.ghostrun.editor.server
 
+import com.ghostrun.core.env.EnvAnchorTransfer
 import com.ghostrun.core.geo.CoordTransform
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.io.TrackImport
@@ -75,36 +76,42 @@ class EditorApiHandler(
     private val logStore = EditorLogStore(dataDir)
 
     override fun handle(method: String, path: String, body: String): ApiResponse {
-        if (!tracksDirReady && path.startsWith("tracks")) {
+        // 查询串只用于导出选项（stripEnv=1），路由匹配仍按纯路径。
+        val routePath = path.substringBefore('?')
+        val query = path.substringAfter('?', "")
+        val stripEnv = query.split('&').any {
+            it.equals("stripEnv=1", ignoreCase = true) || it.equals("stripEnv=true", ignoreCase = true)
+        }
+        if (!tracksDirReady && routePath.startsWith("tracks")) {
             return ApiResponse.error("路线目录不可用：${tracksDir.absolutePath}")
         }
-        val segs = path.split('/').filter { it.isNotEmpty() }
+        val segs = routePath.split('/').filter { it.isNotEmpty() }
         return try {
             when {
-                method == "GET" && path == "health" ->
+                method == "GET" && routePath == "health" ->
                     ApiResponse.ok("""{"ok":true,"service":"ghostrun-editor"}""")
 
-                method == "GET" && path == "config" ->
+                method == "GET" && routePath == "config" ->
                     handleConfig()
 
-                method == "GET" && path == "amap-config" ->
+                method == "GET" && routePath == "amap-config" ->
                     handleAmapConfig()
 
-                method == "PUT" && path == "amap-config" ->
+                method == "PUT" && routePath == "amap-config" ->
                     handleSaveAmapConfig(body)
 
-                method == "GET" && path == "tracks" ->
+                method == "GET" && routePath == "tracks" ->
                     handleListTracks()
 
-                // GET /api/tracks/export  导出全部路线库（GhostRun JSON，WGS-84）
-                method == "GET" && path == "tracks/export" ->
-                    handleExportLibrary()
+                // GET /api/tracks/export  导出全部路线库（GhostRun JSON，WGS-84）；?stripEnv=1 剥离环境锚点
+                method == "GET" && routePath == "tracks/export" ->
+                    handleExportLibrary(stripEnv)
 
-                method == "POST" && path == "tracks" ->
+                method == "POST" && routePath == "tracks" ->
                     handleCreateTrack(body)
 
                 // POST /api/import  GPX / TCX 导入（issue #72）
-                method == "POST" && path == "import" ->
+                method == "POST" && routePath == "import" ->
                     handleImport(body)
 
                 segs.size >= 2 && segs[0] == "tracks" && segs[1] == "demo" && method == "GET" ->
@@ -122,11 +129,11 @@ class EditorApiHandler(
                 segs.size >= 3 && segs[0] == "tracks" && segs[2] == "smooth" && method == "POST" ->
                     handleSmooth(segs[1], body)
 
-                segs.size >= 2 && segs[0] == "tracks" -> handleTrackById(method, segs, body)
+                segs.size >= 2 && segs[0] == "tracks" -> handleTrackById(method, segs, body, stripEnv)
 
                 segs.isNotEmpty() && segs[0] == "logs" -> handleLogs(method, segs)
 
-                else -> ApiResponse.notFound("no route for $method /$path")
+                else -> ApiResponse.notFound("no route for $method /$routePath")
             }
         } catch (e: IllegalArgumentException) {
             ApiResponse.badRequest(e.message ?: "bad request")
@@ -212,8 +219,8 @@ class EditorApiHandler(
         )
     }
 
-    /** 导出全部路线库：读盘（WGS-84）原样 encodeLibrary，下载为 ghostrun-tracks.json。 */
-    private fun handleExportLibrary(): ApiResponse {
+    /** 导出全部路线库：读盘（WGS-84）原样 encodeLibrary，下载为 ghostrun-tracks.json；可选择剥离环境锚点。 */
+    private fun handleExportLibrary(stripEnv: Boolean = false): ApiResponse {
         val tracks = mutableListOf<Track>()
         tracksDir.listFiles { f -> f.isFile && f.extension == "json" }
             ?.sortedBy { it.name }
@@ -225,7 +232,7 @@ class EditorApiHandler(
                 }
             }
         val lib = TrackLibrary(tracks).normalized()
-        return ApiResponse.download(TrackJsonCodec.encodeLibrary(lib), "ghostrun-tracks.json")
+        return ApiResponse.download(TrackJsonCodec.encodeLibrary(lib, stripEnvAnchors = stripEnv), "ghostrun-tracks.json")
     }
 
     private fun trackSummary(t: Track, fileName: String): JSONObject {
@@ -236,20 +243,21 @@ class EditorApiHandler(
         o.put("pointCount", t.points.size)
         o.put("lengthMeters", t.lengthMeters())
         o.put("loop", t.loop)
+        o.put("envAnchorCount", t.envAnchorCount())
         o.put("createdAt", t.createdAt)
         return o
     }
 
     // ---------- 单条路线 ----------
 
-    private fun handleTrackById(method: String, segs: List<String>, body: String): ApiResponse {
+    private fun handleTrackById(method: String, segs: List<String>, body: String, stripEnv: Boolean = false): ApiResponse {
         val id = segs[1]
 
-        // GET /api/tracks/{id}/export  导出单条（GhostRun JSON，WGS-84）
+        // GET /api/tracks/{id}/export  导出单条（GhostRun JSON，WGS-84）；?stripEnv=1 剥离环境锚点
         if (segs.size >= 3 && segs[2] == "export" && method == "GET") {
             val t = loadTrack(id) ?: return ApiResponse.notFound("track $id not found")
             val safe = sanitizeFileName(t.name.ifBlank { id })
-            return ApiResponse.download(TrackJsonCodec.encode(t), "ghostrun-$safe.json")
+            return ApiResponse.download(TrackJsonCodec.encode(t, stripEnvAnchors = stripEnv), "ghostrun-$safe.json")
         }
 
         // points 子资源（写操作要加锁）
@@ -268,9 +276,18 @@ class EditorApiHandler(
                 // profile 只在 App 端导入时写入，前端不懂这个字段、也不会回传：
                 // 直接用 decode 的结果覆盖会把路线级模拟参数（圈数/抖动）悄悄擦掉。
                 val existing = loadTrack(id)
-                val merged = fromDisplay(
+                val converted = fromDisplay(
                     incoming.copy(id = id, profile = incoming.profile ?: existing?.profile),
                 )
+                // #161：网页端不认识 env 字段，整包 PUT 会把它擦掉；入参没带锚点时
+                // 从旧路线迁移到最近的新航点，保留已采集的环境锚点。
+                val merged = if (existing != null && converted.points.none { it.env != null }) {
+                    converted.copy(
+                        points = EnvAnchorTransfer.transferAnchors(existing.points, converted.points),
+                    )
+                } else {
+                    converted
+                }
                 saveTrack(id, merged)
                 ApiResponse.ok(trackJson(toDisplay(merged)))
             }
@@ -354,7 +371,8 @@ class EditorApiHandler(
                     if (lat.isNaN() || lng.isNaN() || !TrackJsonCodec.isValidCoordinate(lat, lng)) {
                         return ApiResponse.badRequest("invalid coordinates")
                     }
-                    pts[idx] = TrackPoint(lat, lng, o.optDouble("alt", 0.0))
+                    // 移点时保留该航点原有的环境锚点，避免拖一下就丢锚点。
+                    pts[idx] = TrackPoint(lat, lng, o.optDouble("alt", 0.0), env = pts[idx].env)
                     saveTrack(id, fromDisplay(display.copy(points = pts)))
                     return ApiResponse.ok(trackJson(display.copy(points = pts)))
                 }
@@ -626,7 +644,7 @@ class EditorApiHandler(
     private fun fromDisplay(t: Track): Track = t.copy(
         points = t.points.map { p ->
             val wgs = CoordTransform.gcj02ToWgs84(GeoPoint(p.lat, p.lng, p.alt))
-            TrackPoint(wgs.lat, wgs.lng, wgs.alt)
+            TrackPoint(wgs.lat, wgs.lng, wgs.alt, env = p.env)
         },
     )
 
@@ -634,7 +652,7 @@ class EditorApiHandler(
     private fun toDisplay(t: Track): Track = t.copy(
         points = t.points.map { p ->
             val gcj = CoordTransform.wgs84ToGcj02(GeoPoint(p.lat, p.lng, p.alt))
-            TrackPoint(gcj.lat, gcj.lng, gcj.alt)
+            TrackPoint(gcj.lat, gcj.lng, gcj.alt, env = p.env)
         },
     )
 
@@ -646,9 +664,12 @@ class EditorApiHandler(
         root.put("loop", t.loop)
         root.put("createdAt", t.createdAt)
         root.put("lengthMeters", t.lengthMeters())
+        root.put("envAnchorCount", t.envAnchorCount())
         val arr = JSONArray()
         for (p in t.points) {
-            arr.put(JSONObject().put("lat", p.lat).put("lng", p.lng).put("alt", p.alt))
+            val po = JSONObject().put("lat", p.lat).put("lng", p.lng).put("alt", p.alt)
+            if (p.env != null) po.put("env", true)
+            arr.put(po)
         }
         root.put("points", arr)
         // profile 原样回给前端：PUT 时带回来才不会把路线级模拟参数擦掉

@@ -1,5 +1,6 @@
 package com.ghostrun.core.io
 
+import com.ghostrun.core.env.EnvJson
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackLibrary
 import com.ghostrun.core.route.TrackPoint
@@ -29,10 +30,11 @@ object TrackJsonCodec {
 
     const val FORMAT_VERSION = 1
 
-    fun encode(track: Track): String = encodeObject(track).toString(2)
+    fun encode(track: Track, stripEnvAnchors: Boolean = false): String =
+        encodeObject(track, stripEnvAnchors).toString(2)
 
     /** 把单条路线编码成 JSONObject（供单条 encode 与库 encode 复用）。 */
-    fun encodeObject(track: Track): JSONObject {
+    fun encodeObject(track: Track, stripEnvAnchors: Boolean = false): JSONObject {
         val root = JSONObject()
         root.put("formatVersion", FORMAT_VERSION)
         root.put("id", track.id)
@@ -44,12 +46,17 @@ object TrackJsonCodec {
 
         val arr = JSONArray()
         for (p in track.points) {
-            arr.put(
-                JSONObject()
-                    .put("wgsLat", p.lat)
-                    .put("wgsLng", p.lng)
-                    .put("alt", p.alt)
-            )
+            val o = JSONObject()
+                .put("wgsLat", p.lat)
+                .put("wgsLng", p.lng)
+                .put("alt", p.alt)
+            // 环境锚点稀疏挂在点上：没有锚点的旧数据编码结果与以前逐字节一致。
+            // stripEnvAnchors = 导出 / 分享时的隐私选项：剥离 BSSID 与基站标识。
+            val env = p.env
+            if (!stripEnvAnchors && env != null && !env.isEmpty()) {
+                o.put("env", EnvJson.encodeAnchor(env))
+            }
+            arr.put(o)
         }
         root.put("points", arr)
         // 路线级模拟参数：只有带了 profile 才写，且只写有值的字段。
@@ -136,7 +143,7 @@ object TrackJsonCodec {
      * 结构：`{"version":1,"activeTrackId": <id|null>, "tracks":[<单条 track 对象>...]}`。
      * 每条 track 复用 [encodeObject] 的同构字段，单条与库共用一套点位格式。
      */
-    fun encodeLibrary(library: TrackLibrary): String {
+    fun encodeLibrary(library: TrackLibrary, stripEnvAnchors: Boolean = false): String {
         val root = JSONObject()
         root.put("version", FORMAT_VERSION)
         if (library.activeTrackId != null) {
@@ -146,7 +153,7 @@ object TrackJsonCodec {
         }
         val arr = JSONArray()
         for (t in library.tracks) {
-            arr.put(encodeObject(t))
+            arr.put(encodeObject(t, stripEnvAnchors))
         }
         root.put("tracks", arr)
         return root.toString(2)
@@ -213,7 +220,8 @@ object TrackJsonCodec {
             val lng = firstDouble(o, "wgsLng", "gpsLng", "longitude", "lng", "bdLng")
             if (lat == null || lng == null) continue
             if (!isValidCoordinate(lat, lng)) continue
-            out.add(TrackPoint(lat, lng, o.optDouble("alt", 0.0)))
+            val env = o.optJSONObject("env")?.let { runCatching { EnvJson.decodeAnchor(it) }.getOrNull() }
+            out.add(TrackPoint(lat, lng, o.optDouble("alt", 0.0), env))
         }
         return out
     }

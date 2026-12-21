@@ -394,9 +394,11 @@
     el.innerHTML = state.tracks.map(t => {
       const active = state.current && state.current.id === t.id ? ' active' : '';
       const id = escapeHtml(t.id);
+      const envAnchorCount = Number(t.envAnchorCount) || 0;
       return '<div class="track-item' + active + '" data-id="' + id + '">' +
         '<div class="t-name">' + escapeHtml(t.name) + '</div>' +
-        '<div class="t-meta">' + (Number(t.pointCount) || 0) + ' 点 · ' + fmtLen(t.lengthMeters) + '</div>' +
+        '<div class="t-meta">' + (Number(t.pointCount) || 0) + ' 点 · ' + fmtLen(t.lengthMeters) +
+          (envAnchorCount > 0 ? ' · 锚点 ' + envAnchorCount : '') + '</div>' +
         '<div class="t-actions">' +
           '<button class="t-act" data-act="rename" data-id="' + id + '" title="重命名" aria-label="重命名">' +
             '<svg viewBox="0 0 24 24" width="14" height="14"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor"/></svg>' +
@@ -518,6 +520,7 @@
     const len = t ? t.lengthMeters : 0;
     $('sPoints').textContent = pts;
     $('sLen').innerHTML = fmtLen(len).replace(/( km|m)$/, '<small>$1</small>');
+    $('sEnv').textContent = t ? (Number(t.envAnchorCount) || 0) : 0;
 
     if (state.selected >= 0 && t && t.points[state.selected]) {
       const p = t.points[state.selected];
@@ -913,8 +916,9 @@
 
   async function exportAllJson() {
     try {
-      await downloadUrl(API + '/tracks/export', 'ghostrun-tracks.json');
-      msg('已导出全部路线（GhostRun JSON）');
+      const strip = $('chkStripEnv') && $('chkStripEnv').checked;
+      await downloadUrl(API + '/tracks/export' + (strip ? '?stripEnv=1' : ''), 'ghostrun-tracks.json');
+      msg(strip ? '已导出全部路线（GhostRun JSON，已剥离环境锚点）' : '已导出全部路线（GhostRun JSON）');
     } catch (e) {
       msg('导出全部路线失败：' + e.message, 'err');
     }
@@ -923,9 +927,10 @@
   async function exportOneJson() {
     if (!state.current) { msg('没有可导出的路线', 'err'); return; }
     try {
-      await downloadUrl(API + '/tracks/' + encodeURIComponent(state.current.id) + '/export',
+      const strip = $('chkStripEnv') && $('chkStripEnv').checked;
+      await downloadUrl(API + '/tracks/' + encodeURIComponent(state.current.id) + '/export' + (strip ? '?stripEnv=1' : ''),
                         'ghostrun-' + state.current.id + '.json');
-      msg('已导出当前路线（GhostRun JSON）');
+      msg(strip ? '已导出当前路线（GhostRun JSON，已剥离环境锚点）' : '已导出当前路线（GhostRun JSON）');
     } catch (e) {
       msg('导出当前路线失败：' + e.message, 'err');
     }

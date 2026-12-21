@@ -58,6 +58,9 @@ object SimStateProtocol {
     const val REMOTE_PREFS_GROUP = "sim_state"
     const val REMOTE_STATE_KEY = "snapshot"
 
+    /** #161：环境回放载荷（已解析到当前路线位置的 Wi-Fi/基站快照）的 RemotePreferences 键。 */
+    const val REMOTE_ENV_KEY = "env"
+
     /** 旧版字段数（steps..hrProfile）。 */
     const val LEGACY_FIELD_COUNT = 7
 

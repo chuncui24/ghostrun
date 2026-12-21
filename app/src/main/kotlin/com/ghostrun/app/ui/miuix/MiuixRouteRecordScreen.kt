@@ -526,7 +526,11 @@ private fun SaveRecordedTrackDialog(
                     recordingState.points.size,
                     recordingState.totalDistanceMeters,
                     formatDuration(recordingState.activeElapsedMillis),
-                ),
+                ) + if (recordingState.envAnchorCount > 0) {
+                    "\n含 ${recordingState.envAnchorCount} 个环境锚点（Wi-Fi / 基站快照仅存本机，导出/分享时可剥离）"
+                } else {
+                    ""
+                },
                 color = MiuixTheme.colorScheme.onSurfaceSecondary,
                 fontSize = MiuixTheme.textStyles.body2.fontSize,
                 textAlign = TextAlign.Center,

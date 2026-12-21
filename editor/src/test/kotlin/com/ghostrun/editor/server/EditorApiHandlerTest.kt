@@ -1,8 +1,12 @@
 package com.ghostrun.editor.server
 
+import com.ghostrun.core.env.EnvAnchor
+import com.ghostrun.core.env.EnvWifiAp
 import com.ghostrun.core.geo.CoordTransform
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.io.TrackJsonCodec
+import com.ghostrun.core.route.Track
+import com.ghostrun.core.route.TrackPoint
 import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
@@ -242,5 +246,50 @@ class EditorApiHandlerTest {
         assertFalse(afterRes.body.contains(fakeKey))
         assertFalse(afterRes.body.contains(fakeSec))
         assertFalse(afterRes.body.contains("1234"))
+    }
+
+    @Test
+    fun `editor preserves env anchors on put and strips them on export`() {
+        val tracksDir = File(dataDir, "tracks").apply { mkdirs() }
+        val anchor = EnvAnchor(
+            capturedAtMillis = 1_700_000_000_000L,
+            wifis = listOf(EnvWifiAp("Home", "AA:BB:CC:DD:EE:01", 2412, -55)),
+        )
+        val track = Track(
+            id = "env-track",
+            name = "带锚点路线",
+            points = listOf(
+                TrackPoint(36.667662, 117.027707, 55.0, anchor),
+                TrackPoint(36.668000, 117.028100, 56.0),
+            ),
+            loop = false,
+        )
+        TrackJsonCodec.encodeToFile(track, File(tracksDir, "env-track.json"))
+        val handler = EditorApiHandler(dataDir)
+
+        // GET 返回锚点标记与数量，供桌面端展示。
+        val getRes = handler.handle("GET", "tracks/env-track", "")
+        assertEquals(200, getRes.status)
+        val getJson = JSONObject(getRes.body)
+        assertEquals(1, getJson.getInt("envAnchorCount"))
+        assertTrue(getJson.getJSONArray("points").getJSONObject(0).getBoolean("env"))
+
+        // 网页端整包 PUT 不带 env 字段：服务端应把旧锚点迁回最近航点。
+        val putRes = handler.handle("PUT", "tracks/env-track", getRes.body)
+        assertEquals(200, putRes.status)
+        val saved = TrackJsonCodec.decodeFile(File(tracksDir, "env-track.json"))
+        assertEquals(1, saved.envAnchorCount())
+        assertTrue(saved.points[0].env != null)
+
+        // 默认导出保留锚点；?stripEnv=1 剥离。
+        val exportFull = handler.handle("GET", "tracks/env-track/export", "")
+        assertTrue(exportFull.body.contains("\"env\""))
+        val exportStripped = handler.handle("GET", "tracks/env-track/export?stripEnv=1", "")
+        assertFalse(exportStripped.body.contains("\"env\""))
+        assertFalse(exportStripped.body.contains("AA:BB:CC:DD:EE:01"))
+        val exportLibStripped = handler.handle("GET", "tracks/export?stripEnv=1", "")
+        assertFalse(exportLibStripped.body.contains("AA:BB:CC:DD:EE:01"))
+        val exportLibFull = handler.handle("GET", "tracks/export", "")
+        assertTrue(exportLibFull.body.contains("AA:BB:CC:DD:EE:01"))
     }
 }

@@ -63,6 +63,7 @@ internal fun M3eBackupSection(actions: SettingsActions) {
     var pendingBackup by remember { mutableStateOf<GhostRunBackup?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var stripEnvOnExport by remember { mutableStateOf(false) }
 
     fun toast(text: String) {
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
@@ -77,7 +78,7 @@ internal fun M3eBackupSection(actions: SettingsActions) {
             // createBackup 在路线库解析失败时会抛错：必须一起包住，否则导出界面直接崩。
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val backup = store.createBackup(BuildConfig.VERSION_NAME)
+                    val backup = store.createBackup(BuildConfig.VERSION_NAME, stripEnvAnchors = stripEnvOnExport)
                     store.exportBackup(uri, backup).getOrThrow()
                     backup
                 }
@@ -135,6 +136,18 @@ internal fun M3eBackupSection(actions: SettingsActions) {
             icon = Icons.Filled.SettingsBackupRestore,
             onClick = { importLauncher.launch(arrayOf("*/*")) },
             trailing = { M3eBackupChevron() },
+        )
+        M3eDivider()
+        M3eRow(
+            title = "导出时剥离环境锚点",
+            subtitle = "备份中的路线不携带 Wi-Fi / 基站快照（仅存本机，适合分享给他人前开启）",
+            onClick = { stripEnvOnExport = !stripEnvOnExport },
+            trailing = {
+                Switch(
+                    checked = stripEnvOnExport,
+                    onCheckedChange = { stripEnvOnExport = it },
+                )
+            },
         )
     }
 

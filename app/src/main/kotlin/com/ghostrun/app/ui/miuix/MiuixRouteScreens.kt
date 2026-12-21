@@ -396,6 +396,7 @@ internal fun MiuixRouteEditorScreen(
     var centerHandleVisible by remember { mutableStateOf(false) }
     var shapeDialogOpen by remember { mutableStateOf(false) }
     var shapeDraft by remember { mutableStateOf(TrackShapeParams()) }
+    var showEnvDialog by remember { mutableStateOf(false) }
     var snapping by remember { mutableStateOf(false) }
     var freehand by remember { mutableStateOf(false) }
     // 提示只描述「发生了什么」；「可撤销」由 undoStack 在渲染时实时派生。
@@ -488,7 +489,9 @@ internal fun MiuixRouteEditorScreen(
                 notice = EditorNotice(error ?: "贴路失败")
                 return@snap
             }
-            val replacement = track.copy(points = snapped.points.map { TrackPoint.of(it) })
+            val newPoints = snapped.points.map { TrackPoint.of(it) }
+            // #161：贴路会重建全部点位，把原航点上的环境锚点迁到最近的新点，避免整条路线锚点丢失。
+            val replacement = track.copy(points = com.ghostrun.core.env.EnvAnchorTransfer.transferAnchors(track.points, newPoints))
             if (!onTrackReplaceIfUnchanged(track, replacement)) {
                 notice = EditorNotice("路线已切换或已被修改，贴路结果已丢弃，请重新操作")
                 return@snap
@@ -783,6 +786,12 @@ internal fun MiuixRouteEditorScreen(
                                 MiuixTheme.colorScheme.onSurface
                             },
                         )
+                        MiuixOs4Pill(
+                            text = if (track.envAnchorCount() > 0) "环境锚点 ${track.envAnchorCount()}" else "环境锚点",
+                            onClick = { showEnvDialog = true },
+                            active = false,
+                            contentColor = MiuixTheme.colorScheme.onSurface,
+                        )
                         Box {
                             MiuixOs4Pill(
                                 text = "示例",
@@ -987,6 +996,57 @@ internal fun MiuixRouteEditorScreen(
     }
 
     // 未保存就返回时只问不做：三个动作都由用户显式选择，未经确认不会落盘。
+    if (showEnvDialog) {
+        GlassDialog(
+            show = true,
+            title = "路线环境锚点",
+            backdrop = null,
+            onDismissRequest = { showEnvDialog = false },
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = com.ghostrun.app.data.EnvAnchorOps.summary(track),
+                    color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                    fontSize = MiuixTheme.textStyles.body2.fontSize,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                )
+                Text(
+                    text = com.ghostrun.app.data.EnvAnchorOps.PRIVACY_HINT,
+                    color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                    fontSize = MiuixTheme.textStyles.body2.fontSize,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                )
+                MiuixDialogActionStack(
+                    actions = buildList {
+                        add("重采当前环境" to {
+                            showEnvDialog = false
+                            val result = com.ghostrun.app.data.EnvAnchorOps.recaptureNearest(context, track)
+                            val updated = result.track
+                            if (updated != null) {
+                                rememberCurrent()
+                                pendingProcess = -1
+                                onTrackReplace(updated)
+                                notice = EditorNotice(result.message, undoable = true)
+                            } else {
+                                notice = EditorNotice(result.message)
+                            }
+                        })
+                        if (track.envAnchorCount() > 0) {
+                            add("清除全部锚点" to {
+                                showEnvDialog = false
+                                rememberCurrent()
+                                pendingProcess = -1
+                                onTrackReplace(track.stripEnvAnchors())
+                                notice = EditorNotice("已清除全部环境锚点", undoable = true)
+                            })
+                        }
+                        add("关闭" to { showEnvDialog = false })
+                    },
+                )
+            }
+        }
+    }
+
     val canSave = onSaveRoute != null && track.points.size >= 2
     EditorExitDialog(
         show = showExitDialog,

@@ -1094,6 +1094,7 @@ internal object SensorHub {
                     // 授权被撤销后 HOOK_TARGET 会一直留在 currentWifiBlockMode 里。
                     wifiBlock = "OFF",
                 )
+                EnvPlaybackHooks.applyWire(null)
                 return
             }
             if (bundle != null && bundle.containsKey("running")) {
@@ -1129,6 +1130,8 @@ internal object SensorHub {
                     lngBits = bundle.getLong("frame_lng_bits", 0L),
                     altitude = bundle.getFloat("frame_alt", 0f),
                 )
+                // #161：Wi-Fi / 基站环境回放载荷（服务已按路线位置解析完成）。
+                EnvPlaybackHooks.applyWire(if (fresh) bundle.getString("env_wire", null) else null)
                 return
             }
         } catch (_: Throwable) {
@@ -1141,6 +1144,8 @@ internal object SensorHub {
             val state = SimStateProtocol.decode(remoteStr)
             if (state != null) {
                 applyDecodedState(state, sourceLabel = "RemotePreferences")
+                // #161：环境回放载荷与模拟快照同通道，自带 updatedAtMs 过期判定。
+                EnvPlaybackHooks.applyWire(remotePrefs?.getString(SimStateProtocol.REMOTE_ENV_KEY, null))
                 return
             }
         } catch (t: Throwable) {
@@ -1156,6 +1161,7 @@ internal object SensorHub {
             val state = SimStateProtocol.decode(stateStr)
             if (state != null) {
                 applyDecodedState(state, sourceLabel = "Settings.Global")
+                EnvPlaybackHooks.applyWire(null)
             }
         } catch (t: Throwable) {
             Log.w(TAG, "syncWithGhostRun fallback Settings.Global failed: " + t.message)
