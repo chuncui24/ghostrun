@@ -344,10 +344,24 @@ class MockLocationService : Service() {
     private fun handleAction(intent: Intent) {
         when (intent.action) {
             ACTION_UPDATE_CONFIG -> {
+                val prevProfileEnabled = config.speedProfileEnabled
                 config = readConfigFromIntent(intent, config)
                 readWifiBlockMode(intent)
                 applyWifiPolicy()
-                simulator?.updateConfig(config)
+                simulator?.let { sim ->
+                    if (config.speedProfileEnabled != prevProfileEnabled) {
+                        val trackJson = prefs.getString(SettingsStore.KEY_SIM_TRACK_JSON, null)
+                        val track = trackJson?.let { runCatching { com.ghostrun.core.io.TrackJsonCodec.decode(it) }.getOrNull() }
+                        sim.setSpeedProfile(
+                            if (config.speedProfileEnabled && track != null && track.isUsable()) {
+                                SpeedProfile.forTrack(track, config.loopCount, config.speedProfileCompensate)
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                    sim.updateConfig(config)
+                }
                 // 运行中切配速模式必须同步启停传感器：否则切到 LINKED 不生效、
                 // 切走时传感器继续监听（后台耗电）。
                 if (!syncCadenceTracker()) {
@@ -401,7 +415,13 @@ class MockLocationService : Service() {
                     _speedHistory.value = emptyList()
                     simulator = TrackSimulator(track, config)
                     // 弯道减速 + 起停加减速：系数同时作用于速度与步频，保持配速/步频自洽。
-                    simulator?.setSpeedProfile(SpeedProfile.forTrack(track, config.loopCount))
+                    simulator?.setSpeedProfile(
+                        if (config.speedProfileEnabled) {
+                            SpeedProfile.forTrack(track, config.loopCount, config.speedProfileCompensate)
+                        } else {
+                            null
+                        },
+                    )
                     // LINKED：把真实步频传感器接到模拟器上（startLoop 之前）
                     if (!syncCadenceTracker()) {
                         stopLoop(resetProgress = false)
@@ -694,6 +714,8 @@ class MockLocationService : Service() {
             linkIdleTimeoutSec = intent.getDoubleExtra(EXTRA_LINK_IDLE_TIMEOUT_SEC, base.linkIdleTimeoutSec)
                 .takeIf { it.isFinite() }?.coerceIn(1.0, 10.0) ?: base.linkIdleTimeoutSec,
             linkFallbackToConfig = intent.getBooleanExtra(EXTRA_LINK_FALLBACK, base.linkFallbackToConfig),
+            speedProfileEnabled = intent.getBooleanExtra(EXTRA_SPEED_PROFILE_ENABLED, base.speedProfileEnabled),
+            speedProfileCompensate = intent.getBooleanExtra(EXTRA_SPEED_PROFILE_COMPENSATE, base.speedProfileCompensate),
         )
     }
 
@@ -1079,10 +1101,10 @@ class MockLocationService : Service() {
                 .putFloat(SettingsStore.KEY_FRAME_ACCURACY, frame.gnss.accuracyMeters.toFloat())
                 .putInt(SettingsStore.KEY_FRAME_SIGNAL_QUALITY, frame.gnss.signalQuality)
                 .putBoolean(SettingsStore.KEY_FRAME_FIXED, frame.gnss.fixed)
-                // 实时速度走独立键：StepProvider 要的是「这一帧真实注入的速度」，
-                // 读 KEY_SPEED（用户配置的目标速度）会让 CADENCE / LINKED / 限速态下
-                // 模块拿到的速度与 Location.speed 不一致。
+                // 实时速度与实时步频走独立键：StepProvider 要的是「这一帧真实注入的值」，
+                // 1Hz 同步且为乘过 SpeedProfile 后的 effectiveCadence，避免与速度/步数脱节或滞后 2s。
                 .putFloat(SettingsStore.KEY_LIVE_SPEED, frame.speedMps.toFloat())
+                .putFloat(SettingsStore.KEY_LIVE_CADENCE, frame.cadenceSpm.toFloat())
                 .apply()
         } catch (t: Throwable) {
             android.util.Log.w(TAG, "publish frame state failed", t)
@@ -1110,6 +1132,7 @@ class MockLocationService : Service() {
                 .remove(SettingsStore.KEY_FRAME_SIGNAL_QUALITY)
                 .remove(SettingsStore.KEY_FRAME_FIXED)
                 .remove(SettingsStore.KEY_LIVE_SPEED)
+                .remove(SettingsStore.KEY_LIVE_CADENCE)
                 .apply()
         } catch (_: Throwable) {
         }
@@ -1225,7 +1248,13 @@ class MockLocationService : Service() {
                     // 不重放的话，续跑会退回用户全局配速，与被杀之前的行为不一致。
                     track.profile?.let { profile -> config = profile.applyTo(config) }
                     simulator = TrackSimulator(track, config)
-                    simulator?.setSpeedProfile(SpeedProfile.forTrack(track, config.loopCount))
+                    simulator?.setSpeedProfile(
+                        if (config.speedProfileEnabled) {
+                            SpeedProfile.forTrack(track, config.loopCount, config.speedProfileCompensate)
+                        } else {
+                            null
+                        },
+                    )
                     // 恢复进度（含心率惯性状态）。
                     // distanceInLoop / loopIndex 必须一起恢复：以前漏了这两项，
                     // 重启后 totalDistance 还在、圈内位置却归零 → 注入点瞬移回路线起点。
@@ -1695,6 +1724,8 @@ class MockLocationService : Service() {
         const val EXTRA_LINK_RATIO = "link_ratio"
         const val EXTRA_LINK_IDLE_TIMEOUT_SEC = "link_idle_timeout_sec"
         const val EXTRA_LINK_FALLBACK = "link_fallback"
+        const val EXTRA_SPEED_PROFILE_ENABLED = "speed_profile_enabled"
+        const val EXTRA_SPEED_PROFILE_COMPENSATE = "speed_profile_compensate"
 
         private const val KEY_SPEED = "speed"
         private const val KEY_MAX_SPEED = "max_speed"

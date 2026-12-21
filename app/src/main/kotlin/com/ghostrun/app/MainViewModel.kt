@@ -765,6 +765,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         putExtra(MockLocationService.EXTRA_LINK_RATIO, cfg.linkRatio)
         putExtra(MockLocationService.EXTRA_LINK_IDLE_TIMEOUT_SEC, cfg.linkIdleTimeoutSec)
         putExtra(MockLocationService.EXTRA_LINK_FALLBACK, cfg.linkFallbackToConfig)
+        putExtra(MockLocationService.EXTRA_SPEED_PROFILE_ENABLED, cfg.speedProfileEnabled)
+        putExtra(MockLocationService.EXTRA_SPEED_PROFILE_COMPENSATE, cfg.speedProfileCompensate)
         putExtra(MockLocationService.EXTRA_WIFI_BLOCK_MODE, _uiState.value.wifiBlockMode.name)
     }
 

@@ -653,6 +653,28 @@ private fun M3ePacingSection(
                 },
             )
         }
+
+        M3eDivider()
+        M3eSwitchRow(
+            title = "弯道与起停减速",
+            subtitle = "过弯按曲率自动减速并平滑起步/终点，关闭则全程严格按设定配速",
+            checked = config.speedProfileEnabled,
+            onCheckedChange = { enabled ->
+                onConfigChange(config.copy(speedProfileEnabled = enabled))
+            },
+        )
+
+        if (config.speedProfileEnabled) {
+            M3eDivider()
+            M3eSwitchRow(
+                title = "直道均速补偿",
+                subtitle = "在直道略微提速，使多弯道路线全圈平均速度与步频接近设定值",
+                checked = config.speedProfileCompensate,
+                onCheckedChange = { comp ->
+                    onConfigChange(config.copy(speedProfileCompensate = comp))
+                },
+            )
+        }
     }
 }
 

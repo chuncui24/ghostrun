@@ -46,6 +46,8 @@ class TrackSimulator(
 
     private var cadence: Double = 0.0
     private var cadenceTarget: Double = 0.0
+    /** 最近一帧实际生效步频（乘过 speedProfile 缩放），供 snapshot() 同步给跨进程通道。 */
+    private var lastEffectiveCadence: Double = 0.0
     private var altitude: Double = 0.0
     private var altitudeTarget: Double = 0.0
     private var pathOffset: Double = 0.0
@@ -96,6 +98,7 @@ class TrackSimulator(
         rebuildGeometry()
         cadence = config.resolvedBaseCadence()
         cadenceTarget = cadence
+        lastEffectiveCadence = cadence
         altitude = baseAltitudeAt(0.0)
         altitudeTarget = altitude
     }
@@ -158,8 +161,14 @@ class TrackSimulator(
             pathOffset = 0.0
             pathOffsetTarget = 0.0
         }
-        if (speedProfile != null && newConfig.loopCount != config.loopCount) {
-            speedProfile = SpeedProfile.forTrack(track, newConfig.loopCount)
+        if (speedProfile != null && (newConfig.loopCount != config.loopCount ||
+                newConfig.speedProfileCompensate != config.speedProfileCompensate)
+        ) {
+            speedProfile = if (newConfig.speedProfileEnabled) {
+                SpeedProfile.forTrack(track, newConfig.loopCount, newConfig.speedProfileCompensate)
+            } else {
+                null
+            }
         }
         config = newConfig
         gnssNoise.retargetJitter(newConfig.gnssSatelliteJitterRatio)
@@ -169,6 +178,7 @@ class TrackSimulator(
         val base = newConfig.resolvedBaseCadence()
         cadence = base
         cadenceTarget = base
+        lastEffectiveCadence = base
     }
 
     /** 换路线：按已跑总里程重新定位，不打断计时。 */
@@ -180,7 +190,7 @@ class TrackSimulator(
         rebuildGeometry()
         // 速度剖面是按点序列算的：路线换了必须重算，否则弯道位置全部错位。
         if (speedProfile != null) {
-            speedProfile = SpeedProfile.forTrack(newTrack, config.loopCount)
+            speedProfile = SpeedProfile.forTrack(newTrack, config.loopCount, config.speedProfileCompensate)
         }
         distanceInLoop = if (totalLength <= 0.0) 0.0 else totalDistance % totalLength
     }
@@ -251,13 +261,14 @@ class TrackSimulator(
         ) ?: 1.0
         val pacedSpeed = speed * speedFactor
 
-        // 限速或剖面生效时步频必须同比例下调：否则位移按降速后的 speed 算、步数仍按原
+        // 限速或剖面生效时步频必须同比例下调/微调：否则位移按降速后的 speed 算、步数仍按原
         // cadence 算，步频与配速就脱节了（目标 App 会看到「配速慢但步频高」的矛盾数据）。
         val effectiveCadence = if (rawSpeed > 0.0) {
-            cadence * (pacedSpeed / rawSpeed)
+            (cadence * (pacedSpeed / rawSpeed)).coerceIn(0.0, 260.0)
         } else {
             cadence
         }
+        lastEffectiveCadence = if (finished || !active) 0.0 else effectiveCadence
 
         val stepsF = if (active) effectiveCadence / 60.0 * dt else 0.0
         stepAccumulator += stepsF
@@ -319,7 +330,7 @@ class TrackSimulator(
             totalDistanceMeters = totalDistance,
             elapsedMillis = elapsedMillis,
             stepCount = stepCount,
-            cadenceSpm = cadence,
+            cadenceSpm = if (finished) 0.0 else lastEffectiveCadence,
             finished = finished,
             heartRateCoreBpm = hrSnap.coreHrBpm,
             heartRateDriftBpm = hrSnap.driftBpm,
@@ -337,6 +348,7 @@ class TrackSimulator(
         if (snapshot.cadenceSpm > 0.0) {
             cadence = snapshot.cadenceSpm.coerceIn(config.minCadence(), config.maxCadence())
             cadenceTarget = cadence
+            lastEffectiveCadence = cadence
         }
         if (snapshot.heartRateCoreBpm > 0.0) {
             heartRateModel.restore(

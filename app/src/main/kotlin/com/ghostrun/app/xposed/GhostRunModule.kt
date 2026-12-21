@@ -687,6 +687,7 @@ internal object SensorHub {
         val startedNewSession = running && (!wasRunningForSteps || steps < lastSyncedSimSteps)
         if (startedNewSession) {
             simSessionBaseSteps = maxOf(hardwareBaseSteps, lastReportedStepCounter)
+            nextStepDetectorDueUptime = 0L
         }
         wasRunningForSteps = running
         lastSyncedSimSteps = steps
@@ -704,7 +705,7 @@ internal object SensorHub {
     /** 状态串多久没更新就认为 GhostRun 已经不在了（15s 容忍一次写入抖动）。 */
     private const val STALE_STATE_MS = 15_000L
     private var lastStaleWarnAt = 0L
-    private var lastStepDetectorTime = 0L
+    private var nextStepDetectorDueUptime = 0L
     private var lastStepCounterDispatched = -1L
     private var lastHeartRateDispatchTime = 0L
     private var lastLoggedHeartRateSensorBpm = -1
@@ -1230,6 +1231,9 @@ internal object SensorHub {
         // 必须在更新 isRunning / currentSteps 之前调用：会话基线要按「上一轮」的状态判定。
         onSimStepStateUpdated(running, steps)
 
+        if (!running || paused) {
+            nextStepDetectorDueUptime = 0L
+        }
         isRunning = running
         isPaused = paused
         currentSteps = steps
@@ -1309,10 +1313,27 @@ internal object SensorHub {
         val phase = 2.0 * Math.PI * freq * timeSec
 
         // 步频周期 (ms) = 60000 / cadence；静止时不发步进事件。
+        // 使用相位累加器（nextStepDetectorDueUptime += stepIntervalMs）消除 25ms 轮询丢余数导致的偏慢，
+        // 并在长时间卡顿/后台冻结醒来时重锚定防暴发。
         val stepIntervalMs = if (moving) (1000.0 / freq).toLong().coerceIn(200L, 3000L) else Long.MAX_VALUE
-        val shouldEmitStepDetector = moving && (nowUptime - lastStepDetectorTime >= stepIntervalMs)
-        if (shouldEmitStepDetector) {
-            lastStepDetectorTime = nowUptime
+        val shouldEmitStepDetector = if (!moving) {
+            nextStepDetectorDueUptime = 0L
+            false
+        } else {
+            if (nextStepDetectorDueUptime <= 0L) {
+                nextStepDetectorDueUptime = nowUptime + stepIntervalMs
+                false
+            } else if (nowUptime >= nextStepDetectorDueUptime) {
+                val lag = nowUptime - nextStepDetectorDueUptime
+                nextStepDetectorDueUptime = if (lag > stepIntervalMs * 2L) {
+                    nowUptime + stepIntervalMs
+                } else {
+                    nextStepDetectorDueUptime + stepIntervalMs
+                }
+                true
+            } else {
+                false
+            }
         }
 
         val shouldEmitStepCounter = (currentSteps != lastStepCounterDispatched)

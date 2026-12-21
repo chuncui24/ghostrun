@@ -96,4 +96,30 @@ class SpeedProfileTest {
         assertTrue(corner in SpeedProfile.MIN_FACTOR..1.0)
         assertTrue(corner < straightMid)
     }
+
+    @Test
+    fun compensatedProfileRaisesStraightAboveOneAndApproachesUnitAverage() {
+        val track = closedSquareTrack(sideMeters = 100.0, stepMeters = 2.0)
+        val lapLen = track.lengthMeters()
+        val raw = SpeedProfile.forTrack(track, loopCount = 10, compensateAverage = false)
+        val comp = SpeedProfile.forTrack(track, loopCount = 10, compensateAverage = true)
+
+        val straightRaw = raw.factorAt(distanceInLoop = 50.0, travelledMeters = 450.0, loopIndex = 1)
+        val straightComp = comp.factorAt(distanceInLoop = 50.0, travelledMeters = 450.0, loopIndex = 1)
+        val cornerComp = comp.factorAt(distanceInLoop = 100.0, travelledMeters = 500.0, loopIndex = 1)
+
+        assertTrue(straightRaw <= 1.0)
+        assertTrue(straightComp > 1.0 && straightComp <= SpeedProfile.MAX_COMPENSATED_FACTOR)
+        assertTrue(cornerComp < straightComp)
+
+        // 第二圈（不含起步/终点坡道）采样均值应接近 1.0
+        val samples = 200
+        var sum = 0.0
+        for (i in 0 until samples) {
+            val d = lapLen * (i + 0.5) / samples
+            sum += comp.factorAt(distanceInLoop = d, travelledMeters = lapLen + d, loopIndex = 1)
+        }
+        val avg = sum / samples
+        assertTrue("expected compensated lap average near 1.0, got $avg", avg in 0.96..1.04)
+    }
 }
