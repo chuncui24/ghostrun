@@ -16,7 +16,7 @@
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue)
 [![网站](https://img.shields.io/badge/Website-chuncui24.github.io%2Fghostrun-277AF7?logo=githubpages&logoColor=white)](https://chuncui24.github.io/ghostrun/)
 
-[官网](https://chuncui24.github.io/ghostrun/) · [核心能力](#核心能力) · [双端协作](#双端协作) · [下载与上手](#下载与上手) · [常见问题与限制](#常见问题与限制) · [自行构建与开发](#自行构建与开发) · [许可与声明](#许可与声明)
+[官网](https://chuncui24.github.io/ghostrun/) · [核心能力](#核心能力) · [双端协作](#双端协作) · [下载与上手](#下载与上手) · [常见问题与限制](#常见问题与限制) · [实现中的问题与说明](#实现中的问题与说明) · [自行构建与开发](#自行构建与开发) · [许可与声明](#许可与声明)
 
 </div>
 
@@ -32,8 +32,9 @@
 - **稳定持续、不闪回** — 前台保活与异常恢复确保长时间运行不断线；无有效路线时拒绝注入（杜绝默认坐标兜底）；支持路线跑完自动续圈（无限跑）及运行中实时微调参数。
 - **物理自洽的步频注入** — 以步频为第一性变量（`速度 = 步频 / 60 × 步幅`），通过 LSPosed 模块以 40 Hz 向已授权目标应用分发合成步数与运动加速度，不依赖假传感器；支持**真实跑步联动**（按真实步频推进虚拟路线）。
 - **生理心率曲线** — 针对 Health Connect 的心率拦截采用「静息 → 起步爬升 → 稳态跑步 → 跑后恢复」曲线模型，支持体质预设与自然微扰，告别死板直线。
-- **GNSS 卫星与罗盘仿真** — 模拟卫星数量、横向与海拔微幅抖动、NMEA 与行进朝向，解决模拟定位下卫星信号为空或罗盘不跟随的问题；内置模拟期 WiFi 反检测策略。
-- **隐蔽性与反检测** — LSPosed 侧新增 `StealthHooks` / `LocationInjectionHook` / `VendorSdkHooks`，覆盖系统定位与厂商 SDK 探测；`LocationLeakGuard`、`EnvSnapshotStore`、`ExitIpChecker` 对基站 / WiFi / 出口 IP 等环境快照做一致性校验；支持最近任务隐身。
+- **GNSS 卫星与罗盘仿真** — 模拟卫星数量、横向与海拔微幅抖动、NMEA 与行进朝向，解决模拟定位下卫星信号为空或罗盘不跟随的问题。
+- **Wi-Fi / 基站环境仿真** — 三档模式：`关闭`（透传真实扫描）、`清空致盲`（默认，返回空扫描 / 空基站列表）、`真实快照回放`（按路线回放）。实地录制时约每 100 m 或 30 s 采集周边 Wi-Fi（SSID / BSSID / 频率 / RSSI）与基站（LTE / GSM / WCDMA / NR 的 MCC / MNC / CID / LAC / PCI / ARFCN），以环境锚点挂在路线航点上随路线保存；回放时按当前路线位置在锚点间对信号强度线性插值并叠加非周期抖动，单侧 AP / 小区按距离淡出 / 渐入，闭环按圈长复制锚点，经 LSPosed 反射构造 `ScanResult` / `CellInfo` / `GsmCellLocation` 提供给目标 App。无锚点或载荷过期（15 s）自动回退「清空致盲」，绝不伪造 BSSID / CellIdentity；锚点仅存本机，导出 / 备份可剥离。
+- **隐蔽性与反检测** — LSPosed 侧 `StealthHooks` / `LocationInjectionHook` / `VendorSdkHooks` 覆盖系统定位与厂商 SDK 探测；`LocationLeakGuard`、`ExitIpChecker` 对基站 / WiFi / 出口 IP 等环境做一致性校验，`EnvPlaybackHooks` 按路线回放 Wi-Fi / 基站；支持最近任务隐身。
 - **海拔与轨迹形状** — 接入 Open-Meteo 在线海拔与离线 DEM 网格，按路线输出海拔剖面；内置 400m 跑道等轨迹预设，支持道路吸附与形状化轨迹生成。
 - **性能与自动化** — 提供性能模式与悬浮球快捷控制；支持外部广播控制模拟、Xposed 模块热重载。
 - **路线库与备份** — 支持手机端地图画线、实地轨迹录制、**GPX / TCX** 导入导出、路线排序，以及设置与路线库的一键备份恢复。
@@ -85,7 +86,7 @@
 2. **配置高德 Web Key**：地图走 WebView JS API（**不绑定包名与 SHA1**），应用不内置共享密钥。前往[高德开放平台](https://lbs.amap.com)申请 **Web 端（JS API）Key** 及 **安全密钥 `securityJsCode`**，在手机「设置 → 地图与高德 Key → 导入 / 修改高德 Key」与电脑启动器设置中分别填入（申请步骤见 [CREDENTIALS.md](./CREDENTIALS.md)）。
 3. **启用 LSPosed 注入作用域**：在 LSPosed 中激活 GhostRun 模块并勾选目标应用；回到 GhostRun 的「设置 → 注入作用域」核对预设或自定义包名生效状态，重启目标应用。
 4. **准备与同步路线**：在手机「路径」页直接地图画线、录制轨迹或导入 **GPX / TCX**；或运行电脑端 `GhostRunEditor.exe` 画线后，在启动器首页「手机连接 → 开始配对」与手机「设置 → 与电脑连接」输入局域网地址与 6 位 PIN 码完成配对并双向同步。
-5. **开始模拟**：选择路线并设置步频、步幅、圈数或心率预设后启动模拟，可通过通知栏 / HyperOS 实况通知 / 超级岛实时控制暂停与停止。
+5. **开始模拟**：选择路线并设置步频、步幅、圈数或心率预设后启动模拟，可通过通知栏 / HyperOS 实况通知 / 超级岛实时控制暂停与停止。如需让目标 App 扫描 Wi-Fi / 基站时也看到沿途环境：保持「设置 → 反检测 → 录制时采集环境锚点」开启并实地录制一遍该路线，再把「Wi-Fi / 基站环境伪装」切到「真实快照回放」；无锚点的路线会自动回退「清空致盲」。
 
 ## 常见问题与限制
 
@@ -95,6 +96,26 @@
 - **局域网同步安全边界**：配对与同步使用局域网 8790 端口明文 HTTP + 6 位 PIN 与令牌校验，请仅在可信局域网内使用（详见 [SECURITY.md](./SECURITY.md)）。
 - **桌面端打包与 Linux 限制**：`jpackage` 不支持跨平台打包；Linux 包依赖 X11 / XWayland 与 `libGL`，在没有传统托盘的 GNOME 环境下「关窗收进托盘」会置灰（属预期降级）。
 - **Android 32 位架构**：Release 仅提供 `arm64-v8a`；如需 `armeabi-v7a`，可在本地运行 `build.cmd release`（Windows）或 `make release`（Linux / macOS）。
+- **Wi-Fi / 基站环境伪装**：默认是「清空致盲」；「真实快照回放」需要路线带实采环境锚点（实地录制时约每 100 m 或 30 s 采一个，手绘 / GPX 导入的路线默认没有），无锚点、载荷为空或超过 15 s 未更新都会回退「清空致盲」。锚点含真实 BSSID / 基站标识，仅保存在本机；导出 / 备份时可勾选剥离（Android「导出时剥离环境锚点」、桌面编辑器「剥离锚点」）。
+
+## 实现中的问题与说明
+
+下表按功能汇总实现过程中实际踩过的问题与处理方式（来自 issue / PR / 实测记录）；更细的工具链与构建坑见 [docs/build-and-config.md](./docs/build-and-config.md) 与 [AGENTS.md](./AGENTS.md) 的「已知坑清单」。
+
+| 功能 | 遇到的问题 | 处理 / 说明 |
+|---|---|---|
+| 定位注入与路线引擎 | 进程重启、`intent == null` 时退回默认坐标（原项目「跳到济南」）；引擎跑在界面 ViewModel 的主线程 Handler，界面销毁即断线闪回真实位置（#18） | 无有效路线拒绝注入——任何兜底坐标都是 bug；引擎下沉独立进程前台服务并做异常恢复 |
+| 闭环路线 | 首尾点重复计入导致里程 / 索引错位；`AMap.Polyline` 不自动闭合 | `Track.simulationPoints()` 作为唯一真源（里程与模拟器共用）；地图另画 `[last, first]` 虚线，仅视觉不影响数据 |
+| TestProvider | 上次崩溃残留的注册会让 `addTestProvider` 抛异常；录制结束残留 mock provider | 注册前先 `removeTestProvider` 再 `add`，`onDestroy` 注销；录制结束确保停服务、注销并复位运行态 |
+| 步频与配速 | 速度与步频各自为政、物理不自洽；跨进程 2 s 节流让实时步频最多滞后 2 s；25 ms 轮询丢余数导致步频系统性偏慢；弯道减速拉低整圈均速 | 以步频为第一性变量（`速度 = 步频 / 60 × 步幅`）；1 Hz 写入实时步频与 `effectiveCadence`；Xposed 侧改用相位累加器 + 防暴发重锚定；直道均速补偿（上限 1.35×） |
+| 心率 | 高配速 + 手环静息心率「生理倒挂」会被风控；伪造 Provider 容易被 `dataOrigin` 白名单过滤 | LSPosed 拦截 Health Connect 查询并原地改写为「静息 → 起步爬升 → 稳态跑步 → 跑后恢复」曲线，支持体质预设与自然微扰 |
+| GNSS 与罗盘 | TestProvider 只替换位置 Provider，GNSS 引擎停止上报 → 卫星 0 星 / NMEA 断流；罗盘仍跟随真实传感器 | 模拟卫星数量、信号抖动、NMEA 与行进朝向（#75，详见 [research-mock-gnss-compass.md](./docs/research-mock-gnss-compass.md)） |
+| Wi-Fi / 基站仿真 | 旧版是设置页手动采集的全局单点文件，`CellIdentity` 缺 MCC / MNC / CID / LAC / PCI，回放链路也未接通（`mode` 恒为 `BLIND`、载荷恒空）→ 实际仍是全盲；独立文件在删点 / 裁剪 / 反转 / 跨端同步时会错位；贴路 / 圆角 / 简化重建 `TrackPoint` 会抹掉锚点；闭环首点被追加到末尾，同一锚点会被当成前后两个锚点插值；固定 `sin()` 抖动有规律；各 Android 版本 `CellIdentity` 构造器签名不同、`GsmCellLocation` setter 是 `@hide`；Android 13+ 的 SSID 读取接口有变化 | 锚点挂到 `TrackPoint.env` 随路线序列化；录制时约 100 m / 30 s 采一个锚点，归一化为 Top 10 AP + 主服务小区 + 2 个强邻区；按路线里程插值共有 AP / 小区并叠加 64 位哈希非周期抖动，单侧信号按 0.5 dB/m 淡出 / 渐入，闭环按圈长复制锚点；几何重算时把锚点迁到 30 m 内最近新航点；反射挑参数最全的 int 构造器 + 字段写入兼容各版本；`关闭` 透传真实、`清空致盲` 返回空、`真实快照回放` 按位置下发，无锚点或 15 s 过期回退致盲，绝不伪造；导出 / 备份可剥离锚点 |
+| 高德地图与路线编辑器 | JS API v2.0 缺 `securityJsCode` 或设置顺序不对会白屏；未配置 Key 时没有底图；相机跟随每帧 `animateCamera` 导致缩放一直抖；WGS-84 / GCJ-02 混用会偏移 | 加载 `loader.js` 前设置 `window._AMapSecurityConfig`；未配 Key 自动回退 Leaflet；跟随改用 `changeLatLng` + 节流 + 用户手势后暂停 + 复用 Polyline；转换只走 `CoordTransform`（存储 / 注入 WGS-84，展示 GCJ-02） |
+| 多端同步与备份 | 同步窗口里的整库快照会覆盖新路线；Windows 下大小写不同的 id 互相覆盖；不完整备份可能清空本地路线库；导出遇坏条目曾静默成功 | 合并只写回本次改动路线、按 id 直读、文件名大小写无关并排他创建；导出严格校验、坏条目即中止；恢复原子化，失败回滚（#159 / #160） |
+| Compose 转场与主题 | 全屏转场跨页 alpha 会让两页控件「堆叠」；底栏参与布局动画导致页面跳动；三套主题容易混搭组件 | 页面自带不透明底 + 显式 `zIndex`；底栏常驻只做 `translationY`；Miuix / MD3E / COUI 各自遵循对应设计规范 |
+| 构建与发版 | JDK 25 让 Gradle 启动报版本解析错；`:test` 在 Kotlin 2.4.x 下有 classpath bug；R8 解析 miuix（Kotlin 2.5 metadata）刷 70 条警告；`jpackage` 不支持跨平台打包与非 ASCII 路径；ARM64 设备装 x64 包报 `Failed to launch JVM`（#96） | `build.cmd` 固定 JDK 21；用自定义 `manualTest` 并手动登记新测试类；独立 R8 9.4.38 覆盖内置版本；分平台打包并指定 ASCII 输出目录；Release 同时提供 x64 / ARM64 安装器 |
+| LSPosed 模块 | 重装模块 APK 后运行期模块表可能陈旧，日志里没有 `GhostRunModule loaded` | 重启手机，或在 LSPosed 里把模块关→开即可恢复 |
 
 ## 自行构建与开发
 
