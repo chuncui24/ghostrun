@@ -91,7 +91,7 @@
 ## 常见问题与限制
 
 - **系统与环境**：仅支持 **Android 12+**（`minSdk 31`）；步频、心率、GNSS 与罗盘注入依赖 **Root / LSPosed**；真实跑步联动（`PacingMode.LINKED`）需要授予 `ACTIVITY_RECOGNITION` 权限。
-- **Windows on ARM64**：Release 同时提供 x64 与 ARM64 两个安装器；ARM64 设备（Snapdragon X 系列、Windows 11 26H1）请下 `-win-arm64.exe`，误用 x64 包会在启动器阶段报 `Failed to launch JVM`（issue #96）。
+- **Windows on ARM64 与 `Failed to launch JVM`（issue #96）**：Release 同时提供 x64 与 ARM64 两个安装器；Snapdragon X / Windows 11 ARM64 设备推荐安装原生的 `-win-arm64.exe` 以免转译损耗（Windows 11 26H1 已支持 x64/amd64 转译运行）。若启动器阶段弹窗报 `Failed to launch JVM`，**并非处理器架构或 JDK 版本问题**，而是安装/运行目录被设置了低完整性级别（Low Mandatory Level）或沙箱 DENY ACL，导致 Compose/Skiko 原生 DLL 无法加载，换到普通权限目录（如默认安装路径）即可。
 - **地图白屏 / 不可用**：高德底图需同时填写 Web JS API Key 与 `securityJsCode`（历史遗留的 `AMAP_KEY` 已不再使用）；未配置或加载失败时会自动回退到 Leaflet 免 Key 底图，仍可画线与导入路线。换签名无需重新申请。
 - **局域网同步安全边界**：配对与同步使用局域网 8790 端口明文 HTTP + 6 位 PIN 与令牌校验，请仅在可信局域网内使用（详见 [SECURITY.md](./SECURITY.md)）。
 - **桌面端打包与 Linux 限制**：`jpackage` 不支持跨平台打包；Linux 包依赖 X11 / XWayland 与 `libGL`，在没有传统托盘的 GNOME 环境下「关窗收进托盘」会置灰（属预期降级）。
