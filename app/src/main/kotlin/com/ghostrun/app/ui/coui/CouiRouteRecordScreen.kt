@@ -341,6 +341,13 @@ internal fun CouiRouteRecordScreen(
         confirmEnabled = draftName.isNotBlank(),
         onConfirm = { saveWith(draftName, draftLoop, goToEditor = false) },
     ) {
+        if (saveState.envAnchorCount > 0) {
+            CouiText(
+                text = "已采集 ${saveState.points.size} 个航点、${saveState.envAnchorCount} 个环境锚点（Wi-Fi / 基站快照仅存本机，导出/分享时可剥离）",
+                kind = CouiTextKind.ItemSummary,
+                color = CouiTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         UnderlinedTextField(
             value = draftName,
             onValueChange = { draftName = it },

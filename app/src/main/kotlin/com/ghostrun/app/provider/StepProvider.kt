@@ -87,6 +87,8 @@ class StepProvider : ContentProvider() {
                 bundle.putString("hr_strategy", store.heartRateStrategy.name)
                 bundle.putString("hr_profile", store.heartRateProfile.name)
                 bundle.putString("wifi_block", store.wifiBlockMode.name)
+                // #161：环境回放载荷（当前路线位置解析后的 Wi-Fi/基站快照），模块据此回放。
+                bundle.putString("env_wire", prefs.getString(SettingsStore.KEY_ENV_WIRE, "") ?: "")
                 // 状态最后刷新时刻：GhostRun 进程活着但服务被杀时，prefs 里的 running 会
                 // 一直是 true，模块据此把过期状态按「已停止」处理，避免幽灵模拟。
                 bundle.putLong("updated_at", prefs.getLong(SettingsStore.KEY_SIM_UPDATED_AT, 0L))

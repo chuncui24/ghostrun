@@ -153,6 +153,19 @@ object XposedManager {
         }
     }
 
+    /** #161：通过同一条 RemotePreferences 通道写入已解析的环境回放载荷。 */
+    fun writeRemoteEnvState(encoded: String): Boolean {
+        val service = xposedService ?: return false
+        return try {
+            val prefs = service.getRemotePreferences(com.ghostrun.core.sim.SimStateProtocol.REMOTE_PREFS_GROUP)
+            prefs.edit().putString(com.ghostrun.core.sim.SimStateProtocol.REMOTE_ENV_KEY, encoded).apply()
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "writeRemoteEnvState failed: ${t.message}")
+            false
+        }
+    }
+
     /** 当前框架是否支持 API 102 的模块热重载。 */
     val supportsHotReload: Boolean
         get() = xposedService?.let { it.apiVersion >= XposedService.API_102 } == true

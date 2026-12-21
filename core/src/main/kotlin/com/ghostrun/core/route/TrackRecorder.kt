@@ -1,5 +1,6 @@
 package com.ghostrun.core.route
 
+import com.ghostrun.core.env.EnvAnchor
 import com.ghostrun.core.geo.Geo
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.io.TrackJsonCodec
@@ -77,6 +78,8 @@ data class TrackRecorderState(
     val rejectedLowAccuracyCount: Int = 0,
     val rejectedJumpCount: Int = 0,
     val suggestLoop: Boolean = false,
+    /** #161：已绑定了实采环境锚点的航点数（0 表示该路线无法回放环境）。 */
+    val envAnchorCount: Int = 0,
 )
 
 /**
@@ -240,6 +243,18 @@ class TrackRecorder(
     @Synchronized
     fun pointCount(): Int = points.size
 
+    /**
+     * #161：把环境锚点挂到刚采纳的最后一个航点上。
+     * 录制服务按 100 m / 30 s 节流采样后调用；没有航点或锚点为空时忽略。
+     */
+    @Synchronized
+    fun attachEnvToLastPoint(anchor: EnvAnchor): Boolean {
+        if (points.isEmpty() || anchor.isEmpty()) return false
+        val idx = points.lastIndex
+        points[idx] = points[idx].copy(env = anchor.normalized())
+        return true
+    }
+
     @Synchronized
     fun snapshot(nowMs: Long = System.currentTimeMillis()): TrackRecorderState {
         val elapsed = if (phase == RecordingPhase.RECORDING) {
@@ -259,6 +274,7 @@ class TrackRecorder(
             rejectedLowAccuracyCount = rejectedLowAccuracyCount,
             rejectedJumpCount = rejectedJumpCount,
             suggestLoop = shouldSuggestLoop(),
+            envAnchorCount = points.count { it.env != null && !it.env.isEmpty() },
         )
     }
 

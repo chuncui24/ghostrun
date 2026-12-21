@@ -92,7 +92,9 @@ class EditorApiServer(
                 return
             }
 
-            val path = exchange.requestURI.path.removePrefix("/api/")
+            val apiPath = exchange.requestURI.path.removePrefix("/api/")
+            val apiQuery = exchange.requestURI.rawQuery
+            val path = if (apiQuery.isNullOrBlank()) apiPath else "$apiPath?$apiQuery"
             val method = exchange.requestMethod.uppercase()
 
             // 除 /api/health 外，所有 API（含 GET 读取与导出）均校验一次性令牌，

@@ -17,6 +17,7 @@ import androidx.lifecycle.viewModelScope
 import com.ghostrun.app.data.AppThemeMode
 import com.ghostrun.app.data.AppUiTheme
 import com.ghostrun.app.data.ConfigPersistThrottle
+import com.ghostrun.app.data.EnvSnapshotStore
 import com.ghostrun.app.data.HeartRateStrategy
 import com.ghostrun.app.data.LibraryWriteCoordinator
 import com.ghostrun.app.data.NotificationStyle
@@ -179,6 +180,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), M
         refreshPermissions()
 
         val app = getApplication<Application>()
+        // #161：旧版全局单点环境快照已废弃，启动时清掉遗留文件（含真实 BSSID / 基站标识）。
+        runCatching { EnvSnapshotStore.deleteLegacySnapshot(app) }
 
         // 进度只有一条通道：Service 每次 tick / 状态变化推一个 SimProgress 快照。
         viewModelScope.launch {

@@ -1,5 +1,7 @@
 package com.ghostrun.core.sim
 
+import com.ghostrun.core.env.EnvPlayback
+import com.ghostrun.core.env.EnvSpoofMode
 import com.ghostrun.core.route.Track
 import com.ghostrun.core.route.TrackValidationReport
 import com.ghostrun.core.route.TrackValidator
@@ -35,7 +37,11 @@ data class SimulationPrecheckReport(
  */
 object SimulationPrecheck {
 
-    fun inspect(track: Track, config: SimulationConfig): SimulationPrecheckReport {
+    fun inspect(
+        track: Track,
+        config: SimulationConfig,
+        envSpoofMode: EnvSpoofMode = EnvSpoofMode.BLIND,
+    ): SimulationPrecheckReport {
         val trackReport = TrackValidator.inspect(track)
         val issues = mutableListOf<PrecheckIssue>()
 
@@ -126,6 +132,20 @@ object SimulationPrecheck {
                 severity = PrecheckSeverity.WARNING,
                 title = "定位拟真抖动已关闭",
                 detail = "当前未开启卫星信号和轨迹微幅偏移，跑出的路线会像尺子画的一样笔直，建议适当开启。",
+            )
+        }
+
+        // issue #161：回放模式依赖路线上的实采环境锚点。无锚点路线绝不凭空伪造
+        // BSSID / CellIdentity，保持回退「清空致盲」，并在预检里明确引导。
+        if (envSpoofMode == EnvSpoofMode.PLAYBACK &&
+            track.isUsable() &&
+            !EnvPlayback.hasAnchors(track)
+        ) {
+            issues += PrecheckIssue(
+                severity = PrecheckSeverity.WARNING,
+                title = "暂无实采环境锚点",
+                detail = "当前路线没有采集到的 Wi-Fi / 基站环境锚点，回放模式将回退为「清空致盲」；" +
+                    "如需回放，请在开启「录制时采集环境锚点」后实地录制一次该路线。",
             )
         }
 

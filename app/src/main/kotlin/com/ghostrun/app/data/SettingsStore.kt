@@ -580,6 +580,23 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_ENV_SPOOF_MODE, value.name).apply()
         }
 
+    /**
+     * #161：录制路线时是否自动采集环境锚点（Wi-Fi / 基站实采快照）。
+     * 默认开启：关闭「环境伪装」或不需要回放的场景可在设置页关掉。
+     */
+    var envCaptureEnabled: Boolean
+        get() = prefs.getBoolean(KEY_ENV_CAPTURE_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_ENV_CAPTURE_ENABLED, value).apply()
+        }
+
+    /** 运行期环境回放载荷（Service 写，StepProvider 读给目标进程模块）；未运行时为空串。 */
+    var envWire: String
+        get() = prefs.getString(KEY_ENV_WIRE, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_ENV_WIRE, value).apply()
+        }
+
     /** Xposed 目标进程直注定位（不依赖开发者选项 TestProvider）。 */
     var directLocationInjection: Boolean
         get() = prefs.getBoolean(KEY_DIRECT_LOC_INJECT, true)
@@ -645,6 +662,8 @@ class SettingsStore(context: Context) {
         const val KEY_LOW_PERFORMANCE = "low_performance"
         const val KEY_FLOATING_BALL = "floating_ball"
         const val KEY_ENV_SPOOF_MODE = "env_spoof_mode"
+        const val KEY_ENV_CAPTURE_ENABLED = "env_capture_enabled"
+        const val KEY_ENV_WIRE = "env_wire"
         const val KEY_DIRECT_LOC_INJECT = "direct_loc_inject"
         const val KEY_EXTERNAL_CONTROL = "external_control"
         const val KEY_CUSTOM_SU_PATH = "custom_su_path"

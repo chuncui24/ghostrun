@@ -2382,3 +2382,18 @@ issue #33：模拟页退出时弹窗选择是否杀掉 LSPosed 作用域进程�
 - **手机端 OOBE 的入口事实**：三套 Android OOBE 欢迎页顶部都已有这组步进器（Miuix `StartupPage`、MD3E `WelcomePage`、COUI `WelcomePage`）。OOBE 默认只在首次启动出现；已完成的设备要从「设置 → 其他 → 首次启动引导」重入，才能看到欢迎页顶部这两行。
 - **涉及文件**：`ui/miuix/MiuixSettingsScreen.kt`、`ui/m3e/M3eSettingsScreen.kt`、`ui/coui/CouiSettingsScreen.kt`；`editor/.../launcher/{DisplayScale,LauncherSettings,LauncherController,LauncherUi,OobeScreen}.kt`。
 - **验收**：三套主题设置首屏都能看到「外观」；Windows 安装版设置页改档位后窗口与内容同步缩放、重启保留；OOBE 欢迎页在 420×640 窗口内两行步进器不被裁切。
+
+## 82. 环境锚点解耦到路线（#161，2026-12-21）
+
+- **背景**：旧版「拟真基站 / Wi-Fi AP」是设置页手动采集的全局单点文件，且 `CellIdentity` 字段不全，回放时实际仍是全盲。新模型把环境快照绑定到路线航点，随路线多点采集与回放。
+- **入口与交互**：
+  - 设置页移除「一键采集当前环境」，改为「录制时采集环境锚点」开关；说明文案明确约每 100 m 或 30 s 采样一次、锚点仅存本机路线，导出/分享可剥离。
+  - 录制保存弹窗在环境锚点数 > 0 时显示数量与隐私提示。
+  - 三套主题（Miuix / MD3E / COUI）路线编辑页新增「环境锚点」入口与弹窗/面板：展示锚点数量摘要、隐私说明、最近航点重采当前环境、清除全部锚点（可撤销）。
+  - 贴路、加密、圆角、简化等重算几何的操作会把原航点上的锚点迁移到最近的新航点，不因改路线丢锚点。
+  - 回放模式在没有锚点（或锚点过期 / 路线已切换）时自动回退清空致盲，模拟预检给出警告并引导实地录制；路线首尾闭环时按圈长复制锚点并在位置间插值，单侧信号按距离淡出 / 渐入。
+- **导出剥离**：
+  - Android 三套主题「备份与恢复」导出前可打开「导出时剥离环境锚点」，导出的备份不含 Wi-Fi / 基站快照，适合分享给他人。
+  - 桌面编辑器顶部导出区提供「剥离锚点」勾选，导出全部 / 当前路线时通过 `stripEnv=1` 剥离；路线列表与统计面板显示环境锚点数量。
+- **涉及文件**：`core/env/*`、`core/route/{Track,TrackLibrary,TrackRecorder,TrackGeometry}.kt`、`core/io/TrackJsonCodec.kt`、`core/sim/{SimulationPrecheck,SimStateProtocol}.kt`、`app/data/{EnvSnapshotStore,EnvAnchorOps,BackupStore,SettingsStore}.kt`、`app/xposed/{EnvPlaybackHooks,StealthHooks,GhostRunModule,XposedManager}.kt`、`app/provider/StepProvider.kt`、`app/service/{MockLocationService,RouteRecordingService}.kt`、三套主题的设置 / 编辑 / 录制 / 模拟 / 备份页、`editor/server/{EditorApiHandler,EditorApiServer}.kt`、`editor/frontend/{index.html,app.js}`。
+- **验收**：core `manualTest` 覆盖锚点归一化、JSON / 下发协议往返与剥离、插值 / 淡出 / 闭环、采样节流、贴路迁移与无锚点预检警告；Android release 编译与桌面编辑器编译通过；无锚点回放在预检中有明确提示，导出可一键剥离。

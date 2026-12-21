@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.telephony.TelephonyManager
 import android.util.Log
 import io.github.libxposed.api.XposedInterface
+import com.ghostrun.core.env.EnvSpoofMode
 import java.lang.reflect.Method
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
@@ -153,7 +154,12 @@ internal object StealthHooks {
                         idFor("stealth.wifi", method),
                         hooker { chain ->
                             if (!sourceLockActive()) return@hooker chain.proceed()
-                            EnvPlaybackHooks.buildWifiScanResults() ?: Collections.emptyList<Any>()
+                            when (EnvPlaybackHooks.resolveMode()) {
+                                EnvSpoofMode.OFF -> chain.proceed()
+                                EnvSpoofMode.PLAYBACK ->
+                                    EnvPlaybackHooks.buildWifiScanResults() ?: Collections.emptyList<Any>()
+                                else -> Collections.emptyList<Any>()
+                            }
                         },
                     )
                     count++
@@ -186,7 +192,22 @@ internal object StealthHooks {
                         idFor("stealth.cell", method),
                         hooker { chain ->
                             if (!sourceLockActive()) return@hooker chain.proceed()
-                            if (mode == 1) Collections.emptyList<Any>() else null
+                            val envMode = EnvPlaybackHooks.resolveMode()
+                            if (envMode == EnvSpoofMode.OFF) return@hooker chain.proceed()
+                            when (mode) {
+                                // 基站列表（getAllCellInfo / getNeighboringCellInfo / MIUI 模糊基站）
+                                1 -> if (envMode == EnvSpoofMode.PLAYBACK) {
+                                    EnvPlaybackHooks.buildCellInfoList() ?: Collections.emptyList<Any>()
+                                } else {
+                                    Collections.emptyList<Any>()
+                                }
+                                // getCellLocation：回放时按主服务小区构造 GsmCellLocation，拿不到则 null
+                                else -> if (envMode == EnvSpoofMode.PLAYBACK) {
+                                    EnvPlaybackHooks.buildCellLocation()
+                                } else {
+                                    null
+                                }
+                            }
                         },
                     )
                     count++
@@ -208,7 +229,12 @@ internal object StealthHooks {
                             idFor("stealth.cell.miui", method),
                             hooker { chain ->
                                 if (!sourceLockActive()) return@hooker chain.proceed()
-                                Collections.emptyList<Any>()
+                                when (EnvPlaybackHooks.resolveMode()) {
+                                    EnvSpoofMode.OFF -> chain.proceed()
+                                    EnvSpoofMode.PLAYBACK ->
+                                        EnvPlaybackHooks.buildCellInfoList() ?: Collections.emptyList<Any>()
+                                    else -> Collections.emptyList<Any>()
+                                }
                             },
                         )
                         count++

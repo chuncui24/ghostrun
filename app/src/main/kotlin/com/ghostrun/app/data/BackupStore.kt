@@ -33,7 +33,7 @@ class BackupStore(context: Context) {
     // ---------- 导出 ----------
 
     /** 生成一份当前快照。路线库直接从 `tracks_json` 读，避免与 ViewModel 的内存态脱节。 */
-    fun createBackup(appVersion: String): GhostRunBackup {
+    fun createBackup(appVersion: String, stripEnvAnchors: Boolean = false): GhostRunBackup {
         val raw = prefs.getString(SettingsStore.KEY_TRACKS_JSON, null).orEmpty()
         // 区分「合法的空库」和「解析失败」：以前解析失败会静默降级成空库，
         // 导出的备份显示成功、实际一条路线都没有，恢复后用户以为数据被吞了。
@@ -72,7 +72,7 @@ class BackupStore(context: Context) {
             appVersion = appVersion,
             createdAt = System.currentTimeMillis(),
             settings = builder.build(),
-            library = library,
+            library = if (stripEnvAnchors) library.stripEnvAnchors() else library,
         )
     }
 
@@ -287,6 +287,8 @@ class BackupStore(context: Context) {
             // 恢复一份旧备份后 updated_at 变成历史时间戳，模块的过期判定
             // （ageMs > STALE_STATE_MS）会立刻把模拟误判为「已停止」。
             SettingsStore.KEY_SIM_UPDATED_AT,
+            // #161：当前帧下发到目标进程的环境回放载荷（含实时 Wi-Fi / 基站快照），属于运行态，不进备份。
+            SettingsStore.KEY_ENV_WIRE,
             // 迁移标记：内部状态，不是用户设置，不该进备份快照。
             SettingsStore.KEY_RUNTIME_KEYS_MIGRATED,
             // 下面四个是 MockLocationService 的 private 常量（模拟计时与心率惯性），

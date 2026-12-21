@@ -29,6 +29,9 @@ import com.ghostrun.app.data.WifiBlockMode
 import com.ghostrun.app.util.WifiRootController
 import com.ghostrun.app.xposed.XposedManager
 import com.ghostrun.core.elevation.ElevationProfile
+import com.ghostrun.core.env.EnvPlayback
+import com.ghostrun.core.env.EnvSpoofMode
+import com.ghostrun.core.env.EnvWire
 import com.ghostrun.core.geo.GeoPoint
 import com.ghostrun.core.elevation.ElevationSampler
 import com.ghostrun.core.elevation.OpenMeteoElevationClient
@@ -764,6 +767,7 @@ class MockLocationService : Service() {
         // 递增代次：之前排队的 tick 全部作废，只留这一条链
         tickToken++
         postTick(tickToken, 0L)
+        publishEnvState(force = true)
         publishProgress()
     }
 
@@ -777,6 +781,7 @@ class MockLocationService : Service() {
         handler.removeCallbacksAndMessages(null)
         lastGlobalWriteAt = 0L
         saveProgress()
+        publishEnvState(force = true)
         prefs.edit()
             .putBoolean(KEY_RUNNING, false)
             .putBoolean(KEY_PAUSED, true)
@@ -934,6 +939,7 @@ class MockLocationService : Service() {
                 return
             }
             publishFrameState(frame)
+            publishEnvState()
             _currentLocation.value = frame.point
             publishProgress()
 
@@ -1112,6 +1118,64 @@ class MockLocationService : Service() {
     }
 
     /**
+     * #161：把「当前路线位置解析后的 Wi-Fi / 基站快照」下发给目标进程模块。
+     *
+     * 每帧（1Hz）按当前 [EnvSpoofMode] 写入 `KEY_ENV_WIRE`（StepProvider 读）
+     * 与 RemotePreferences（备用通道）；PLAYBACK 但路线无锚点 / 解析为空时主动
+     * 下发 BLIND，保持「无锚点不清空伪造，只回退致盲」。
+     */
+    private var lastEnvPublishAt = 0L
+
+    private fun publishEnvState(force: Boolean = false) {
+        try {
+            val elapsed = SystemClock.elapsedRealtime()
+            if (!force && lastEnvPublishAt != 0L && elapsed - lastEnvPublishAt < 1000L) return
+            val mode = settingsStore.envSpoofMode
+            val now = System.currentTimeMillis()
+            val wire = when (mode) {
+                EnvSpoofMode.OFF -> EnvWire.off(now)
+                EnvSpoofMode.BLIND -> EnvWire.blind(now)
+                EnvSpoofMode.PLAYBACK -> {
+                    val sim = simulator
+                    val snap = sim?.snapshot()
+                    val resolved = if (sim != null && snap != null) {
+                        // 2.5s 一换扰动种子：微小非周期抖动，又不至于每帧乱跳。
+                        EnvPlayback.resolve(sim.track, snap.distanceInLoop, jitterSeed = now / 2500L)
+                    } else {
+                        null
+                    }
+                    if (resolved == null || resolved.isEmpty()) {
+                        EnvWire.blind(now)
+                    } else {
+                        EnvWire(
+                            mode = EnvSpoofMode.PLAYBACK,
+                            updatedAtMs = now,
+                            wifis = resolved.wifis,
+                            cells = resolved.cells,
+                        )
+                    }
+                }
+            }
+            val encoded = wire.encode()
+            prefs.edit().putString(SettingsStore.KEY_ENV_WIRE, encoded).apply()
+            XposedManager.writeRemoteEnvState(encoded)
+            lastEnvPublishAt = elapsed
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "publish env state failed", t)
+        }
+    }
+
+    /** 停止 / 完成模拟时清掉环境回放载荷，避免模块继续回放上一帧的 Wi-Fi / 基站。 */
+    private fun clearEnvState() {
+        lastEnvPublishAt = 0L
+        try {
+            prefs.edit().remove(SettingsStore.KEY_ENV_WIRE).apply()
+        } catch (_: Throwable) {
+        }
+        runCatching { XposedManager.writeRemoteEnvState(EnvWire.off().encode()) }
+    }
+
+    /**
      * 清掉帧快照。停止/完成/暂停时必须清：否则模块会把上一帧坐标当成「当前定位」，
      * 出现「App 已停止模拟、目标 App 还显示旧卫星」的幽灵状态。
      */
@@ -1120,6 +1184,7 @@ class MockLocationService : Service() {
         latestGnss = GnssState.STATIONARY
         latestBearingDeg = 0.0
         latestSpeedMps = 0.0
+        clearEnvState()
         try {
             prefs.edit()
                 .remove(SettingsStore.KEY_FRAME_LAT_BITS)

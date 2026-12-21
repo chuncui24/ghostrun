@@ -67,6 +67,7 @@ internal fun MiuixBackupSection(actions: SettingsActions) {
     var pendingBackup by remember { mutableStateOf<GhostRunBackup?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var stripEnvOnExport by remember { mutableStateOf(false) }
 
     fun toast(text: String) {
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
@@ -81,7 +82,7 @@ internal fun MiuixBackupSection(actions: SettingsActions) {
             // createBackup 在路线库解析失败时会抛错：必须一起包住，否则导出界面直接崩。
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val backup = store.createBackup(BuildConfig.VERSION_NAME)
+                    val backup = store.createBackup(BuildConfig.VERSION_NAME, stripEnvAnchors = stripEnvOnExport)
                     store.exportBackup(uri, backup).getOrThrow()
                     backup
                 }
@@ -139,6 +140,12 @@ internal fun MiuixBackupSection(actions: SettingsActions) {
                 title = "从备份恢复",
                 subtitle = "选择备份文件，挑选要恢复的内容",
                 onClick = { importLauncher.launch(arrayOf("*/*")) },
+            )
+            SwitchPreference(
+                title = "导出时剥离环境锚点",
+                summary = "备份中的路线不携带 Wi-Fi / 基站快照（仅存本机，适合分享给他人前开启）",
+                checked = stripEnvOnExport,
+                onCheckedChange = { stripEnvOnExport = it },
             )
         }
     }

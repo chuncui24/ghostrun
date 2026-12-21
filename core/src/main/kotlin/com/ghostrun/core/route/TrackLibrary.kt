@@ -27,6 +27,9 @@ data class TrackLibrary(
         return copy(activeTrackId = tracks.first().id)
     }
 
+    /** 剥离整库路线上的环境锚点（导出/分享备份时保护隐私）。 */
+    fun stripEnvAnchors(): TrackLibrary = copy(tracks = tracks.map { it.stripEnvAnchors() })
+
     /** 追加一条路线；同 id 视为替换。select=true 时同时选中它。 */
     fun add(track: Track, select: Boolean = true): TrackLibrary {
         val next = tracks.filterNot { it.id == track.id } + track

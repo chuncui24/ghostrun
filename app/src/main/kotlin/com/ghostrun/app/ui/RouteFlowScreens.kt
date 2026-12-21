@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -147,6 +148,7 @@ fun RouteEditorScreen(
     var sampleCenter by remember { mutableStateOf<GeoPoint?>(null) }
     var centerHandleVisible by remember { mutableStateOf(false) }
     var shapeDialogOpen by remember { mutableStateOf(false) }
+    var showEnvDialog by remember { mutableStateOf(false) }
     var shapeDraft by remember { mutableStateOf(TrackShapeParams()) }
     var snapping by remember { mutableStateOf(false) }
     var freehand by remember { mutableStateOf(false) }
@@ -200,7 +202,9 @@ fun RouteEditorScreen(
                 processingNote = error ?: "贴路失败"
                 return@snap
             }
-            val replacement = track.copy(points = snapped.points.map { TrackPoint.of(it) })
+            val newPoints = snapped.points.map { TrackPoint.of(it) }
+            // #161：贴路重建点位时迁移环境锚点，避免整条路线锚点丢失。
+            val replacement = track.copy(points = com.ghostrun.core.env.EnvAnchorTransfer.transferAnchors(track.points, newPoints))
             if (!onTrackReplaceIfUnchanged(track, replacement)) {
                 processingNote = "路线已切换或已被修改，贴路结果已丢弃，请重新操作"
                 return@snap
@@ -336,6 +340,7 @@ fun RouteEditorScreen(
                             append(" 点 · ")
                             append(String.format(Locale.US, "%.1f m", track.lengthMeters()))
                             if (track.loop) append(" · 闭环")
+                            if (track.envAnchorCount() > 0) append(" · 锚点").append(track.envAnchorCount())
                         },
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -343,6 +348,11 @@ fun RouteEditorScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                M3eIconButton(
+                    icon = Icons.Filled.Wifi,
+                    contentDescription = "环境锚点",
+                    onClick = { showEnvDialog = true },
+                )
                 if (onConfirm != null) {
                     M3ePillButton(
                         text = "保存",
@@ -571,6 +581,39 @@ fun RouteEditorScreen(
             },
         )
 
+        if (showEnvDialog) {
+            M3eConfirmDialog(
+                title = "路线环境锚点",
+                text = com.ghostrun.app.data.EnvAnchorOps.summary(track) + "\n\n" +
+                    com.ghostrun.app.data.EnvAnchorOps.PRIVACY_HINT,
+                confirmLabel = "重采当前环境",
+                onConfirm = {
+                    showEnvDialog = false
+                    val result = com.ghostrun.app.data.EnvAnchorOps.recaptureNearest(context, track)
+                    val updated = result.track
+                    if (updated != null) {
+                        rememberCurrent()
+                        selectedProcess = -1
+                        onTrackReplace(updated)
+                        processingNote = result.message + "，可撤销"
+                    } else {
+                        processingNote = result.message
+                    }
+                },
+                dismissLabel = "关闭",
+                onDismiss = { showEnvDialog = false },
+                extraActionLabel = if (track.envAnchorCount() > 0) "清除锚点" else null,
+                onExtraAction = {
+                    showEnvDialog = false
+                    rememberCurrent()
+                    selectedProcess = -1
+                    onTrackReplace(track.stripEnvAnchors())
+                    processingNote = "已清除全部环境锚点，可撤销"
+                },
+                extraActionEnabled = track.envAnchorCount() > 0,
+            )
+        }
+
         // 未保存就返回：保存 / 不保存 / 继续编辑三选一，未确认前不落盘。
         if (exitDialogOpen) {
             val saveAction = onConfirm
@@ -650,9 +693,14 @@ fun RouteSimulateScreen(
     // 启动前联合检查：Miuix / COUI 两侧早就有，MD3E 之前直接 onStart()，
     // 路线有跳变、境外点、步频与速度不匹配时没有任何提示。
     var precheckReport by remember { mutableStateOf<SimulationPrecheckReport?>(null) }
+    val context = LocalContext.current
 
     fun requestStart() {
-        val report = SimulationPrecheck.inspect(track, config)
+        val report = SimulationPrecheck.inspect(
+            track,
+            config,
+            envSpoofMode = com.ghostrun.app.data.SettingsStore(context).envSpoofMode,
+        )
         if (report.isClean) {
             onStart()
         } else {
